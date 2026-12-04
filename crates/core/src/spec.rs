@@ -544,6 +544,106 @@ pub(crate) open spec fn is_an_option(role: Argument) -> bool {
     role != Argument::Operand && role != Argument::Value
 }
 
+/// What `recognise` made of a word gives it no role: it is no option the entry lists, or the
+/// role only a value has.
+pub(crate) open spec fn unreadable(recognised: Option<Argument>) -> bool {
+    match recognised {
+        Some(role) => role == Argument::Value,
+        None => true,
+    }
+}
+
+/// Some word before `i` is `--` read as `--`.
+pub(crate) open spec fn ended_before(roles: Seq<Argument>, i: int) -> bool {
+    exists|k: int| 0 <= k < i && #[trigger] roles[k] == Argument::EndOfFlags
+}
+
+/// The role of word `i` is the one the reading rules give it: a value after an option that takes
+/// the next word, an operand after `--`, and otherwise what `recognise` made of the word.
+pub(crate) open spec fn role_follows(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    i: int,
+) -> bool {
+    if i > 0 && takes_the_next_word(roles[i - 1]) {
+        roles[i] == Argument::Value
+    } else if ended_before(roles, i) {
+        roles[i] == Argument::Operand
+    } else {
+        recognised[i] == Some(roles[i]) && roles[i] != Argument::Value
+    }
+}
+
+/// Every word of a call has the role the reading rules give it.
+pub(crate) open spec fn roles_follow(recognised: Seq<Option<Argument>>, roles: Seq<Argument>) -> bool {
+    &&& roles.len() == recognised.len()
+    &&& forall|i: int| 0 <= i < roles.len() ==> #[trigger] role_follows(recognised, roles, i)
+}
+
+/// Pushing a role leaves whether `--` came before each earlier word as it was, and `--` came
+/// before the next word exactly where it came before this one or this one is `--`.
+pub(crate) proof fn lemma_ended_before_push(roles: Seq<Argument>, role: Argument)
+    ensures
+        ended_before(roles.push(role), roles.len() as int) == ended_before(roles, roles.len() as int),
+        ended_before(roles.push(role), roles.len() + 1int) == (ended_before(roles, roles.len() as int)
+            || role == Argument::EndOfFlags),
+{
+    let pushed = roles.push(role);
+    let n = roles.len() as int;
+    if ended_before(roles, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] roles[k] == Argument::EndOfFlags;
+        assert(pushed[k] == Argument::EndOfFlags);
+    }
+    if ended_before(pushed, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] pushed[k] == Argument::EndOfFlags;
+        assert(roles[k] == Argument::EndOfFlags);
+    }
+    if role == Argument::EndOfFlags {
+        assert(pushed[n] == Argument::EndOfFlags);
+    }
+    if ended_before(pushed, n + 1) {
+        let k = choose|k: int| 0 <= k < n + 1 && #[trigger] pushed[k] == Argument::EndOfFlags;
+        if k < n {
+            assert(roles[k] == Argument::EndOfFlags);
+        }
+    }
+}
+
+/// A role that follows the rules for the next word keeps every earlier role following them.
+pub(crate) proof fn lemma_roles_follow_push(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    role: Argument,
+)
+    requires
+        recognised.len() == roles.len() + 1,
+        roles_follow(recognised.drop_last(), roles),
+        role_follows(recognised, roles.push(role), roles.len() as int),
+    ensures
+        roles_follow(recognised, roles.push(role)),
+{
+    let pushed = roles.push(role);
+    assert forall|i: int| 0 <= i < pushed.len() implies #[trigger] role_follows(
+        recognised,
+        pushed,
+        i,
+    ) by {
+        if i < roles.len() {
+            assert(role_follows(recognised.drop_last(), roles, i));
+            assert(ended_before(pushed, i) == ended_before(roles, i)) by {
+                if ended_before(roles, i) {
+                    let k = choose|k: int| 0 <= k < i && #[trigger] roles[k] == Argument::EndOfFlags;
+                    assert(pushed[k] == Argument::EndOfFlags);
+                }
+                if ended_before(pushed, i) {
+                    let k = choose|k: int| 0 <= k < i && #[trigger] pushed[k] == Argument::EndOfFlags;
+                    assert(roles[k] == Argument::EndOfFlags);
+                }
+            }
+        }
+    }
+}
+
 /// The word at `i` is one the audited table can read where it stands: an option with no operand
 /// before it, an option that takes the next word with its value after it, and a value only after
 /// the option that takes it (CMDLINE-8).

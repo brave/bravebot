@@ -1165,3 +1165,15 @@ replace: role == Argument::FlagTakingTheNextWord || role == Argument::Instructio
 mutation: is_an_option reads an option's value as an option
 file: crates/core/src/pure.rs
 replace: role != Argument::Operand && role != Argument::Value => role != Argument::Operand
+
+mutation: roles_of reads the word after `--` as an option
+file: crates/core/src/pure.rs
+replace: ended = true; => {}
+
+mutation: roles_of looks up an option's value as an option of its own
+file: crates/core/src/pure.rs
+replace: let a_value = at > 0 && takes_next(roles[at - 1]); => let a_value = false;
+
+mutation: roles_of looks up a word past `--` as an option
+file: crates/core/src/pure.rs
+replace: } else if ended { => } else if ended && false {
