@@ -225,7 +225,7 @@ pub(crate) const FOLD_CASE: bool = cfg!(windows);
     ensures
         r == crate::spec::same_variable(a@, b@, fold),
 ))]
-pub(crate) fn same_variable(a: &str, b: &str, fold: bool) -> bool {
+pub fn same_variable(a: &str, b: &str, fold: bool) -> bool {
     if !fold {
         return same_text(a, b);
     }
