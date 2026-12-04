@@ -861,8 +861,51 @@ def test_each_command_is_logged_and_only_a_failure_prints_its_tail():
         assert code == 1, out
         assert f"passed: {' '.join(passing)}" in out and "failed: sh -c" in out, out
         assert "make: *** [x] Error 1" in out.splitlines() and "the last line" in out, out
-        log = tree / ".git" / "check.log"
-        assert f"$ {' '.join(failing)}" in log.read_text() and f"full log {log}" in out, out
+        printed = re.search(r"\(full log (.+)\)", out)
+        assert printed, out
+        log = Path(printed[1])
+        assert f"$ {' '.join(failing)}" in log.read_text(), out
+        log.unlink()
+
+
+def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_link():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        gitdir = tree / ".git"
+        before = sorted(one.name for one in gitdir.iterdir())
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        quietly(pr_worktree.run_commands, tree, [["true"]], "x.log")
+        code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+        assert code == 1, out
+        printed = re.search(r"\(full log (.+)\)", out)
+        assert printed, out
+        log = Path(printed[1])
+        try:
+            assert gitdir not in log.resolve().parents, log
+            assert "broken" in log.read_text(), log
+        finally:
+            log.unlink(missing_ok=True)
+        assert sorted(one.name for one in gitdir.iterdir()) == before
+        assert not list(gitdir.rglob("x.log"))
+
+    # A confined stage may plant anything in the temp directory. The log is a new file there, so a link
+    # at a name it could guess leaves the link's target alone.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        victim = tree / "victim"
+        victim.write_text("keep\n")
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            (Path(scratch) / "x.log").symlink_to(victim)
+            code, out = quietly(pr_worktree.run_commands, tree, [["sh", "-c", "echo broken; exit 3"]], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert log.parent.resolve() == Path(scratch).resolve() and not log.is_symlink(), out
+            assert "broken" in log.read_text(), out
+        assert victim.read_text() == "keep\n"
 
 
 def test_a_pull_request_from_a_remote_this_clone_lacks_names_the_script_that_adds_it():

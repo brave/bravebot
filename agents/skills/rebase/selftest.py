@@ -386,6 +386,18 @@ def test_a_push_from_a_worktree_with_uncommitted_changes_is_refused():
         assert git("rev-parse", "feature", cwd=fork) == before
 
 
+def test_the_skill_gives_check_the_remote_scope_on_macos_and_not_an_unconfined_run():
+    text = (HERE / "SKILL.md").read_text()
+    bullets = [" ".join(one.split()) for one in text.split("\n- ") if one.startswith("On macOS, ")]
+    unconfined = [one for one in bullets if "`unconfined: true`" in one.split(". ")[0]]
+    scoped = [one for one in bullets if "`check`" in one.split(":")[0]]
+    assert unconfined and scoped, bullets
+    for one in unconfined:
+        assert "`check`" not in one.split(":")[0], one
+    for one in scoped:
+        assert '`scopes: ["remote"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
+
+
 def main():
     tests =[(name, one) for name, one in globals().items() if name.startswith("test_")]
     for name, one in tests:
