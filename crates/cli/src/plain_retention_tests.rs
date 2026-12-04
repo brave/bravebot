@@ -346,6 +346,38 @@ fn failed_plain_turn_keeps_exact_approvals_advice_and_exposure() {
     assert_eq!(requests.try_iter().count(), 8);
 }
 
+/// PROMPT-11, "programs vouched for": the end of a turn adopts what that turn decided, seeded
+/// from what the session already held, so a program vouched for before a turn that never touches
+/// it is still vouched for after. The regression this rejects is an end of turn that replaces the
+/// session's programs with the turn's own rather than carrying the seed forward.
+#[test]
+fn a_plain_sessions_second_turn_keeps_the_program_the_session_already_vouched_for() {
+    let directory = Scratch::new("plain-retention-programs");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let trust = TrustStore::new(workspace.root());
+    let (config, requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()]);
+    let mut session = running(&config, &workspace, trust);
+    let command = bravebot_core::programs::Command::new("/bin/ls", Vec::new(), workspace.root());
+    session.answers.programs.trust(command.clone());
+
+    let first = session.take("one", &mut bravebot_agent::confirm::Unattended);
+    assert!(first.failure.is_none(), "{:?}", first.failure);
+    assert!(
+        session.answers.programs.iter().any(|held| *held == command),
+        "the end of a turn that vouched for nothing forgot a program already vouched for"
+    );
+
+    let second = session.take("two", &mut bravebot_agent::confirm::Unattended);
+    assert!(second.failure.is_none(), "{:?}", second.failure);
+    assert!(
+        session.answers.programs.iter().any(|held| *held == command),
+        "a second turn forgot a program the session already vouched for"
+    );
+    server.join().unwrap();
+    assert_eq!(requests.try_iter().count(), 2);
+}
+
 /// MSG-6: a message waiting in the inbox of a hosted session is in front of the planner on the next
 /// turn's first request, once, and is not a prompt: the turn that took it was started by the line
 /// the person typed.
