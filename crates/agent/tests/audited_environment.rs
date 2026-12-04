@@ -92,12 +92,51 @@ fn the_line_is_not_proven() {
 
     // Approved, the line runs, and what it printed reaches the planner as a reference to a
     // quarantined slot rather than as text: the proof that would have labelled it from `.` is gone.
-    let (approved_asked, approved) =
-        a_turn_with_result_of(&work, LINE, RunDecision::approve(), |w| trust_of(w, false));
+    // The test reads the slot itself, so a line that failed and left only a diagnostic behind a
+    // reference is not taken for one that found the file.
+    let mut turned = a_scripted_turn(
+        &work,
+        vec![
+            tool_request("run", &serde_json::json!({ "command": LINE }).to_string()),
+            reply_with("done"),
+        ],
+        RunDecision::approve(),
+        |w| trust_of(w, false),
+    );
+    let approved = turned.bodies.get(1).cloned().unwrap_or_default();
     assert_eq!(
-        approved_asked.len(),
+        turned.asked.len(),
         1,
         "the approved line was not asked about"
+    );
+    assert_eq!(turned.work.commands, 1, "the approved line did not run");
+    assert!(
+        !turned.work.last_command_failed,
+        "the approved line failed, so its reference holds no answer to test"
+    );
+    let mut sink = bravebot_core::event::RecordingSink::new();
+    let mut policy = bravebot_core::policy::Policy::begin(
+        {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "read what the line printed");
+            routing
+        },
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::none(),
+        &mut sink,
+    )
+    .expect("policy");
+    let quarantine = turned.conversation.quarantine();
+    let held: Vec<String> = quarantine
+        .text_names()
+        .iter()
+        .filter(|slot| quarantine.is_from_command(slot))
+        .filter_map(|slot| quarantine.take_for_reading(slot).ok())
+        .map(|value| value.declassify(&policy.authorise_content_release("test", "output")))
+        .collect();
+    assert!(
+        held.iter().any(|output| output.contains("notes.txt")),
+        "the approved line's quarantined output does not hold what grep found: {held:?}"
     );
     assert!(
         approved.contains("[ref:"),
