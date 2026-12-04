@@ -14826,7 +14826,8 @@ five
 
     /// A line that ends before an option's value is asked about and comes back untrusted, since
     /// the audited table proves nothing from it, and the same line with its value runs unasked and
-    /// comes back trusted. Nothing else vouches for either line.
+    /// comes back trusted. Nothing else vouches for either line. The label is checked after the
+    /// line is approved, because a person allowing a line to run is not a proof of what it read.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_line_missing_an_option_value_is_asked_about() {
@@ -15954,7 +15955,6 @@ five
             );
         }
 
-        // The table proves nothing from a call that ends before an option's value.
         assert!(
             policy.plan_may_change_files(&plan_of(vec![step_named("xxd", &["-l"])])),
             "xxd missing its -l value was counted as reading only"
