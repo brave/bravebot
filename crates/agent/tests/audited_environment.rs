@@ -43,6 +43,18 @@ fn told_nothing_is_written(work: &std::path::Path, line: &str) -> bool {
         .any(|body| body.contains("nothing written yet"))
 }
 
+/// Every `ref:N` a request body names in a `[ref:N]` marker, in order.
+fn references_in(body: &str) -> Vec<String> {
+    body.split("[ref:")
+        .skip(1)
+        .filter_map(|after| {
+            let (number, _) = after.split_once(']')?;
+            (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+                .then(|| format!("ref:{number}"))
+        })
+        .collect()
+}
+
 /// A workspace holding a file the line finds, in a directory of this process's own so that two
 /// runs of the test at once never share or remove each other's files.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -140,17 +152,27 @@ fn the_line_is_not_proven() {
         &mut sink,
     )
     .expect("policy");
+    // The run result names the slot it hands the planner, and that slot, not merely some slot in
+    // the store, has to hold what grep printed.
+    let named = references_in(&approved);
+    assert_eq!(
+        named.len(),
+        1,
+        "the approved line's result did not name exactly one reference: {approved}"
+    );
+    let slot = bravebot_core::slot::SlotId::new(named[0].clone());
     let quarantine = turned.conversation.quarantine();
-    let held: Vec<String> = quarantine
-        .text_names()
-        .iter()
-        .filter(|slot| quarantine.is_from_command(slot))
-        .filter_map(|slot| quarantine.take_for_reading(slot).ok())
-        .map(|value| value.declassify(&policy.authorise_content_release("test", "output")))
-        .collect();
     assert!(
-        held.iter().any(|output| output.contains("notes.txt")),
-        "the approved line's quarantined output does not hold what grep found: {held:?}"
+        quarantine.is_from_command(&slot),
+        "{slot:?}, which the result names, does not hold what a program printed"
+    );
+    let held = quarantine
+        .take_for_reading(&slot)
+        .expect("the slot the result names holds text")
+        .declassify(&policy.authorise_content_release("test", "output"));
+    assert!(
+        held.contains("notes.txt"),
+        "{slot:?}, which the result names, does not hold what grep found: {held:?}"
     );
     assert!(
         approved.contains("[ref:"),
