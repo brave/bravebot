@@ -19,10 +19,10 @@ pub const TOOL_KEYS: [&str; 5] = [
     "parallel_tool_calls",
 ];
 
-/// The body fields of a chat-completions request that switch on the service's own web retrieval
-/// ([LABEL-8], [BACKEND-15]). A service that retrieves adds pages to the model's context, so a
-/// model's `options` are not a source of them: a reply to a request carrying one is a function of
-/// more than the context this process built, and would be labelled as if it were not.
+/// The body fields of a chat-completions or Responses request that switch on the service's own web
+/// retrieval ([LABEL-8], [BACKEND-15]). A service that retrieves adds pages to the model's context,
+/// so a model's `options` are not a source of them: a reply to a request carrying one is a function
+/// of more than the context this process built, and would be labelled as if it were not.
 ///
 /// The names were not checked against any provider's documentation, and no read date is claimed
 /// for them. They are `web_search_options` and the `plugins` entry with the id `web`. A gateway's
@@ -47,7 +47,22 @@ const WEB_PLUGIN: &str = "web";
 /// list is withheld whole, since an entry in it cannot be told from a web-search one, and a list
 /// left empty adds no key.
 pub(crate) fn merged_option(key: &str, value: &Value) -> Option<Value> {
-    if TOOL_KEYS.contains(&key) || RETRIEVAL_KEYS.contains(&key) {
+    if TOOL_KEYS.contains(&key) {
+        return None;
+    }
+    retrieval_option(key, value)
+}
+
+/// What a model's option `key`, holding `value`, adds to the body of a request once the service's
+/// own web retrieval is left out: nothing for a key in [`RETRIEVAL_KEYS`], the `plugins` list
+/// without its web-search entries, and the value itself for every other key.
+///
+/// The same decision as [`merged_option`] without the tool keys: the Responses client, whose own
+/// fields are [`crate::responses::protocol::OWNED`], withholds the same retrieval switches as the
+/// chat-completions client and nothing else. It reads the key, the `id` of each `plugins` entry and
+/// the shape of the value, and no byte of a reply or a page.
+pub(crate) fn retrieval_option(key: &str, value: &Value) -> Option<Value> {
+    if RETRIEVAL_KEYS.contains(&key) {
         return None;
     }
     if key != "plugins" {
