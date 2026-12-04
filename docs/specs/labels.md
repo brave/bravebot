@@ -432,7 +432,9 @@ request for that content. An origin a server wrote is untrusted content in the p
 wearing the driver's attribution, which is the thing this clause exists to stop. The origin of what
 a `run` printed names the directory in the words the planner named it with, and not the directory a
 symbolic link in the tree led to, because whoever wrote a tree nobody vouched for chose that name
-([CMDLINE-12](tools/command-line.md#CMDLINE-12)).
+([CMDLINE-12](tools/command-line.md#CMDLINE-12)). A refusal of an `lsp` call for a file no server
+is configured for names the path as the planner typed it for the same reason, and the error for a
+file that could not be read to send to the server carries no path ([LSP-4](tools/lsp.md#LSP-4)).
 
 `verified-by: bravebot_core::policy::untrusted_content_is_presented_as_a_reference`
 `verified-by: bravebot_core::policy::trusted_content_is_presented_visibly`
@@ -441,6 +443,7 @@ symbolic link in the tree led to, because whoever wrote a tree nobody vouched fo
 `verified-by: bravebot_core::reference::a_description_names_the_shape_and_not_the_content`
 `verified-by: bravebot_core::reference::a_description_says_how_to_refer_to_the_content`
 `verified-by: bravebot_core::reference::a_choice_reference_states_its_limit_and_no_count`
+`verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
 `verified-by: bravebot_agent::turn::a_fetched_page_names_the_host_that_was_asked_for_and_not_where_a_redirect_went`
 `verified-by: bravebot_agent::tools::tests::editing::an_edit_by_reference_that_cannot_be_read_does_not_name_the_file`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`

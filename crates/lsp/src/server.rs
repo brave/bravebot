@@ -1209,7 +1209,9 @@ impl Server {
     fn send_open(&mut self, path: &str, uri: &str) -> LspResult<()> {
         let text = std::fs::read_to_string(path).map_err(|e| LspError::Transport {
             language: self.served.clone(),
-            detail: format!("could not read {path} to open it: {e}"),
+            // No path in the sentence: `path` is where a link landed, a name whoever made the link
+            // chose, and this error is told to the planner (LABEL-3). An I/O error names none.
+            detail: format!("could not read the file to open it: {e}"),
         })?;
 
         let language_id = match &self.served {
@@ -1249,7 +1251,7 @@ impl Server {
         };
         let text = std::fs::read_to_string(path).map_err(|e| LspError::Transport {
             language: self.served.clone(),
-            detail: format!("could not read {path} to send it: {e}"),
+            detail: format!("could not read the file to send it: {e}"),
         })?;
         self.notify(
             "textDocument/didChange",
@@ -3639,6 +3641,61 @@ done
             assert!(
                 !said.contains(wrote),
                 "{said} repeats the server's own words: {wrote}"
+            );
+        }
+    }
+
+    /// LABEL-3: a file this process cannot read is reported without its path. `path` is the landing
+    /// of a link when the planner named one, a name whoever made the link chose, and the sentence
+    /// is told to the planner. Only a `diagnostics` question surfaces it, since a position question
+    /// puts its question anyway when the file cannot be opened. Driven against a process because the
+    /// string under test is the one the client builds when the read fails after the server started.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_reported_without_its_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(REJECTS_WITH_PROSE);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_to_string(&file).is_ok() {
+            // A process that reads a file with no permission bits (root) cannot reach this path.
+            return;
+        }
+        let mut servers = Servers::new(
+            scratch.to_path_buf(),
+            None,
+            the_server_that_rejects_with_prose,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+
+        let refused = ask_with_the_server_approved(
+            &mut servers,
+            &Question {
+                operation: Operation::Diagnostics,
+                path: file.to_str().unwrap(),
+                line: 1,
+                character: 1,
+                query: None,
+            },
+        );
+
+        assert!(
+            refused.is_err(),
+            "a file that cannot be read is a failure: {refused:?}"
+        );
+        let error = refused.unwrap_err();
+        assert!(
+            matches!(error, LspError::Transport { .. }),
+            "a read that failed is a transport failure, got {error:?}"
+        );
+        let said = error.to_string();
+        assert!(said.contains("could not read the file"), "{said}");
+        for landing in [file.to_str().unwrap(), "a.rs"] {
+            assert!(
+                !said.contains(landing),
+                "{said} names the file it was given: {landing}"
             );
         }
     }

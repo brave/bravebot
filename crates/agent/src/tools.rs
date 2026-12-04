@@ -16540,7 +16540,20 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
         Ok(answer) => answer,
         // LSP-6: every one of these says which failure it was, and none of them reads as a
         // statement about the code. A planner told "no references" deletes a function.
-        Err(error) => return Produced::problem(format!("refused: {error}")),
+        // The sentence is the driver's own words, so it names the path as the planner typed it.
+        // The server was given the landing of a link, which is a name whoever made the link chose
+        // (LABEL-3, LABEL-8). The only error that carries a file's path is `NoServerFor`, and it
+        // is built again from `relative`. No other variant holds one, so no error text is searched.
+        Err(error) => {
+            let said = match error {
+                bravebot_lsp::LspError::NoServerFor { .. } => bravebot_lsp::LspError::NoServerFor {
+                    path: relative.clone(),
+                }
+                .to_string(),
+                other => other.to_string(),
+            };
+            return Produced::problem(format!("refused: {said}"));
+        }
     };
 
     let answer = crate::lsp::without_denied(answer, &root, tools.workspace, policy);
