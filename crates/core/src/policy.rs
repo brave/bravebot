@@ -363,6 +363,29 @@ pub uninterp spec fn spec_capabilities<'sink, S: Sink>(policy: Policy<'sink, S>)
     -> crate::capability::CapabilitySet;
 }
 
+// The names of the variables a started program inherits, where the caller said, and the variables
+// the audited table names for a program, where it has an entry. `Policy` is opaque to Verus and
+// the table is a search Verus does not read, so both are uninterpreted:
+// `Policy::inherited_names` is assumed to return the first and `environment_of` the second. How
+// the two are compared is proved (CMDLINE-8).
+#[cfg(verus_keep_ghost)]
+verus! {
+pub uninterp spec fn spec_inherited<'sink, S: Sink>(policy: Policy<'sink, S>)
+    -> Option<Seq<String>>;
+pub uninterp spec fn spec_environment_of(program: Seq<char>) -> Option<Seq<&'static str>>;
+}
+
+/// The variables the audited table names for `program`, for a contract to read.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> spec_environment_of(program@) is Some,
+        r is Some ==> r->Some_0@ == spec_environment_of(program@)->Some_0,
+))]
+fn environment_of(program: &str) -> Option<&'static [&'static str]> {
+    crate::pure::environment_of(program)
+}
+
 // A refusal's message is a `String` built by `format!`, which Verus does not read, so a contract
 // says only whether a gate refused. Opaque to Verus, and unchanged in a build.
 #[cfg(verus_keep_ghost)]
@@ -1506,7 +1529,7 @@ pub struct Policy<'sink, S: Sink> {
     /// The names of the variables a started program inherits, without their values. `None` until
     /// [`Policy::set_inherited_variables`] is called, and then no audited step is proven, since an
     /// entry's [`crate::pure::Filter::environment`] cannot be checked against what nobody said.
-    inherited_variables: Option<std::collections::BTreeSet<String>>,
+    inherited_variables: Option<Vec<String>>,
     /// The session's own directory outside the project, where it has one.
     ///
     /// Reachable with no rule written about it, so a path under it that no rule covers answers as
@@ -3030,18 +3053,39 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self
     }
 
-    /// Whether a step whose program has this entry may be proven under the inherited variables:
-    /// none of the variables the entry names is inherited. False where nobody said what is.
+    /// Whether the environment a step's program is started with leaves the step proven: the table
+    /// has an entry for the program, the inherited names are known, and none of them is a variable
+    /// the entry names. False where nobody said what is inherited.
     ///
     /// Compared without regard to ASCII case, as Windows compares them, so a spelling a host would
     /// read as the variable is the variable here too. On a host that tells them apart that can only
     /// ask about one more line.
-    fn inherits_none_of(&self, names: &[&str]) -> bool {
-        self.inherited_variables.as_ref().is_some_and(|inherited| {
-            names
-                .iter()
-                .all(|name| !inherited.iter().any(|held| held.eq_ignore_ascii_case(name)))
-        })
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::environment_admits(
+                spec_environment_of(program@),
+                spec_inherited(*self),
+            ),
+    ))]
+    fn environment_admits(&self, program: &str) -> bool {
+        let Some(names) = environment_of(program) else {
+            return false;
+        };
+        let Some(held) = self.inherited_names() else {
+            return false;
+        };
+        crate::compare::inherits_none(held, names)
+    }
+
+    /// The names [`Policy::set_inherited_variables`] was given, for a contract to read.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Some <==> spec_inherited(*self) is Some,
+            r is Some ==> r->Some_0@ == spec_inherited(*self)->Some_0,
+    ))]
+    fn inherited_names(&self) -> Option<&[String]> {
+        self.inherited_variables.as_deref()
     }
 
     /// Say where the session's own directory outside the project is, where it has one.
@@ -9592,7 +9636,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let reads = crate::pure::reads(&program, &step.args)?;
             let positions = reads.positions;
             // An option the line does not show is an option the audit did not check.
-            if !self.inherits_none_of(crate::pure::environment_of(&program)?) {
+            if !self.environment_admits(&program) {
                 return None;
             }
             // A name a filename pattern matched is text out of a directory listing, which the

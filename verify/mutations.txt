@@ -1097,3 +1097,27 @@ replace: crate::compare::is_name(seen) => true
 mutation: Remembered::covers_while reads a private context as public for a scope
 file: crates/core/src/remembered.rs
 replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)
+
+mutation: Policy::environment_admits proves a step whatever its program inherits
+file: crates/core/src/policy.rs
+replace: crate::compare::inherits_none(held, names) => true
+
+mutation: Policy::environment_admits proves a step where nobody said what it inherits
+file: crates/core/src/policy.rs
+replace: let Some(held) = self.inherited_names() else { => let Some(held) = Some(self.inherited_names().unwrap_or(&[])) else {
+
+mutation: Policy::environment_admits proves a program the audited table has no entry for
+file: crates/core/src/policy.rs
+replace: let Some(names) = environment_of(program) else { => let Some(names) = Some(environment_of(program).unwrap_or(&[])) else {
+
+mutation: inherits_none ignores an inherited name the entry lists
+file: crates/core/src/compare.rs
+replace: let inherited = inherits(held, names[at]); => let inherited = false;
+
+mutation: same_variable reads two names of one length as the same
+file: crates/core/src/compare.rs
+replace: let differs = ascii_folded(left[at]) != ascii_folded(right[at]); => let differs = false;
+
+mutation: ascii_folded leaves a capital as it is, so grep_options is not GREP_OPTIONS
+file: crates/core/src/compare.rs
+replace: c as u32 + 32 => c as u32
