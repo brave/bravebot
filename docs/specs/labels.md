@@ -69,7 +69,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 79
+      - crates/core/src/policy.rs: 82
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
@@ -110,7 +110,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 73
+      - crates/core/src/policy.rs: 76
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -299,7 +299,7 @@ guards:
   - symbol: Policy::before_vetting
     sites:
       - crates/agent/src/tools.rs: 4
-      - crates/core/src/policy.rs: 10
+      - crates/core/src/policy.rs: 13
   - symbol: ProcessorSpec::instruction
     sites:
       - crates/agent/src/permission_mode.rs: 4
