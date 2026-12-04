@@ -127,6 +127,15 @@ class Spec:
         }
 
     @property
+    def fields(self):
+        """The pinned symbols whose entry says `field: yes`: a field of a struct rather than a
+        method. A field has no `fn` for the count to find, so these are counted as `.name`
+        accesses, and the struct has to declare the field for the entry to be present."""
+        return {
+            entry["symbol"] for entry in self.pinned_guards if entry.get("field") == "yes"
+        }
+
+    @property
     def commentary(self):
         """Everything outside a clause. Binds nobody, but still gets read."""
         clause_lines = {c.line for c in self.clauses}

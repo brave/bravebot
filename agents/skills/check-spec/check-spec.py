@@ -1027,6 +1027,55 @@ def guard_sites(symbol, sources):
     return hits
 
 
+def field_declared(code, qualifier, bare):
+    """Whether `struct qualifier` declares a field named `bare`, read from the indentation: the
+    struct ends at the first line at or before its own indent that starts with `}`."""
+    opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b(?!\s*[;(])")
+    declares = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)")
+    indent = None
+    for raw in code:
+        if indent is None:
+            if opens.search(raw):
+                indent = len(raw) - len(raw.lstrip())
+            continue
+        body = raw.lstrip()
+        if body.startswith("}") and len(raw) - len(body) <= indent:
+            indent = None
+        elif declares.match(raw):
+            return True
+    return False
+
+
+def field_sites(symbol, sources):
+    """Every access of a guarded struct field, as `(path, line, text, count)`, and nothing where
+    no `struct Type` declares it.
+
+    An access is `.name` on any receiver that is not a call, so a read, a write, a clear and a
+    clone each count once and an added reader moves the count of its file. The declaration and a
+    struct literal's `name:` are not accesses and are not counted. Comments are not read. A
+    string literal is read, as it is for a method, so `.name` inside a string counts and the
+    entry is corrected, and no access is missed. As with a method, a file has to
+    name the type to be read, and a field of another struct spelled the same way in such a file
+    counts too, which is reported rather than missed."""
+    parts = symbol.split("::")
+    if len(parts) != 2:
+        return []
+    qualifier, bare = parts
+    access = re.compile(rf"\.\s*{re.escape(bare)}\b(?!\s*[(:])")
+    declared = False
+    hits = []
+    for path, lines in sources.items():
+        code = strip_comments(lines)
+        if not any(qualifier in line for line in code):
+            continue
+        declared = declared or field_declared(code, qualifier, bare)
+        for number, raw in enumerate(code, start=1):
+            count = len(access.findall(raw))
+            if count:
+                hits.append((str(path), number, raw.strip(), count))
+    return hits if declared else []
+
+
 def unseen_spellings(symbol, sources):
     """Uses of a guarded method that `guard_sites` cannot count, as `(path, line, text, why)`.
 
@@ -1114,9 +1163,39 @@ def check_guards(spec, sources):
                     fix="the key is read only as `every-spelling: yes` beside a pinned `sites:` list",
                 )
 
+    for entry in entries:
+        if isinstance(entry, dict) and "field" in entry:
+            if str(entry["field"]) != "yes" or "sites" not in entry:
+                yield finding(
+                    spec.rel,
+                    ERROR,
+                    "guard-field-malformed",
+                    f"`{entry['symbol']}` has a `field` that is not `yes` on an entry with `sites:`",
+                    fix="the key is read only as `field: yes` beside a pinned `sites:` list",
+                )
+            elif "every-spelling" in entry:
+                yield finding(
+                    spec.rel,
+                    ERROR,
+                    "guard-field-malformed",
+                    f"`{entry['symbol']}` is a `field` and has `every-spelling`, which reads methods",
+                )
+
     aliased = set()
     for symbol in spec.guards:
-        sites = guard_sites(symbol, sources)
+        is_field = symbol in spec.fields
+        sites = field_sites(symbol, sources) if is_field else guard_sites(symbol, sources)
+        if not sites and is_field:
+            parts = symbol.split("::")
+            yield finding(
+                spec.rel,
+                ERROR,
+                "guard-missing",
+                f"`guards` names the field `{symbol}`, and no `struct {parts[0]}` in crates/ "
+                f"declares `{parts[-1]}` or nothing reads it",
+                fix="a guarded field that was renamed stops being review-required silently",
+            )
+            continue
         if not sites:
             parts = symbol.split("::")
             # A qualified name reaching here is one its qualifier does not define, which another
@@ -1138,6 +1217,8 @@ def check_guards(spec, sources):
         if symbol in allowlists:
             yield from check_allowlist(spec, symbol, allowlists[symbol], sites)
             parts = symbol.split("::")
+            if is_field:
+                continue
             if len(parts) > 1 and parts[-2] not in aliased:
                 aliased.add(parts[-2])
                 owned = owned_definitions(parts[-1], parts[-2], sources)
@@ -1849,7 +1930,9 @@ def guards_of(spec, sources):
     every symbol is most of what preparing a run costs, so a spec is asked once."""
     lines, uses = [], {}
     for symbol in spec.guards:
-        sites = guard_sites(symbol, sources)
+        sites = (
+            field_sites(symbol, sources) if symbol in spec.fields else guard_sites(symbol, sources)
+        )
         lines.append(f"- `{symbol}`: {sum(count for _, _, _, count in sites)} uses")
         for path, number, _, _ in sites[:40]:
             lines.append(f"    - {path}:{number}")

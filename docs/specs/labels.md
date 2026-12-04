@@ -354,6 +354,25 @@ guards:
     sites:
       - crates/core/src/policy.rs: 4
       - crates/mcp/src/protocol.rs: 1
+  - symbol: Policy::fetch_hop
+    field: yes
+    sites:
+      - crates/core/src/policy.rs: 4
+  - symbol: Policy::server_hop
+    field: yes
+    sites:
+      - crates/core/src/policy.rs: 4
+  - symbol: Policy::take_fetch_hop
+    sites:
+      - crates/agent/src/tools.rs: 1
+      - crates/core/src/policy.rs: 7
+  - symbol: Policy::take_server_hop
+    sites:
+      - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/servers.rs: 1
+      - crates/core/src/policy.rs: 10
+      - crates/mcp/tests/http.rs: 1
+      - crates/net/tests/egress.rs: 2
 documented-by: docs/website/docs/how-it-works.md
 ---
 
@@ -1039,7 +1058,7 @@ arrives at all.
     `unsafe` word lasts for the rest of the turn for that slot, since the driver remembers the slot
     and not the reason, so the later `read_output` or `vet_content` on it uses the word and makes no
     second check ([CHECK-12](vetting.md#CHECK-12)).
-  - **Put their words in the reason.** It reaches a person's screen and stops there. It is drawn
+  - **Put their words in `Stated.reason`.** It reaches a person's screen and stops there. It is drawn
     inside a margin it cannot forge, no model is given it, and it is kept out of the audit trail.
     It can still *lie*, since nothing holds a reason against the content it describes and nothing
     could. The residue is that a plausible sentence might persuade somebody to skim, which is the
