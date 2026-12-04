@@ -790,6 +790,33 @@ fn a_request_over_the_limit_is_refused_and_never_reaches_the_extension() {
     assert_eq!(extension.request()["method"], "list_tabs");
 }
 
+/// JSON that is not a request object is an invalid request under no id, and text that is not JSON
+/// is a parse error, as JSON-RPC separates them. Neither is sent, and the next request on the
+/// connection reaches the extension.
+#[test]
+fn json_that_is_not_a_request_is_an_invalid_request_and_text_that_is_not_json_a_parse_error() {
+    let directory = installed_for(OURS);
+    let extension = Extension::connect(directory.path(), OURS);
+    let mut peer = Peer::connect(directory.path(), &secret(directory.path()));
+
+    for line in ["[1,2]", r#""list_tabs""#, "7", "null"] {
+        writeln!(peer.writer, "{line}").unwrap();
+        let refused = peer.receive().unwrap();
+        assert_eq!(refused["id"], Value::Null, "for {line}");
+        assert_eq!(refused["error"]["code"], -32600, "for {line}");
+        assert_eq!(refused["error"]["message"], "not a request", "for {line}");
+    }
+
+    writeln!(peer.writer, "not json").unwrap();
+    let refused = peer.receive().unwrap();
+    assert_eq!(refused["id"], Value::Null);
+    assert_eq!(refused["error"]["code"], -32700);
+    assert_eq!(refused["error"]["message"], "not JSON");
+
+    peer.send(&json!({"id": 8, "method": "list_tabs", "params": {"after": true}}));
+    assert_eq!(extension.request()["params"], json!({"after": true}));
+}
+
 /// A request far past the line limit is drained, refused under its own id and never sent. The next
 /// request stays aligned and reaches the extension.
 #[test]

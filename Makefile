@@ -112,6 +112,7 @@ help:
 	@echo "  make app-release-linux                      Its .deb and .rpm for both Linux architectures, unsigned"
 	@echo "  make app-release-windows                    Its Windows installers for both architectures, unsigned"
 	@echo "  make cli-packages-linux                     The CLI's .deb and .rpm for both Linux architectures, unsigned"
+	@echo "  make linux-install-check [IMAGES=\"debian:12 ...\"]  Install the CLI from the published apt and dnf repositories in a container of each release on the install page, on amd64 and arm64; needs Docker or Podman and the network, skips what it cannot run, and is no part of any check"
 	@echo
 	@echo "  make clean          Remove build output"
 
@@ -372,7 +373,7 @@ check-reviewdog-full: check-reviewdog-selftest
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
 # package.json and fetches nothing. contrib/check-pnpm-lockfiles.py then holds each lockfile's
-# sources to the registry and the one git dependency its manifest names.
+# sources to the registry.
 #
 # The npm tests are the only thing in this tree that runs any of docs/specs/releases.md as
 # code: they call the origin the package script composes with an environment set against it,
@@ -909,10 +910,11 @@ check-agent-client:
 # The gate also checks UniFFI's generator, the build tool that writes the phone apps' Kotlin and
 # Swift code. It is a workspace of its own under uniffi-bindgen/, which no build of the root
 # workspace compiles, so its copy of the clippy lint table is compared with the root's, and it is
-# formatted, linted with warnings failing and run here instead.
+# formatted, linted with warnings failing and run here instead. Then the Kotlin bindings are
+# generated from the bindings crate's library with it, and checked (contrib/check-bindings.py).
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
-MOBILE_PURE_CRATES := bravebot-view-wire
-MOBILE_NATIVE_CRATES := bravebot-session-client
+MOBILE_PURE_CRATES := bravebot-view-wire bravebot-session-presenter
+MOBILE_NATIVE_CRATES := bravebot-session-client bravebot-session-bindings
 .PHONY: check-mobile
 check-mobile:
 	python3 contrib/check-mobile.py --selftest
@@ -922,10 +924,11 @@ check-mobile:
 	cargo fmt --manifest-path uniffi-bindgen/Cargo.toml -- --check
 	cargo clippy --manifest-path uniffi-bindgen/Cargo.toml --locked -- -D warnings
 	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
+	python3 contrib/check-bindings.py --selftest
+	python3 contrib/check-bindings.py
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
-# steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
-# not build it again.
+# steps below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)
@@ -1432,6 +1435,16 @@ cli-packages-linux-rpm:
 		mv -f "$$stage/out-$$arch.rpm" dist/bravebot-linux-$$arch.rpm; \
 		echo "wrote dist/bravebot-linux-$$arch.rpm"; \
 	done
+
+# Installs the CLI from the published apt and dnf repositories in a clean container of each release
+# the install page names, on each architecture, and removes it. It reads the install page's two
+# blocks, needs a container runtime and the network, reports what the host cannot run as skipped,
+# and is run by a person: no check-* target and no workflow depends on it. IMAGES limits it to the
+# images named, for example `make linux-install-check IMAGES="ubuntu:24.04"`. The script says what
+# it does; docs/development/releasing.md describes it under "The apt and dnf repositories".
+.PHONY: linux-install-check
+linux-install-check:
+	@contrib/linux-install-check.sh $(IMAGES)
 
 # Symbols are kept during the build because Rust's own strip can corrupt some targets
 # under zigbuild, so they are removed here instead.

@@ -172,7 +172,7 @@ test('a close names the folder as listed and takes the list back; a refusal is s
 const inPlace = {
   name: 'in-place',
   setup(built) {
-    built.onResolve({ filter: /^@brave\/leo\/react\/button$/ }, () => ({ path: 'button', namespace: 'plain-leo-button' }))
+    built.onResolve({ filter: /^@brave\/nala\/react\/button$/ }, () => ({ path: 'button', namespace: 'plain-leo-button' }))
     built.onLoad({ filter: /.*/, namespace: 'plain-leo-button' }, () => ({
       loader: 'js',
       resolveDir: process.cwd(),

@@ -772,6 +772,29 @@ impl Session {
         self.prompt_files = directory;
     }
 
+    /// Name a project's own prompt-file directory, where the trust map vouches for it, and hold the
+    /// map in force for the files in it (CMD-17). Where it does not vouch for the directory, a
+    /// line's first word is looked up in the person's own directory alone.
+    ///
+    /// Said on every pass of the loop rather than once at startup, because the answer for a file
+    /// there is the one in force at the press that expands a line: a turn that writes untrusted
+    /// bytes to `prompts/<name>.md` records a rule about that file and leaves the rule about the
+    /// directory as it was. The map is cloned only where the workspace or the map has changed.
+    pub fn settle_workspace_prompt_files(
+        &mut self,
+        workspace: &bravebot_agent::Workspace,
+        trust: &bravebot_core::trust::TrustStore,
+    ) {
+        let settled = self
+            .workspace_prompt_files
+            .as_ref()
+            .is_some_and(|project| project.is_for(workspace, trust));
+        if !settled {
+            self.workspace_prompt_files =
+                crate::prompt_files::Project::vouched_for(workspace, trust);
+        }
+    }
+
     /// How many rows one wheel event moves the view by.
     pub fn wheel_rows(&self) -> u16 {
         self.wheel_rows

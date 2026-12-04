@@ -4180,6 +4180,8 @@ prompt-file-agent-and-model =
     /{ $name } est un fichier d'invite qui nomme un agent et un modèle, alors que la zone de saisie ne tient qu'une forme, donc la ligne n'a pas été envoyée : { $path }
 prompt-file-begins-with-a-command =
     /{ $name } est un fichier d'invite qui commence par une commande, ce qu'un fichier ne peut pas lancer, donc la ligne n'a pas été envoyée : { $path }
+prompt-file-not-vouched-for =
+    /{ $name } est un fichier d'invite de ce projet que rien ne cautionne, donc la ligne n'a pas été envoyée : { $path }
 paste-folded = { $lines ->
     [one] [Texte collé #{ $number } +{ $lines } ligne]
    *[other] [Texte collé #{ $number } +{ $lines } lignes]

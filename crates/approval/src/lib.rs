@@ -22,16 +22,16 @@ use bravebot_i18n::t;
 /// be ended by anything written inside it. A caption could be imitated; a margin cannot.
 pub const QUARANTINE_BAR: &str = "\u{2503}";
 
-/// How many lines of what a question is about are shown before the rest is counted instead.
+/// How many lines of quarantined content ([`quarantined`]) are shown before the rest is counted
+/// instead: the preview of a remark, of a file to vouch for, and of a description.
 ///
-/// A write is approved from the change it would make, so the change is what the question is; and
-/// the whole of a generated file is not readable as one. A person scrolled past a thousand lines is
-/// answering whatever was in front of them at the end of it, which is not the question that was
-/// asked.
+/// Those are glimpses beside a question and not what a yes covers, and the whole of a generated
+/// file is not readable as one. A person scrolled past a thousand lines is answering whatever was
+/// in front of them at the end of it, which is not the question that was asked.
 ///
-/// A command's output and the text of a vetted read are not capped ([`output_lines`],
-/// [`vet_lines`]), since a yes releases every byte of either to the planner and a line counted
-/// rather than shown would be approved unread.
+/// A write's change, a command's output and the text of a vetted read are not capped
+/// ([`write_lines`], [`output_lines`], [`vet_lines`]), since a yes writes or releases every byte
+/// of them and a line counted rather than shown would be approved unread.
 pub const MOST_CONTENT_LINES: usize = 40;
 
 /// Quarantined content as rows, each behind a margin, capped.
@@ -146,24 +146,14 @@ pub fn write_lines(write: &Write<'_>) -> Vec<String> {
 
     lines.extend(write_hidden_note(write.hidden));
 
-    let mut changed = 0usize;
-    let mut left_out = 0usize;
-    for held in write.changes {
-        if changed == MOST_CONTENT_LINES {
-            left_out += 1;
-            continue;
-        }
-        changed += 1;
-        lines.push(match held {
-            Change::Added(line) => format!("+ {}", printable(line)),
-            Change::Removed(line) => format!("- {}", printable(line)),
-            Change::Kept(line) => format!("  {}", printable(line)),
-            Change::Elided(count) => t!(write_unchanged, count = *count).to_string(),
-        });
-    }
-    if left_out > 0 {
-        lines.push(t!(transcript_more_lines, count = left_out));
-    }
+    // Every row of the change, with none counted in place of shown: a yes writes all of it, so a
+    // row left out of the question would be approved unread (PROMPT-4, PROMPT-13).
+    lines.extend(write.changes.iter().map(|held| match held {
+        Change::Added(line) => format!("+ {}", printable(line)),
+        Change::Removed(line) => format!("- {}", printable(line)),
+        Change::Kept(line) => format!("  {}", printable(line)),
+        Change::Elided(count) => t!(write_unchanged, count = *count).to_string(),
+    }));
     lines
 }
 
@@ -1752,18 +1742,19 @@ mod tests {
         );
     }
 
+    /// PROMPT-4, PROMPT-13: a yes writes every row of the change, so every row is drawn and none is
+    /// counted in place of shown. An implementation that stops at the cap writes the rows past it
+    /// unseen.
     #[test]
-    fn a_change_longer_than_the_cap_counts_what_it_leaves_out() {
+    fn a_change_longer_than_the_quarantine_cap_is_drawn_in_full() {
         let changes: Vec<Change> = (0..MOST_CONTENT_LINES + 7)
             .map(|n| Change::Added(format!("line {n}")))
             .collect();
         let lines = write_lines(&write(&changes));
-        assert_eq!(lines.len(), MOST_CONTENT_LINES + 1);
+        assert_eq!(lines.len(), MOST_CONTENT_LINES + 7);
         assert_eq!(lines[MOST_CONTENT_LINES - 1], "+ line 39");
-        assert_eq!(
-            lines[MOST_CONTENT_LINES],
-            t!(transcript_more_lines, count = 7).to_string()
-        );
+        assert!(lines.contains(&format!("+ line {}", MOST_CONTENT_LINES + 6)));
+        assert!(!lines.contains(&t!(transcript_more_lines, count = 7).to_string()));
     }
 
     #[test]

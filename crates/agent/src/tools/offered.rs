@@ -1178,7 +1178,13 @@ fn table(
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "Most lines; omit to read the whole file."
+                        "description": format!(
+                            "Most lines. Omitted, a read goes from offset to the page caps: \
+                             {} lines or {} characters, whichever comes first. A page that stops \
+                             early says where to continue.",
+                            crate::workspace::MAX_PAGE_LINES,
+                            crate::workspace::MAX_PAGE_CHARS
+                        )
                     }
                 },
                 "required": []

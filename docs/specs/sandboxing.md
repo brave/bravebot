@@ -4198,9 +4198,13 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   file is written; the grant is held by the session and gone with it. `/clear`, `/branch` and
   `/resume` begin another session in the same process, and a run started after one is asked again
   for a path granted before it. Asking again for a path
-  already held is asked like the first request, and a yes only ever widens the grant held: a read
-  answered beside a write held leaves the write. The person may end a grant with
-  `/reach paths remove <number>`.
+  already held is asked like the first request. A yes widens the grant held only while the device
+  and inode at the path are the ones the row holds: a read answered beside a write held for the same
+  directory leaves the write. Where the directory at the path is another one, or a row made while
+  nothing was at the path meets a directory, the row takes the access of the request answered and
+  the write given before does not carry to it. The device and inode a yes binds to are read when
+  the question is drawn, so a directory put at the path while the person decided is not granted.
+  The person may end a grant with `/reach paths remove <number>`.
 - **Not accepted** where the mode is `off`, which has no profile to add to, and in a workspace that
   is not trusted ([TRUST-7](trust-map.md#TRUST-7)). A request to write is not accepted under
   `read-only` ([SANDBOX-22](#SANDBOX-22)), whatever the permission mode, and a request to read is.
@@ -4223,7 +4227,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `/status`, so a name restored to the directory approved gives its row again, and the count the
   profile states is of the rows given. The comparison reads file system metadata and the path
   alone. A directory replaced by another ordinary directory, or by a link to one, loses its row
-  until the person asks again. The check is made when the policy is built, so a name changed after
+  until the person asks again, and the row the answer then makes holds the access the person was
+  asked about and no more. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
   became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
@@ -4246,6 +4251,11 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_is_compared_with_the_credential_locations_as_the_platform_does`
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_does_not_reach_its_parent_or_a_sibling`
   `verified-by: bravebot_agent::confine::tests::a_path_let_reach_made_before_it_existed_is_judged_when_a_stage_starts`
+  `verified-by: bravebot_agent::workspace::a_read_granted_for_a_replaced_directory_does_not_inherit_the_write_given_to_the_old_one`
+  `verified-by: bravebot_agent::workspace::a_yes_is_bound_to_the_directory_seen_when_the_question_was_drawn`
+  `verified-by: bravebot_agent::workspace::a_read_granted_once_a_directory_exists_does_not_inherit_a_write_granted_before_it_did`
+  `verified-by: bravebot_agent::turn::a_yes_to_a_path_is_bound_to_the_directory_shown_and_not_one_put_there_while_asked`
+  `verified-by: bravebot_agent::confine::tests::a_read_answered_for_a_replaced_directory_is_given_a_read_row_and_no_write_row`
   `verified-by: bravebot_sandbox::macos::a_granted_row_replaced_by_a_link_gives_its_target_nothing`
   `verified-by: bravebot_sandbox::linux::a_granted_row_replaced_by_a_link_is_attached_to_what_the_name_leads_to_when_opened`
   `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
@@ -5969,8 +5979,8 @@ shown by running the program, or not entirely:
     value, with the same name naming an installed path still honoured
     (`a_gio_wrapper_or_library_a_stage_may_write_is_not_run_by_the_installed_xdg_open_under_gnome`).
     That run is of the three names and does not show that no other variable `gio open` reads runs
-    code. The Homebrew and pip `aws` scripts, the asdf and pyenv shims and `kde-open` were run on
-    Linux as the next entry records, and `osascript` is macOS only.
+    code. The pip `aws` script, the asdf and pyenv shims and `kde-open` were run on
+    Linux as the next entry records, the Homebrew `awscli` formula was not, and `osascript` is macOS only.
   - **Linux runs of the `aws` scripts, the asdf and pyenv shims and `kde-open`** (Ubuntu 25.10,
     x86_64, kernel 6.17, bash 5.2.37, Python 3.13.7), with the method of the macOS runs above: `env -i`,
     a scratch `HOME`, `PATH=/usr/bin:/bin` and a helper that appends to a marker file, planted under
@@ -5991,6 +6001,9 @@ shown by running the program, or not entirely:
       `HOME` (a `credential_process` and a `!` alias) and `PAGER` and `MANPAGER` for `aws s3 help`. It
       ran nothing under `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONWARNINGS` or any other `PYTHON*` name
       tried, as for the frozen 2.37.12 on macOS. The Homebrew `awscli` formula was not run on Linux.
+      The `ci.yml` job `awscli-linuxbrew-observation` installs it with the runner image's Homebrew and
+      runs `aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`
+      against it (below); no run of that job is recorded here.
     - **pyenv** (commit ba617bb of `pyenv/pyenv`, with the shims `pyenv rehash` writes): the helper
       ran under `PYENV_HOOK_PATH` (a `.bash` file under `<dir>/exec/`), `PYENV_VERSION=../../evil`
       (resolved to `$PYENV_ROOT/versions/../../evil/bin/python3`; an absolute directory ran nothing),
@@ -6028,13 +6041,36 @@ shown by running the program, or not entirely:
       have no marker form and were not run.
     - **No variable was added** to any list: every name that ran code is already in the generic table
       or in the list of the start that runs the program. These runs are of the names above, on one
-      Linux host and one release of each program, and do not show that no other variable selects
+      Linux host and one release of each program (two of `kde-open`, with the CI log below), and do not show that no other variable selects
       code ([PATH-008](../best-practices/paths.md#PATH-008)).
-    - **Not run**: the Homebrew `awscli` formula on Linux, `kde-open` in a KDE session (the run above
+    - **Not run**: the Homebrew `awscli` formula on Linux (the test below was run against the pip
+      `awscli` 1.46.3 only, which shows that the test runs and fails, not what the formula does),
+      `kde-open` in a KDE session (the run above
       was in no session: `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true` were set by the test),
-      and a Frameworks release other than 6.4.5 by running. `kde-open5` (KIO 5) is covered by the
+      and the Frameworks and Qt releases `kde-open` 6.6.4 ran against, which its log does not print. `kde-open5` (KIO 5) is covered by the
       entry on Plasma 5 below. The release the source was read at (6.29.0) is not the release that ran.
-    That is all of #3809.
+    - **Read from a CI log**: the `ci.yml` step `Run kde-open with each name
+      set to a marker handler` of the `Format, lint, and test` job on the `ubuntu-26.04` image
+      (version 20261129.15.1), CI run 47154520981 on `main` (a46f02c), printed `Version:
+      4:6.6.4-0ubuntu1` for `kde-cli-tools`. The test passed with `BRAVEBOT_OBSERVE_KDE_OPEN` set, and
+      the planted handler ran under `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_CONFIG_HOME`,
+      `XDG_CONFIG_DIRS` and `HOME`, and not under `BROWSER`, `GIO_LAUNCH_DESKTOP`, `KDESYCOCA`, `KDEHOME`
+      or `KDEDIRS`, as for 6.4.5. The step prints the `libkf6kio`,
+      `libkf6service` and `libqt6core6` versions, so a later run records them.
+    - **`aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`** in
+      `crates/bedrock/src/credentials.rs` runs an `aws` with each of `AWS_CONFIG_FILE`,
+      `AWS_SHARED_CREDENTIALS_FILE`, `HOME`, `PAGER`, `MANPAGER` and `PYTHONPATH` set, alone, to a
+      marker helper, with the method of the runs above (`env_clear`, a scratch `HOME`, a control that
+      runs a genuine helper). Without `BRAVEBOT_OBSERVE_AWS` it prints `skipped` and passes where no
+      `aws` is installed. With it set, it fails when no `aws` is found, when the control runs no
+      helper, and when a name that ran the planted helper is not in the AWS list of
+      `crates/bedrock/src/credentials.rs`. `BRAVEBOT_AWS_PROGRAM` names the `aws` to run by its absolute
+      path. On Ubuntu 25.10 with the pip `awscli` 1.46.3, the planted helper ran under all six names,
+      each in the AWS list, and with `PAGER` removed from the list the test failed with `PAGER made
+      aws run a program and the aws start does not remove it`.
+    Still unmet for #3809: the Homebrew `awscli` formula on Linux until the CI job `awscli-linuxbrew-observation`
+    has run and its `aws observed:` lines are recorded here, `kde-open` in a KDE session (#3884) and
+    the other Qt and KDE names (#3822).
   - **`kde-open`** cannot run to the point of a handler on macOS. On Linux (ubuntu-latest, under
     `dbus-run-session`, the `ci.yml` step `Run kde-open with each name set to a marker handler`; the
     job `kde-open5-observation` runs the same test on ubuntu-24.04, where kde-cli-tools 5.27.12
@@ -6897,7 +6933,7 @@ shown by running the program, or not entirely:
   and `XDG_CURRENT_DESKTOP`, which is read from source (the first four and `HOME` were run on Linux,
   see the Linux runs entry; `XDG_CACHE_HOME` and `XDG_CURRENT_DESKTOP` were not) (Qt's `QDesktopServices` and
   `QStandardPaths` and KDE's `KService`, `KSycoca` and `KConfig` are read, see the `kde-open` entry
-  above); a start of `kde-open` by a Frameworks release other than 6.29.0
+  above); a start of `kde-open` by a Frameworks release other than 6.29.0 (kde-cli-tools 6.4.5 and 6.6.4 were run, see the Linux runs entry)
   or by Plasma 5 (`kde-open5` was run for the names of the #3809 observation test and `XDG_MENU_PREFIX`, see the entry
   on Plasma 5; no real Plasma 5 session, and not the names of #4843);
   `DBUS_SESSION_BUS_ADDRESS`, which libdbus reads (`unixexec` runs a program in a process that links
@@ -7842,6 +7878,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::the_aws_start_removes_a_runtime_directory_or_bus_address_that_leads_to_a_socket_a_stage_may_write`
 `verified-by: bravebot_bedrock::credentials::an_aws_runtime_directory_or_bus_address_that_is_not_text_is_judged_by_its_bytes`
 `verified-by: bravebot_bedrock::credentials::an_aws_browser_entry_that_is_not_text_is_removed`
+`verified-by: bravebot_bedrock::credentials::aws_run_with_each_name_set_to_a_marker_runs_the_marker_only_for_names_the_start_removes`
 `verified-by: bravebot_agent::gcloud::a_browser_or_xdg_directory_a_stage_may_write_is_not_the_one_the_gcloud_login_is_told_to_use`
 `verified-by: bravebot_agent::gcloud::a_gcloud_browser_entry_that_is_not_text_is_removed`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_keeps_the_display_a_login_reads`

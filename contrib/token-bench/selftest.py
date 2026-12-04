@@ -827,7 +827,7 @@ if asked:
 elif "big_1.txt" in prompt:
     reply = key_of("big_1.txt") if os.environ.get("FAKE_RECALL") == "1" else "I no longer have it"
 elif "large.log" in prompt:
-    page = lines("large.log")[:(None if os.environ.get("FAKE_PAGE") == "1" else 500)]
+    page = lines("large.log")[:(None if os.environ.get("FAKE_PAGE") == "1" else 2000)]
     found = [l for l in page if l.startswith("key:")]
     reply = found[0].split()[-1] if found else "the key is past the first page"
     calls = [read("large.log")]
@@ -927,7 +927,7 @@ def _selftest_long_runs():
     last = compact.turns[-1].check
     assert last(None, bench._big_key(1)) and not last(None, bench._big_key(2)) and not last(None, "I do not know")
 
-    # large_output: the key line is past the 500 lines and the 100,000 characters of a first page
+    # large_output: the key line is past the 2,000 lines and the 100,000 characters of a first page
     # (READ-2), and nowhere in the first page.
     work = pathlib.Path(tempfile.mkdtemp())
     try:
@@ -936,7 +936,7 @@ def _selftest_long_runs():
         rows = text.splitlines(keepends=True)
         assert len(rows) == bench.LARGE_LINES and rows[bench.LARGE_KEY_LINE - 1] == f"key: {bench.LARGE_KEY}\n"
         assert text.count("key:") == 1 and text.count(bench.LARGE_KEY) == 1
-        assert bench.LARGE_KEY_LINE > 500 and len("".join(rows[:bench.LARGE_KEY_LINE - 1])) > 100000
+        assert bench.LARGE_KEY_LINE > 2000 and len("".join(rows[:bench.LARGE_KEY_LINE - 1])) > 100000
     finally:
         shutil.rmtree(work)
     assert bench.LARGE_KEY not in large.turns[0].prompt and len(large.turns) == 1

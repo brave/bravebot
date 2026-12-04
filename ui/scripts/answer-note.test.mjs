@@ -205,7 +205,7 @@ globalThis.__answerNote = { pressed, noted }
 const cardsLeo = {
   name: 'answer-note-cards',
   setup(built) {
-    built.onResolve({ filter: /^@brave\/leo\/react\/button$/ }, () => ({ path: 'button', namespace: 'answer-note' }))
+    built.onResolve({ filter: /^@brave\/nala\/react\/button$/ }, () => ({ path: 'button', namespace: 'answer-note' }))
     built.onResolve({ filter: /\/Approval$/ }, ({ importer }) =>
       importer.endsWith('Transcript.tsx') ? { path: 'approval', namespace: 'answer-note' } : undefined)
     built.onLoad({ filter: /^button$/, namespace: 'answer-note' }, () => ({

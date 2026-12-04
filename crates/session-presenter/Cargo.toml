@@ -1,0 +1,19 @@
+[package]
+name = "bravebot-session-presenter"
+description = "What each of the phone's screens shows, read from a session's view: the payload readers and the escaping"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The one list of characters that draw as nothing, and the marks for control characters.
+bravebot-core = { path = "../core" }
+bravebot-view-wire = { path = "../view-wire" }
+serde = { workspace = true }
+serde_json = { workspace = true }

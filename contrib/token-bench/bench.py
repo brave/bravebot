@@ -463,7 +463,7 @@ def _compact_turns():
 
 COMPACT_TURNS = _compact_turns()
 
-# large_output: a log whose `key:` line is past the 500 lines and the 100,000 characters of the
+# large_output: a log whose `key:` line is past the 2,000 lines and the 100,000 characters of the
 # first page of a read (READ-2), so only a tool that reads further pages, searches the file or runs
 # a program that prints the line gets the value.
 LARGE_FILE = "large.log"

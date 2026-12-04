@@ -7260,6 +7260,64 @@ fn a_path_let_reach_is_given_no_row_once_its_name_leads_elsewhere() {
     }
 }
 
+/// SANDBOX-28: a read the person answered for a directory that replaced the one they let write is
+/// given a read row and no write row, in every mode that writes what was granted. The control is
+/// the same name before the replacement, which is given its write row. The regression it rejects:
+/// a grant that keeps the write bit of the old directory, so `reach_in_force` gives the new one a
+/// write row.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the directory is cleared of an earlier run's files and may not exist"
+)]
+#[test]
+fn a_read_answered_for_a_replaced_directory_is_given_a_read_row_and_no_write_row() {
+    let top = crate::testutil::scratch_dir("confine-reach-replaced-read");
+    let _ = std::fs::remove_dir_all(&top);
+    for name in ["root", "home", "P"] {
+        std::fs::create_dir_all(top.join(name)).expect("directory");
+    }
+    let top = std::fs::canonicalize(&top).expect("canonical");
+    let home = top.join("home");
+    let p = top.join("P");
+    let workspace = crate::workspace::Workspace::new(top.join("root")).expect("workspace");
+    let stage = step("/usr/bin/make", &[]);
+    let confined = |workspace: &crate::workspace::Workspace| {
+        Confinement::new(
+            Prelude::Linux,
+            PathBuf::from("/tmp"),
+            Some(&home),
+            vec![PathBuf::from("/work/project")],
+            Some(Path::new("/var/scratch")),
+        )
+        .with_mode(SandboxMode::WorkspaceWrite)
+        .with_path_reach(&workspace.path_reach())
+    };
+    let at = p.to_str().expect("utf-8").to_string();
+
+    workspace.grant_path_reach(p.clone(), true, "audit step one".to_string());
+    let policy = confined(&workspace).policy(&stage, Path::new("/work"), &[]);
+    assert!(
+        reads(&policy, &at) && writes(&policy, &at),
+        "the control: the write granted for the directory was not given a row"
+    );
+
+    std::fs::rename(&p, top.join("P.old")).expect("moved aside");
+    std::fs::create_dir(&p).expect("another directory");
+    workspace.grant_path_reach(p.clone(), false, "audit step two".to_string());
+
+    let policy = confined(&workspace).policy(&stage, Path::new("/work"), &[]);
+    assert!(
+        reads(&policy, &at),
+        "the read answered for the replacement was not given a row"
+    );
+    assert!(
+        !writes(&policy, &at),
+        "a read answered for a replaced directory was given a write row"
+    );
+}
+
 /// A grant made while nothing was at the name has no identity to compare, so a directory made
 /// there later is judged as a new request for the same access would be: the home directory,
 /// a directory above it, and a persistence location for a write are given no row, and an

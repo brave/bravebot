@@ -449,10 +449,18 @@ fn run_client(
             return;
         }
     };
-    if let Ok(mut channels) = current.channels.lock()
-        && let Ok(kept) = linked.channel.try_clone()
-    {
-        channels.insert(place, kept);
+    // A client whose channel `quit` could not end would keep the host from stopping, so it is not
+    // served: it is treated as one that did not start.
+    if let Err(error) = keep_for_quit(current, place, &linked.channel) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the channel is dropped next, which ends it whether or not this shutdown did"
+        )]
+        let _ = linked.channel.shutdown(std::net::Shutdown::Both);
+        current.served(place);
+        eprintln!("bravebot-host: cannot start client {name}: {error}");
+        end_program(&mut linked.child);
+        return;
     }
     // A `quit` typed before the channel was kept ends it now.
     if current.quitting.load(std::sync::atomic::Ordering::SeqCst) {
@@ -469,8 +477,45 @@ fn run_client(
         Ok(ended) => eprintln!("bravebot-host: client {name} ended ({ended:?})"),
         Err(error) => eprintln!("bravebot-host: serving client {name} failed: {error}"),
     }
-    let _ = linked.child.kill();
-    let _ = linked.child.wait();
+    end_program(&mut linked.child);
+}
+
+/// Stop the client program and collect it. It may already have exited, which is the state wanted.
+#[cfg(unix)]
+fn end_program(child: &mut std::process::Child) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a program that has already exited cannot be killed, and that is the state wanted"
+    )]
+    let _ = child.kill();
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a program that cannot be waited for has nothing left for the host to collect"
+    )]
+    let _ = child.wait();
+}
+
+/// Keep a copy of `channel` for `place`, so that `quit` can end the connection. Says why where it
+/// cannot be kept. In a build with `bravebot-config`'s `test-hosts` feature, which only tests turn
+/// on, a variable makes the copy fail (`bravebot_config::host_test_hook`).
+#[cfg(unix)]
+fn keep_for_quit(
+    current: &Served,
+    place: usize,
+    channel: &std::os::unix::net::UnixStream,
+) -> Result<(), String> {
+    let mut channels = current
+        .channels
+        .lock()
+        .map_err(|_| "the channels kept for quit cannot be read".to_string())?;
+    if bravebot_config::host_test_hook::channel_copy_fails() {
+        return Err("the channel cannot be kept for quit: a test made the copy fail".to_string());
+    }
+    let kept = channel
+        .try_clone()
+        .map_err(|error| format!("the channel cannot be kept for quit: {error}"))?;
+    channels.insert(place, kept);
+    Ok(())
 }
 
 /// A client program the person named, what to call it, and the answers it may give.

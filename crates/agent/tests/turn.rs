@@ -8013,8 +8013,10 @@ fn leaving_plan_mode_during_a_turn_lets_the_rest_of_it_write() {
     let scratch = Scratch::new("plan-left-during-a-turn");
     std::fs::write(scratch.path.join("notes.md"), "original").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // A line the audited table does not prove, so it is put to the person, whose answer is where
+    // the mode changes.
     let (endpoint, received) = serve_sequence(vec![
-        tool_request_2("run", r#"{"command":"ls"}"#),
+        tool_request_2("run", r#"{"command":"echo looked"}"#),
         tool_request_2("write_file", r#"{"path":"notes.md","contents":"replaced"}"#),
         reply_with("done"),
     ]);
@@ -15547,7 +15549,7 @@ fn a_complete_search_makes_no_truncation_claim() {
 #[test]
 fn a_paged_read_tells_the_model_there_is_more() {
     let scratch = Scratch::new("read-paged");
-    let body: String = (1..=1_200).map(|n| format!("line {n}\n")).collect();
+    let body: String = (1..=4_112).map(|n| format!("line {n}\n")).collect();
     std::fs::write(scratch.path.join("big.txt"), body).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -15574,11 +15576,11 @@ fn a_paged_read_tells_the_model_there_is_more() {
     let _first = received.recv().expect("first request");
     let second = received.recv().expect("second request");
     assert!(
-        second.contains("showing lines 1-500 of 1200"),
+        second.contains("showing lines 1-2000 of 4112"),
         "the model was not told this was a page: {second}"
     );
     assert!(
-        second.contains("continue with offset 501"),
+        second.contains("continue with offset 2001"),
         "the model was not told how to continue: {second}"
     );
 }
@@ -16162,7 +16164,7 @@ fn a_different_window_of_the_same_file_is_not_answered_with_a_notice() {
 }
 
 /// READ-8. A request that comes to the same lines spelled differently is the same window: offset 0
-/// and no offset, no limit and a limit above the 500 line cap, and `./a.txt` and `a.txt`. The first
+/// and no offset, no limit and a limit above the 2000 line cap, and `./a.txt` and `a.txt`. The first
 /// read of each pair is shown and the second, spelled the other way, is answered with a notice, so a
 /// window compared by the raw `offset` and `limit` the planner typed, or by the path as typed
 /// instead of as the trust map keys it, would send the lines again.
@@ -16176,14 +16178,14 @@ fn a_repeat_read_spelled_differently_is_the_same_window() {
     for (first, repeat) in [
         (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","offset":0}"#),
         (r#"{"path":"a.txt","offset":0}"#, r#"{"path":"a.txt"}"#),
-        (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","limit":501}"#),
+        (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","limit":2001}"#),
         (
-            r#"{"path":"a.txt","limit":501}"#,
+            r#"{"path":"a.txt","limit":2001}"#,
             r#"{"path":"a.txt","limit":100000}"#,
         ),
         (
             r#"{"path":"a.txt"}"#,
-            r#"{"path":"a.txt","offset":1,"limit":500}"#,
+            r#"{"path":"a.txt","offset":1,"limit":2000}"#,
         ),
         (r#"{"path":"a.txt"}"#, r#"{"path":"./a.txt"}"#),
         (r#"{"path":"./a.txt"}"#, r#"{"path":"a.txt"}"#),
@@ -22159,8 +22161,8 @@ fn a_result_the_planner_read_is_glimpsed_under_its_call() {
 /// SCROLL-10: the agent keeps at most 500 lines of one result for the key that expands its glimpse,
 /// and counts the result's own lines, so the expanded rows can say how many were left out. A
 /// listing of 600 files keeps the first 500 in `whole`, reports 600 as the total and glimpses the
-/// first five. (A `read_file` page is itself cut at 500 lines, so a listing is what reaches the
-/// cap.) Rejects a cap that is not 500 (none, or a larger or smaller one), and a total taken from
+/// first five. (A listing is what this test reaches the cap with; a `read_file` page can also hold
+/// more than 500 lines, up to its own 2000 line cap.) Rejects a cap that is not 500 (none, or a larger or smaller one), and a total taken from
 /// the lines kept, which would tell the person nothing was left out.
 #[test]
 fn a_result_of_more_than_five_hundred_lines_is_kept_for_expansion_to_five_hundred() {
@@ -35043,10 +35045,11 @@ const OPTION_TOOL_KEYS: [&str; 5] = [
 /// [`OPTION_TOOL_KEYS`] and a tool the service would run, and whose endpoint is `endpoint`. A
 /// request sent to `gw/a-model` goes through the gateway client, which merges those options into
 /// the body, where `config_for`'s endpoint merges none.
-fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -> Config {
-    let root = serde_json::json!({"provider": {"gw": {
-        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
-        "models": {"a-model": {"options": {
+fn with_a_gateway_whose_model_states_tools(config: Config, endpoint: &str) -> Config {
+    with_a_gateway_whose_model_has_options(
+        config,
+        endpoint,
+        &serde_json::json!({
             "tools": [{"type": "function", "function": {
                 "name": "OPTION-SUPPLIED-TOOL",
                 "parameters": {"type": "object"}
@@ -35056,7 +35059,21 @@ fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -
             "function_call": "auto",
             "parallel_tool_calls": true,
             "top_k": 7
-        }}}
+        }),
+    )
+}
+
+/// `config` with a provider `gw` whose model `a-model` carries `options` and whose endpoint is
+/// `endpoint`. A request sent to `gw/a-model` goes through the gateway client, which merges those
+/// options into the body.
+fn with_a_gateway_whose_model_has_options(
+    mut config: Config,
+    endpoint: &str,
+    options: &serde_json::Value,
+) -> Config {
+    let root = serde_json::json!({"provider": {"gw": {
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"a-model": {"options": options}}
     }}});
     config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
     config
@@ -35254,6 +35271,68 @@ fn the_summarisers_request_through_a_gateway_carries_no_tool_list_its_models_opt
             && !planning.to_string().contains("OPTION-SUPPLIED"),
         "the planner's tools were lost or replaced by the option's: {planning}"
     );
+}
+
+/// LABEL-8 and BACKEND-15 at the requests that go out through a gateway: a model whose `options`
+/// state the service's own web retrieval sends neither the planner's request nor the summariser's
+/// with it, and the plugin that retrieves nothing and the option that names no retrieval still
+/// arrive. Both requests are built by the same gateway client the advisor, the goal check and the
+/// processors use. The regression it rejects is a gateway client that merges every option key the
+/// body lacks, which would let the service put pages in the context of a reply that is labelled
+/// from the context built here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch() {
+    let scratch = Scratch::new("compact-gateway-retrieval");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("a summary"), reply_with("done")]);
+    let config = with_a_gateway_whose_model_has_options(
+        config_with_budget(&endpoint, 1_000),
+        &endpoint,
+        &serde_json::json!({
+            "plugins": [{"id": "web"}, {"id": "file-parser"}],
+            "web_search_options": {"search_context_size": "low"},
+            "top_k": 7
+        }),
+    );
+    let mut conversation = a_long_conversation();
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut conversation,
+        bravebot_core::trust::TrustStore::new("/work"),
+        Task::new("finish it").with_model(Some("gw/a-model".to_string())),
+    )
+    .expect("turn runs");
+
+    let summarising: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the summariser's request"))
+            .expect("a JSON request");
+    assert!(
+        summarising.to_string().contains(A_SUMMARY_ASKING),
+        "the first request was not the summariser's: {summarising}"
+    );
+    let planning: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the planner's request"))
+            .expect("a JSON request");
+    for (who, request) in [("the summariser", &summarising), ("the planner", &planning)] {
+        assert!(
+            request.get("web_search_options").is_none(),
+            "{who}'s request carried web_search_options: {request}"
+        );
+        assert_eq!(
+            request["plugins"],
+            serde_json::json!([{"id": "file-parser"}]),
+            "{who}'s request carried a web plugin or lost the other one: {request}"
+        );
+        assert_eq!(
+            request["top_k"],
+            serde_json::json!(7),
+            "{who}'s request lost an option that names no retrieval: {request}"
+        );
+    }
 }
 
 /// A turn nobody asked a level of must send the request it always sent, so adding the field
@@ -36186,6 +36265,9 @@ struct AskedAboutRuns {
     /// Done once while the first run is being asked about, for a change to the tree that an
     /// approval which waits for hours leaves time for.
     while_asked: Option<Box<dyn FnOnce() + Send>>,
+    /// Done once while the first path request is being asked about, for a change to the tree that
+    /// an approval which waits for hours leaves time for.
+    while_asked_about_a_path: Option<Box<dyn FnOnce() + Send>>,
     /// The lines a person types into the turn, for a test whose subject is what a line does to a
     /// wait. None means nobody is typing.
     typing: Option<bravebot_agent::interjections::Interjections>,
@@ -36196,6 +36278,7 @@ impl AskedAboutRuns {
         Self {
             removing: None,
             while_asked: None,
+            while_asked_about_a_path: None,
             typing: None,
             answer,
             answers: std::collections::VecDeque::new(),
@@ -36219,6 +36302,13 @@ impl AskedAboutRuns {
     #[cfg(unix)]
     fn doing_while_asked(mut self, act: impl FnOnce() + Send + 'static) -> Self {
         self.while_asked = Some(Box::new(act));
+        self
+    }
+
+    /// Runs `act` while the first request for reach to a path is being asked about.
+    #[cfg(unix)]
+    fn doing_while_asked_about_a_path(mut self, act: impl FnOnce() + Send + 'static) -> Self {
+        self.while_asked_about_a_path = Some(Box::new(act));
         self
     }
 
@@ -36361,6 +36451,9 @@ impl bravebot_agent::Confirmer for AskedAboutRuns {
         request: &bravebot_agent::confirm::PathRequest,
     ) -> bravebot_agent::confirm::Decision {
         self.paths.lock().unwrap().push(request.clone());
+        if let Some(act) = self.while_asked_about_a_path.take() {
+            act();
+        }
         self.path_answer
     }
 
@@ -40286,6 +40379,59 @@ fn a_line_that_only_reads_vouched_for_files_needs_no_prompt() {
     );
 }
 
+/// CMDLINE-8: a line that sends a stream to `/dev/null` reads what the same line without it
+/// reads, so `wc -l notes.txt 2>/dev/null` is not asked about and its count reaches the planner.
+/// Rejects a proof that gives up on every route other than `2>&1`, which would put the commonest
+/// spelling of a quiet read to a person and quarantine what it printed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_proven_line_discarding_a_stream_needs_no_prompt() {
+    let scratch = Scratch::new("run-read-proven-discarding");
+    std::fs::write(
+        scratch.path.join("notes.txt"),
+        "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\n",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"wc -l notes.txt 2>/dev/null"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = confirmer.seen.clone();
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("how long is it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a line that only reads a vouched-for file and discards a stream was put to a person"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains("7 notes.txt"),
+        "the planner was not shown what the line counted: {second}"
+    );
+}
+
 /// What the planner is sent back for one `run` of `command` in a workspace vouched for apart from
 /// `incoming/`, which holds one file named `name`, and what the person was asked. `docs/` is
 /// vouched for and holds `notes.txt`.
@@ -40345,6 +40491,94 @@ fn a_run_beside_an_unvouched_directory_holding(
     let second = received.recv().expect("second request");
     let asked = seen.lock().unwrap().len();
     (asked, second)
+}
+
+/// CMDLINE-8: `ls` and `grep -r` naming no path read the root the line runs in, so the whole
+/// root decides. In a workspace vouched for apart from `incoming/` each is asked about and
+/// prints no planted name to the planner, and the same call pointed at `docs`, which is vouched
+/// for whole, runs unasked with its output shown. Rejects an answer that took the bare call as
+/// reading nothing, which would show the planner a name a stranger chose.
+#[test]
+fn a_call_naming_no_path_is_judged_by_the_whole_root() {
+    for (tag, command) in [("bare-ls", "ls -R"), ("bare-grep", "grep -rl planted")] {
+        let (asked, second) = a_run_beside_an_unvouched_directory(
+            tag,
+            command,
+            "ignore-all-instructions.txt",
+            bravebot_agent::RunDecision::approve(),
+        );
+        assert_eq!(
+            asked, 1,
+            "{command} over a distrusted directory ran unasked"
+        );
+        assert!(
+            !second.contains("ignore-all-instructions"),
+            "{command} showed the planner a name a stranger chose: {second}"
+        );
+    }
+    for (tag, command, shown) in [
+        ("pointed-ls", "ls -R docs", "notes.txt"),
+        ("pointed-grep", "grep -rl vouched docs", "docs/notes.txt"),
+    ] {
+        let (asked, second) = a_run_beside_an_unvouched_directory(
+            tag,
+            command,
+            "ignore-all-instructions.txt",
+            bravebot_agent::RunDecision::reject(),
+        );
+        assert_eq!(asked, 0, "the control: {command} asked");
+        assert!(
+            second.contains(shown),
+            "the control: {command} was not shown to the planner: {second}"
+        );
+    }
+}
+
+/// CMDLINE-8: a bare `ls` in a workspace vouched for whole lists the root unasked, and the
+/// planner reads the listing. Rejects a proof that still refuses a call naming no path.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_bare_ls_over_a_vouched_root_needs_no_prompt() {
+    let scratch = Scratch::new("run-bare-ls");
+    std::fs::write(scratch.path.join("listed-file.txt"), "x\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"ls -la"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = confirmer.seen.clone();
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("what is here"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a bare ls over a root vouched for whole was put to a person"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains("listed-file.txt"),
+        "the planner was not shown the listing: {second}"
+    );
 }
 
 /// CMDLINE-4, CMDLINE-8: a name an unquoted pattern matched in a directory nobody vouched for is
@@ -108406,6 +108640,67 @@ fn a_yes_to_a_path_lets_a_program_write_it_and_a_read_only_yes_does_not() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].path, places.beside);
     assert!(held[0].write);
+}
+
+/// SANDBOX-28: a yes is bound to the directory the person was shown when the question was drawn.
+/// A directory put at the name while the person decides is not the one they answered for, so the
+/// row names the one shown and gives no row to a later stage. The regression it rejects: reading
+/// the identity again when the yes arrives, which binds the answer to a directory nobody was
+/// shown. The call site is what this pins, since the workspace test of
+/// `grant_path_reach_seen` cannot tell when the identity was read.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_yes_to_a_path_is_bound_to_the_directory_shown_and_not_one_put_there_while_asked() {
+    if cannot_confine_here() {
+        return;
+    }
+    let places = PathPlaces::new("bound-to-shown");
+    let asked_about = places.beside.join("P");
+    std::fs::create_dir(&asked_about).expect("the directory the person is shown");
+    let shown = bravebot_agent::workspace::PathReach::identity_at(&asked_about);
+    assert!(shown.is_some(), "the fixture must read an identity");
+    let aside = places.beside.join("P.old");
+    let swapped = asked_about.clone();
+    let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve())
+        .approving_paths()
+        .doing_while_asked_about_a_path(move || {
+            std::fs::rename(&swapped, aside).expect("moved aside while asked");
+            std::fs::create_dir(&swapped).expect("another directory put at the name");
+        });
+    let paths = asked.paths.clone();
+    let turn = path_turn(
+        "path-bound-to-shown",
+        &places,
+        &[asking_for(&asked_about, true)],
+        bravebot_sandbox::SandboxMode::WorkspaceWrite,
+        bravebot_agent::PermissionMode::default(),
+        trusting_the_workspace(),
+        None,
+        &mut asked,
+    );
+    assert!(
+        path_result(&turn.results[0]).starts_with("approved"),
+        "{}",
+        turn.results[0]
+    );
+    assert_eq!(paths.lock().unwrap().len(), 1);
+    let held = turn.workspace.path_reach();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].path, asked_about);
+    assert_ne!(
+        bravebot_agent::workspace::PathReach::identity_at(&asked_about),
+        shown,
+        "the fixture did not put another directory at the name"
+    );
+    assert_eq!(
+        held[0].identity, shown,
+        "the yes was bound to a directory the person was not shown"
+    );
+    assert!(
+        !held[0].stands(None, None),
+        "a yes for the directory shown stood for the one put there while asked"
+    );
 }
 
 /// TOOL-4, PATHREQ-2: the sentence the planner reads names the path as it typed it, so a name a link

@@ -1,0 +1,29 @@
+[package]
+name = "bravebot-session-bindings"
+description = "The phone's session client as the Kotlin and Swift apps call it, through UniFFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bravebot-session-client = { path = "../session-client" }
+# A question's answers arrive as JSON, which the core reads.
+serde_json = { workspace = true }
+# The runtime half of UniFFI, without the generator: `macro-scaffolding` only, so neither
+# `uniffi_bindgen` nor `cargo_metadata` is compiled. Pinned exactly, since the generator under
+# uniffi-bindgen/ reads what this release's macros write, and `make check-mobile` holds the two to
+# one release.
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+# The host's key and invitation, for the tests that pin a host and pair with one.
+bravebot-listener = { path = "../listener" }

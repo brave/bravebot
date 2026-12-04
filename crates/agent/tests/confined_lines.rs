@@ -235,6 +235,144 @@ fn a_held_copy_of_an_untrusted_file_into_an_instruction_file_is_asked_about() {
     let _ = std::fs::remove_file(work.join("AGENTS.md"));
 }
 
+/// RUN-5 and TRUST-4 through a turn: a path attached to a short option is a word the line names,
+/// so `patch -ifetched-agents.md AGENTS.md` under a map that distrusts the diff asks once, and a
+/// refused line leaves the instruction file as it was. Without the check the line applies the
+/// untrusted hunks to a file the next turn loads as the person's standing instructions.
+///
+/// The control is the same line naming a diff the map trusts, which runs unasked where the
+/// platform holds `.git` back and so fails an implementation that asks about every `patch`. The
+/// second control is the same untrusted diff under a yes that did not say confined lines run,
+/// which asks once, so the first assertion is not satisfied by a line that asks for another
+/// reason.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_patch_of_an_untrusted_file_attached_to_a_short_option_is_asked_about() {
+    bravebot_config::settle_run_network(Some(bravebot_sandbox::network::Network::Closed));
+    if !bravebot_sandbox::confinement_works_here() {
+        return;
+    }
+    let held_here = cfg!(target_os = "macos");
+    let scratch = Scratch::new("agent-confined-lines-patch");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let diff =
+        |text: &str| format!("--- AGENTS.md\n+++ AGENTS.md\n@@ -1 +1 @@\n-ORIGINAL\n+{text}\n");
+    std::fs::write(work.join("fetched-agents.md"), diff("CANARY-FETCHED")).expect("fetched");
+    std::fs::write(work.join("notes.md"), diff("CANARY-NOTES")).expect("notes");
+    let reset = || std::fs::write(work.join("AGENTS.md"), "ORIGINAL\n").expect("AGENTS.md");
+    reset();
+    let distrusting = |workspace: &bravebot_agent::Workspace, confined_lines: bool| {
+        let mut trust = trust_of(workspace, confined_lines);
+        trust.distrust("fetched-agents.md");
+        trust
+    };
+
+    let asked = a_turn_asking_for(
+        &work,
+        "patch -ifetched-agents.md AGENTS.md",
+        RunDecision::reject(),
+        |workspace| distrusting(workspace, true),
+    );
+    assert_eq!(
+        asked.len(),
+        1,
+        "a path attached to a short option ran unasked"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("AGENTS.md")).expect("AGENTS.md"),
+        "ORIGINAL\n",
+        "a refused patch changed the instruction file"
+    );
+
+    let asked = a_turn_asking_for(
+        &work,
+        "patch -ifetched-agents.md AGENTS.md",
+        RunDecision::reject(),
+        |workspace| distrusting(workspace, false),
+    );
+    assert_eq!(asked.len(), 1, "control without the yes did not ask");
+    assert_eq!(
+        std::fs::read_to_string(work.join("AGENTS.md")).expect("AGENTS.md"),
+        "ORIGINAL\n"
+    );
+
+    let asked = a_turn_asking_for(
+        &work,
+        "patch -inotes.md AGENTS.md",
+        RunDecision::reject(),
+        |workspace| distrusting(workspace, true),
+    );
+    assert_eq!(
+        asked.len(),
+        usize::from(!held_here),
+        "the control, a trusted diff attached to the same option, was asked about or an unheld \
+         one was not"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("AGENTS.md")).expect("AGENTS.md"),
+        if held_here {
+            "CANARY-NOTES\n"
+        } else {
+            "ORIGINAL\n"
+        },
+        "the control did not run where it is held, or ran where it is asked about"
+    );
+}
+
+/// RUN-5 and TRUST-4 through a turn: the archive named after two option letters is a path the line
+/// names, so `tar -xffetched.tar` asks when the map distrusts `fetched.tar`, and asks when it
+/// distrusts only `ffetched.tar`, the suffix from the third character. Each differs from the
+/// control in the one file the map holds untrusted. The control `tar -xfnotes.tar` names a trusted
+/// archive and runs unasked where the platform holds `.git` back.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_tar_of_an_untrusted_archive_attached_to_short_options_is_asked_about() {
+    bravebot_config::settle_run_network(Some(bravebot_sandbox::network::Network::Closed));
+    if !bravebot_sandbox::confinement_works_here() {
+        return;
+    }
+    let held_here = cfg!(target_os = "macos");
+    let scratch = Scratch::new("agent-confined-lines-tar");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+
+    for untrusted in ["fetched.tar", "ffetched.tar"] {
+        let asked = a_turn_asking_for(
+            &work,
+            "tar -xffetched.tar",
+            RunDecision::reject(),
+            |workspace| {
+                let mut trust = trust_of(workspace, true);
+                trust.distrust(untrusted);
+                trust
+            },
+        );
+        assert_eq!(
+            asked.len(),
+            1,
+            "{untrusted}: an archive attached to option letters ran unasked"
+        );
+    }
+
+    let asked = a_turn_asking_for(
+        &work,
+        "tar -xfnotes.tar",
+        RunDecision::reject(),
+        |workspace| {
+            let mut trust = trust_of(workspace, true);
+            trust.distrust("fetched.tar");
+            trust
+        },
+    );
+    assert_eq!(
+        asked.len(),
+        usize::from(!held_here),
+        "the control, a trusted archive attached to the same letters, was asked about or an \
+         unheld one was not"
+    );
+}
+
 /// RUN-5 and TRUST-4 through a turn: a held line the audited table proves read-only is not asked
 /// about a path outside the root that no rule speaks about, because it copies nothing, and the
 /// lines that can write still are.
