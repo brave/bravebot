@@ -875,35 +875,41 @@ def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_
         gitdir = tree / ".git"
         before = sorted(one.name for one in gitdir.iterdir())
         failing = ["sh", "-c", "echo broken; exit 3"]
-        quietly(pr_worktree.run_commands, tree, [["true"]], "x.log")
-        code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
-        assert code == 1, out
-        printed = re.search(r"\(full log (.+)\)", out)
-        assert printed, out
-        log = Path(printed[1])
-        try:
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            code, out = quietly(pr_worktree.run_commands, tree, [["true"]], "x.log")
+            assert code == 0, out
+            assert list(Path(scratch).iterdir()) == [], "a passing run leaves no log"
+            code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert list(Path(scratch).iterdir()) == [log], "a failing run keeps the one log it names"
             assert gitdir not in log.resolve().parents, log
             assert "broken" in log.read_text(), log
-        finally:
-            log.unlink(missing_ok=True)
         assert sorted(one.name for one in gitdir.iterdir()) == before
         assert not list(gitdir.rglob("x.log"))
 
     # A confined stage may plant anything in the temp directory. The log is a new file there, so a link
-    # at a name it could guess leaves the link's target alone.
+    # at the first name `mkstemp` tries is skipped and its target is left alone.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve()
         git("init", "-q", str(tree), cwd=tree)
         victim = tree / "victim"
         victim.write_text("keep\n")
-        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            (Path(scratch) / "x.log").symlink_to(victim)
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(tempfile, "tempdir", scratch),
+            mock.patch.object(tempfile, "_get_candidate_names", lambda: iter(["planted", "fresh"])),
+        ):
+            (Path(scratch) / "x-planted.log").symlink_to(victim)
             code, out = quietly(pr_worktree.run_commands, tree, [["sh", "-c", "echo broken; exit 3"]], "x.log")
             assert code == 1, out
             printed = re.search(r"\(full log (.+)\)", out)
             assert printed, out
             log = Path(printed[1])
-            assert log.parent.resolve() == Path(scratch).resolve() and not log.is_symlink(), out
+            assert log.name == "x-fresh.log" and not log.is_symlink(), out
+            assert log.parent.resolve() == Path(scratch).resolve(), out
             assert "broken" in log.read_text(), out
         assert victim.read_text() == "keep\n"
 
