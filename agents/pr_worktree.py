@@ -484,28 +484,37 @@ def describe(tree, name):
 
 
 def run_commands(tree, commands, log_name):
-    """Run each command in `tree` into a log, printing a line for each and the tail of a failure."""
+    """Run each command in `tree` into a log, printing a line for each and the tail of a failure.
+
+    The log is a new file in the temp directory, named from `log_name`, and is removed when every
+    command passed, since no line names it then. It is not in the git directory because on macOS the
+    sandbox refuses a write under .git from any program but git, so a `check` that logged there could
+    not run confined. A confined stage may write the temp directory, so `mkstemp` creates the file with
+    O_EXCL and O_NOFOLLOW, which no link or file planted at a name satisfies, and the tail of a failure
+    is read from the descriptor it opened and not from the path.
+    """
     # The worktree's .envrc holds what the build reads, and a subprocess never loads it.
     wrap = ["direnv", "exec", str(tree)] if shutil.which("direnv") and Path(tree, ".envrc").is_file() else []
-    log = Path(git("rev-parse", "--absolute-git-dir", cwd=tree)) / log_name
+    name = Path(log_name)
+    descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix)
+    log = Path(made)
     failed = False
-    with open(log, "wb") as out:
+    with os.fdopen(descriptor, "w+b", buffering=0) as out:
         for command in commands:
             shown = " ".join(command)
             out.write(f"$ {shown}\n".encode())
-            out.flush()
             begin = out.tell()
             done = subprocess.run([*wrap, *command], cwd=tree, stdout=out, stderr=subprocess.STDOUT)
             if done.returncode == 0:
                 print(f"passed: {shown}")
                 continue
             failed = True
-            out.flush()
-            with open(log, "rb") as back:
-                back.seek(begin)
-                lines = back.read().decode(errors="replace").splitlines()
+            out.seek(begin)
+            lines = out.read().decode(errors="replace").splitlines()
             print(f"failed: {shown} (full log {log})")
             print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
+    if not failed:
+        log.unlink(missing_ok=True)
     return 1 if failed else 0
 
 

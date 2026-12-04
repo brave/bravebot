@@ -50,12 +50,13 @@ to be one that can work. `rebase.py` runs `gh` on every step to read the pull re
 against the remote on `start` and `push`, so its command line shows no operation for the sandbox to
 lend a credential for, and `start` and `continue` sign the commits they rewrite.
 
-- On macOS, `start`, `continue`, `check` and `push`: `unconfined: true`, and no `scopes`. The sandbox
+- On macOS, `start`, `continue` and `push`: `unconfined: true`, and no `scopes`. The sandbox
   there refuses a write under `.git` from any program other than `git`. These steps run `git` as
-  children of Python, and `check` opens its log in the worktree's git directory from Python, so a
-  confined call fails with `Operation not permitted`. A scope does not lift that, `run` rejects
-  `unconfined` and `scopes` together, and a line with no sandbox needs no scope to reach the remote
-  credential, the signing key or a local port.
+  children of Python, so a confined call fails with `Operation not permitted`. A scope does not lift
+  that, `run` rejects `unconfined` and `scopes` together, and a line with no sandbox needs no scope to
+  reach the remote credential, the signing key or a local port.
+- On macOS, `check`: `scopes: ["remote"]`, and no `unconfined`. It writes its log in the temporary
+  directory and nothing under `.git`, so it runs the pull request's build scripts and tests confined.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
   `continue`, `scopes: ["remote"]` on `check` and `push`, and no `unconfined`.
 
