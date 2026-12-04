@@ -99,9 +99,13 @@ give a remote credential to, and `start` and `continue` sign the commits they re
   or a local port. The lock the script takes is in the temporary directory and does not need it. A
   link or another file that is not plain at the lock's name stops the step with `cannot take the
   lock`; tell the person, who removes it, and do not remove it yourself.
-- On macOS, `check`, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`, and no
-  `unconfined`. They write nothing under `.git`: `check` writes its log in the temporary directory and
-  runs the pull request's build scripts and tests confined.
+- On macOS, `check`: `scopes: ["remote", "loopback"]`, and no `unconfined`. It writes its log in the
+  session's scratch directory, or in the temporary directory where the session names none, and
+  nothing under `.git`, and runs the pull request's build scripts and tests confined; `loopback` lets
+  a selected test that binds a port of this machine listen, which a confined macOS line cannot do
+  without it.
+- On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`, and no
+  `unconfined`. They write nothing under `.git`.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
   `continue`, `scopes: ["remote"]` on every other step, and no `unconfined`.
 

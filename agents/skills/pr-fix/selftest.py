@@ -1926,7 +1926,7 @@ def test_the_issue_steps_take_one_issue_and_only_open_takes_a_title_and_a_body()
             assert code == 2 and said in out, (argv, out)
 
 
-def test_the_skill_gives_check_the_remote_scope_on_macos_and_not_an_unconfined_run():
+def test_the_skill_gives_check_the_remote_and_loopback_scopes_on_macos_and_not_an_unconfined_run():
     text = (HERE / "SKILL.md").read_text()
     bullets = [" ".join(one.split()) for one in text.split("\n- ") if one.startswith("On macOS, ")]
     unconfined = [one for one in bullets if "`unconfined: true`" in one.split(". ")[0]]
@@ -1935,7 +1935,7 @@ def test_the_skill_gives_check_the_remote_scope_on_macos_and_not_an_unconfined_r
     for one in unconfined:
         assert "`check`" not in one.split(":")[0], one
     for one in scoped:
-        assert '`scopes: ["remote"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
+        assert '`scopes: ["remote", "loopback"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
 
 
 def main():
