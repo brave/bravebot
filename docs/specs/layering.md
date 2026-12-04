@@ -225,7 +225,7 @@ for both ([RUN-21](tools/run.md#RUN-21)).
 `verified-by: bravebot_cli::flags::the_files_a_refused_sandbox_mode_names_are_drawn`
 `verified-by: bravebot_cli::sandbox_check::doctor_sandbox_draws_the_log_path_and_the_platform_detail`
 `verified-by: bravebot_session_presenter::tests::hidden_characters_and_controls_are_marked_as_the_terminal_marks_them`
-`verified-by: bravebot_session_presenter::tests::the_phone_marks_what_the_terminal_marks_and_differs_from_the_old_app_only_here`
+`verified-by: bravebot_session_presenter::tests::the_phone_marks_what_the_terminal_marks_and_differs_from_the_category_list_only_here`
 
 The error from making a session's scratch directory is shown as the operating system gave it, without
 the drawing. `SessionScratch::create` returns the error of the call that failed and wraps it in no

@@ -948,9 +948,10 @@ fn a_snippet_for_one_line_has_spaces_for_breaks_and_is_cut() {
     assert_eq!(cut.chars().last(), Some('\u{1F600}'));
 }
 
-/// What the phone app built in React Native marked as hidden, by inclusive ranges of code points,
-/// with every control character besides. Kept to record where the phone's marks now differ.
-const REACT_NATIVE_HIDDEN: &[(u32, u32)] = &[
+/// A list of characters to mark, taken from Unicode's format, line separator and paragraph
+/// separator categories with the other characters that draw as nothing or as a blank, by
+/// inclusive ranges of code points. Every control character is on it besides.
+const CATEGORY_LIST: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
     (0x034F, 0x034F),
     (0x0600, 0x0605),
@@ -982,22 +983,23 @@ const REACT_NATIVE_HIDDEN: &[(u32, u32)] = &[
     (0xE0100, 0xE01EF),
 ];
 
-fn react_native_marked(code: u32) -> bool {
+fn on_the_category_list(code: u32) -> bool {
     code <= 0x1F
         || (0x7F..=0x9F).contains(&code)
-        || REACT_NATIVE_HIDDEN
+        || CATEGORY_LIST
             .iter()
             .any(|(first, last)| (*first..=*last).contains(&code))
 }
 
-/// The phone marks the characters the terminal marks (LAYER-3), which differs from what the
-/// React Native app marked at exactly these code points. The phone draws the Arabic and Syriac
-/// number and verse marks, the Kaithi and Egyptian hieroglyph controls and the blank braille
-/// pattern, which draw as a glyph or a blank cell, as the terminal does. It marks the rest of the
-/// default-ignorable ranges the core lists: U+2065, U+FFF0 to U+FFF8, and the code points of
-/// U+E0000 to U+E0FFF that are neither a tag the old app marked nor a variation selector.
+/// The phone marks the characters the terminal marks (LAYER-3), and differs from a list taken from
+/// Unicode's categories at exactly these code points. It draws the Arabic and Syriac number and
+/// verse marks, the Kaithi and Egyptian hieroglyph controls and the blank braille pattern, which
+/// draw as a glyph or a blank cell, as the terminal does. It marks the default-ignorable code
+/// points the list leaves out: U+2065, U+FFF0 to U+FFF8, and the code points of U+E0000 to
+/// U+E0FFF that are neither on the list nor a variation selector. A character added to or dropped
+/// from the core's list fails here.
 #[test]
-fn the_phone_marks_what_the_terminal_marks_and_differs_from_the_old_app_only_here() {
+fn the_phone_marks_what_the_terminal_marks_and_differs_from_the_category_list_only_here() {
     let mut drawn_now = Vec::new();
     let mut marked_now = Vec::new();
     for c in (0..=0x10FFFF).filter_map(char::from_u32) {
@@ -1005,7 +1007,7 @@ fn the_phone_marks_what_the_terminal_marks_and_differs_from_the_old_app_only_her
         let now = text::segments(&c.to_string(), Layout::OneLine)
             .iter()
             .any(|run| run.escaped);
-        match (react_native_marked(code), now) {
+        match (on_the_category_list(code), now) {
             (true, false) => drawn_now.push(code),
             (false, true) => marked_now.push(code),
             _ => {}
