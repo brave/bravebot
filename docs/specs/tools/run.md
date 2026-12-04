@@ -280,7 +280,7 @@ settings and the person's answer and never from what a stage wrote or printed:
   an earlier prompt that a stage is lent ([SANDBOX-27](../sandboxing.md#SANDBOX-27)), a toolchain list, `unconfined`
   ([SANDBOX-26](../sandboxing.md#SANDBOX-26), [SANDBOX-29](../sandboxing.md#SANDBOX-29)), private input or a
   `stdin_ref` ([RUN-6](#RUN-6)), a `>` redirection into a file (a stream sent to `/dev/null` spelled exactly so, or
-  `2>&1`, opens none and is not one), a leading environment assignment, another tree ([RUN-8](#RUN-8)),
+  `2>&1`, adds no file the plan writes and is not one), a leading environment assignment, another tree ([RUN-8](#RUN-8)),
   or a rule that says ask ([permissions.md](../permissions.md));
 - no stage's program is a file under a directory the plan may write to, the checkout holding a session
   directory among them ([SANDBOX-20](../sandboxing.md#SANDBOX-20)), and no stage is given such a file

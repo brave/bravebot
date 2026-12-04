@@ -600,11 +600,11 @@ fn trust_of_the_directory_answers_a_held_line_and_nothing_else() {
     assert_eq!(asked.len(), 1, "a git line ran unasked");
 }
 
-/// RUN-5 and CMDLINE-5 through a turn: a stream sent to `/dev/null`, spelled exactly so, opens no
-/// file, so a held line that discards one is the plain line and runs unasked where the yes said so.
-/// Another spelling of the device is a file the line would write outside the workspace, and is
-/// refused before anybody is asked. Rejects a compiler that counts the device as a write, which
-/// would put every quiet line to a person.
+/// RUN-5 and CMDLINE-5 through a turn: a stream sent to `/dev/null`, spelled exactly so, adds no
+/// file the plan writes, so a held line that discards one is the plain line and runs unasked where
+/// the yes said so. Another spelling of the device is a file the line would write outside the
+/// workspace, and is refused before anybody is asked. Rejects a compiler that counts the device as
+/// a write, which would put every quiet line to a person.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_held_line_discarding_a_stream_runs_unasked_and_another_spelling_of_the_device_is_refused() {
