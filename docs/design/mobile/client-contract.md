@@ -43,12 +43,7 @@ its first turn. It receives an initial event and ordered typed updates. Existing
 on their legacy protocol unless they opt in. The [RPC contract](../../../ui/docs/phase-0-rpc-protocol.md#shared-session-view-version-1)
 and [normative spec](../../specs/session-view.md) give the exact shapes and limits.
 
-`view.rs` beside the bridge owns row IDs, sequence numbers, status and pending approval metadata.
-It copies labelled payloads whole. Accepted prompts reuse `wire::submitted` and saved-history tag
-rules. Answers reuse `Running` and `BridgeConfirmer`; no second approval reducer exists. There is
-no content-reading display transform or content-reading crate; `bravebot-view-wire` holds the
-view's types and carries each payload whole. Rendering helpers and native marking checks
-remain for the first rendering caller, as [the app shell](app-shell.md#rendering-untrusted-text) records.
+`view.rs` beside the bridge owns row IDs, sequence numbers, status and pending approval metadata. It copies labelled payloads whole. Accepted prompts reuse `wire::submitted` and saved-history tag rules. Answers reuse `Running` and `BridgeConfirmer`; no second approval reducer exists. The view reads no content: `bravebot-view-wire` holds the view's types and carries each payload whole. The content-reading display transform is `bravebot-session-presenter`, a presentation crate apart from the bridge, which reads the payloads and marks their text for the phone's screens ([session-presenter.md](../../specs/session-presenter.md)). The native marking checks remain for the first rendering caller, as [the app shell](app-shell.md#rendering-untrusted-text) records.
 
 The process tests in `crates/ui-bridge/tests/fetch.rs` exercise accepted/rejected sends, approval,
 denial, cancellation, two interleaved sessions, labels and planner exclusion. The existing process

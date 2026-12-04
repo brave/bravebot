@@ -119,9 +119,7 @@ fields. It selects transitions only from bridge-owned event names and identity/s
 It neither inspects released text nor supplies display data to execution or planner input.
 
 `view.rs` belongs beside the bridge under the [layering spec](layering.md)'s non-presentation constraint. Version 1 performs
-no control-character or label-to-segment transform. A future content-reading transform belongs in
-an allowed presentation module or crate with its first caller; placing it in this projection is
-forbidden. A rendering surface must still meet the [layering spec](layering.md)'s marking rules. The package's
+no control-character or label-to-segment transform. A content-reading transform belongs in an allowed presentation module or crate, and placing it in this projection is forbidden. The phone's, `bravebot-session-presenter`, is such a crate, and lands with its tests and its layering rows ahead of the app that calls it. A rendering surface must still meet the [layering spec](layering.md)'s marking rules. The package's
 terminal program escapes control, zero-width and bidirectional characters in its own diagnostic dump; it is not a
 rendering surface and does not trigger extraction.
 
