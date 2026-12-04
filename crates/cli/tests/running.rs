@@ -3948,6 +3948,10 @@ fn doctor_starts_no_aws_from_a_directory_an_earlier_process_granted() {
 /// CRED-14 over the process: this agent's signing key and key id are not in the environment of
 /// `ssh-keygen`, `ssh` or `git`, which run unconfined with the person's access to `~/.ssh`. Each
 /// stand-in reports what it was handed in the part of its answer the report shows.
+///
+/// SANDBOX-30 over the same process: `ssh-keygen` and `ssh` are not handed an `OPENSSL_MODULES`
+/// inside the temporary directory a stage may write, and are handed an `OPENSSL_CONF` that names a
+/// file outside every such directory. They record only whether each name was set.
 #[cfg(unix)]
 #[test]
 fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it_starts() {
@@ -3957,15 +3961,29 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
     std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
     let work = checkout_in(&scratch);
     let tools = scratch.path.join("tools");
+    let modules = a_temporary_directory_beside(&home).join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    let configuration = scratch.path.join("openssl.cnf");
+    std::fs::write(&configuration, "").unwrap();
+    let markers: String = ["OPENSSL_MODULES", "OPENSSL_CONF"]
+        .iter()
+        .map(|name| {
+            format!(
+                "if [ -n \"${{{name}+x}}\" ]; then echo {name}=present; else echo {name}=absent; fi >> \"$0.environment\"\n"
+            )
+        })
+        .collect();
     stand_in(
         &tools,
         "ssh-keygen",
-        r#"echo "256 SHA256:key${SERVICES_KEY_AICHAT:-withheld} c (ED25519)""#,
+        &format!(r#"{markers}echo "256 SHA256:key${{SERVICES_KEY_AICHAT:-withheld}} c (ED25519)""#),
     );
     stand_in(
         &tools,
         "ssh",
-        r#"echo "Hi id${BRAVE_SERVICES_KEY_ID:-withheld}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#,
+        &format!(
+            r#"{markers}echo "Hi id${{BRAVE_SERVICES_KEY_ID:-withheld}}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#
+        ),
     );
     stand_in(
         &tools,
@@ -3981,6 +3999,8 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
             ("PATH", &path),
             ("SERVICES_KEY_AICHAT", "livesigningkey"),
             ("BRAVE_SERVICES_KEY_ID", "liveid"),
+            ("OPENSSL_MODULES", modules.to_str().unwrap()),
+            ("OPENSSL_CONF", configuration.to_str().unwrap()),
         ],
         &["doctor", "--push-identity"],
     );
@@ -3994,6 +4014,20 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
     assert!(stdout.contains("SHA256:keywithheld"), "{stdout}");
     assert!(stdout.contains("idwithheld"), "{stdout}");
     assert!(stdout.contains("github.com/ownerwithheld"), "{stdout}");
+    for program in ["ssh-keygen", "ssh"] {
+        let recorded = std::fs::read_to_string(tools.join(format!("{program}.environment")))
+            .unwrap_or_else(|error| panic!("{program} recorded nothing: {error}"));
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert!(
+            lines.contains(&"OPENSSL_MODULES=absent")
+                && !lines.contains(&"OPENSSL_MODULES=present"),
+            "{program} was handed an OPENSSL_MODULES a stage may write: {recorded}"
+        );
+        assert!(
+            lines.contains(&"OPENSSL_CONF=present") && !lines.contains(&"OPENSSL_CONF=absent"),
+            "{program} was not handed an OPENSSL_CONF outside every writable directory: {recorded}"
+        );
+    }
 }
 
 /// SANDBOX-16 over the argument list: an argument that is not `<host>/<owner>` is refused before

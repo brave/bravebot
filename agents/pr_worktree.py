@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess  # nosemgrep: gitlab.bandit.B404
 import sys
 import tempfile
@@ -486,18 +487,23 @@ def describe(tree, name):
 def run_commands(tree, commands, log_name):
     """Run each command in `tree` into a log, printing a line for each and the tail of a failure.
 
-    The log is a new file in the temp directory, named from `log_name`, and is removed when every
-    command passed, since no line names it then. It is not in the git directory because on macOS the
-    sandbox refuses a write under .git from any program but git, so a `check` that logged there could
-    not run confined. A confined stage may write the temp directory, so `mkstemp` creates the file with
-    O_EXCL and O_NOFOLLOW, which no link or file planted at a name satisfies, and the tail of a failure
-    is read from the descriptor it opened and not from the path. A command that cannot be launched
-    raises, and the log is removed first unless an earlier failure has already printed its path.
+    The log is a new file named from `log_name`, in the directory `BRAVEBOT_SCRATCH_DIR` names when
+    that is an existing directory, where the session's file tools reach it, and in the temp directory
+    otherwise. It is removed when every command passed, since no line names it then. It is not in the
+    git directory because on macOS the sandbox refuses a write under .git from any program but git, so
+    a `check` that logged there could not run confined. A confined stage may write either directory,
+    so `mkstemp` creates the file with O_EXCL and O_NOFOLLOW, which no link or file planted at a name
+    satisfies, and the tail of a failure is read from the descriptor it opened and not from the path.
+    The path is printed as the full log only while it names that same file and is not a link; otherwise
+    the full log is reported unavailable. A command that cannot be launched raises, and the log is
+    removed first unless an earlier failure has already printed its path.
     """
     # The worktree's .envrc holds what the build reads, and a subprocess never loads it.
     wrap = ["direnv", "exec", str(tree)] if shutil.which("direnv") and Path(tree, ".envrc").is_file() else []
     name = Path(log_name)
-    descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix)
+    scratch = os.environ.get("BRAVEBOT_SCRATCH_DIR")
+    directory = scratch if scratch and os.path.isdir(scratch) else None
+    descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix, dir=directory)
     log = Path(made)
     failed = False
     try:
@@ -513,12 +519,25 @@ def run_commands(tree, commands, log_name):
                 failed = True
                 out.seek(begin)
                 lines = out.read().decode(errors="replace").splitlines()
-                print(f"failed: {shown} (full log {log})")
+                if names_the_open_file(log, out):
+                    print(f"failed: {shown} (full log {log})")
+                else:
+                    print(f"failed: {shown} (the full log is unavailable: its path no longer names it)")
                 print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
     finally:
         if not failed:
             log.unlink(missing_ok=True)
     return 1 if failed else 0
+
+
+def names_the_open_file(path, out):
+    """Whether `path` is not a link and names the file `out` holds open, by device and inode."""
+    try:
+        named = os.lstat(path)
+    except OSError:
+        return False
+    held = os.fstat(out.fileno())
+    return not stat.S_ISLNK(named.st_mode) and (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
 
 
 def signed(sha, cwd):

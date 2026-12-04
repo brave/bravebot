@@ -22,6 +22,9 @@ pr_worktree = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr_worktree)
 
 # Nothing of the caller's git config applies: no signing key, no hooks, no default branch.
+# A session's scratch directory, which bravebot names to every program it runs, is not where the
+# tests that patch the temp directory look for the check log.
+os.environ.pop("BRAVEBOT_SCRATCH_DIR", None)
 os.environ.update(
     GIT_CONFIG_GLOBAL=os.devnull,
     GIT_CONFIG_NOSYSTEM="1",
@@ -956,6 +959,52 @@ def test_the_failure_tail_is_read_from_the_open_log_and_not_from_its_path():
                 code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
             assert code == 1, out
             assert "broken" in out.splitlines() and "decoy" not in out, out
+            # The path names the decoy now, so it is not offered as the full log.
+            assert "(full log " not in out and "the full log is unavailable" in out, out
+            assert [one.read_text() for one in Path(scratch).iterdir()] == ["decoy text\n"], out
+
+
+def test_the_check_log_is_made_in_the_sessions_scratch_directory_when_one_is_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(tempfile, "tempdir", temp),
+            mock.patch.dict(os.environ, {"BRAVEBOT_SCRATCH_DIR": scratch}),
+        ):
+            code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert log.parent == Path(scratch) and "broken" in log.read_text(), out
+            assert list(Path(temp).iterdir()) == [], "nothing is written to the temp directory"
+
+
+def test_the_check_log_is_made_in_the_temp_directory_when_no_scratch_directory_is_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        for named in [None, str(tree / "absent")]:
+            environment = {} if named is None else {"BRAVEBOT_SCRATCH_DIR": named}
+            with (
+                tempfile.TemporaryDirectory() as temp,
+                mock.patch.object(tempfile, "tempdir", temp),
+                mock.patch.dict(os.environ, environment),
+            ):
+                if named is None:
+                    os.environ.pop("BRAVEBOT_SCRATCH_DIR", None)
+                code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+                assert code == 1, out
+                printed = re.search(r"\(full log (.+)\)", out)
+                assert printed, out
+                log = Path(printed[1])
+                assert log.parent == Path(temp) and "broken" in log.read_text(), (named, out)
+        assert not (tree / "absent").exists()
 
 
 def test_a_pull_request_from_a_remote_this_clone_lacks_names_the_script_that_adds_it():

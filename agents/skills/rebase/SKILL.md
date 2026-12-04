@@ -55,8 +55,11 @@ lend a credential for, and `start` and `continue` sign the commits they rewrite.
   children of Python, so a confined call fails with `Operation not permitted`. A scope does not lift
   that, `run` rejects `unconfined` and `scopes` together, and a line with no sandbox needs no scope to
   reach the remote credential, the signing key or a local port.
-- On macOS, `check`: `scopes: ["remote"]`, and no `unconfined`. It writes its log in the temporary
-  directory and nothing under `.git`, so it runs the pull request's build scripts and tests confined.
+- On macOS, `check`: `scopes: ["remote", "loopback"]`, and no `unconfined`. It writes its log in the
+  session's scratch directory, or in the temporary directory where the session names none, and
+  nothing under `.git`, so it runs the pull request's build scripts and tests confined; `loopback`
+  lets a selected test that binds a port of this machine listen, which a confined macOS line cannot
+  do without it.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
   `continue`, `scopes: ["remote"]` on `check` and `push`, and no `unconfined`.
 
