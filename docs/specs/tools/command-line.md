@@ -924,6 +924,7 @@ tree.
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
 `verified-by: bravebot_core::pure::a_listed_option_in_the_refused_shape_is_accepted`
 `verified-by: bravebot_core::pure::an_option_missing_its_value_is_refused`
+`verified-by: bravebot_core::policy::a_line_missing_an_option_value_is_asked_about`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
 `verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
 `verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
