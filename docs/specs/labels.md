@@ -1661,37 +1661,45 @@ arrives at all.
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
 
-- **Whether a `run` line is refused by a `deny` command rule, or put to a person by an `ask` one,
-  can depend on names in a directory nobody vouched for.** A rule is matched against each step's
-  words after the compile has expanded the line's patterns ([PERM-1](permissions.md#PERM-1),
+- **Whether a `run` line is refused by a `deny` command rule, or requires approval by an `ask` one,
+  can depend on names in a directory nobody vouched for.** A rule is matched against each stage's
+  program word and complete expanded argv after the compile has expanded the line's patterns
+  ([PERM-1](permissions.md#PERM-1), [PERM-5](permissions.md#PERM-5),
   [CMDLINE-4](tools/command-line.md#CMDLINE-4)), so a rule that constrains an argument, such as
-  `Bash(cat *.pem)`, is compared with the names `incoming/a*` matched. The refusal is made at
-  compile time, before any prompt, by `Policy::before_command_rules`, and `Policy::before_plan_rules`
-  gives the same answer for the compiled plan. A planner that writes `cat incoming/a*` is told
-  ``a deny rule in the settings file covers a `cat` command line`` when a name beginning with `a`
-  ends in `.pem`, and gets a plan that goes on to the run prompt when none does. It learns this
+  `Bash(cat *.pem)`, is compared with the stage's argv holding the names `incoming/a*` matched. The
+  result of that stage match decides, and the presence of one filename is only one way to make it.
+  The refusal is made at compile time, before any prompt, by `Policy::before_command_rules`, and
+  `Policy::before_plan_rules` gives the same answer for the compiled plan. A planner that writes
+  `cat incoming/a*` is told ``a deny rule in the settings file covers a `cat` command line`` when
+  the stage's expanded argv matches the rule, as it does when a name beginning with `a` ends in
+  `.pem`, and gets a plan that goes on to the run prompt when the argv does not match. It learns this
   about the directory with no prompt and no person shown the probe, and finds more by repeating the
-  call with other prefixes. The compile takes the stages of a line in order and asks the rules after
-  each stage's operands are expanded, so the first stage a rule covers stops the compile, and the
-  refusal names that stage's program. On a line of several stages, names in the directory therefore
-  decide which of the line's programs the refusal names, as well as whether there is a refusal: with
-  `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused as a `cat` command line
-  when a name ends in `.pem` and as a `wc` command line when none does. The information per call is
-  bounded by the number of stages on the line plus the outcome with no refusal. The planner wrote
-  every program word and the number of stages, so nothing the refusal spells is new to it, and no
-  operand, name or count is spelled. A single-stage line gives one bit. Both are bounded by the calls
-  the planner makes. A refusal that names no program for the whole line would remove the choice
-  among stages. It is not done, because [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the
-  refusal name the program.
+  call with other prefixes. The compile takes the stages of a line in order and checks the command
+  rules after each stage's operands are expanded, so the first stage a deny rule covers stops the
+  compile, and the refusal names that stage's program. On a line of several stages, names in the
+  directory therefore decide which of the line's programs the refusal names, as well as whether
+  there is a refusal: with `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused
+  as a `cat` command line when the `cat` stage's argv matches and as a `wc` command line when it does
+  not. The information per call is bounded by the number of stages on the line plus the outcome with
+  no refusal. The planner wrote every program word and the number of stages, so nothing the refusal
+  spells is new to it, and no operand, name or count is spelled. A single-stage line gives one bit.
+  Both are bounded by the calls the planner makes. A refusal that names no program for the whole
+  line would remove the choice among stages. It is not done, because
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the refusal name the program.
 
-  An `ask` rule makes no refusal at compile time. It decides whether a line is put to a person, who
-  is shown the expanded plan, so the names decide whether the question is put. Where a person
-  answers, the sentence the planner is told follows their answer and not a name. Where nobody can
-  be asked ([PROMPT-9](prompting.md#PROMPT-9)), a line the rule asks about is declined, and the
-  planner is told `refused: the user did not approve running this. Do not retry the same line`,
-  while a line that no rule and no other reason asks about runs. The planner can therefore observe
-  whether the question was put, which depends on the names, and learns one bit per call. The
-  decline sentence is the one every declined line gets and carries no name, no count and no program.
+  An `ask` rule makes no refusal at compile time. A stage whose expanded argv it covers makes the
+  line require approval, so the names decide whether the rule requires approval. The run then goes to
+  the permission mode and the confirmer. Where the mode answers the run without asking, as bypassing
+  does for every run and auto and accepting runs do for the lines they answer
+  ([permission-modes.md](permission-modes.md)), no question is put and the line is approved. Where
+  the mode has not answered, a person is shown the expanded plan and the sentence the planner is told
+  follows their answer and not a name. Where the request needs an interactive answer and nobody can
+  be asked ([PROMPT-9](prompting.md#PROMPT-9)), the line is declined, and the planner is told
+  `refused: the user did not approve running this. Do not retry the same line`, while a line that
+  no rule and no other reason asks about runs. The decline is made only when no mode has answered,
+  so what the planner can observe from the names depends on the permission mode, and where a decline
+  is observable it is one bit per call. The decline sentence is the one every declined line gets and
+  carries no name, no count and no program.
 
   The rules are matched against the expanded words because the words as written would let
   `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells an

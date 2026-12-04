@@ -87,10 +87,12 @@ host, or a server's alias and tool name. Never a file's contents, never a progra
 call's arguments, never anything else a turn observed. A stage's argv is routing except for the
 words a pattern in the planner's line expanded to: those are names read out of a directory, and a
 directory nobody vouched for may hold names its author chose. A `deny` or `ask` command rule is
-matched against the expanded words, so which names a pattern matches can decide whether a line is
-refused or asked about. A line a rule asks about is put to the person, who is shown the expanded
-plan, and where nobody can be asked it is declined and the planner is told so, which is a second
-way the names decide what the planner observes. That is recorded under Known costs in
+matched against each stage's program word and complete expanded argv, so which names a pattern
+matches can decide whether a line is refused or requires approval. A line a rule asks about goes to
+the permission mode and then the confirmer: where the mode answers it, no question is put, and
+otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
+nobody can be asked, it is declined and the planner is told so, so what the planner observes depends
+on the permission mode as well as on the names. That is recorded under Known costs in
 [labels.md](labels.md#known-costs), and a change that spells such a name to the planner is a
 violation and not covered there.
 
@@ -141,10 +143,11 @@ and its `reason` is not read at all.
 **Why.** Routing the planner wrote, or a person typed, is trusted and public before it reaches any
 gate, so matching on it is the driver deciding from trusted input, which is what the driver is for.
 The words a pattern expanded to are not that: the compile reads them from a directory, and a rule
-compared with them takes a decision from names nobody may have vouched for. They are matched anyway,
+is compared with the stage's argv holding them, so it takes a decision from names nobody may have
+vouched for. They are matched anyway,
 because the words as written would let `cat incoming/*` pass `Bash(cat *.pem)`. The refusal names the
-program of the first stage a rule covers, so on a line of several stages the names also decide which
-of the line's programs it names. The planner wrote every program word and the number of stages, so
+program of the first stage a deny rule covers, so on a line of several stages the names also decide
+which of the line's programs it names. The planner wrote every program word and the number of stages, so
 no operand, name or count is spelled, and a single-stage line gives one bit. The entry for a command
 rule under Known costs in labels.md lists this. A rule matched against a file's contents or a
 program's output would be the driver branching on untrusted content, whatever
@@ -1822,10 +1825,13 @@ against them whole. A wrapper added to the table is a decision about both questi
   constraining arguments is weaker than it looks, and a `deny` list is not a sandbox:
   [sandboxing.md](sandboxing.md) is what confines a process, and the label on a program's output is
   what holds regardless. The arguments are the words after the compile expanded the line's patterns,
-  so a rule that constrains one is compared with names out of a directory nobody may have vouched
-  for, and which names a pattern matches can decide whether a line is refused or asked about. A line
-  a rule asks about is put to a person who is shown the expanded plan, and where nobody can be asked
-  it is declined and the planner is told so. A refusal by a `deny` rule names the program of the
+  so a rule that constrains one is matched against a stage's complete expanded argv holding names out
+  of a directory nobody may have vouched for, and which names a pattern matches can decide whether a
+  line is refused or requires approval. A line a rule asks about goes to the permission mode and then
+  the confirmer: where the mode answers it, no question is put, and otherwise a person is shown the
+  expanded plan. Where the request needs an interactive answer and nobody can be asked, it is
+  declined and the planner is told so, so what the planner observes depends on the permission mode.
+  A refusal by a `deny` rule names the program of the
   first stage the rule covers, so on a line of several stages the names decide which program it
   names, and a single-stage line and a decline give one bit. The planner wrote every program word
   and the number of stages, and no operand, name or count is spelled. This is listed under Known

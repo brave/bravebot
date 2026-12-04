@@ -261,19 +261,22 @@ remains is one bit per call, whether the count passed the bound, which
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
 
-The same holds for whether a `run` line is refused by a `deny` command rule, or put to a person by
+The same holds for whether a `run` line is refused by a `deny` command rule, or requires approval by
 an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
-matched against the expanded words, and matching the words as written would let `cat incoming/*`
-pass `Bash(cat *.pem)`. The compile asks the rules after each stage's operands are expanded and
-stops at the first stage a rule covers, and the refusal names that stage's program and no operand.
-On a line of several stages the names therefore decide which of the line's programs the refusal
-names, so the planner learns a choice among the line's stages and not one bit. The planner wrote
-every program word and the number of stages, so nothing the refusal spells is new to it, and a
-single-stage line gives one bit. A refusal that names no program for the whole line would remove the
-choice, and is not done because CMDLINE-4 has the refusal name the program. An `ask` rule puts the
-line to a person who is shown the expanded plan, and where nobody can be asked the line is declined
-and the planner is told so, which depends on the names in the same way and gives one bit. The
-information in each is listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
+matched against each stage's program word and complete expanded argv, and matching the words as
+written would let `cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
+each stage's operands are expanded and stops at the first stage a deny rule covers, and the refusal
+names that stage's program and no operand. On a line of several stages the names therefore decide
+which of the line's programs the refusal names, so the planner learns a choice among the line's
+stages and not one bit. The planner wrote every program word and the number of stages, so nothing
+the refusal spells is new to it, and a single-stage line gives one bit. A refusal that names no
+program for the whole line would remove the choice, and is not done because CMDLINE-4 has the
+refusal name the program. A line an `ask` rule covers goes to the permission mode and then the
+confirmer: where the mode answers it, no question is put, and otherwise the person is shown the
+expanded plan. The line is declined, and the planner is told so, only where the request needs an
+interactive answer and nobody can be asked. What the planner observes therefore depends on the
+permission mode as well as on the names, and a decline gives one bit. The information in each is
+listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
 that spelled an operand, a name or a count in the refusal or the decline, or chose the sentence from
 one of them, would be a violation of shape 1 or 3 and is not covered by this paragraph.
 
