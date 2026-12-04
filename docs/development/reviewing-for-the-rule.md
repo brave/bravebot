@@ -261,6 +261,16 @@ remains is one bit per call, whether the count passed the bound, which
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
 
+The same holds for whether a `run` line is refused by a `deny` command rule, or put to a person by
+an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
+matched against the expanded words, and matching the words as written would let `cat incoming/*`
+pass `Bash(cat *.pem)`. The refusal names the program and no operand. An `ask` rule puts the line
+to a person who is shown the expanded plan, and where nobody can be asked the line is declined and
+the planner is told so, which depends on the names in the same way and is a bit of the same size.
+What remains is one bit per call, which [specs/labels.md](../specs/labels.md) lists under Known
+costs. A change that spelled a name or a count in the refusal or the decline, or chose the sentence
+from either, would be a violation of shape 1 or 3 and is not covered by this paragraph.
+
 A measurement of file names, lengths and modification times that the driver compares and reduces to
 one bool is not a branch on untrusted content, for the same reason an exit status is not. The work
 record's write signal for a `run` line (`crates/agent/src/workspace/tree_mark.rs`) is one: the

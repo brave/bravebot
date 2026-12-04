@@ -286,9 +286,15 @@ started, moved or ended, an error that the line did not start or run, and a refu
 which names the program and not its operands. The expanded plan is what the person is shown and
 endorses, so a file name read out of a directory nobody vouched for is never spelled into a
 sentence the driver writes to the planner, and neither is a count taken from the directory's
-entries. The names are drawn with a control character, a character
-that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1) lists written
-as `\u{..}`, so a name holding one does not draw as another name.
+entries. A deny rule's refusal is also made or not made according to the names, because the rule is
+matched against the expanded words ([PERM-1](../permissions.md#PERM-1)): a line is refused when a
+name the pattern matched is one the rule covers, and is not otherwise. An `ask` rule decides in the
+same way whether the line is put to the person, who is shown the expanded plan; where nobody can be
+asked the line is declined and the planner is told so. The refusal and the decline name no operand
+and carry nothing from the directory, and whether either is made is one bit per call, which is
+listed under [Known costs](../labels.md#known-costs). The names are drawn with a control character,
+a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
+lists written as `\u{..}`, so a name holding one does not draw as another name.
 
 The directory the line ran in and the file each redirection names are told in the words the planner
 wrote, with a `..` that lands in an added directory told as the workspace spells it for the file
@@ -365,6 +371,7 @@ everything and asks nothing.
 `verified-by: bravebot_agent::turn::a_run_result_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
 `verified-by: bravebot_agent::cmdline::a_redirection_is_told_to_the_planner_with_its_file_as_it_was_written`
 `verified-by: bravebot_core::command::what_the_planner_is_told_names_a_program_by_its_link_alone`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`

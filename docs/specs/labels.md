@@ -1661,6 +1661,37 @@ arrives at all.
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
 
+- **Whether a `run` line is refused by a `deny` command rule, or put to a person by an `ask` one,
+  can depend on names in a directory nobody vouched for.** A rule is matched against each step's
+  words after the compile has expanded the line's patterns ([PERM-1](permissions.md#PERM-1),
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4)), so a rule that constrains an argument, such as
+  `Bash(cat *.pem)`, is compared with the names `incoming/a*` matched. The refusal is made at
+  compile time, before any prompt, by `Policy::before_command_rules`, and `Policy::before_plan_rules`
+  gives the same answer for the compiled plan. A planner that writes `cat incoming/a*` is told
+  ``a deny rule in the settings file covers a `cat` command line`` when a name beginning with `a`
+  ends in `.pem`, and gets a plan that goes on to the run prompt when none does. It learns one bit
+  per call about the directory, with no prompt and no person shown the probe, and finds more by
+  repeating the call with other prefixes. The refusal names the program the planner wrote and no
+  operand, and carries no name and no count, so nothing out of the directory is spelled into a
+  sentence the driver writes. The bit is the same size as the one in the entry above this one, and
+  is bounded by the calls the planner makes.
+
+  An `ask` rule makes no refusal at compile time. It decides whether a line is put to a person, who
+  is shown the expanded plan, so the names decide whether the question is put. Where a person
+  answers, the sentence the planner is told follows their answer and not a name. Where nobody can
+  be asked ([PROMPT-9](prompting.md#PROMPT-9)), a line the rule asks about is declined, and the
+  planner is told `refused: the user did not approve running this. Do not retry the same line`,
+  while a line that no rule and no other reason asks about runs. The planner can therefore observe
+  whether the question was put, which depends on the names, and learns the same one bit per call.
+  The decline sentence is the one every declined line gets and carries no name and no count.
+
+  The rules are matched against the expanded words because the words as written would let
+  `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells a name
+  or a count in a refusal or a decline, or chooses the sentence from either, is a violation of
+  shape 1 or 3 and is not covered here.
+
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+
 - **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
   called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
   ([SKILLEVAL-7](skill-evals.md#SKILLEVAL-7)). Both read the judge's reply only as a `Verdict`
