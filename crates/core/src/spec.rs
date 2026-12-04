@@ -891,6 +891,45 @@ pub open spec fn same_environment(a: Seq<(String, String)>, b: Seq<(String, Stri
         0 <= i < a.len() ==> (#[trigger] a[i]).0@ == b[i].0@ && a[i].1@ == b[i].1@
 }
 
+/// A character with an ASCII capital read as its small letter, and every other character as
+/// itself.
+pub open spec fn ascii_folded(c: char) -> int {
+    if 'A' <= c && c <= 'Z' {
+        c as int + 32
+    } else {
+        c as int
+    }
+}
+
+/// Two variable names are one where they differ only in the case of ASCII letters, as Windows
+/// compares them.
+pub open spec fn same_variable(a: Seq<char>, b: Seq<char>) -> bool {
+    a.len() == b.len() && forall|i: int|
+        0 <= i < a.len() ==> ascii_folded(#[trigger] a[i]) == ascii_folded(b[i])
+}
+
+/// Some inherited name is `name`.
+pub open spec fn inherits(held: Seq<String>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < held.len() && same_variable(#[trigger] held[i]@, name)
+}
+
+/// No inherited name is any of `names`.
+pub open spec fn inherits_none(held: Seq<String>, names: Seq<&str>) -> bool {
+    forall|j: int| 0 <= j < names.len() ==> !inherits(held, #[trigger] names[j]@)
+}
+
+/// A program's environment leaves an audited step proven only where the table has an entry for
+/// it, the inherited names are known, and none of them is a name the entry lists (CMDLINE-8).
+pub open spec fn environment_admits(
+    listed: Option<Seq<&str>>,
+    inherited: Option<Seq<String>>,
+) -> bool {
+    match (listed, inherited) {
+        (Some(names), Some(held)) => inherits_none(held, names),
+        _ => false,
+    }
+}
+
 /// Two routes are the same stream, the same way of writing it, and the same path.
 pub open spec fn same_route(a: Route, b: Route) -> bool {
     match (a, b) {

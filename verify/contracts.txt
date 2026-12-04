@@ -52,6 +52,13 @@ crates/core/src/compare.rs::same_environment/loop: invariant a.len() == b.len(),
 crates/core/src/compare.rs::same_route: r => ensures r == crate::spec::same_route(*a, *b),
 crates/core/src/compare.rs::same_routes: r => ensures r == crate::spec::same_routes(a@, b@),
 crates/core/src/compare.rs::same_routes/loop: invariant a.len() == b.len(), at <= a.len(), forall|i: int| 0 <= i < at ==> crate::spec::same_route(#[trigger] a@[i], b@[i]), decreases a.len() - at,
+crates/core/src/compare.rs::ascii_folded: r => ensures r as int == crate::spec::ascii_folded(c),
+crates/core/src/compare.rs::same_variable: r => ensures r == crate::spec::same_variable(a@, b@),
+crates/core/src/compare.rs::same_variable/loop: invariant left@ == a@, right@ == b@, left.len() == right.len(), at <= left.len(), forall|i: int| 0 <= i < at ==> crate::spec::ascii_folded(#[trigger] left@[i]) == crate::spec::ascii_folded(right@[i]), decreases left.len() - at,
+crates/core/src/compare.rs::inherits: r => ensures r == crate::spec::inherits(held@, name@),
+crates/core/src/compare.rs::inherits/loop: invariant at <= held.len(), forall|i: int| 0 <= i < at ==> !crate::spec::same_variable(#[trigger] held@[i]@, name@), decreases held.len() - at,
+crates/core/src/compare.rs::inherits_none: r => ensures r == crate::spec::inherits_none(held@, names@),
+crates/core/src/compare.rs::inherits_none/loop: invariant at <= names.len(), forall|j: int| 0 <= j < at ==> !crate::spec::inherits(held@, #[trigger] names@[j]@), decreases names.len() - at,
 crates/core/src/counts.rs::saturating_token_sum: r => ensures r as int == crate::spec::held_at_the_largest(a as int, b as int), r >= a, r >= b,
 crates/core/src/credentials.rs::?: r => ensures b'0' <= digit <= b'9' ==> r is Some && r->Some_0 as int == digit as int - 48, b'a' <= digit <= b'f' ==> r is Some && r->Some_0 as int == digit as int - 87, b'A' <= digit <= b'F' ==> r is Some && r->Some_0 as int == digit as int - 55, !(b'0' <= digit <= b'9') && !(b'a' <= digit <= b'f') && !(b'A' <= digit <= b'F') ==> r is None,
 crates/core/src/credentials.rs::escape_at: r => requires at < bytes.len(), ensures r is Some ==> bytes@[at as int] == b'%' && at + 3 <= bytes.len(), bytes@[at as int] == b'%' && at + 3 <= bytes.len() && crate::spec::is_hex_digit(bytes@[at as int + 1]) && crate::spec::is_hex_digit(bytes@[at as int + 2]) ==> r is Some,
@@ -89,6 +96,7 @@ crates/core/src/permissions.rs::env_flag: r => ensures r == crate::spec::env_wor
 crates/core/src/permissions.rs::env_takes_a_value: r => ensures r == crate::spec::env_word_takes_a_value(word@),
 crates/core/src/permissions.rs::env_option: r => ensures r == crate::spec::env_word_is_an_option(word@),
 crates/core/src/permissions.rs::env_assigns: r => ensures r == crate::spec::env_word_assigns(word@),
+crates/core/src/policy.rs::environment_of: r => ensures r is Some <==> spec_environment_of(program@) is Some, r is Some ==> r->Some_0@ == spec_environment_of(program@)->Some_0,
 crates/core/src/policy.rs::issue: ensures final(self).pending@ == old(self).pending@.push(grant),
 crates/core/src/policy.rs::spend: spent => ensures spent == granted(old(self).pending@, tool@, field@, value@), spent ==> exists|i: int| 0 <= i < old(self).pending@.len() && grant_is_for( #[trigger] old(self).pending@[i], tool@, field@, value@, ) && final(self).pending@ == old(self).pending@.remove(i), !spent ==> final(self).pending@ == old(self).pending@,
 crates/core/src/policy.rs::spend/loop: invariant at <= self.pending.len(), self.pending@ == old(self).pending@, forall|j: int| 0 <= j < at ==> !grant_is_for( #[trigger] self.pending@[j], tool@, field@, value@, ), decreases self.pending.len() - at,
@@ -134,6 +142,8 @@ crates/core/src/policy.rs::before_mcp_call_rules: r => ensures r is Err <==> spe
 crates/core/src/policy.rs::rules_for_mcp: r => ensures r == spec_rules_for_mcp(*self, alias@, tool@),
 crates/core/src/policy.rs::promote_a_tool_list: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_tools"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::observe: r => ensures r is Ok ==> crate::spec::output_label_is_untrusted(capability, Some(r->Ok_0)), r is Err ==> crate::spec::output_label_is_untrusted(capability, None),
+crates/core/src/policy.rs::environment_admits: r => ensures r == crate::spec::environment_admits( spec_environment_of(program@), spec_inherited(*self), ),
+crates/core/src/policy.rs::inherited_names: r => ensures r is Some <==> spec_inherited(*self) is Some, r is Some ==> r->Some_0@ == spec_inherited(*self)->Some_0,
 crates/core/src/policy.rs::refuse_if_denied: r => ensures r is Err <==> decision == crate::permissions::Decision::Ruled( crate::permissions::Ruling::Deny, ),
 crates/core/src/policy.rs::before_read: r => ensures r is Err <==> spec_rules_for_read(*old(self), path@) == crate::permissions::Decision::Ruled( crate::permissions::Ruling::Deny, ),
 crates/core/src/policy.rs::rules_for_read: r => ensures r == spec_rules_for_read(*self, path@),
@@ -343,6 +353,7 @@ crates/core/src/permissions.rs::names_prefix: assumes requires
 crates/core/src/policy.rs::Declassification: assumes external_body
 crates/core/src/policy.rs::authorise: assumes external_body
 crates/core/src/policy.rs::ExSink: assumes external_trait_specification
+crates/core/src/policy.rs::environment_of: assumes external_body
 crates/core/src/policy.rs::ExDenial: assumes external_type_specification
 crates/core/src/policy.rs::ExDenial: assumes external_body
 crates/core/src/policy.rs::clone: assumes external
@@ -370,6 +381,7 @@ crates/core/src/policy.rs::hold_search_to_the_host_of: assumes external_body
 crates/core/src/policy.rs::allow_search_results: assumes external_body
 crates/core/src/policy.rs::rules_for_mcp: assumes external_body
 crates/core/src/policy.rs::record_observed: assumes external_body
+crates/core/src/policy.rs::inherited_names: assumes external_body
 crates/core/src/policy.rs::refuse_a_deny_rule: assumes external_body
 crates/core/src/policy.rs::rules_for_read: assumes external_body
 crates/core/src/policy.rs::rules_for_edit: assumes external_body

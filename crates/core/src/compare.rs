@@ -197,3 +197,136 @@ pub(crate) fn same_routes(a: &[Route], b: &[Route]) -> bool {
     }
     true
 }
+
+/// A character with an ASCII capital read as its small letter, as a number.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r as int == crate::spec::ascii_folded(c),
+))]
+fn ascii_folded(c: char) -> u32 {
+    if c >= 'A' && c <= 'Z' {
+        c as u32 + 32
+    } else {
+        c as u32
+    }
+}
+
+/// Whether two variable names differ only in the case of ASCII letters, as
+/// `str::eq_ignore_ascii_case` answers.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::same_variable(a@, b@),
+))]
+pub(crate) fn same_variable(a: &str, b: &str) -> bool {
+    let left = crate::trust::chars_of(a);
+    let right = crate::trust::chars_of(b);
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left@ == a@,
+            right@ == b@,
+            left.len() == right.len(),
+            at <= left.len(),
+            forall|i: int| 0 <= i < at ==> crate::spec::ascii_folded(#[trigger] left@[i])
+                == crate::spec::ascii_folded(right@[i]),
+        decreases left.len() - at,
+    ))]
+    while at < left.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let differs = ascii_folded(left[at]) != ascii_folded(right[at]);
+        if differs {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(crate::spec::ascii_folded(a@[at as int])
+                    != crate::spec::ascii_folded(b@[at as int]));
+            }
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether some name in `held` is `name`, as [`same_variable`] compares them.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::inherits(held@, name@),
+))]
+fn inherits(held: &[String], name: &str) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= held.len(),
+            forall|i: int| 0 <= i < at ==> !crate::spec::same_variable(#[trigger] held@[i]@, name@),
+        decreases held.len() - at,
+    ))]
+    while at < held.len() {
+        if same_variable(&held[at], name) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether no name in `held` is any of `names`, as [`same_variable`] compares them.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::inherits_none(held@, names@),
+))]
+pub(crate) fn inherits_none(held: &[String], names: &[&str]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= names.len(),
+            forall|j: int| 0 <= j < at ==> !crate::spec::inherits(held@, #[trigger] names@[j]@),
+        decreases names.len() - at,
+    ))]
+    while at < names.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let inherited = inherits(held, names[at]);
+        if inherited {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Names are one where they differ only in ASCII case, as `eq_ignore_ascii_case` says, and a
+    /// letter outside ASCII is compared as it is written.
+    #[test]
+    fn a_variable_name_is_compared_as_eq_ignore_ascii_case_compares_it() {
+        for (a, b) in [
+            ("GREP_OPTIONS", "grep_options"),
+            ("GREP_OPTIONS", "GREP_OPTION"),
+            ("GREP_OPTIONS", "GREP_OPTIONT"),
+            ("É", "é"),
+            ("[", "{"),
+            ("@", "`"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                same_variable(a, b),
+                a.eq_ignore_ascii_case(b),
+                "{a} and {b}"
+            );
+        }
+        let held = ["HOME".to_owned(), "grep_options".to_owned()];
+        assert!(!inherits_none(&held, &["GREP_OPTIONS"]));
+        assert!(inherits_none(&held, &["POSIXLY_CORRECT"]));
+        assert!(inherits_none(&held, &[]));
+        assert!(inherits_none(&[], &["GREP_OPTIONS"]));
+    }
+}
