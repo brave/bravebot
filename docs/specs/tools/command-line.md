@@ -775,10 +775,11 @@ name a path.
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
 a file for a stream. Nor is a stage whose program inherits a variable its entry names. An entry is a
-claim about the arguments on the line, and a few programs take options or a reading of them from the
-environment as well: BSD grep puts `GREP_OPTIONS` in front of its arguments, so `GREP_OPTIONS=-S`
-makes `grep -r TODO src` follow a link out of `src`, and GNU tools stop reading options at the first
-operand under `POSIXLY_CORRECT`. Every entry names `POSIXLY_CORRECT` and grep's names `GREP_OPTIONS`.
+claim about the arguments on the line, and a program may take options from the environment as
+well: BSD grep puts `GREP_OPTIONS` in front of its arguments, so `GREP_OPTIONS=-S` makes
+`grep -r TODO src` follow a link out of `src`. Grep's entry names `GREP_OPTIONS` and no other entry
+names a variable. GNU tools stop reading options at the first operand under `POSIXLY_CORRECT`, and
+an option after an operand already proves nothing, so that variable is not named.
 The agent tells the policy the names of the variables a stage is started with, after what every
 stage is started without ([RUN-12](run.md#RUN-12)), and never a value: that a variable is set decides.
 A name is compared without regard to ASCII case, as Windows compares it, and a name that is not
@@ -940,7 +941,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::policy::one_step_nothing_can_account_for_makes_the_whole_line_opaque`
 `verified-by: bravebot_core::policy::an_environment_assignment_leaves_a_step_unproven`
 `verified-by: bravebot_core::policy::an_audited_program_inheriting_a_variable_its_entry_names_is_not_proven`
-`verified-by: bravebot_core::pure::every_entry_names_the_variables_that_change_how_it_reads_its_arguments`
+`verified-by: bravebot_core::pure::grep_names_grep_options_and_no_other_entry_names_a_variable`
 `verified-by: bravebot_agent::audited_environment::an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about`
 `verified-by: bravebot_agent::tools::tests::run_arguments::a_name_that_is_not_text_is_not_read_as_the_variable_it_resembles`
 `verified-by: bravebot_core::policy::a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not`

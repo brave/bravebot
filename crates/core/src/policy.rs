@@ -3121,8 +3121,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// An audited entry is a claim about a program's options, and a few programs read options or
     /// a reading of their arguments from a variable as well: BSD grep puts `GREP_OPTIONS` in front
-    /// of its arguments, and GNU tools stop reading options at the first operand with
-    /// `POSIXLY_CORRECT` set. A step whose program inherits a variable its entry names is not
+    /// of its arguments. A step whose program inherits a variable its entry names is not
     /// proven ([`crate::pure::Filter::environment`]). The caller passes the names of what a step
     /// is started with, after what is withheld from it, and never a value: whether a variable is
     /// set decides, and what it holds is not read. Until this is called no audited step is proven.
@@ -15448,13 +15447,13 @@ five
             !judged(Some(&["HOME", "PATH", "LANG"])),
             "a variable no entry names cost the line its proof"
         );
-        for names in [
-            &["GREP_OPTIONS"][..],
-            &["grep_options"],
-            &["POSIXLY_CORRECT"],
-        ] {
+        for names in [&["GREP_OPTIONS"][..], &["grep_options"]] {
             assert!(judged(Some(names)), "grep inheriting {names:?} ran unasked");
         }
+        assert!(
+            !judged(Some(&["POSIXLY_CORRECT"])),
+            "POSIXLY_CORRECT, which changes no reading the table proves, cost grep its proof"
+        );
         assert!(
             judged(None),
             "a policy told nothing about the environment proved a line"

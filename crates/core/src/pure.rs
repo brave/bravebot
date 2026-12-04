@@ -152,15 +152,12 @@ pub struct Filter {
     /// A step whose program inherits one of them is not proven, because the audit is of the
     /// arguments on the line and the variable adds to them or changes their reading: BSD grep puts
     /// `GREP_OPTIONS` in front of its arguments, so `GREP_OPTIONS=-S` makes a walk follow links out
-    /// of the tree the answer names. `POSIXLY_CORRECT` makes GNU stop reading options at the first
-    /// operand, which this table already refuses to depend on, and is named for every entry so the
-    /// GNU reading the entries describe is the one that runs. A variable that only changes how the
-    /// output is drawn, such as a locale or a colour, is not listed.
+    /// of the tree the answer names. A variable that only changes how the output is drawn, such as
+    /// a locale or a colour, is not listed, and neither is `POSIXLY_CORRECT`: it makes GNU stop
+    /// reading options at the first operand, and [`reads`] already proves nothing from a call
+    /// whose reading that would change.
     pub environment: &'static [&'static str],
 }
-
-/// What every entry names, for the reason on [`Filter::environment`].
-const POSIX: &[&str] = &["POSIXLY_CORRECT"];
 
 /// What a call that names no path operand reads, as both implementations behind a name read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,7 +283,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     Filter {
         program: "head",
@@ -308,7 +305,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     Filter {
         program: "tail",
@@ -332,7 +329,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     Filter {
         program: "cut",
@@ -358,7 +355,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // SET1 and SET2 are character sets, not files. tr reads only stdin.
     Filter {
@@ -382,7 +379,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // The first operand is the pattern; anything after it is a path.
     Filter {
@@ -484,7 +481,7 @@ pub const FILTERS: &[Filter] = &[
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
         // BSD grep puts this in front of the arguments on the line.
-        environment: &["POSIXLY_CORRECT", "GREP_OPTIONS"],
+        environment: &["GREP_OPTIONS"],
     },
     // Operates on the string it is given rather than on a file of that name.
     Filter {
@@ -497,7 +494,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     Filter {
         program: "dirname",
@@ -509,7 +506,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Takes no input at all: it reports the working directory, which the user established, so it
     // reads neither a path nor stdin.
@@ -523,7 +520,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Reads each named path's directory entries and metadata, never a file's contents. With no path
     // it lists the working directory, which the answer cannot name. -L and -H follow links to a
@@ -571,7 +568,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     Filter {
         program: "cat",
@@ -594,7 +591,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Without -o, --output, --compress-program, -T, --temporary-directory, --files0-from or
     // --random-source, which write a file, run a program, or name a file of names. -S is left out
@@ -647,7 +644,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // The second operand of `uniq INPUT OUTPUT` is a file it writes, so at most one operand is
     // admitted. -D, -w and -z exist under one implementation only and are left out.
@@ -668,7 +665,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Stdin,
         most_paths: Some(1),
-        environment: POSIX,
+        environment: &[],
     },
     // Two paths compared, never a tree: GNU `-r` follows a link to a directory, -l pipes through
     // `pr`, and -X and --from-file name files of names. Both operands are read, so both are in the
@@ -713,7 +710,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Stdin,
         most_paths: Some(2),
-        environment: POSIX,
+        environment: &[],
     },
     // Reports a path's metadata. GNU -c names a format and BSD has no -c, which then reads nothing.
     // -f is a format under BSD and a flag under GNU, and -t a time format under BSD and a flag under
@@ -728,7 +725,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Refused,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Walks each named path and reports sizes from metadata. With no path it walks the working
     // directory. -L and -H follow links out of the tree, and -X, --exclude-from and --files0-from
@@ -763,7 +760,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::WorkingDirectory,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Prints each line of its input reversed. It takes no option under BSD and only --help and
     // --version under util-linux, which read nothing, so none is listed. BSD opens a file called
@@ -778,7 +775,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Stdin,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
     // Compares two sorted files line by line. Both implementations read `-` as standard input, and
     // each takes exactly two operands, so a call naming fewer is one neither reads and proves
@@ -794,7 +791,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Refused,
         most_paths: Some(2),
-        environment: POSIX,
+        environment: &[],
     },
     // Compares two files byte by byte. A third and fourth operand are byte offsets under both
     // implementations, which this table has no reading for, so at most two operands are admitted,
@@ -810,7 +807,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: true,
         with_no_path: WithNoPath::Refused,
         most_paths: Some(2),
-        environment: POSIX,
+        environment: &[],
     },
     // Prints where a link leads, from the link's own metadata, and opens no file. -f follows every
     // link on the way to name a file the answer does not, and GNU and BSD differ on -e and -m, so
@@ -825,7 +822,7 @@ pub const FILTERS: &[Filter] = &[
         dash_is_stdin: false,
         with_no_path: WithNoPath::Refused,
         most_paths: None,
-        environment: POSIX,
+        environment: &[],
     },
 ];
 
@@ -1883,21 +1880,20 @@ mod tests {
         assert_eq!(read_set("grep", &args(&["pattern", "-"])), Some(vec![]));
     }
 
-    /// Every entry names `POSIXLY_CORRECT`, which makes GNU stop reading options at the first
-    /// operand, and grep names `GREP_OPTIONS`, which BSD grep reads as options. A program the
-    /// table does not list has no entry to name anything.
+    /// grep names `GREP_OPTIONS`, which BSD grep reads as options, and no other entry names a
+    /// variable, so a line of theirs is not asked about for what the shell it was started from
+    /// sets. A program the table does not list has no entry to name anything.
     #[test]
-    fn every_entry_names_the_variables_that_change_how_it_reads_its_arguments() {
+    fn grep_names_grep_options_and_no_other_entry_names_a_variable() {
         for filter in FILTERS {
-            assert!(
-                filter.environment.contains(&"POSIXLY_CORRECT"),
-                "{} does not name POSIXLY_CORRECT",
-                filter.program
-            );
+            let expected: &[&str] = if filter.program == "grep" {
+                &["GREP_OPTIONS"]
+            } else {
+                &[]
+            };
+            assert_eq!(filter.environment, expected, "{}", filter.program);
         }
-        assert!(
-            environment_of("/usr/bin/grep").is_some_and(|names| names.contains(&"GREP_OPTIONS"))
-        );
+        assert_eq!(environment_of("/usr/bin/grep"), Some(&["GREP_OPTIONS"][..]));
         assert_eq!(environment_of("curl"), None);
     }
 
