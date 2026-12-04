@@ -1,5 +1,5 @@
-//! BOT-7, BOT-17. A binary of its own: engaging incognito lasts for the life of the process, so
-//! this file never asserts a write that an ordinary run would keep.
+//! BOT-7, BOT-12, BOT-17. A binary of its own: engaging incognito lasts for the life of the process,
+//! so this file never asserts a write that an ordinary run would keep.
 
 use bravebot_tui::Session;
 use bravebot_tui::app::handle_key;
@@ -7,10 +7,18 @@ use bravebot_tui::bots_pane::State;
 use bravebot_tui::layout::Layout;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ffi::OsString;
+use std::sync::{Mutex, MutexGuard};
+
+static ENVIRONMENT: Mutex<()> = Mutex::new(());
+
+fn lock_environment() -> MutexGuard<'static, ()> {
+    ENVIRONMENT.lock().unwrap_or_else(|held| held.into_inner())
+}
 
 /// BOT-7.
 #[test]
 fn an_incognito_make_says_so_and_writes_nothing() {
+    let _lock = lock_environment();
     let root = std::env::temp_dir().join(format!(
         "bravebot-bots-form-incognito-{}",
         std::process::id()
@@ -22,7 +30,8 @@ fn an_incognito_make_says_so_and_writes_nothing() {
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
         .collect::<Vec<_>>();
-    // SAFETY: this binary has one test, so nothing else reads the variables while they point here.
+    // SAFETY: the mutex is held until this test returns, and the other test in this binary takes
+    // it before it reads the variables.
     unsafe {
         std::env::set_var("BRAVEBOT_HOME", root.join("state"));
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
@@ -58,6 +67,64 @@ fn an_incognito_make_says_so_and_writes_nothing() {
             })
             .unwrap_or(false);
     assert!(!wrote_a_definition, "an incognito make wrote a definition");
+
+    restore(&saved);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// BOT-12.
+#[test]
+fn enter_on_a_bot_while_incognito_says_so_and_begins_none() {
+    let _lock = lock_environment();
+    let root = std::env::temp_dir().join(format!(
+        "bravebot-bots-enter-incognito-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("state")).expect("state");
+    std::fs::create_dir_all(root.join("config")).expect("config");
+    let saved = ["BRAVEBOT_HOME", "XDG_CONFIG_HOME"]
+        .into_iter()
+        .map(|name| (name, std::env::var_os(name)))
+        .collect::<Vec<_>>();
+    // SAFETY: the mutex is held until this test returns, and the other test in this binary takes
+    // it before it reads the variables.
+    unsafe {
+        std::env::set_var("BRAVEBOT_HOME", root.join("state"));
+        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+    }
+
+    let state = root.join("state");
+    let home = root.join("ada-home");
+    std::fs::create_dir_all(&home).expect("a bot home");
+    std::fs::write(
+        state.join("bots.json"),
+        serde_json::json!({
+            "bots": [{
+                "slug": "ada",
+                "name": "Ada",
+                "purpose": "Keeps notes.",
+                "home": home.to_str().expect("a utf-8 home"),
+            }]
+        })
+        .to_string(),
+    )
+    .expect("a bots file");
+    bravebot_core::incognito::engage();
+    let mut session = Session::new("none")
+        .in_layout(Layout::Bots)
+        .with_bots(State::read())
+        .with_no_session_begun();
+    session.start_in_the_list_where_it_is_drawn(120);
+    session.laid.columns = 120;
+    handle_key(&mut session, key(KeyCode::Enter));
+
+    assert!(session.take_bot_open().is_none());
+    let message = session.bots().message().unwrap_or("");
+    assert!(
+        message.contains("incognito"),
+        "the refusal did not say why: {message}"
+    );
 
     restore(&saved);
     let _ = std::fs::remove_dir_all(&root);

@@ -660,6 +660,7 @@ already lets a bot take a project folder, and the terminal does the same.
 `verified-by: bravebot_agent::bots::operations::a_folder_whose_name_is_not_text_is_refused`
 `verified-by: bravebot_ui_bridge::bots::a_turn_folder_checked_through_the_bridge_allows_only_the_three`
 `verified-by: bravebot_tui::app::bot::a_folder_that_holds_the_home_blocks_the_definition_and_the_home_itself_does_not`
+`verified-by: bravebot_tui::app::bot::a_turn_is_refused_when_the_row_is_gone_the_definition_is_missing_the_folder_holds_the_home_or_the_folder_is_not_one_of_the_three`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-directory.test.mjs asserts that worksIn calls the bridge, that the home is allowed, a not-yet-chosen absolute path is refused, an undefined folder is refused, a folder chosen in this run is allowed and the one beside it is not, a recorded conversation folder is allowed after a fresh load, a cancelled picker leaves the path refused, an offered directory that mayOpenSessionIn accepts is refused, a path that differs by a trailing slash or a dot segment is refused, and a home that is not a directory is refused while another folder is not; ui/scripts/session-directory.test.mjs keeps its assertions on mayOpenSessionIn; make check-ui runs both. The terminal passes the folders a typed /cd confirmed to works_in, and passes the row's own spelling of the current directory when that spelling is the same directory and has no trailing slash or dot segment, in crates/tui/src/app/bot.rs. A finished turn is recorded under that same spelling. A workspace root that is a \\?\ drive path is given and remembered without that prefix. A \\?\UNC path, and a drive path too long for the ordinary spelling, are not rewritten. The module refuses a folder whose name is not text with the same answer as a folder outside the three, and the bridge only receives text, so the GUI does not show a separate line for it. The terminal refuses a turn in a folder that holds the home directory, and a turn with that directory opened beside the session, and does not refuse a turn in the home directory itself)`
 
 <a id="BOT-10"></a>
@@ -696,6 +697,7 @@ the bot.
 `verified-by: bravebot_tui::app::layout_tests::a_cleared_bot_session_records_no_definition`
 `verified-by: bravebot_tui::app::layout_tests::bg_is_refused_in_a_bots_session`
 `verified-by: bravebot_tui::app::layout_tests::enter_on_a_bot_asks_to_begin_its_session`
+`verified-by: bravebot_tui::app::bot::a_turn_is_refused_when_the_row_is_gone_the_definition_is_missing_the_folder_holds_the_home_or_the_folder_is_not_one_of_the_three`
 
 <a id="BOT-11"></a>
 ### BOT-11: a conversation is recorded in the row, and either surface can continue it
@@ -758,7 +760,7 @@ incognito mode, so this clause adds nothing to it.
 
 **Why.** An incognito conversation could not be continued, and a bot's conversation is made to be.
 
-`verified-by: none`
+`verified-by: bravebot_tui::bots_form_incognito::enter_on_a_bot_while_incognito_says_so_and_begins_none`
 
 ## The memory
 
@@ -1127,6 +1129,7 @@ bot's session is addressed to the definition of its row and the flag would name 
 `verified-by: bravebot_tui::app::layout_tests::leaving_the_screen_begins_a_fresh_session_or_ends_the_interface`
 `verified-by: bravebot_tui::app::layout_tests::the_first_session_fires_the_moment_once_and_a_session_begun_by_layout_does_not_fire_it_again`
 `verified-by: bravebot_tui::app::layout_tests::leaving_ends_what_the_session_was_granted_and_carries_what_resume_carries`
+`verified-by: bravebot_tui::app::layout_tests::leaving_a_bot_session_hands_the_servers_back_and_forgets_the_grants`
 `verified-by: bravebot_tui::app::layout_tests::the_window_moves_only_when_the_selection_leaves_it`
 `verified-by: bravebot_tui::app::layout_tests::the_last_page_keeps_the_marker_moving_up_the_screen`
 `verified-by: bravebot_tui::app::layout_tests::a_window_that_changes_height_keeps_the_selection_in_view`
