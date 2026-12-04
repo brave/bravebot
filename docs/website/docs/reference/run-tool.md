@@ -273,7 +273,8 @@ than as a reference. It cannot write anything, and it reads one file you already
 there was nothing for a prompt to decide.
 
 That holds where every step of the plan is one of the audited programs (`wc`, `head`, `tail`, `cut`,
-`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`), called with options that program's entry lists, and the
+`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`, `rev`,
+`comm`, `cmp`, `readlink`), called with options that program's entry lists, and the
 plan writes nothing and reads only paths the trust map answers for. The output's label is the map's
 answer about what the line read. Where any path is one nobody vouched for, the output is untrusted and
 private and the prompt stands, exactly as for every other run.
@@ -281,9 +282,10 @@ private and the prompt stands, exactly as for every other run.
 `sort` and `uniq` are in the list because the entry refuses what writes: `sort -o`, `--output`,
 `-T` and `--compress-program` leave the step unproven, and so does a second operand to `uniq`, which
 is the file it writes. `diff` compares two paths and `-r` is refused, since GNU `diff -r` follows a
-link to a directory. `ls`, `stat` and `du` must name a path, because with none they report on the
-working directory or, for BSD `stat`, on standard input, and `-L` and `-H` are refused because they
-follow a link to a place the line does not name.
+link to a directory. `ls` and `du` with no path report on the directory the line runs in, so `ls -la`
+is judged as `ls -la .`: it runs unasked where you trusted that whole directory and asks where anything
+under it is untrusted. `stat` must name a path, because with none BSD `stat` reports on standard input.
+`-L` and `-H` are refused because they follow a link to a place the line does not name.
 
 A word an unquoted pattern produced counts as a path read only where the program reads that argument as
 a file, whether the pattern matched a name or matched nothing and is passed as written. Where it sits as
@@ -303,13 +305,17 @@ your account home or at `/` puts every program under it in that set. A checkout 
 `.jj` is not in it.
 
 A recursive search answers for the whole tree it walks, so `grep -r` takes its label from the
-directory it was pointed at and everything beneath it. A directory you refused inside a project you
+directory it was pointed at and everything beneath it, or from the directory the line runs in where it
+names none. A directory you refused inside a project you
 vouched for decides the answer about that project.
 
 The audit is per option rather than per program, and an entry lists the options a call may use rather
 than the ones to reject. A list to reject fails open: `-S` makes BSD `grep` follow every symlink it
 meets while walking, and `grep -A 1 -r TODO` walks the working directory while appearing to name a
 path. An option the entry does not list leaves the step unproven, so the line is asked about as usual.
+`grep -e PATTERN` and `--regexp=PATTERN` are listed: with either, every operand is a file searched.
+`--color` is listed only as `--color=never`, `--color=always` or `--color=auto`, since a bare
+`--color` takes the next word as its value under one implementation and not the other.
 
 BSD and GNU versions of `head`, `tail`, `wc`, `cut` and `grep` read a word after the first operand
 differently: BSD opens it as a file, GNU takes it as an option. A word spelled like an option after an
@@ -322,7 +328,8 @@ resolves to a file inside the workspace, the checkout holding it, a directory yo
 with `/cd`, or a directory a stage was granted to write, or one an earlier process recorded (and, for a delegate working in a checkout,
 the directory the checkout was made from), for the same reason: a `PATH` entry in the project can
 put one there. An environment assignment, which decides what a program loads before its own arguments are read. A
-redirection, which opens a file the argument list does not name. And running anywhere but the
+redirection, which opens a file the argument list does not name; `2>&1` and a stream sent to `/dev/null`
+(spelled exactly so) open no file, so `ls src 2>/dev/null` is still proven. And running anywhere but the
 directory the trust map's rules are written against.
 
 **`git` is not audited and will not be.** A repository's own config can define an alias that runs a

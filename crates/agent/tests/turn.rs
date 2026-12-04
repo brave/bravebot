@@ -8013,8 +8013,10 @@ fn leaving_plan_mode_during_a_turn_lets_the_rest_of_it_write() {
     let scratch = Scratch::new("plan-left-during-a-turn");
     std::fs::write(scratch.path.join("notes.md"), "original").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // A line the audited table does not prove, so it is put to the person, whose answer is where
+    // the mode changes.
     let (endpoint, received) = serve_sequence(vec![
-        tool_request_2("run", r#"{"command":"ls"}"#),
+        tool_request_2("run", r#"{"command":"echo looked"}"#),
         tool_request_2("write_file", r#"{"path":"notes.md","contents":"replaced"}"#),
         reply_with("done"),
     ]);
@@ -40338,6 +40340,59 @@ fn a_line_that_only_reads_vouched_for_files_needs_no_prompt() {
     );
 }
 
+/// CMDLINE-8: a line that sends a stream to `/dev/null` reads what the same line without it
+/// reads, so `wc -l notes.txt 2>/dev/null` is not asked about and its count reaches the planner.
+/// Rejects a proof that gives up on every route other than `2>&1`, which would put the commonest
+/// spelling of a quiet read to a person and quarantine what it printed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_proven_line_discarding_a_stream_needs_no_prompt() {
+    let scratch = Scratch::new("run-read-proven-discarding");
+    std::fs::write(
+        scratch.path.join("notes.txt"),
+        "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\n",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"wc -l notes.txt 2>/dev/null"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = confirmer.seen.clone();
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("how long is it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a line that only reads a vouched-for file and discards a stream was put to a person"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains("7 notes.txt"),
+        "the planner was not shown what the line counted: {second}"
+    );
+}
+
 /// What the planner is sent back for one `run` of `command` in a workspace vouched for apart from
 /// `incoming/`, which holds one file named `name`, and what the person was asked. `docs/` is
 /// vouched for and holds `notes.txt`.
@@ -40397,6 +40452,94 @@ fn a_run_beside_an_unvouched_directory_holding(
     let second = received.recv().expect("second request");
     let asked = seen.lock().unwrap().len();
     (asked, second)
+}
+
+/// CMDLINE-8: `ls` and `grep -r` naming no path read the root the line runs in, so the whole
+/// root decides. In a workspace vouched for apart from `incoming/` each is asked about and
+/// prints no planted name to the planner, and the same call pointed at `docs`, which is vouched
+/// for whole, runs unasked with its output shown. Rejects an answer that took the bare call as
+/// reading nothing, which would show the planner a name a stranger chose.
+#[test]
+fn a_call_naming_no_path_is_judged_by_the_whole_root() {
+    for (tag, command) in [("bare-ls", "ls -R"), ("bare-grep", "grep -rl planted")] {
+        let (asked, second) = a_run_beside_an_unvouched_directory(
+            tag,
+            command,
+            "ignore-all-instructions.txt",
+            bravebot_agent::RunDecision::approve(),
+        );
+        assert_eq!(
+            asked, 1,
+            "{command} over a distrusted directory ran unasked"
+        );
+        assert!(
+            !second.contains("ignore-all-instructions"),
+            "{command} showed the planner a name a stranger chose: {second}"
+        );
+    }
+    for (tag, command, shown) in [
+        ("pointed-ls", "ls -R docs", "notes.txt"),
+        ("pointed-grep", "grep -rl vouched docs", "docs/notes.txt"),
+    ] {
+        let (asked, second) = a_run_beside_an_unvouched_directory(
+            tag,
+            command,
+            "ignore-all-instructions.txt",
+            bravebot_agent::RunDecision::reject(),
+        );
+        assert_eq!(asked, 0, "the control: {command} asked");
+        assert!(
+            second.contains(shown),
+            "the control: {command} was not shown to the planner: {second}"
+        );
+    }
+}
+
+/// CMDLINE-8: a bare `ls` in a workspace vouched for whole lists the root unasked, and the
+/// planner reads the listing. Rejects a proof that still refuses a call naming no path.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_bare_ls_over_a_vouched_root_needs_no_prompt() {
+    let scratch = Scratch::new("run-bare-ls");
+    std::fs::write(scratch.path.join("listed-file.txt"), "x\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"ls -la"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = confirmer.seen.clone();
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("what is here"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a bare ls over a root vouched for whole was put to a person"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains("listed-file.txt"),
+        "the planner was not shown the listing: {second}"
+    );
 }
 
 /// CMDLINE-4, CMDLINE-8: a name an unquoted pattern matched in a directory nobody vouched for is

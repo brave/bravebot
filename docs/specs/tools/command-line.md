@@ -684,6 +684,11 @@ parsing this road exists to avoid. An option that takes a value says so, and its
 whether it is attached or is the next word, so it is never counted as an operand. An option is
 listed only where the GNU and the BSD implementation both give it a value or both do not: where one
 makes the value optional, a separate word after it is the value to one and an operand to the other.
+Such an option may be listed with the fixed words it takes, read only attached with `=`: `grep`'s
+`--color` and `--colour` with `never`, `always` or `auto`, which set how a match is drawn. An option
+that supplies the instruction in place of the first operands says so too: with `grep -e PATTERN` or
+`--regexp=PATTERN` no operand is the pattern, so every operand is a path the call reads. Inside a
+bundle such as `-ie` where its value sits would be a guess, and the call proves nothing.
 
 **An option written after an operand proves nothing.** GNU reads it as an option, while BSD `head`,
 `tail`, `wc` and `cut`, and GNU with `POSIXLY_CORRECT` set, stop reading options at the first
@@ -697,11 +702,18 @@ option that names an output file, runs a program or names a file of names (`-o`,
 `--compress-program`, `-T`, `--temporary-directory`, `--files0-from`, `--random-source`), and `uniq`
 admits one operand because the second is the file it writes. That operand is counted whatever it is
 spelled, so `uniq - out` is refused. `diff` admits two paths and never `-r`, `-l`, `-X` or
-`--from-file`. `ls`, `stat` and `du` must name a path and exclude the options that follow a link
-(`-L`, `-H`). `cat`, `ls`, `diff` and `stat` report only on the paths they are given, the same
+`--from-file`. `ls`, `stat` and `du` exclude the options that follow a link (`-L`, `-H`). Named no
+path, `ls` and `du` report on the working directory under both implementations, so the read set is
+the directory the line runs in, spelled `.`: `ls -la` reads what `ls -la .` reads. `stat` must name
+a path, because named none BSD `stat` reports on standard input and GNU `stat` refuses. `cat`, `ls`, `diff` and `stat` report only on the paths they are given, the same
 claim as the other entries. `sort` spills to scratch files under `TMPDIR` holding bytes it was
 given, named by the program rather than by the call. BSD `cat` connects to a Unix socket named as an
-operand, which the table cannot see because it has no file types to look at.
+operand, which the table cannot see because it has no file types to look at. `rev` reverses the lines
+it reads and takes no option. `comm` and `cmp` compare two paths and admit no third: `cmp`'s third and
+fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
+differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
+follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
+name a path.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
@@ -732,7 +744,10 @@ the two are equal and a step is never read as started by another name there. The
 a Windows path, because it matches the file name after the last `/`. An assignment decides what a
 program loads and reads before its own arguments are looked at, and a redirection opens a file the argv does not name,
 so neither is covered by an audit of an option surface. Joining standard error to standard output
-renames a descriptor and opens nothing, so it is not a redirection for this purpose.
+renames a descriptor and opens nothing, so it is not a redirection for this purpose, and neither is
+sending a stream to `/dev/null` spelled exactly so, which discards it ([CMDLINE-5](#CMDLINE-5)):
+`ls src 2>/dev/null` reads what `ls src` reads. Any other spelling of the device, and any link to
+it, is a file opened for a stream.
 
 A `$PATH` directory outside that set is honoured whatever the trust map holds about it, since
 the audited utilities live in one: Homebrew installs to its own prefix and Nix to a store path, and
@@ -787,9 +802,11 @@ option surface by hand, and nothing a user says extends the table.
 **`grep -r` is provable, and that is the point.** Recursion is provable exactly as far as the read
 set names what is walked: with a directory in the operands the label comes from that directory, and
 the single most useful exploration command in a large repository is not opaque. A recursive call
-naming no path is not proven, because what it walks is then the working directory under one
-implementation's convention and stdin under another's, and the difference is the whole of what the
-label would be taken from. `-R` is not proven either: it follows every symlink it meets, so the
+naming no path walks the working directory under BSD grep and GNU grep from 2.11, and reads standard
+input under an older GNU grep. The read set is then the directory the line runs in, spelled `.`, and
+the label is the meet over that whole tree and standard input, which covers what either reads. A
+recursive call whose only operand is `-` is not proven, since recursion over standard input is no
+reading the entry describes. `-R` is not proven either: it follows every symlink it meets, so the
 tree it reads is not the tree the read set names.
 
 **`git` is not provable and does not go in the table.** A repository's own config can define an
@@ -805,7 +822,10 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 
 `verified-by: bravebot_core::pure::a_named_file_is_the_answer_rather_than_a_refusal`
 `verified-by: bravebot_core::pure::a_recursive_search_answers_with_the_trees_it_walks`
-`verified-by: bravebot_core::pure::recursion_naming_no_path_proves_nothing`
+`verified-by: bravebot_core::pure::recursion_naming_no_path_reads_the_working_directory`
+`verified-by: bravebot_core::policy::a_call_naming_no_path_reads_the_whole_root`
+`verified-by: bravebot_agent::turn::a_call_naming_no_path_is_judged_by_the_whole_root`
+`verified-by: bravebot_agent::turn::a_bare_ls_over_a_vouched_root_needs_no_prompt`
 `verified-by: bravebot_core::pure::recursion_that_follows_symlinks_proves_nothing`
 `verified-by: bravebot_core::pure::an_unlisted_option_proves_nothing`
 `verified-by: bravebot_core::pure::an_abbreviated_long_option_proves_nothing`
@@ -817,7 +837,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
-`verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_proves_nothing`
+`verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
+`verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
 `verified-by: bravebot_core::pure::a_flag_naming_a_file_of_names_proves_nothing`
 `verified-by: bravebot_core::pure::a_word_past_the_end_of_flags_marker_is_an_operand`
 `verified-by: bravebot_core::pure::a_dash_occupies_an_operands_place`
@@ -827,9 +848,11 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::a_sort_or_uniq_call_that_names_an_output_file_proves_nothing`
 `verified-by: bravebot_core::pure::sort_and_uniq_reading_one_input_answer_with_it`
 `verified-by: bravebot_core::pure::diff_compares_two_paths_and_never_walks_a_tree`
-`verified-by: bravebot_core::pure::a_reporting_program_with_no_path_proves_nothing`
+`verified-by: bravebot_core::pure::a_reporting_program_with_no_path_reads_the_working_directory`
 `verified-by: bravebot_core::pure::a_reporting_program_following_links_or_reading_a_list_proves_nothing`
 `verified-by: bravebot_core::pure::cat_answers_with_the_files_it_reads`
+`verified-by: bravebot_core::pure::the_comparing_and_reversing_programs_answer_with_the_paths_they_read`
+`verified-by: bravebot_core::policy::the_comparing_and_reversing_programs_are_judged_by_what_they_read`
 `verified-by: bravebot_core::pure::a_program_spelled_with_a_folded_letter_is_not_in_the_table`
 `verified-by: bravebot_core::pure::a_windows_path_is_not_in_the_table`
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`
@@ -851,6 +874,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::policy::one_step_nothing_can_account_for_makes_the_whole_line_opaque`
 `verified-by: bravebot_core::policy::an_environment_assignment_leaves_a_step_unproven`
 `verified-by: bravebot_core::policy::a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not`
+`verified-by: bravebot_agent::turn::a_read_proven_line_discarding_a_stream_needs_no_prompt`
 `verified-by: bravebot_core::policy::a_program_named_by_path_is_not_proven`
 `verified-by: bravebot_core::policy::a_program_resolving_inside_the_project_is_not_proven`
 `verified-by: bravebot_core::policy::a_line_running_outside_the_project_root_is_not_proven`
