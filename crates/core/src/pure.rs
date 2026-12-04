@@ -2213,18 +2213,58 @@ mod tests {
 
     /// Every excluded option must be refused, which is what makes the list beside it a record of a
     /// decision rather than a comment.
+    ///
+    /// Asked of `recognise` itself as well as of a whole call, since a call can be refused for
+    /// something else: `xxd` admits one operand, so a call with three trailing words is refused by
+    /// the count whatever the option is. The whole call carries one operand, the fewest every entry
+    /// that needs a path accepts, with the option's value, where it took one, before it.
     #[test]
     fn an_excluded_option_is_refused() {
         for filter in every_entry() {
             for spelling in filter.excluded {
-                let call = args(&[spelling, "x", "y", "z"]);
                 assert_eq!(
-                    read_set(filter.program, &call),
+                    recognise(filter, spelling),
                     None,
-                    "{}: '{spelling}' was accepted",
+                    "{}: '{spelling}' was recognised",
                     filter.program
                 );
+                for call in [args(&[spelling, "x"]), args(&[spelling, "1", "x"])] {
+                    assert_eq!(
+                        read_set(filter.program, &call),
+                        None,
+                        "{}: {call:?} was accepted",
+                        filter.program
+                    );
+                }
             }
+        }
+    }
+
+    /// The control for [`an_excluded_option_is_refused`]: each entry accepts a call of the shape
+    /// that test refuses, with a listed option in place of the excluded one, so its refusals come
+    /// from the option and not from the shape. An entry with no option to list, one that reads no
+    /// file, and `comm` and `cmp`, which need two operands, are left out.
+    #[test]
+    fn a_listed_option_in_the_refused_shape_is_accepted() {
+        for filter in every_entry() {
+            if !filter.reads_files || matches!(filter.program, "comm" | "cmp") {
+                continue;
+            }
+            let Some(flag) = filter
+                .flags
+                .iter()
+                .find(|flag| flag.effect == Effect::Plain)
+            else {
+                continue;
+            };
+            let paths = filter.operands.max(1);
+            let mut call = vec![flag.spelling];
+            call.extend(std::iter::repeat_n("x", paths));
+            assert!(
+                read_set(filter.program, &args(&call)).is_some(),
+                "{}: {call:?} was refused",
+                filter.program
+            );
         }
     }
 }
