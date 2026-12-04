@@ -18,8 +18,10 @@ use mock_model::{Scratch, a_turn_with_result_of, trust_of};
 /// planner. With `GREP_OPTIONS` in the environment the same line is asked about, because BSD grep
 /// puts the variable in front of its arguments and the audit is of the arguments alone: under
 /// `GREP_OPTIONS=-S` the walk follows a link out of the tree the line names. A variable no entry
-/// names is the control that keeps the proof. Rejects a proof read off the line without the
-/// environment the program is started with.
+/// names is the control that keeps the proof. Approved, the line's output reaches the planner as a
+/// reference to a quarantined slot and not as text. Rejects a proof read off the line without the
+/// environment the program is started with, and a run that drops the proof from the prompt but
+/// still labels the output trusted.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
@@ -47,6 +49,8 @@ fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
     unsafe { std::env::set_var("GREP_OPTIONS", "-S") };
     let (asked, result) =
         a_turn_with_result_of(&work, line, RunDecision::reject(), |w| trust_of(w, false));
+    let (approved_asked, approved) =
+        a_turn_with_result_of(&work, line, RunDecision::approve(), |w| trust_of(w, false));
     // SAFETY: as above.
     unsafe { std::env::remove_var("GREP_OPTIONS") };
     assert_eq!(
@@ -57,5 +61,21 @@ fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
     assert!(
         !result.contains("notes.txt"),
         "a refused line's output reached the planner: {result}"
+    );
+
+    // Approved, the line runs, and what it printed reaches the planner as a reference to a
+    // quarantined slot rather than as text: the proof that would have labelled it from `.` is gone.
+    assert_eq!(
+        approved_asked.len(),
+        1,
+        "the approved line was not asked about"
+    );
+    assert!(
+        approved.contains("[ref:"),
+        "an approved line whose grep inherits GREP_OPTIONS was not quarantined: {approved}"
+    );
+    assert!(
+        !approved.contains("notes.txt"),
+        "an approved line whose grep inherits GREP_OPTIONS showed the planner its output: {approved}"
     );
 }
