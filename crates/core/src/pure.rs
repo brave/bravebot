@@ -1028,31 +1028,10 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 
     let filter = entry_for(name)?;
 
-    // Each word's role, as far as the entry reads it. Past `--` a word is an operand however it is
-    // spelled, which is what the program itself does: reading `-i` after one as an option would
-    // leave a file the program opens out of the answer. The word after an option that takes the
-    // next word is its value and is never looked up. [`walk`] decides from the roles alone.
-    let mut roles: Vec<Argument> = Vec::with_capacity(args.len());
-    let mut only_operands_left = false;
-    let mut value_next = false;
-    for arg in args {
-        if value_next {
-            value_next = false;
-            roles.push(Argument::Value);
-            continue;
-        }
-        if only_operands_left {
-            roles.push(Argument::Operand);
-            continue;
-        }
-        let argument = recognise(filter, arg)?;
-        only_operands_left = argument == Argument::EndOfFlags;
-        value_next = matches!(
-            argument,
-            Argument::FlagTakingTheNextWord | Argument::InstructionInTheNextWord
-        );
-        roles.push(argument);
-    }
+    // What the entry makes of each word, were it read as an option. Which of these readings stand
+    // is decided by [`roles_of`] from the readings alone.
+    let recognised: Vec<Option<Argument>> = args.iter().map(|arg| recognise(filter, arg)).collect();
+    let roles = roles_of(&recognised)?;
     let Walked {
         operands: at,
         recursing,
@@ -1111,6 +1090,79 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
         positions: paths,
         working_directory,
     })
+}
+
+/// The role of each word of a call, given what [`recognise`] makes of each word read as an
+/// option, or `None` where a word that is read has no reading (CMDLINE-8).
+///
+/// The word after an option that takes the next word is its value and is not read. Past `--` a
+/// word is an operand however it is spelled, which is what the program itself does: reading `-i`
+/// after one as an option would leave a file the program opens out of the answer. Every other word
+/// has the role `recognise` gives it, which is never [`Argument::Value`].
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some ==> crate::spec::roles_follow(recognised@, r->Some_0@),
+        r is None ==> exists|i: int| 0 <= i < recognised.len() && crate::spec::unreadable(
+            #[trigger] recognised@[i],
+        ),
+))]
+fn roles_of(recognised: &[Option<Argument>]) -> Option<Vec<Argument>> {
+    let mut roles: Vec<Argument> = Vec::new();
+    let mut ended = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= recognised.len(),
+            roles.len() == at,
+            crate::spec::roles_follow(recognised@.take(at as int), roles@),
+            ended == crate::spec::ended_before(roles@, at as int),
+        decreases recognised.len() - at,
+    ))]
+    while at < recognised.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let a_value = at > 0 && takes_next(roles[at - 1]);
+        let role = if a_value {
+            Argument::Value
+        } else if ended {
+            Argument::Operand
+        } else {
+            match recognised[at] {
+                Some(Argument::Value) | None => {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(crate::spec::unreadable(recognised@[at as int]));
+                    }
+                    return None;
+                }
+                Some(role) => role,
+            }
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let pushed = roles@.push(role);
+            assert(recognised@.take(at as int + 1).drop_last() =~= recognised@.take(at as int));
+            assert(recognised@.take(at as int + 1)[at as int] == recognised@[at as int]);
+            if at > 0 {
+                assert(pushed[at as int - 1] == roles@[at as int - 1]);
+            }
+            crate::spec::lemma_ended_before_push(roles@, role);
+            crate::spec::lemma_roles_follow_push(
+                recognised@.take(at as int + 1),
+                roles@,
+                role,
+            );
+        }
+        if role == Argument::EndOfFlags {
+            ended = true;
+        }
+        roles.push(role);
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(recognised@.take(at as int) =~= recognised@);
+    }
+    Some(roles)
 }
 
 /// What [`walk`] found in a call: where its operands are, and whether an option made the call
