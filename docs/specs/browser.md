@@ -1313,7 +1313,7 @@ the line also has `--tool-timeout 120`, which `bravebot mcp add` takes in second
 
 ```
 bravebot mcp add brave-scripts -s user --ask-every-call --tool-timeout 120 --dir <directory> -- <path to>/bravebot-browser mcp --group scripts
-bravebot mcp add brave-input -s user --ask-every-call --tool-timeout 120 --choice click_element:element_number --choice type_text:element_number --choice select_option:element_number --dir <directory> -- <path to>/bravebot-browser mcp --group input
+bravebot mcp add brave-input -s user --ask-every-call --tool-timeout 120 --choice click_element:chosen_number --choice type_text:chosen_number --choice select_option:chosen_number --dir <directory> -- <path to>/bravebot-browser mcp --group input
 bravebot mcp add brave-input-trusted -s user --ask-every-call --tool-timeout 120 --dir <directory> -- <path to>/bravebot-browser mcp --group input-trusted
 bravebot mcp add brave-capture-trusted -s user --ask-every-call --tool-timeout 120 --dir <directory> -- <path to>/bravebot-browser mcp --group capture-trusted
 bravebot mcp add brave-console-trusted -s user --ask-every-call --tool-timeout 120 --dir <directory> -- <path to>/bravebot-browser mcp --group console-trusted
@@ -1325,13 +1325,14 @@ The server waits 90 seconds for the extension's reply to a call ([BROWSER-6](#BR
 agent's bound of 120 is above it, and the agent does not stop the server for a call that waited for
 the person.
 
-The line for `input` also has a `--choice` for each of its tools that takes `element_number`,
+The line for `input` also has a `--choice` for each of its tools that takes `chosen_number`,
 `click_element`, `type_text` and `select_option`, after `--tool-timeout 120` and before `--dir`. They
-declare that argument as one a choice may fill, and `bravebot mcp add` takes them because the line
-also has `--ask-every-call` ([SERVERS-22](mcp-servers.md#SERVERS-22)). No other line has one,
-`input-trusted` included, whose tools take a role and a name. The relay links no workspace crate, so
-the pairs are written out in `crates/browser/src/install.rs`, and a test holds them to the tools whose
-schema has `element_number`.
+declare that argument, and not `element_number`, as the one a choice may fill
+([ROUTE-10](routing.md#ROUTE-10)), and `bravebot mcp add` takes them because the line also has
+`--ask-every-call` ([SERVERS-22](mcp-servers.md#SERVERS-22)). No other line has one, `input-trusted`
+included, whose tools take a role and a name. The relay links no workspace crate, so the pairs are
+written out in `crates/browser/src/install.rs`, and a test holds them to the tools whose schema has
+`chosen_number`.
 
 The lines for `bookmarks-write` and `tabs-manage` also have an `--apply <tool>:<argument>=<kind>`
 for each argument a row of a manifest's `apply` step may fill, before
@@ -1407,8 +1408,8 @@ approve.
 `verified-by: bravebot_browser::install::a_declaration_names_the_group_in_the_alias_and_in_the_program_words`
 `verified-by: bravebot_browser::install::the_declaration_of_a_group_asked_every_call_says_so_before_the_program`
 `verified-by: bravebot_browser::install::the_declarations_of_scripts_the_input_groups_capture_trusted_console_trusted_upload_trusted_and_screen_ask_about_every_call_and_bound_a_call_above_the_servers_wait`
-`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_element_number_of_its_three_tools_as_taking_a_choice`
-`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_an_element_number`
+`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_chosen_number_of_its_three_tools_as_taking_a_choice`
+`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_a_chosen_number`
 `verified-by: bravebot_browser::install::no_preset_names_a_group_that_is_asked_about_every_call`
 `verified-by: bravebot_browser::install::a_name_is_one_shell_word_in_single_quotes_unless_it_is_made_of_plain_characters`
 `verified-by: bravebot_browser::install::a_declaration_quotes_the_directory_and_the_program`
@@ -1823,7 +1824,7 @@ private.
 `verified-by: by-construction (extension/tests/tools.test.mjs asserts that create_bookmark and create_bookmark_folder add the node in the folder with exactly the title asked for or where the browser puts it, send only the fields given, and report the title and folder the browser holds, that create_bookmark_folder refuses a title a folder already has, a built-in one included, and makes nothing, that an address that is not HTTP or HTTPS, text that is empty or not text and a folder that is no folder or several fail without a node being made, that move_bookmark and rename_bookmark find the bookmark at exactly the URL, fail saying how many for two or three and say nothing of them, fail for none and for a URL that only resembles one, move nothing for a folder that is not exactly one, and report what the browser holds, that add_reading_list_entry adds an unread entry unless told it was read, refuses a duplicate address and an entry the browser did not keep, and that update_reading_list_entry sends only the fields given, including a read of false, and refuses a call that changes nothing and an address with no entry; that a search by URL or title that answers with other nodes or entries makes none of them the bookmark, the folder or the entry changed; that a built-in folder at the top of the tree, which a search that leaves it out does not return, is named by its exact title by list_bookmark_folder, move_bookmark, create_bookmark and create_bookmark_folder, is found once when the search returns it too, is not named by another case, spelling or a bookmark at the top of the tree, and with a folder a person made with the same title names neither and moves nothing, and that list_bookmark_folder with no folder returns the title of each built-in folder and nothing else, up to the count; and that each tool refuses a URL at a listed site before the browser is asked for anything; extension/tests/activity.test.mjs asserts that these calls are logged with the group, tool, outcome and origin of the address and nothing of the title or folder; extension/tests/switches.test.mjs asserts that bookmarks-read and bookmarks-write keep their permissions for each other and that Off and Look turn the tools of bookmarks-write off; extension/tests/lifetimes.test.mjs asserts that a bookmark is added within the hour of bookmarks-write, refused after it, and that the worker then turns the group off; all run where the test under BROWSER-13 runs)`
 
 <a id="BROWSER-29"></a>
-### BROWSER-29: a video of a tab, acting in a frame, dragging by a distance and a processor's choice beyond `element_number` are not built
+### BROWSER-29: a video of a tab, acting in a frame, dragging by a distance and a choice for another tool or argument are not built
 
 The manifest declares none of `debugger`, `tabCapture` and `offscreen`, no group lists one, and no
 script of the extension calls one. The relay offers no tool named `capture_tab_video`. `input` was one
@@ -1832,7 +1833,7 @@ entry for pictures covered ([BROWSER-35](#BROWSER-35)), the file of a page that 
 covered ([BROWSER-40](#BROWSER-40)), `capture_screen` and a recording of a page as a GIF, which were
 the rest of `screen` ([BROWSER-42](#BROWSER-42)), `run_script`, which was the entry for `scripts`
 ([BROWSER-46](#BROWSER-46)), and a target a processor chooses from the numbered list, for the three
-tools of `input` that take `element_number` ([ROUTE-10](routing.md#ROUTE-10)). Each of the remaining
+tools of `input` that take `chosen_number` ([ROUTE-10](routing.md#ROUTE-10)). Each of the remaining
 entries below waits for a
 ruling that a maintainer of this repository makes, or for a browser to allow it. No code for one is
 written until a clause replaces its entry, in the change that adds the code. The options, the
@@ -1860,12 +1861,11 @@ what the person does on the tab for each call, how long a call waits for it, and
 carried, which is as a GIF of the four types or in a type that [MCP-6](mcp.md#MCP-6) is changed to take. The invoked path
 was not run, since a headless browser has no toolbar to click.
 
-**A target chosen by a processor, what is not built.** A processor's choice fills only `element_number`
-of `click_element`, `type_text` and `select_option`, and only where the declaration of the server
-names it ([SERVERS-22](mcp-servers.md#SERVERS-22)). A choice for another tool or argument, and a
-window that says a processor chose the element, are not built: the question the person is asked first
-says it, and the window shows the element as it does for a number the person gave
-([BROWSER-41](#BROWSER-41)).
+**A choice for another tool or argument, what is not built.** A processor's choice fills only
+`chosen_number` of `click_element`, `type_text` and `select_option`, and only where the declaration
+of the server names it ([SERVERS-22](mcp-servers.md#SERVERS-22)). A choice for another tool or
+argument is not built. The window says that a processor chose the number, distinct from
+`element_number`, a number the person gave ([BROWSER-34](#BROWSER-34), [BROWSER-41](#BROWSER-41)).
 
 **Why.** Each of the entries widens what a session can do in a person's browser, and each needs a
 clause of another spec to change or to be written first. A tool added before the ruling would put
@@ -2118,7 +2118,10 @@ permissions cover them. The tools that act on an element also take
 `option` and `switch`, and `name`, the accessible name, at most 200 characters. `click_element`,
 `type_text` and `select_option` take `element_number` in place of `role` and `name`: a whole number
 from 1 to 40, the number an element has in the last list `list_page_elements` made for that URL
-([BROWSER-41](#BROWSER-41)). One form is given and not both. `press_key`, `scroll_page` and
+([BROWSER-41](#BROWSER-41)). The same three take `chosen_number` in its place instead: the same
+kind of number, carried into the call after a processor chose it from that list and the person
+answered the call ([ROUTE-10](routing.md#ROUTE-10)). Exactly one of `role` and `name`,
+`element_number` and `chosen_number` is given. `press_key`, `scroll_page` and
 `wait_for_element` take no number, since they act on the element with the focus, on none, or wait
 for one a list may not have yet. `click_element` takes
 `button`, `left` or `right`, and `count`, 1 or 2, and not both a right button and a count of 2.
@@ -2127,9 +2130,9 @@ option, at most 200 characters. `press_key` takes `key`, one of `Enter`, `Escape
 `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp` and `PageDown`, alone.
 `scroll_page` takes `direction`, `up`, `down`, `top` or `bottom`, and `pages`, 1 to 5. `wait_for_element`
 takes `seconds`, 1 to 30, 10 where none is given. A word outside these lists and a number outside
-these ranges fail before a tab or a page is reached, and so does a call that gives a number with a
-role or a name. No tool takes a selector, a node id, a coordinate or a tab id, and an argument that
-is not listed is dropped.
+these ranges fail before a tab or a page is reached, and so does a call that gives a role or a name
+together with `element_number` or `chosen_number`, or both of those together. No tool takes a
+selector, a node id, a coordinate or a tab id, and an argument that is not listed is dropped.
 
 **The page.** The extension runs the functions it holds, `inPage`, `scrollInPage` and
 `clearOutlineInPage` in `extension/input.js`, with `chrome.scripting.executeScript` in the top frame
@@ -2145,8 +2148,8 @@ property of its own, such as `action`, `method`, `elements`, `length`, `parentEl
 same for an image, form or frame with a name. Every function injected into a page therefore reads
 a node through its prototype with the receiver the node (`pageReads` in `extension/input.js`) and
 never by the node's own property, for the destination of a link or a form, for the tree, and for
-every other property. An `element_number` does not reach the page: the page is given the
-place in the document and the fingerprint that the list kept for it. The elements are those of the top document and of the open and
+every other property. Neither an `element_number` nor a `chosen_number` reaches the page: the page
+is given the place in the document and the fingerprint that the list kept for it. The elements are those of the top document and of the open and
 closed shadow roots in it. A frame is not entered. The role of an element is its `role` attribute, if
 a word of it is on the list, or the role its tag gives it. Its accessible name is computed from
 `aria-labelledby`, `aria-label`, its labels, a button's value, an image's alt text, its content for
@@ -2159,8 +2162,8 @@ displayed, and is not counted, when it or an element above it is not rendered, i
 transparent, is hidden by `hidden` or `aria-hidden`, or is one pixel or less across. Where the only
 elements with that role and name are not displayed the call says so.
 
-**One element, by number.** A call with an `element_number` resolves to the element that number had
-in the list kept for that URL ([BROWSER-41](#BROWSER-41)). It is refused, before a page is reached,
+**One element, by number.** A call with an `element_number` or a `chosen_number` resolves to the
+element that number had in the list kept for that URL ([BROWSER-41](#BROWSER-41)). It is refused, before a page is reached,
 where no list was made, where the list was made for another URL or is more than five minutes old, and
 where the number is past the end of the list. The page then finds the element at the place the list
 recorded and accepts it only if it is displayed and has the tag, role, name, place and destination
@@ -2242,7 +2245,7 @@ design document lists, which fail by finding no element or more than one, and no
 wrongly without the person seeing the element.
 
 `verified-by: by-construction (extension/tests/input.test.mjs asserts, against a fake page, that a click is made only after the window's token, with the element, its role, name, text, target and rectangle shown, that a name matching none or several fails with the count and no word of the page, that a hidden element is not counted, that the accessible name and the role are the ones named here, that open and closed shadow roots are entered and a frame is not, that a password field, a card field and a file chooser are refused for every action and for a key, that a covered, disabled, off-screen, swapped, moved, renamed or navigated element is not acted on, that performAction refuses without a token, with another's and a second time, that the call and the reply and the log hold no word of the page, that the injected function holds no way to run, parse or select with a string and a hostile word reaches none, that typing and choosing and keys and scrolling and waiting do as described, and that every argument is checked before a tab is reached; that over a fake page whose nodes can be clobbered, a form with a control named for each property it has is read, listed and acted on exactly as one without, with the destination of a form-submitting control the form's real action, that no function injected into a page reads a node by its name, with the three lines of pageReads in each that calls them, that a list is not held for ever by a parent that is never null, that the outline of an earlier action is found among the world's own globals, that a name, a text and a destination reach the window whole up to 2,000 characters and an element with a longer one, or a tab address longer than that, is refused before the window opens, that waiting finds an element whatever the length of its words, and that a page that never lets an injected function finish fails the call after 15 seconds and the next action is not refused as busy, and that the six tools and list_page_elements refuse a URL that is not HTTP or HTTPS before a tab or a page is reached, and that where a click goes is the address of the link around the element, of the button that is or is around it, and for a field of the form's first submit button, the innermost deciding, that a link inside the element is not followed or shown, that an image map and a field in a link to another place than its form's are unknown, that the list and the blocked sites judge by the same place, leaving out an unknown one while a site is blocked, and that an element whose place changes or stops being unknown after the window is not clicked; extension/tests/tools.test.mjs asserts the same clobbering for the links, forms and text of a page, and that a tool that manages a tab still names a tab at an address that is not on the web; extension/tests/confirmation.test.mjs asserts that approve is called only by the window's own code and spent only by the tools that act; it runs where the test under BROWSER-13 runs)`
-`verified-by: by-construction (extension/tests/numbering.test.mjs asserts that a number resolves to the element it was given to, that two elements with one role and name are told apart by number, and that the window is told the number and the place among the displayed elements of that role and name, and is told neither for an element named by its role and name, that each of the three tools takes a number, that the window is shown the same description as for a role and a name, that a swapped, renamed, retargeted, hidden, moved or removed element, a page that left, a page that changed while the window waited, and a request for a place with no fingerprint each leave the page untouched and the person not asked, that a field turned into a password field is refused as one, and that the number is checked with the other arguments before a tab or page is reached and is not given with a role or a name; and that the blocked sites and the destination column are judged on the whole address of a link; it runs where the test under BROWSER-13 runs)`
+`verified-by: by-construction (extension/tests/numbering.test.mjs asserts that a number resolves to the element it was given to, that two elements with one role and name are told apart by number, and that the window is told the number and the place among the displayed elements of that role and name, and is told neither for an element named by its role and name, that each of the three tools takes an element_number or a chosen_number and resolves either the same way, that chosen_number is marked for the window as a processor's choice and element_number is not, that the window is shown the same description as for a role and a name, that a swapped, renamed, retargeted, hidden, moved or removed element, a page that left, a page that changed while the window waited, and a request for a place with no fingerprint each leave the page untouched and the person not asked, that a field turned into a password field is refused as one, and that the number is checked with the other arguments before a tab or page is reached, is not given with a role or a name, and element_number and chosen_number are not given together; and that the blocked sites and the destination column are judged on the whole address of a link; it runs where the test under BROWSER-13 runs)`
 `verified-by: bravebot_browser::extension::the_input_tools_offer_the_lists_of_words_the_extension_accepts`
 `verified-by: bravebot_browser::extension::the_entries_that_wait_for_a_ruling_have_no_tool_permission_or_call`
 `verified-by: bravebot_browser::tools::the_input_tools_are_offered_by_the_server_of_input_alone`
@@ -2266,7 +2269,10 @@ word `unknown` in a box of its own where that cannot be told. A page chose the l
 named by the number a list gave it ([BROWSER-41](#BROWSER-41)), the window also shows that number and
 which of the displayed elements with the same role and name it is, such as `2 in the last list, 2 of 3
 with this role and name`, so that two elements the page words alike are told apart in the window and
-not only by the outline. These are whole numbers the extension made and words of the window's own, and
+not only by the outline. When the number was `chosen_number`, a number a processor chose and not the
+person ([ROUTE-10](routing.md#ROUTE-10)), the line also says so, as `2 in the last list, chosen by a
+processor, 2 of 3 with this role and name`, so the person knows which kind of number they are
+allowing (BROWSER-29). These are whole numbers the extension made and words of the window's own, and
 a number or a place that is not whole numbers cannot be shown. Each of the five is given to the
 window whole, and the window cuts it to a fixed length (200 characters for the name and the tag,
 80 for the text, 200 for where it goes, 300 for the address) and says how many characters it left
@@ -2394,7 +2400,7 @@ question at a time, a page or a session cannot put a question behind another. Th
 see what a page's own script does when the click arrives, so the window shows the element and its
 destination and not the effect.
 
-`verified-by: by-construction (extension/tests/confirmation.test.mjs asserts, with the page of the window and the worker both run for real over a fake browser, that the window opens as a small popup of the extension's page and shows the action, the page and the element as text, that Deny has the focus and Allow once is not available for a second after the window is shown or comes back to the front and not out of front, that a click a script made or with no user activation does not allow, that Allow once gives a token for that resolution once and closes the window, that Deny, Escape, a closed window, a closed port and the time limit each deny with their reason and give no token, that an answer other than allow true denies, that a second question is refused and the first is not disturbed, that a window that cannot be opened is a failure, that a window the browser never says it opened does not hold the question, which the time limit ends, and a window that opens later is sent away and closes itself, that a browser which does not answer the closing of the window holds the end of the question for CLOSE_WAIT_MS and no longer whether the person allowed or denied, that only the window opened for the question can answer, once, and a window with no question or from before a restart is sent away, that a worker that stops leaves a denial and the window ends itself, that the window sends a message every 15 seconds while it waits and stops when answered, that markup in a name is shown as text and control, direction and invisible characters are marked with their code points, that every word is cut to its limit and typed text is shown whole, that a description the window cannot show whole cannot be allowed, that windows an earlier worker left are closed, that the scripts never turn a string into markup or code, that the page loads nothing and has no inline script, style or handler, that the wait line, the status and the buttons are one bar fixed at the foot of the window, that Allow once is not available until a box that scrolls has been scrolled to its end, with the second still counted, the box read after a scroll back or after the window leaves the front and returns, and the reading started again by a window made another size, that a box that is not laid out is not read while a box that holds what it shows and the hidden box of a call that carries nothing leave Allow once as it was, that a combining mark after a letter is text up to three times and every other one is marked, a name of a letter and 200 marks being a letter, three marks and the rest marked, while accented, Vietnamese, Thai and Arabic text keep their marks, that a variation selector inside a name in the code of run_script is written out, that the site and the address are in boxes taller than five lines and not taller than 16em, that every row of the page's words is cut off at its box, that the destination comes before the role, tag, name and text, which are each a box of at most five lines that scrolls and shows its scroll bar, and the typed text is below them, that the window is wide enough for the browser's debugging notice, that a destination that cannot be told is the window's own mark and a page's word of the same letters is text and a note that is not a plain yes cannot be shown, that an element named by its number is shown with that number and its place among the elements of its name and one named otherwise with neither, that a number or place that is not whole numbers cannot be allowed, that every action of this extension but run_script acts on an element, says so in its row and shows its block, and that run_script acts on none and shows the code whole as lines instead (BROWSER-46), that the heading and the title name the extension by its manifest, that a confirmation made for another page opens that page and takes an answer from that page alone, that the manifest has no web accessible resource, content script or external connection, and that approve is called only by the window's own code and spent only by the tools that act; extension/tests/unseen.test.mjs asserts, for both copies of shown.js, that each kind of character a person cannot see is marked by its code point, that every character in the ranges of crates/core/tests/draws-as-nothing.json, which bravebot_core::invisible::the_list_holds_every_block_that_draws_as_nothing_and_no_ordinary_character holds draws_as_nothing to for every code point, is marked after a letter and after a combining mark, that the character the file lists as left unmarked, U+FFFC, is shown as it is, and that the variation selectors, the Mongolian free variation selectors and the Khmer inherent vowels, which a name in JavaScript may hold, are marked in code; extension/tests/shared.test.mjs asserts that the files the window shares with the second extension are listed, import only each other and the files each extension writes for itself, and, where the second extension holds a copy, are the same bytes in it; extension/tests/input.test.mjs asserts that the outline is a closed shadow root with no word of the page and no pointer event, placed at the element, that it is removed whichever way the question ends and before the click, that the tab is brought forward before the window asks, that only one action waits at a time, that where a link or form goes is part of what was shown, and that the page is reached only by the three fixed functions; extension/tests/trusted.test.mjs asserts that a call waiting for the second extension holds the place, so that another call of the group and an action on an element are refused and send nothing, and that the place is free again however the call ended; extension/tests/options.test.mjs asserts what the options page says of the window; all run where the test under BROWSER-13 runs)`
+`verified-by: by-construction (extension/tests/confirmation.test.mjs asserts, with the page of the window and the worker both run for real over a fake browser, that the window opens as a small popup of the extension's page and shows the action, the page and the element as text, that Deny has the focus and Allow once is not available for a second after the window is shown or comes back to the front and not out of front, that a click a script made or with no user activation does not allow, that Allow once gives a token for that resolution once and closes the window, that Deny, Escape, a closed window, a closed port and the time limit each deny with their reason and give no token, that an answer other than allow true denies, that a second question is refused and the first is not disturbed, that a window that cannot be opened is a failure, that a window the browser never says it opened does not hold the question, which the time limit ends, and a window that opens later is sent away and closes itself, that a browser which does not answer the closing of the window holds the end of the question for CLOSE_WAIT_MS and no longer whether the person allowed or denied, that only the window opened for the question can answer, once, and a window with no question or from before a restart is sent away, that a worker that stops leaves a denial and the window ends itself, that the window sends a message every 15 seconds while it waits and stops when answered, that markup in a name is shown as text and control, direction and invisible characters are marked with their code points, that every word is cut to its limit and typed text is shown whole, that a description the window cannot show whole cannot be allowed, that windows an earlier worker left are closed, that the scripts never turn a string into markup or code, that the page loads nothing and has no inline script, style or handler, that the wait line, the status and the buttons are one bar fixed at the foot of the window, that Allow once is not available until a box that scrolls has been scrolled to its end, with the second still counted, the box read after a scroll back or after the window leaves the front and returns, and the reading started again by a window made another size, that a box that is not laid out is not read while a box that holds what it shows and the hidden box of a call that carries nothing leave Allow once as it was, that a combining mark after a letter is text up to three times and every other one is marked, a name of a letter and 200 marks being a letter, three marks and the rest marked, while accented, Vietnamese, Thai and Arabic text keep their marks, that a variation selector inside a name in the code of run_script is written out, that the site and the address are in boxes taller than five lines and not taller than 16em, that every row of the page's words is cut off at its box, that the destination comes before the role, tag, name and text, which are each a box of at most five lines that scrolls and shows its scroll bar, and the typed text is below them, that the window is wide enough for the browser's debugging notice, that a destination that cannot be told is the window's own mark and a page's word of the same letters is text and a note that is not a plain yes cannot be shown, that an element named by its number is shown with that number and its place among the elements of its name and one named otherwise with neither, that an element named by chosen_number is shown with a line that also says a processor chose the number and one named by element_number is not, that a number or place that is not whole numbers cannot be allowed, that every action of this extension but run_script acts on an element, says so in its row and shows its block, and that run_script acts on none and shows the code whole as lines instead (BROWSER-46), that the heading and the title name the extension by its manifest, that a confirmation made for another page opens that page and takes an answer from that page alone, that the manifest has no web accessible resource, content script or external connection, and that approve is called only by the window's own code and spent only by the tools that act; extension/tests/unseen.test.mjs asserts, for both copies of shown.js, that each kind of character a person cannot see is marked by its code point, that every character in the ranges of crates/core/tests/draws-as-nothing.json, which bravebot_core::invisible::the_list_holds_every_block_that_draws_as_nothing_and_no_ordinary_character holds draws_as_nothing to for every code point, is marked after a letter and after a combining mark, that the character the file lists as left unmarked, U+FFFC, is shown as it is, and that the variation selectors, the Mongolian free variation selectors and the Khmer inherent vowels, which a name in JavaScript may hold, are marked in code; extension/tests/shared.test.mjs asserts that the files the window shares with the second extension are listed, import only each other and the files each extension writes for itself, and, where the second extension holds a copy, are the same bytes in it; extension/tests/input.test.mjs asserts that the outline is a closed shadow root with no word of the page and no pointer event, placed at the element, that it is removed whichever way the question ends and before the click, that the tab is brought forward before the window asks, that only one action waits at a time, that where a link or form goes is part of what was shown, and that the page is reached only by the three fixed functions; extension/tests/trusted.test.mjs asserts that a call waiting for the second extension holds the place, so that another call of the group and an action on an element are refused and send nothing, and that the place is free again however the call ended; extension/tests/options.test.mjs asserts what the options page says of the window; all run where the test under BROWSER-13 runs)`
 `verified-by: bravebot_browser::extension::the_wait_for_input_is_longer_than_the_persons_and_the_declared_bound_is_longer_still`
 `verified-by: bravebot_browser::server::a_call_to_input_waits_for_the_extension_as_long_as_a_person_does_and_others_do_not`
 
@@ -3134,19 +3140,20 @@ from the time it was made. It is forgotten when a group that lists `list_page_el
 when such a group is turned on. A stored list that is not an address, a time and at most 40 elements with a
 place and a fingerprint is no list.
 
-**A number.** `element_number` is checked with the other arguments of the call, before a tab or a page
-is reached ([BROWSER-33](#BROWSER-33)). The extension then refuses it, with a sentence of its own that
-holds no word of a page, where no list was made, where the list was made for another URL, where it is
-more than five minutes old and where the number is past the last element. The page is given the place
-and the fingerprint that the list kept for the number and nothing the planner wrote. It accepts the
-element at that place only if it is displayed and has that fingerprint, so a swapped, renamed,
-retargeted, hidden, moved or removed element is refused, nothing is done and the person is not asked.
-The element is then shown, outlined and acted on after the person allows it, as for a role and a name
-([BROWSER-34](#BROWSER-34)), and the window also shows its number and which of the displayed elements
-with its role and name it is, which the page works out in the same call by counting them in document
-order. The number reaches the extension as `element_number` whoever supplied it: the person through
-the planner, or a processor through [ROUTE-10](routing.md#ROUTE-10). The extension does not know
-which, and the question the person is asked first says.
+**A number.** `element_number` or `chosen_number` is checked with the other arguments of the call,
+before a tab or a page is reached ([BROWSER-33](#BROWSER-33)). The extension then refuses it, with a
+sentence of its own that holds no word of a page, where no list was made, where the list was made for
+another URL, where it is more than five minutes old and where the number is past the last element.
+The page is given the place and the fingerprint that the list kept for the number and nothing the
+planner wrote. It accepts the element at that place only if it is displayed and has that fingerprint,
+so a swapped, renamed, retargeted, hidden, moved or removed element is refused, nothing is done and the
+person is not asked. The element is then shown, outlined and acted on after the person allows it, as
+for a role and a name ([BROWSER-34](#BROWSER-34)), and the window also shows its number and which of
+the displayed elements with its role and name it is, which the page works out in the same call by
+counting them in document order. The person's number reaches the extension as `element_number`, and a
+processor's choice, through [ROUTE-10](routing.md#ROUTE-10), as `chosen_number`: the extension treats
+the two the same but for the word the window says of them, and the window says that a processor chose
+a `chosen_number` and says nothing of the kind for an `element_number` ([BROWSER-29](#BROWSER-29)).
 
 **What comes back.** The text of the list is the tool's result, which is untrusted and private
 ([MCP-1](mcp.md#MCP-1)). The person reads it in the transcript

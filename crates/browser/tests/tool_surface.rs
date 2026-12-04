@@ -54,7 +54,10 @@ const JUDGEABLE: &[&str] = &[
     // the number of a line of the list `list_page_elements` made, which the person read in the
     // transcript, next to the role and name of the element on that line; the extension shows the
     // element itself in a window, and the number says nothing the person cannot check against
-    // the list.
+    // the list. `chosen_number` is the same kind of number, carried into the call after a
+    // processor chose it from that list and the person answered the call (ROUTE-10); the window
+    // says that a processor chose it.
+    "chosen_number",
     "count",
     "element_number",
     "end",

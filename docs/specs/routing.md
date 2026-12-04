@@ -391,8 +391,11 @@ reference of its own kind. A choice names no file, so it is not a destination
 
 **One argument of one tool.** A choice may fill an argument only where a person's declaration of the
 server names that tool and that argument as taking one ([SERVERS-22](mcp-servers.md#SERVERS-22)).
-`bravebot-browser install --groups` prints the declaration of `input` with `element_number` of
-`click_element`, `type_text` and `select_option`. The planner names the choice as `<argument>_ref`,
+`bravebot-browser install --groups` prints the declaration of `input` with `chosen_number` of
+`click_element`, `type_text` and `select_option`, the argument each takes in place of
+`element_number`, the one a person's own number fills, so the window can say which kind of number
+it is asking the person to allow ([BROWSER-29](browser.md#BROWSER-29),
+[BROWSER-34](browser.md#BROWSER-34)). The planner names the choice as `<argument>_ref`,
 from a context that has met nothing untrusted ([LABEL-5](labels.md#LABEL-5),
 [MCP-14](mcp.md#MCP-14)).
 
@@ -419,8 +422,9 @@ happens or what a 0 means.
 round, so it decides which element the person is asked about. The person can allow or deny and is
 given no list to choose from in the question, which shows the number and that a processor chose it
 and not the line the number stands for. A person who allows without comparing the element with what
-they asked has let the page choose. The window shows the element, and the extension does not know
-who supplied the number. What the page's own script does when the click arrives is not shown
+they asked has let the page choose. The window shows the element, and says that a processor chose
+the number, distinct from a number the person gave ([BROWSER-29](browser.md#BROWSER-29)). What the
+page's own script does when the click arrives is not shown
 ([BROWSER-34](browser.md#BROWSER-34)). A call whose other arguments are private is asked about and
 refused after the answer. The read of the answer is the ninth of the
 [Known costs](labels.md#known-costs). A page can also make the processor's request fail, and the
@@ -475,7 +479,7 @@ runs code is built without them.
    ([ROUTE-9](#ROUTE-9)). The one number a processor's answer can supply is the integer of
    [ROUTE-10](#ROUTE-10), which a declaration names for an argument of one tool, and the table the
    relay prints its declarations from (`CHOICES` in `crates/browser/src/install.rs`) names
-   `element_number` of the three `input` tools and no argument of `scripts`. This process carries `code`
+   `chosen_number` of the three `input` tools and no argument of `scripts`. This process carries `code`
    to the server and compares it with nothing and branches on none of it. The one reading of it is the
    drawing of the question (condition 2), which splits it into lines and writes out the characters a
    person cannot tell from another or from nothing, as a command or a file name is drawn, and nothing

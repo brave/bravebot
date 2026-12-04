@@ -521,6 +521,48 @@ test("the window is told the number of the element and which of the displayed el
   }
 });
 
+// ROUTE-10, BROWSER-29: a processor's choice fills chosen_number in place of
+// element_number, and the window is told so, so the person knows which kind of
+// number they are allowing.
+test("chosen_number resolves the element element_number would, and marks the window that a processor chose it, which element_number does not", async () => {
+  const fake = shop([button("pay", "Pay now"), button("later", "Pay later")]);
+  const chrome = browser({ fakes: { 1: fake } });
+  const asked = window();
+  const text = await list(chrome);
+  const number = numberOf(text, "button", "Pay now");
+
+  const chosen = await call(chrome, "click_element", { url: SHOP, chosen_number: number });
+  assert.equal(chosen.result.status, "clicked");
+  assert.deepEqual(asked.at(-1).description.number, number);
+  assert.equal(asked.at(-1).description.chosen, true);
+
+  const given = await call(chrome, "click_element", { url: SHOP, element_number: number });
+  assert.equal(given.result.status, "clicked");
+  assert.deepEqual(asked.at(-1).description.number, number);
+  assert.equal("chosen" in asked.at(-1).description, false);
+});
+
+test("chosen_number is given instead of a role and a name, instead of element_number, and not with either", async () => {
+  const fake = shop([button("pay", "Pay now")]);
+  const chrome = browser({ fakes: { 1: fake } });
+  window();
+  await list(chrome);
+  const bad = [
+    [{ chosen_number: 0 }, /chosen_number must be a whole number from 1 to 40/],
+    [{ chosen_number: 41 }, /chosen_number must be a whole number from 1 to 40/],
+    [{ chosen_number: 1.5 }, /chosen_number must be a whole number/],
+    [{ chosen_number: "1" }, /chosen_number must be a whole number/],
+    [{ chosen_number: 1, role: "button" }, /not more than one/],
+    [{ chosen_number: 1, name: "Pay now" }, /not more than one/],
+    [{ chosen_number: 1, element_number: 1 }, /not more than one/],
+  ];
+  for (const [given, message] of bad) {
+    const reply = await call(chrome, "click_element", { url: SHOP, ...given });
+    assert.match(reply.error?.message ?? "", message, JSON.stringify(given));
+    assert.equal(reply.error.code, -32602, JSON.stringify(given));
+  }
+});
+
 // What the page is asked: the place and the fingerprint that the list kept, and
 // nothing the planner wrote.
 test("the page is given the place and the fingerprint the list kept for the number, and no word of the call", async () => {
