@@ -436,6 +436,24 @@ mod tests {
         assert!(!withheld_value("GIT_SSL_CAINFO", "/safe/ca.pem"));
     }
 
+    /// SANDBOX-30: the OpenSSL configuration and module names apply to the `ssh` git starts for an
+    /// `ssh://` source, and each is kept only outside the directories a stage may write.
+    ///
+    /// Rejects: a start that leaves `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` or
+    /// `OPENSSL_ENGINES` as the person set it, so an OpenSSL-linked `ssh` loads a provider a stage
+    /// wrote, and one that removes a directory outside every one. `OPENSSL_CONF` names a file that
+    /// does not exist here, so it has no keep case in this test.
+    #[test]
+    fn the_openssl_names_apply_to_the_ssh_git_starts() {
+        assert!(withheld_value("OPENSSL_CONF", "/stage/openssl.cnf"));
+        assert!(withheld_value("OPENSSL_CONF", "openssl.cnf"));
+        for name in ["OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "OPENSSL_ENGINES"] {
+            assert!(withheld_value(name, "/stage/modules"), "{name}");
+            assert!(withheld_value(name, "modules"), "{name}: relative");
+            assert!(!withheld_value(name, "/safe/modules"), "{name}");
+        }
+    }
+
     /// CRED-14: this agent's own credentials, and the variables that move the repository a step
     /// works in, never reach git.
     ///

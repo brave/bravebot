@@ -642,7 +642,15 @@ pub const CODE_SELECTORS: &[(&str, Names)] = &[
     ("DEVELOPER_DIR", Names::Directory),
     ("GIT_EXEC_PATH", Names::Directory),
     ("XDG_DATA_DIRS", Names::Directories),
-    // Options and inline configuration.
+    // The OpenSSL a program is linked to reads these when it initialises: a configuration file
+    // that names a provider or engine library to load, the directory its `.include` lines are read
+    // from, and the directories provider modules and engines are loaded from. OpenSSL 1.1.1 and 3.x
+    // read them for any program linked to libcrypto, as `ssh` and `ssh-keygen` are on a host whose
+    // OpenSSH is built against OpenSSL.
+    selectors::OPENSSL_CONF,
+    selectors::OPENSSL_CONF_INCLUDE,
+    selectors::OPENSSL_MODULES,
+    selectors::OPENSSL_ENGINES,
     ("NODE_OPTIONS", Names::Options),
     ("RUBYOPT", Names::Options),
     ("PERL5OPT", Names::Options),
@@ -1200,6 +1208,8 @@ pub mod selectors {
     pub const BROWSER: (&str, Names) = ("BROWSER", Names::Commands);
     /// A configuration file of the OpenSSL a program loads, which can load a provider module.
     pub const OPENSSL_CONF: (&str, Names) = ("OPENSSL_CONF", Names::File);
+    /// The directory OpenSSL reads the files of a configuration `.include` line from.
+    pub const OPENSSL_CONF_INCLUDE: (&str, Names) = ("OPENSSL_CONF_INCLUDE", Names::Directory);
     /// The directory OpenSSL loads provider modules from.
     pub const OPENSSL_MODULES: (&str, Names) = ("OPENSSL_MODULES", Names::Directory);
     /// The directory OpenSSL loads dynamic engines from.
@@ -3115,6 +3125,10 @@ mod tests {
             "DEVELOPER_DIR",
             "GIT_EXEC_PATH",
             "XDG_DATA_DIRS",
+            "OPENSSL_CONF",
+            "OPENSSL_CONF_INCLUDE",
+            "OPENSSL_MODULES",
+            "OPENSSL_ENGINES",
             "NODE_OPTIONS",
             "RUBYOPT",
             "PERL5OPT",
@@ -3612,13 +3626,15 @@ mod tests {
         assert!(checked("PYTHONPLATLIBDIR", &safe, &session));
     }
 
-    /// The regression it rejects: the shared OpenSSL directory names kept when they name a place a
-    /// stage may write, which loads a provider module or an engine from it, or removed when they
-    /// name a directory outside every one.
+    /// The regression it rejects: the shared OpenSSL names kept when they name a place a stage may
+    /// write, which loads a provider module or an engine from it, or removed when they name a file
+    /// or directory outside every one. `OPENSSL_CONF` is a file and the other three are
+    /// directories.
     #[cfg(unix)]
     #[test]
-    fn the_openssl_module_and_engine_directories_are_judged_as_directories() {
-        let (session, safe, planted, _genuine) = planted_and_genuine("t5o");
+    fn the_openssl_names_are_judged_as_a_file_and_as_directories() {
+        let (session, safe, planted, genuine) = planted_and_genuine("t5o");
+        let planted_file = planted.clone();
         let planted = planted.parent().unwrap().to_path_buf();
         let one = |(name, kind): (&str, Names), value: &Path| {
             removes(
@@ -3635,6 +3651,12 @@ mod tests {
         assert!(one(selectors::OPENSSL_ENGINES, &planted));
         assert!(!one(selectors::OPENSSL_ENGINES, &safe));
         assert!(one(selectors::OPENSSL_ENGINES, Path::new("engines")));
+        assert!(one(selectors::OPENSSL_CONF_INCLUDE, &planted));
+        assert!(!one(selectors::OPENSSL_CONF_INCLUDE, &safe));
+        assert!(one(selectors::OPENSSL_CONF_INCLUDE, Path::new("include")));
+        assert!(one(selectors::OPENSSL_CONF, &planted_file));
+        assert!(!one(selectors::OPENSSL_CONF, &genuine));
+        assert!(one(selectors::OPENSSL_CONF, Path::new("openssl.cnf")));
     }
 
     /// The regression it rejects: skipping a value that cannot be converted to text, which keeps a

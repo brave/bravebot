@@ -4825,9 +4825,18 @@ file. A new spawn that looks a name up through
   | Variable | Names |
   |---|---|
   | `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `MUSL_LOCPATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_VERSIONED_LIBRARY_PATH`, `DYLD_VERSIONED_FRAMEWORK_PATH`, `PYTHONPATH`, `XDG_DATA_DIRS`, `PYENV_HOOK_PATH` | a list of directories (`Names::Directories`), split as `PATH` is |
-  | `LD_ORIGIN_PATH`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `PYTHONHOME`, `DEVELOPER_DIR`, `GIT_EXEC_PATH`, `ASDF_DATA_DIR`, `PYENV_ROOT` | one directory (`Names::Directory`) |
-  | `BASH_ENV`, `ASDF_CONFIG_FILE` | one file (`Names::File`) |
+  | `LD_ORIGIN_PATH`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `PYTHONHOME`, `DEVELOPER_DIR`, `GIT_EXEC_PATH`, `ASDF_DATA_DIR`, `PYENV_ROOT`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES`, `OPENSSL_ENGINES` | one directory (`Names::Directory`) |
+  | `BASH_ENV`, `ASDF_CONFIG_FILE`, `OPENSSL_CONF` | one file (`Names::File`) |
   | `NODE_OPTIONS`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `CLOUDSDK_PYTHON_ARGS`, `NLSPATH`, `SHELLOPTS`, `PS4`, `PYENV_VERSION`, `PYTHONPLATLIBDIR`, every `GIT_CONFIG_` name, every `BASH_FUNC_` name and every `ASDF_<tool>_VERSION` name | options or configuration (`Names::Options`), which can name code whatever they hold |
+
+  The four `OPENSSL_` names are in the generic table and not in one program's list because any
+  program linked to OpenSSL reads them when its library initialises, and `ssh` and `ssh-keygen` are
+  such programs on a host whose OpenSSH is built against OpenSSL. `OPENSSL_CONF` names a
+  configuration file whose `providers` or `engines` section names a library to load,
+  `OPENSSL_CONF_INCLUDE` is where its `.include` lines are read from, and `OPENSSL_MODULES` and
+  `OPENSSL_ENGINES` are the directories provider modules and engines are loaded from. They are
+  defined once in `programs::selectors`, where the AWS CLI, `gcloud` and the usability suite take
+  them from. What was run for them is in "What a checked start does not cover".
 
   `SHELLOPTS`, `PS4`, `BASH_FUNC_` and the asdf and pyenv names are in the generic table and not in
   one program's list because an asdf or pyenv shim is a `#!/usr/bin/env bash` script that is found
@@ -5018,9 +5027,7 @@ file. A new spawn that looks a name up through
   `GCC_EXEC_PREFIX` of the compiler driver it starts), `cargo` (with `rustc`, `rustdoc`, `rustup`,
   the `BROWSER` and `CARGO_DOC_BROWSER` of `cargo doc --open`, the credential providers, and the
   `CROSS_COMPILE`, `RANLIB`, `NVCC`, `ARFLAGS` and `RANLIBFLAGS` the `cc` crate reads),
-  `npm` (`NODE_PATH`), `python3` (`_PYTHON_SYSCONFIGDATA_NAME`, and `OPENSSL_CONF`,
-  `OPENSSL_MODULES` and
-  `OPENSSL_ENGINES` through the constants in `programs::selectors`) and `go` (with the C
+  `npm` (`NODE_PATH`), `python3` (`_PYTHON_SYSCONFIGDATA_NAME`) and `go` (with the C
   compiler, `pkg-config`, `GOAUTH` and the linker and compiler flags a cgo build reads) read to
   choose code, and it matches by form `CARGO_TARGET_<triple>_LINKER`, `_RUNNER`, `_RUSTFLAGS` and
   `_RUSTDOCFLAGS`, `CARGO_CREDENTIAL_ALIAS_<name>`, make's `COMPILE.<suffix>`, `LINK.<suffix>`,
@@ -5440,6 +5447,11 @@ file. A new spawn that looks a name up through
   | `SSH_PKCS11_HELPER` | options | the program `ssh-pkcs11-client` execs for a PKCS#11 provider |
   | `DEVELOPER_DIR` | a directory | where the macOS `/usr/bin/git` shim finds the toolchain it runs, such as `usr/bin/xcrun` |
 
+  The generic table covers the OpenSSL names for these programs: `ssh` and `ssh-keygen` read
+  `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` when they are
+  linked to OpenSSL, and each is removed when it is relative, names nothing, or is in a directory a
+  stage may write.
+
   `started` also sets `SHELL` to `/bin/sh` whatever the person's is, because `ssh` runs a
   `ProxyCommand` or a `LocalCommand` with `$SHELL -c`. `SHELL` is set and not checked, since the
   person's shell has no use here. The tests in `crates/cli/src/push_identity.rs` hand `started` an
@@ -5460,6 +5472,9 @@ file. A new spawn that looks a name up through
   | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER` | options | as in the table above, for the `ssh` that `git` starts |
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
+
+  The generic table also removes the four `OPENSSL_` names from this start, for the `ssh` that
+  `git` starts for an `ssh://` source ([PLUGIN-3](plugins.md#PLUGIN-3)).
 
   `GIT_SSL_*` name a certificate or a key and no program, so they are left as set. The start removes
   `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
@@ -5604,6 +5619,16 @@ shown by running the program, or not entirely:
   clipboard tool and of the inhibitor (below, #3808); `make`, `cargo`, `npm`, `go` and `python3` on
   Windows, which the sandbox check does not start ([#3811](https://github.com/brave/bravebot/issues/3811));
   and `systemctl --user enable --now` as the scheduler runs it, which was not traced (below).
+
+- The `ssh-keygen`, `ssh` and the `ssh` that `git` starts for an `ssh://` plugin source are given
+  `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` only where they pass
+  the generic table. A program that calls `EVP_Digest` and is linked to Homebrew `openssl@3`
+  (`libcrypto.3.dylib`) ran a provider constructor from a library that an `OPENSSL_CONF` with a
+  `providers` section named, and ran none without the variable. An `ssh` or `ssh-keygen` linked to
+  OpenSSL was not run, and the stock macOS `/usr/bin/ssh` links LibreSSL and was not run either, so
+  that these two programs read the four names is reasoned from the library's behaviour and was not
+  shown. The tests in `crates/cli/src/push_identity.rs` and `crates/agent/src/plugin_git.rs` hand the
+  start an environment and read the one the program gets.
 
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
@@ -7096,7 +7121,7 @@ shown by running the program, or not entirely:
   on macOS, which had no Fortran compiler. `GCC_EXEC_PREFIX` is listed from the gcc manual
   (`invoke.texi`), ran nothing under Apple clang and ran a helper under gcc 15.2.0 on Linux (below). `OPENSSL_ENGINES` is listed from the OpenSSL 3.0
   `openssl-env` manual and was run on Linux (below); `OPENSSL_MODULES` and `OPENSSL_CONF` are the constants
-  `crates/bedrock/src/credentials.rs` already shared. `PREPROCESS.S` was not run because the host's
+  `programs::selectors` defines for the AWS CLI, `gcloud` and this list, and the generic table holds them with `OPENSSL_CONF_INCLUDE`. `PREPROCESS.S` was not run because the host's
   file system ignores case, so `x.s` and `x.S` are one file; `PREPROCESS.r` was run in its place.
   `GOENV` and `CARGO_HOME` are removed from every start by the suite's `HOST_VARIABLES`, and
   `GOTOOLCHAIN` is set to `local`, so none of the three is handed a stage as the person set it.
@@ -7783,6 +7808,9 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::the_start_is_given_bin_sh_for_shell_whatever_the_person_has`
 `verified-by: bravebot_cli::push_identity::a_developer_directory_a_stage_may_write_is_not_handed_to_the_start`
 `verified-by: bravebot_cli::push_identity::a_developer_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
+`verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_a_stage_may_write_is_not_handed_to_the_start`
+`verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
+`verified-by: bravebot_agent::plugin_git::the_openssl_names_apply_to_the_ssh_git_starts`
 `verified-by: bravebot_agent::plugin_git::the_variables_that_name_a_program_for_git_or_ssh_are_removed`
 `verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply_and_a_certificate_variable_is_left_alone`
 `verified-by: bravebot_agent::plugin_git::this_agents_credentials_and_the_repository_variables_are_not_passed`
@@ -7822,6 +7850,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_callers_own_names_are_judged_on_top_of_the_generic_ones`
 `verified-by: bravebot_sandbox::programs::a_checked_start_judges_a_value_against_the_directories_recorded_for_the_lookup`
 `verified-by: bravebot_sandbox::programs::the_table_holds_each_name_sandbox_30_lists`
+`verified-by: bravebot_sandbox::programs::the_openssl_names_are_judged_as_a_file_and_as_directories`
 `verified-by: bravebot_sandbox::programs::the_table_holds_each_name_that_makes_a_bash_script_or_a_shim_run_code`
 `verified-by: bravebot_sandbox::programs::an_exported_function_and_an_asdf_tool_version_are_removed_by_the_shape_of_the_name`
 `verified-by: bravebot_sandbox::programs::an_exported_function_or_tool_version_whose_name_is_not_text_is_removed`

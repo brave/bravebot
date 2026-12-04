@@ -557,7 +557,9 @@ stage may write (an existing file, or for the last three, an existing directory;
 a bare program name). `gcloud` is held to the same rule for its own list, which is on the
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
-`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR`, `OPENSSL_CONF`,
+`OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` kept only if they pass that rule. The
+`ssh` that `git` starts for an `ssh://` plugin source has the four `OPENSSL_` names removed unless they pass the same rule.
 
 ## Signing, write grants and Windows
 
