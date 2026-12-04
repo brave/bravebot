@@ -287,18 +287,25 @@ which names the program and not its operands. The expanded plan is what the pers
 endorses, so a file name read out of a directory nobody vouched for is never spelled into a
 sentence the driver writes to the planner, and neither is a count taken from the directory's
 entries. A deny rule's refusal is also made or not made according to the names, because the rule is
-matched against the expanded words ([PERM-1](../permissions.md#PERM-1)): a line is refused when a
-name the pattern matched is one the rule covers, and is not otherwise. The compile asks the rules
-after each stage's operands are expanded and stops at the first stage a rule covers, and the refusal
-names that stage's program, so on a line of several stages the names also decide which of the line's
-programs the refusal names. The planner wrote every program word and the number of stages, so no
-operand, name or count is spelled, and a single-stage line gives one bit. A refusal that names no
-program for the whole line would remove the choice among stages and is not done, because the
-refusal names the program. An `ask` rule decides in the same way whether the line is put to the
-person, who is shown the expanded plan; where nobody can be asked the line is declined and the
-planner is told so. The decline names no program and no operand and carries nothing from the
-directory, so whether it is made is one bit per call. The information in a refusal and in a decline
-is listed under [Known costs](../labels.md#known-costs). The names are drawn with a control character,
+matched against each stage's program word and its complete expanded argv
+([PERM-1](../permissions.md#PERM-1), [PERM-5](../permissions.md#PERM-5)): a line is refused when a
+stage's expanded argv is one the rule covers, and is not otherwise, so the names a pattern matched
+decide the result of that match. The compile checks the command rules after each stage's operands
+are expanded and stops at the first stage a deny rule covers, and the refusal names that stage's
+program, so on a line of several stages the names also decide which of the line's programs the
+refusal names. The planner wrote every program word and the number of stages, so no operand, name
+or count is spelled, and a single-stage line gives one bit. A refusal that names no program for the
+whole line would remove the choice among stages and is not done, because the refusal names the
+program. An `ask` rule that covers a stage's expanded argv makes the line require approval, so the
+names decide whether the rule requires it. The run then goes to the permission mode and the
+confirmer: where the mode answers the run without asking, the person is not asked and the run is
+approved; otherwise the person is shown the expanded plan and the planner is told what follows their
+answer. Where the request needs an interactive answer and nobody can be asked
+([PROMPT-9](../prompting.md#PROMPT-9)), the line is declined and the planner is told so. The decline
+names no program and no operand and carries nothing from the directory, so whether it is made is one
+bit per call. What the planner observes therefore depends on the permission mode as well as on the
+names. The information in a refusal and in a decline is listed under
+[Known costs](../labels.md#known-costs). The names are drawn with a control character,
 a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
 lists written as `\u{..}`, so a name holding one does not draw as another name.
 
