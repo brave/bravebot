@@ -114054,6 +114054,73 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
     );
 }
 
+/// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
+/// `names`, where the planner writes `cat incoming/a*` under the deny rule `Bash(cat *.pem)`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bodies_of_a_glob_under_a_deny_rule_about_its_operands(tag: &str, names: &[&str]) -> Vec<String> {
+    let scratch = Scratch::new(tag);
+    std::fs::create_dir(scratch.path.join("incoming")).unwrap();
+    for name in names {
+        std::fs::write(scratch.path.join("incoming").join(name), "one\n").unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    run_calls_under(
+        &workspace,
+        rules(&["Bash(cat *.pem)"], &[], &[]),
+        bravebot_core::trust::TrustStore::new("/work"),
+        &[("run", r#"{"command":"cat incoming/a*"}"#)],
+    )
+}
+
+/// A deny rule that constrains an operand is matched against the names the line's pattern expanded
+/// to, so whether the line is refused depends on names in a directory nobody vouched for. The
+/// refusal is one bit per call and spells no name (CMDLINE-4, PERM-1, the known cost in
+/// labels.md). Matching the words as the planner wrote them would pass `cat incoming/a*` under
+/// `Bash(cat *.pem)` whatever the directory holds.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none() {
+    const REFUSAL: &str = "a deny rule in the settings file covers a `cat` command line";
+    // What the planner is told when a line reaches the run prompt and the person (here a double
+    // that approves writes only) does not approve it.
+    const AT_THE_PROMPT: &str = "the user did not approve running this";
+
+    let holding_a_pem =
+        bodies_of_a_glob_under_a_deny_rule_about_its_operands("glob-deny-operand-pem", &["a.pem"]);
+    let holding_a_txt =
+        bodies_of_a_glob_under_a_deny_rule_about_its_operands("glob-deny-operand-txt", &["a.txt"]);
+
+    let refused = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        refused.contains(REFUSAL),
+        "a name the pattern matched did not make the rule refuse the line: {refused}"
+    );
+    let not_refused = holding_a_txt.last().expect("the round after the call");
+    assert!(
+        !not_refused.contains(REFUSAL),
+        "a rule about `*.pem` refused a line whose pattern matched no such name: {not_refused}"
+    );
+    assert!(
+        not_refused.contains(AT_THE_PROMPT),
+        "a line whose pattern matched no name the rule covers did not reach the run prompt: {not_refused}"
+    );
+    assert!(
+        !refused.contains(AT_THE_PROMPT),
+        "a line the rule refused was also put to the person: {refused}"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
 /// A job started from a line with a pattern is accounted for in the planner's words when it ends.
 #[cfg(unix)]
 #[test]
