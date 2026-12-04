@@ -714,8 +714,10 @@ it reads and takes no option. `comm` and `cmp` compare two paths and admit no th
 fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
 differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
 follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
-name a path. `od` dumps the bytes it reads, and an operand written `+OFFSET`, or a second one
-beginning with a digit, is an offset into the input and proves nothing. `xxd` admits one operand,
+name a path. `od` dumps the bytes it reads, and either implementation may read an operand as an
+offset into the input. The audit does not parse an operand to decide whether it is one: a call
+with any operand that begins with `+`, or any operand after the first that begins with an ASCII
+digit, proves nothing. `xxd` admits one operand,
 because the second is the file it writes, and never `-r`, which writes bytes back, `-i` or `-n`. Its
 options are read only as the whole words its entry lists, since its own parser reads `-pu` as `-p`
 and ignores the rest, and the value of one that takes a value is read only as the next word: an
