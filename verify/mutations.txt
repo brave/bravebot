@@ -1329,3 +1329,7 @@ replace: let a_value = at > 0 && takes_next(roles[at - 1]); => let a_value = fal
 mutation: roles_of looks up a word past `--` as an option
 file: crates/core/src/pure.rs
 replace: } else if ended { => } else if ended && false {
+
+mutation: roles_of refuses a call whose option value is no option the entry lists
+file: crates/core/src/pure.rs
+replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at].is_none() { return None; } let a_value = at > 0 && takes_next(roles[at - 1]);
