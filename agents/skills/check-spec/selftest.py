@@ -2515,6 +2515,114 @@ CASES += [
 CASES += CASES_OF_PROOFS
 
 
+# A struct holding a field the spec guards, with one write and one read of it. The struct literal
+# and the declaration are not accesses, so the count is 2.
+HOLDER = """
+pub struct Holder {
+    hop: Option<String>,
+}
+
+impl Holder {
+    pub fn set(&mut self, host: &str) {
+        self.hop = Some(host.to_string());
+    }
+
+    pub fn take(&mut self) -> Option<String> {
+        self.hop.take()
+    }
+}
+"""
+
+
+def guard_a_field(extra="", pinned=2, entry="    field: yes\n", symbol="Holder::hop"):
+    """The demo with a `Holder` whose `hop` field is a pinned guard, then `extra` appended to the
+    library, so a case says what it adds to a tree that was clean."""
+
+    def write(root):
+        path = root / "crates" / "demo" / "src" / "lib.rs"
+        path.write_text(
+            path.read_text(encoding="utf-8") + HOLDER + extra, encoding="utf-8"
+        )
+        edit_spec(
+            root,
+            "  - symbol: Gate::new\n",
+            f"  - symbol: {symbol}\n{entry}    sites:\n      - crates/demo/src/lib.rs: {pinned}\n"
+            "  - symbol: Gate::new\n",
+        )
+
+    return write
+
+
+def read_the_field_elsewhere(root):
+    guard_a_field()(root)
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "use crate::Holder;\n\nfn peek(holder: &Holder) -> Option<&str> {\n    holder.hop.as_deref()\n}\n",
+        encoding="utf-8",
+    )
+
+
+CASES += [
+    ("a guarded field read and written as pinned", guard_a_field(), None),
+    (
+        "a function added that reads a guarded field",
+        guard_a_field(
+            "\nimpl Holder {\n    pub fn word(&self) -> Option<&str> {\n        self.hop.as_deref()\n    }\n}\n"
+        ),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field read in a file the entry does not name",
+        read_the_field_elsewhere,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field pinned above its accesses",
+        guard_a_field(pinned=3),
+        "guard-site-count",
+    ),
+    (
+        "a method named like the guarded field is not an access of it",
+        guard_a_field("\nfn call(holder: &Holder) {\n    holder.hop();\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a line comment is not an access of it",
+        guard_a_field("\nfn note() {\n    // self.hop.take() is how the host is read\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a block comment is not an access of it",
+        guard_a_field("\nfn note() {\n    /* self.hop.take()\n       self.hop.clear() */\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a string literal is counted, as a method named in one is",
+        guard_a_field('\nfn note() -> &\'static str {\n    "self.hop.take()"\n}\n'),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field that no struct declares",
+        guard_a_field(symbol="Holder::gone"),
+        "guard-missing",
+    ),
+    (
+        "a guarded field named without field: yes, which reads it as a method",
+        guard_a_field(entry=""),
+        "guard-missing",
+    ),
+    (
+        "a field entry whose field key is not yes",
+        guard_a_field(entry="    field: true\n"),
+        "guard-field-malformed",
+    ),
+    (
+        "a field entry that also asks for every-spelling",
+        guard_a_field(entry="    field: yes\n    every-spelling: yes\n"),
+        "guard-field-malformed",
+    ),
+]
+
+
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
 # about all of it.
 SELECTIONS = [
