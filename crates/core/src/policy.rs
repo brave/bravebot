@@ -3057,9 +3057,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// has an entry for the program, the inherited names are known, and none of them is a variable
     /// the entry names. False where nobody said what is inherited.
     ///
-    /// Compared without regard to ASCII case, as Windows compares them, so a spelling a host would
-    /// read as the variable is the variable here too. On a host that tells them apart that can only
-    /// ask about one more line.
+    /// Compared without regard to ASCII case on Windows, which gives a program `grep_options` as
+    /// `GREP_OPTIONS`, and as written on a host that tells the two apart.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r == crate::spec::environment_admits(
@@ -3074,7 +3073,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let Some(held) = self.inherited_names() else {
             return false;
         };
-        crate::compare::inherits_none(held, names)
+        crate::compare::inherits_none(held, names, crate::compare::FOLD_CASE)
     }
 
     /// The names [`Policy::set_inherited_variables`] was given, for a contract to read.
@@ -15411,9 +15410,11 @@ five
     /// CMDLINE-8: an audited program that inherits a variable its entry names is not proven, since
     /// the variable adds options the line does not show: BSD grep puts `GREP_OPTIONS` in front of
     /// its arguments, so `GREP_OPTIONS=-S` makes `grep -r X src` follow a link out of `src`.
-    /// Rejects a proof read off the line alone. The variable is matched without regard to case,
-    /// and a variable no entry names, or one named for another program, leaves the proof alone. A
-    /// policy told nothing about what is inherited proves nothing.
+    /// Rejects a proof read off the line alone. The variable is matched without regard to case on
+    /// Windows, which gives grep `grep_options` as `GREP_OPTIONS`, and as written elsewhere, where
+    /// `grep_options` is another variable. A variable no entry names, or one named for another
+    /// program, leaves the proof alone. A policy told nothing about what is inherited proves
+    /// nothing, even for a program whose entry names no variable.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_audited_program_inheriting_a_variable_its_entry_names_is_not_proven() {
@@ -15433,9 +15434,15 @@ five
             !judged(Some(&["HOME", "PATH", "LANG"])),
             "a variable no entry names cost the line its proof"
         );
-        for names in [&["GREP_OPTIONS"][..], &["grep_options"]] {
-            assert!(judged(Some(names)), "grep inheriting {names:?} ran unasked");
-        }
+        assert!(
+            judged(Some(&["GREP_OPTIONS"])),
+            "grep inheriting GREP_OPTIONS ran unasked"
+        );
+        assert_eq!(
+            judged(Some(&["grep_options"])),
+            cfg!(windows),
+            "grep_options is GREP_OPTIONS exactly where the host folds case"
+        );
         assert!(
             !judged(Some(&["POSIXLY_CORRECT"])),
             "POSIXLY_CORRECT, which changes no reading the table proves, cost grep its proof"
@@ -15443,6 +15450,14 @@ five
         assert!(
             judged(None),
             "a policy told nothing about the environment proved a line"
+        );
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_trust(trusting("/work", &["."], &[]))
+            .with_root(std::path::Path::new("/work"));
+        assert!(
+            policy.plan_needs_approval(&plan_of(vec![step_named("wc", &["-l", "a.md"])])),
+            "a policy told nothing about the environment proved wc, whose entry names no variable"
         );
 
         let mut sink = RecordingSink::new();

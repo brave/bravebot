@@ -1100,7 +1100,7 @@ replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, p
 
 mutation: Policy::environment_admits proves a step whatever its program inherits
 file: crates/core/src/policy.rs
-replace: crate::compare::inherits_none(held, names) => true
+replace: crate::compare::inherits_none(held, names, crate::compare::FOLD_CASE) => true
 
 mutation: Policy::environment_admits proves a step where nobody said what it inherits
 file: crates/core/src/policy.rs
@@ -1112,7 +1112,15 @@ replace: let Some(names) = environment_of(program) else { => let Some(names) = S
 
 mutation: inherits_none ignores an inherited name the entry lists
 file: crates/core/src/compare.rs
-replace: let inherited = inherits(held, names[at]); => let inherited = false;
+replace: let inherited = inherits(held, names[at], fold); => let inherited = false;
+
+mutation: inherits reads a name nobody holds as held
+file: crates/core/src/compare.rs
+replace: if same_variable(&held[at], name, fold) { => if false {
+
+mutation: same_variable folds case where the host tells names apart
+file: crates/core/src/compare.rs
+replace: if !fold { => if false {
 
 mutation: same_variable reads two names of one length as the same
 file: crates/core/src/compare.rs
