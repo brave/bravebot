@@ -901,31 +901,35 @@ pub open spec fn ascii_folded(c: char) -> int {
     }
 }
 
-/// Two variable names are one where they differ only in the case of ASCII letters, as Windows
-/// compares them.
-pub open spec fn same_variable(a: Seq<char>, b: Seq<char>) -> bool {
-    a.len() == b.len() && forall|i: int|
-        0 <= i < a.len() ==> ascii_folded(#[trigger] a[i]) == ascii_folded(b[i])
+/// Two variable names are one where they differ only in the case of ASCII letters, where `fold`,
+/// and where they are the same characters, where not.
+pub open spec fn same_variable(a: Seq<char>, b: Seq<char>, fold: bool) -> bool {
+    if fold {
+        a.len() == b.len() && forall|i: int|
+            0 <= i < a.len() ==> ascii_folded(#[trigger] a[i]) == ascii_folded(b[i])
+    } else {
+        a == b
+    }
 }
 
-/// Some inherited name is `name`.
-pub open spec fn inherits(held: Seq<String>, name: Seq<char>) -> bool {
-    exists|i: int| 0 <= i < held.len() && same_variable(#[trigger] held[i]@, name)
+pub open spec fn inherits(held: Seq<String>, name: Seq<char>, fold: bool) -> bool {
+    exists|i: int| 0 <= i < held.len() && same_variable(#[trigger] held[i]@, name, fold)
 }
 
-/// No inherited name is any of `names`.
-pub open spec fn inherits_none(held: Seq<String>, names: Seq<&str>) -> bool {
-    forall|j: int| 0 <= j < names.len() ==> !inherits(held, #[trigger] names[j]@)
+pub open spec fn inherits_none(held: Seq<String>, names: Seq<&str>, fold: bool) -> bool {
+    forall|j: int| 0 <= j < names.len() ==> !inherits(held, #[trigger] names[j]@, fold)
 }
 
 /// A program's environment leaves an audited step proven only where the table has an entry for
-/// it, the inherited names are known, and none of them is a name the entry lists (CMDLINE-8).
+/// it, the inherited names are known, and none of them is a name the entry lists, compared without
+/// regard to ASCII case on Windows, which compares variable names so, and as written elsewhere
+/// (CMDLINE-8).
 pub open spec fn environment_admits(
     listed: Option<Seq<&str>>,
     inherited: Option<Seq<String>>,
 ) -> bool {
     match (listed, inherited) {
-        (Some(names), Some(held)) => inherits_none(held, names),
+        (Some(names), Some(held)) => inherits_none(held, names, cfg!(windows)),
         _ => false,
     }
 }
