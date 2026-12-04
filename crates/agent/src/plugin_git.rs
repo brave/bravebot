@@ -442,7 +442,9 @@ mod tests {
     /// Rejects: a start that leaves `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` or
     /// `OPENSSL_ENGINES` as the person set it, so an OpenSSL-linked `ssh` loads a provider a stage
     /// wrote, and one that removes a directory outside every one. `OPENSSL_CONF` names a file that
-    /// does not exist here, so it has no keep case in this test.
+    /// does not exist here, so it has no keep case in this test. The fixtures are Unix paths, which
+    /// have no drive prefix on Windows and so are not absolute there.
+    #[cfg(unix)]
     #[test]
     fn the_openssl_names_apply_to_the_ssh_git_starts() {
         assert!(withheld_value("OPENSSL_CONF", "/stage/openssl.cnf"));

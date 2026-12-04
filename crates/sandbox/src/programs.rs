@@ -3684,6 +3684,31 @@ mod tests {
         ));
     }
 
+    /// The regression it rejects: a file name judged through its lossy rendering, as the
+    /// `OPENSSL_CONF` file selector would if it asked about `U+FFFD` where the value holds the byte
+    /// `0xff` ([PATH-003]). Outside the directory a stage writes, one file has the lookalike name
+    /// and another has the name that is not text, so a lossy judgment keeps the value that must be
+    /// removed and removes the one that must be kept. The file system must hold the names, so this
+    /// runs on Linux only.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_name_is_not_text_is_judged_as_the_bytes_it_is() {
+        use std::os::unix::ffi::OsStrExt;
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t6f");
+        let only_lookalike = safe.join("absent-\u{FFFD}");
+        std::fs::write(&only_lookalike, "").unwrap();
+        let only_bytes = safe.join(OsStr::from_bytes(b"present-\xff"));
+        std::fs::write(&only_bytes, "").unwrap();
+        let one_of = |value: &Path| checked("OPENSSL_CONF", value, &session);
+
+        assert!(one_of(&safe.join(OsStr::from_bytes(b"absent-\xff"))));
+        assert!(!one_of(&only_lookalike));
+        assert!(!one_of(&only_bytes));
+        assert!(one_of(&safe.join("present-\u{FFFD}")));
+    }
+
     /// The regression it rejects: judging only the first entry of a list, or none of them, or
     /// reading an empty entry as nothing. An empty entry means the current directory.
     #[cfg(unix)]
