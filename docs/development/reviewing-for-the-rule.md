@@ -279,9 +279,14 @@ permission mode as well as on the names, and a decline gives one bit. A configur
 matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
 approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
 scope, a write, a line that runs outside the workspace root without every stage vouched for, and an
-assignment require approval before the rule is read.
-Where an `allow` rule grants the line, no question is put, so the names decide whether the question
-is put, with the same limits. The information in each is
+assignment come before an `allow` rule in the choice of the approval reason, so they prevent an
+`allow` rule from answering the approval question, and a `deny` rule is applied at compile time, before
+any approval question (MODE-6). Where an `allow` rule grants the line, no question is put, so the
+names decide whether the question is put, with the same limits. Where an `allow` rule takes precedence
+over directory-trust approval, both run the line unasked, but only directory-trust approval applies the
+per-line closed network profile to an otherwise open session (RUN-5), and a line granted by a rule
+keeps the network the session had. The names that decide whether a rule matches therefore also decide
+which network profile the line runs with. The information in each is
 listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
 that spelled an operand, a name or a count in the refusal or the decline, or chose the sentence from
 one of them, would be a violation of shape 1 or 3 and is not covered by this paragraph.
