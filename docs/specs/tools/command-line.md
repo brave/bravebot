@@ -861,6 +861,7 @@ tree.
 `verified-by: bravebot_core::pure::an_option_after_an_operand_proves_nothing`
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
+`verified-by: bravebot_core::pure::a_listed_option_in_the_refused_shape_is_accepted`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
 `verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
 `verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
