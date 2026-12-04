@@ -113,27 +113,55 @@ fn the_line_is_not_proven() {
     );
 }
 
+/// How long a scenario's child may run before it is stopped and the scenario fails. A scenario runs
+/// three or four turns against a local mock, which take well under a second each.
+const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Runs this test again in a child with `GREP_OPTIONS` as `grep_options` says, and fails with the
-/// child's report unless the child's scenario passed.
+/// child's report unless the child's scenario passed within [`CHILD_DEADLINE`]. A child still
+/// running at the deadline is killed and reaped, and the failure names the scenario.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn in_a_child(scenario: &str, grep_options: Option<&str>) {
+    // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
+    // is not reading, and reading the report after it ends cannot wait on anything.
+    let scratch = Scratch::new(&format!("agent-audited-line-environment-{scenario}-report"));
+    let stdout = scratch.path.join("stdout");
+    let stderr = scratch.path.join("stderr");
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
         .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
         .env(SCENARIO, scenario)
-        .env("BRAVEBOT_UNRELATED_SETTING", "1");
+        .env("BRAVEBOT_UNRELATED_SETTING", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&stdout).expect("stdout file"))
+        .stderr(std::fs::File::create(&stderr).expect("stderr file"));
     match grep_options {
         Some(value) => command.env("GREP_OPTIONS", value),
         None => command.env_remove("GREP_OPTIONS"),
     };
-    let output = command.output().expect("child runs");
+    let mut child = command.spawn().expect("child starts");
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("child is waited on") {
+            break Some(status);
+        }
+        if started.elapsed() >= CHILD_DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     let report = format!(
         "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        std::fs::read_to_string(&stdout).unwrap_or_default(),
+        std::fs::read_to_string(&stderr).unwrap_or_default()
     );
-    assert!(output.status.success(), "{scenario}: {report}");
+    let status = status.unwrap_or_else(|| {
+        panic!("{scenario}: the child ran past {CHILD_DEADLINE:?} and was stopped: {report}")
+    });
+    assert!(status.success(), "{scenario}: {report}");
     assert!(
         report.contains("1 passed"),
         "{scenario}: the child did not run the test: {report}"
