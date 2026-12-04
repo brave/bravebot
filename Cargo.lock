@@ -486,6 +486,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bravebot-session-presenter"
+version = "0.25.0"
+dependencies = [
+ "bravebot-core",
+ "bravebot-view-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bravebot-signing"
 version = "0.25.0"
 dependencies = [
@@ -568,6 +578,7 @@ dependencies = [
  "bravebot-schedule",
  "bravebot-session",
  "bravebot-session-client",
+ "bravebot-session-presenter",
  "bravebot-skus",
  "bravebot-stamp",
  "bravebot-update",

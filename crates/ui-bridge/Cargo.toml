@@ -71,6 +71,8 @@ bravebot-config = { path = "../config", features = ["test-hosts"] }
 bravebot-mcp = { path = "../mcp" }
 # The phone's Rust client, paired with and served by the real host in the tests of the host.
 bravebot-session-client = { path = "../session-client" }
+# The phone's readers, which read every payload the bridge writes in the tests of what it writes.
+bravebot-session-presenter = { path = "../session-presenter" }
 bravebot-skus = { path = "../skus", features = ["test-hosts"] }
 # O_NONBLOCK and read(2) for the boundary test, whose value differs between Unixes.
 libc = { workspace = true }

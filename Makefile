@@ -913,7 +913,7 @@ check-agent-client:
 # formatted, linted with warnings failing and run here instead. Then the Kotlin bindings are
 # generated from the bindings crate's library with it, and checked (contrib/check-bindings.py).
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
-MOBILE_PURE_CRATES := bravebot-view-wire
+MOBILE_PURE_CRATES := bravebot-view-wire bravebot-session-presenter
 MOBILE_NATIVE_CRATES := bravebot-session-client bravebot-session-bindings
 .PHONY: check-mobile
 check-mobile:
