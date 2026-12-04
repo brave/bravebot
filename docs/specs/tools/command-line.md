@@ -724,7 +724,8 @@ makes `grep -r TODO src` follow a link out of `src`, and GNU tools stop reading 
 operand under `POSIXLY_CORRECT`. Every entry names `POSIXLY_CORRECT` and grep's names `GREP_OPTIONS`.
 The agent tells the policy the names of the variables a stage is started with, after what every
 stage is started without ([RUN-12](run.md#RUN-12)), and never a value: that a variable is set decides.
-A name is compared without regard to ASCII case, as Windows compares it. A variable that only changes
+A name is compared without regard to ASCII case, as Windows compares it, and a name that is not
+text is left out rather than rendered, since no entry names one. A variable that only changes
 how output is drawn, such as a locale or a colour, is not named. The table's entries are claims about the programs a system provides under those
 names and are matched on the name a program resolved to, which identifies no file: so a file called
 `wc` in the tree being inspected would answer as the audited one, and it reaches that answer whether
@@ -884,6 +885,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::policy::an_audited_program_inheriting_a_variable_its_entry_names_is_not_proven`
 `verified-by: bravebot_core::pure::every_entry_names_the_variables_that_change_how_it_reads_its_arguments`
 `verified-by: bravebot_agent::audited_environment::an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about`
+`verified-by: bravebot_agent::tools::tests::run_arguments::a_name_that_is_not_text_is_not_read_as_the_variable_it_resembles`
 `verified-by: bravebot_core::policy::a_redirection_leaves_a_step_unproven_and_a_descriptor_rename_does_not`
 `verified-by: bravebot_agent::turn::a_read_proven_line_discarding_a_stream_needs_no_prompt`
 `verified-by: bravebot_core::policy::a_program_named_by_path_is_not_proven`
