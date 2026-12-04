@@ -90,6 +90,9 @@
 //! what a name means, so a caller must match on what the name resolved to and record it. This module
 //! judges a resolved program; finding out what a name resolves to is the caller's job.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// A program that reads stdin and the paths it is given, and does nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Filter {
@@ -107,6 +110,8 @@ pub struct Filter {
     /// easy to reverse by accident and says nothing about why, and because a test asserts the two
     /// lists stay disjoint.
     pub excluded: &'static [&'static str],
+    /// How the program's parser reads a short option.
+    pub spelling: Spelling,
     /// Whether `-20` is a count this program accepts.
     ///
     /// `head`, `tail` and `grep` all take a number that way, and it is a spelling rather than an
@@ -157,6 +162,18 @@ pub struct Filter {
     /// reading options at the first operand, and [`reads`] already proves nothing from a call
     /// whose reading that would change.
     pub environment: &'static [&'static str],
+}
+
+/// How a program's parser reads a word that begins with one dash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spelling {
+    /// As getopt does: letters may be bundled, and a value may be attached to its letter.
+    Getopt,
+    /// As one whole option, with its value as the next word. For a program whose parser is not
+    /// getopt's: `xxd` reads `-ps` as one option and `-pu` as `-p` with the rest ignored, so a
+    /// bundle or an attached value is a spelling the entry would have to guess at, and the call is
+    /// refused.
+    WholeWords,
 }
 
 /// What a call that names no path operand reads, as both implementations behind a name read it.
@@ -277,6 +294,7 @@ pub const FILTERS: &[Filter] = &[
         // Names a file holding the names of more, so the files actually read would appear nowhere
         // in the answer.
         excluded: &["--files0-from"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -299,6 +317,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--verbose"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 0,
         reads_files: true,
@@ -323,6 +342,7 @@ pub const FILTERS: &[Filter] = &[
         // Following never terminates, so a stage using it would never finish, and --pid waits on a
         // process this knows nothing about.
         excluded: &["-f", "-F", "--follow", "--retry", "--pid"],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 0,
         reads_files: true,
@@ -349,6 +369,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--only-delimited"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -373,6 +394,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--truncate-set1"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 2,
         reads_files: false,
@@ -474,6 +496,7 @@ pub const FILTERS: &[Filter] = &[
             // there and the value under GNU. -C takes a required value under both.
             "--context",
         ],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 1,
         reads_files: true,
@@ -488,6 +511,7 @@ pub const FILTERS: &[Filter] = &[
         program: "basename",
         flags: &[plain("-a"), takes("-s")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 2,
         reads_files: false,
@@ -500,6 +524,7 @@ pub const FILTERS: &[Filter] = &[
         program: "dirname",
         flags: &[],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 1,
         reads_files: false,
@@ -514,6 +539,7 @@ pub const FILTERS: &[Filter] = &[
         program: "pwd",
         flags: &[plain("-L"), plain("-P")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: false,
@@ -562,6 +588,7 @@ pub const FILTERS: &[Filter] = &[
             "--dereference-command-line",
             "--color",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -585,6 +612,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--squeeze-blank"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -638,6 +666,7 @@ pub const FILTERS: &[Filter] = &[
             "-S",
             "--buffer-size",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -659,6 +688,7 @@ pub const FILTERS: &[Filter] = &[
             takes("-s"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -704,6 +734,7 @@ pub const FILTERS: &[Filter] = &[
             "--from-file",
             "--to-file",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -719,6 +750,7 @@ pub const FILTERS: &[Filter] = &[
         program: "stat",
         flags: &[takes("-c"), takes("--format")],
         excluded: &["-f", "-t", "-L", "--dereference"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -754,6 +786,7 @@ pub const FILTERS: &[Filter] = &[
             "--exclude-from",
             "--files0-from",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -769,6 +802,7 @@ pub const FILTERS: &[Filter] = &[
         program: "rev",
         flags: &[],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -785,6 +819,7 @@ pub const FILTERS: &[Filter] = &[
         program: "comm",
         flags: &[plain("-1"), plain("-2"), plain("-3"), plain("-i")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -801,6 +836,7 @@ pub const FILTERS: &[Filter] = &[
         program: "cmp",
         flags: &[plain("-l"), plain("-s"), plain("-b")],
         excluded: &["-i", "--ignore-initial", "-n", "--bytes"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -816,6 +852,7 @@ pub const FILTERS: &[Filter] = &[
         program: "readlink",
         flags: &[plain("-n")],
         excluded: &["-f", "-e", "-m", "--canonicalize"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -824,15 +861,119 @@ pub const FILTERS: &[Filter] = &[
         most_paths: None,
         environment: &[],
     },
+    // Dumps the bytes it reads. An operand beginning with `+` is an offset into the input under
+    // both implementations, which this table has no reading for, so a call holding one is refused
+    // ([`offset_operand`]), and BSD opens a file called `-`, so `-` is a path. -A, -j, -N and -t
+    // take a value; a type or address letter names nothing read. The single-letter formats (-a,
+    // -b, -c, -d, -o, -x) are the ones both implementations read alike.
+    Filter {
+        program: "od",
+        flags: &[
+            plain("-a"),
+            plain("-b"),
+            plain("-c"),
+            plain("-d"),
+            plain("-o"),
+            plain("-x"),
+            plain("-v"),
+            takes("-A"),
+            takes("-j"),
+            takes("-N"),
+            takes("-t"),
+        ],
+        excluded: &[],
+        spelling: Spelling::Getopt,
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: None,
+        environment: &[],
+    },
+    // Dumps the bytes it reads as hexadecimal. The second operand is a file it writes, so at most
+    // one is admitted, and -r turns a dump back into bytes and writes them, so it is left out with
+    // the options that name a variable or colour the output from the environment. Its options are
+    // single words spelled with one dash, and a value is the next word.
+    Filter {
+        program: "xxd",
+        flags: &[
+            plain("-a"),
+            plain("-b"),
+            plain("-d"),
+            plain("-e"),
+            plain("-p"),
+            plain("-ps"),
+            plain("-u"),
+            takes("-c"),
+            takes("-g"),
+            takes("-l"),
+            takes("-o"),
+            takes("-s"),
+        ],
+        excluded: &["-r", "-revert", "-i", "-include", "-n", "-name", "-R"],
+        spelling: Spelling::WholeWords,
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: Some(1),
+        environment: &[],
+    },
 ];
+
+/// The programs that print a digest of each file they read, which take one entry each because
+/// the table is keyed by name. `-c` and `--check` read a file of names and digests and open the
+/// files it names, which the answer would not hold, so they are left out. The options listed are
+/// the ones the macOS digest program and GNU coreutils both read, and both read `-` as standard
+/// input.
+const DIGESTS: [&str; 6] = [
+    "md5sum",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+];
+
+/// The entry every program of [`DIGESTS`] is read under.
+const DIGEST: Filter = Filter {
+    program: "md5sum",
+    flags: &[
+        plain("-b"),
+        plain("-t"),
+        plain("-z"),
+        plain("--binary"),
+        plain("--text"),
+        plain("--tag"),
+        plain("--zero"),
+    ],
+    excluded: &["-c", "--check"],
+    spelling: Spelling::Getopt,
+    numeric: false,
+    operands: 0,
+    reads_files: true,
+    dash_is_stdin: true,
+    with_no_path: WithNoPath::Stdin,
+    most_paths: None,
+    environment: &[],
+};
 
 /// Programs that must never be eligible, whatever their arguments.
 ///
 /// Held explicitly rather than left absent so the reason survives, and so a test can assert they
 /// stay out. Absence is easy to reverse by accident; a named exclusion is not.
+///
+/// `jq` is an interpreter like `sed` and `awk`: its program is an argument, and `env` and `$ENV`
+/// read every variable the program inherits, so what it prints can hold a credential from the
+/// environment. `rg` reads `.gitignore`, `.ignore` and `.rgignore` in each directory it walks, and
+/// those files decide which of the files beneath them it searches, so what a call prints is decided
+/// by files the line does not name; `--pre` runs a program on each file and `RIPGREP_CONFIG_PATH`
+/// adds options the line does not show.
 pub const NEVER: &[&str] = &[
     "sed", "awk", "gawk", "perl", "python", "python3", "ruby", "sh", "bash", "zsh", "tee", "dd",
-    "xargs", "find",
+    "xargs", "find", "jq", "rg",
 ];
 
 /// The paths a resolved program with these arguments reads, or `None` where nothing here can say.
@@ -885,46 +1026,23 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
         return None;
     }
 
-    let filter = FILTERS.iter().find(|f| f.program == name)?;
+    let filter = entry_for(name)?;
 
-    let mut operands: Vec<(usize, &str)> = Vec::new();
-    let mut recursing = false;
-    // Whether an option supplied the instruction, so no operand is part of it.
-    let mut instructed = false;
-    // Past `--` a word is an operand however it is spelled, which is what the program itself does.
-    // Reading `-i` after one as an option would leave a file the program opens out of the answer.
-    let mut only_operands_left = false;
-    let mut at = 0usize;
-
-    while let Some(arg) = args.get(at) {
-        let index = at;
-        at += 1;
-        if only_operands_left {
-            operands.push((index, arg));
-            continue;
-        }
-        let argument = recognise(filter, arg)?;
-        // GNU reads this word as an option, and a program that stops reading options at its first
-        // operand opens it as a file. `--` is one of them: past an operand it names a file too.
-        if !operands.is_empty() && argument != Argument::Operand {
-            return None;
-        }
-        match argument {
-            Argument::EndOfFlags => only_operands_left = true,
-            Argument::Flag => {}
-            Argument::Recursive => recursing = true,
-            // The value, wherever it goes, is part of the instruction. Skipped so it is never
-            // counted as an operand, which is what would make a call naming no path look like one
-            // naming a path.
-            Argument::FlagTakingTheNextWord => at += 1,
-            Argument::Instruction => instructed = true,
-            Argument::InstructionInTheNextWord => {
-                instructed = true;
-                at += 1;
-            }
-            Argument::Operand => operands.push((index, arg)),
-        }
-    }
+    // What the entry makes of each word, were it read as an option. Which of these readings stand
+    // is decided by [`roles_of`] from the readings alone.
+    let recognised: Vec<Option<Argument>> = args.iter().map(|arg| recognise(filter, arg)).collect();
+    let roles = roles_of(&recognised)?;
+    let Walked {
+        operands: at,
+        recursing,
+        instructed,
+    } = walk(&roles)?;
+    // `walk` proves positions in `roles`, which holds one role per word of `args`. A position
+    // with no word proves nothing rather than panicking.
+    let operands: Vec<(usize, &str)> = at
+        .into_iter()
+        .map(|at| args.get(at).map(|arg| (at, arg.as_str())))
+        .collect::<Option<_>>()?;
     let instruction_operands = if instructed { 0 } else { filter.operands };
 
     // The first `operands` of them are part of the instruction, such as grep's pattern or tr's
@@ -957,6 +1075,9 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     } else if recursing && paths.is_empty() {
         return None;
     }
+    if offset_operand(name, &operands) {
+        return None;
+    }
     // Counted before a `-` is dropped: `uniq - out` names its output where an input would be.
     if filter
         .most_paths
@@ -971,14 +1092,270 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     })
 }
 
+/// The role of each word of a call, given what [`recognise`] makes of each word read as an
+/// option, or `None` where a word that is read has no reading (CMDLINE-8).
+///
+/// The word after an option that takes the next word is its value and is not read. Past `--` a
+/// word is an operand however it is spelled, which is what the program itself does: reading `-i`
+/// after one as an option would leave a file the program opens out of the answer. Every other word
+/// has the role `recognise` gives it, which is never [`Argument::Value`].
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some ==> crate::spec::roles_follow(recognised@, r->Some_0@),
+        r is None ==> forall|other: Seq<Argument>| !crate::spec::roles_follow(
+            recognised@,
+            other,
+        ),
+))]
+fn roles_of(recognised: &[Option<Argument>]) -> Option<Vec<Argument>> {
+    let mut roles: Vec<Argument> = Vec::new();
+    let mut ended = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= recognised.len(),
+            roles.len() == at,
+            crate::spec::roles_follow(recognised@.take(at as int), roles@),
+            ended == crate::spec::ended_before(roles@, at as int),
+        decreases recognised.len() - at,
+    ))]
+    while at < recognised.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let a_value = at > 0 && takes_next(roles[at - 1]);
+        let role = if a_value {
+            Argument::Value
+        } else if ended {
+            Argument::Operand
+        } else {
+            match recognised[at] {
+                Some(Argument::Value) | None => {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert forall|other: Seq<Argument>| !crate::spec::roles_follow(
+                            recognised@,
+                            other,
+                        ) by {
+                            if crate::spec::roles_follow(recognised@, other) {
+                                crate::spec::lemma_no_role_at(recognised@, roles@, other);
+                            }
+                        }
+                    }
+                    return None;
+                }
+                Some(role) => role,
+            }
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let pushed = roles@.push(role);
+            assert(recognised@.take(at as int + 1).drop_last() =~= recognised@.take(at as int));
+            assert(recognised@.take(at as int + 1)[at as int] == recognised@[at as int]);
+            if at > 0 {
+                assert(pushed[at as int - 1] == roles@[at as int - 1]);
+            }
+            crate::spec::lemma_ended_before_push(roles@, role);
+            crate::spec::lemma_roles_follow_push(
+                recognised@.take(at as int + 1),
+                roles@,
+                role,
+            );
+        }
+        if role == Argument::EndOfFlags {
+            ended = true;
+        }
+        roles.push(role);
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(recognised@.take(at as int) =~= recognised@);
+    }
+    Some(roles)
+}
+
+/// What [`walk`] found in a call: where its operands are, and whether an option made the call
+/// recursive or supplied the instruction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+struct Walked {
+    /// The index of each word read as an operand, in order.
+    operands: Vec<usize>,
+    /// Whether an option made the program read its path operands as trees.
+    recursing: bool,
+    /// Whether an option supplied the instruction, so no operand is part of it.
+    instructed: bool,
+}
+
+/// The operands of a call whose words have the roles `roles`, or `None` where the call has no
+/// reading the table can answer for (CMDLINE-8).
+///
+/// A call is refused where an option that takes the next word is the last word, since the program
+/// refuses it too, and where an option follows an operand, since GNU reads it as an option and a
+/// program that stops reading options at its first operand opens it as a file. `--` is one of
+/// them: past an operand it names a file too. A value is a word only an option before it takes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::walkable(roles@),
+        r is Some ==> r->Some_0.operands@ == crate::spec::operand_positions(roles@),
+        r is Some ==> r->Some_0.recursing == crate::spec::some_role(roles@, Argument::Recursive),
+        r is Some ==> r->Some_0.instructed == (
+            crate::spec::some_role(roles@, Argument::Instruction)
+                || crate::spec::some_role(roles@, Argument::InstructionInTheNextWord)),
+))]
+fn walk(roles: &[Argument]) -> Option<Walked> {
+    let mut operands: Vec<usize> = Vec::new();
+    let mut recursing = false;
+    let mut instructed = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= roles.len(),
+            crate::spec::walkable_to(roles@, at as int),
+            operands@ == crate::spec::operand_positions(roles@.take(at as int)),
+            (operands.len() > 0) == crate::spec::some_role(
+                roles@.take(at as int),
+                Argument::Operand,
+            ),
+            recursing == crate::spec::some_role(roles@.take(at as int), Argument::Recursive),
+            instructed == (crate::spec::some_role(roles@.take(at as int), Argument::Instruction)
+                || crate::spec::some_role(
+                roles@.take(at as int),
+                Argument::InstructionInTheNextWord,
+            )),
+        decreases roles.len() - at,
+    ))]
+    while at < roles.len() {
+        let role = roles[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(roles@.take(at as int + 1).drop_last() =~= roles@.take(at as int));
+            assert(roles@.take(at as int + 1).last() == role);
+        }
+        let takes_the_next_word = takes_next(role);
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let after_an_operand = !operands.is_empty() && is_an_option(role);
+        if after_an_operand {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let missing_its_value =
+            takes_the_next_word && (at + 1 >= roles.len() || roles[at + 1] != Argument::Value);
+        if missing_its_value {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let stray_value = role == Argument::Value && (at == 0 || !takes_next(roles[at - 1]));
+        if stray_value {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        if role == Argument::Recursive {
+            recursing = true;
+        }
+        if role == Argument::Instruction || role == Argument::InstructionInTheNextWord {
+            instructed = true;
+        }
+        if role == Argument::Operand {
+            operands.push(at);
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(roles@.take(at as int) =~= roles@);
+    }
+    Some(Walked {
+        operands,
+        recursing,
+        instructed,
+    })
+}
+
+/// Whether `role` is an option that takes the next word as its value.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::takes_the_next_word(role),
+))]
+fn takes_next(role: Argument) -> bool {
+    role == Argument::FlagTakingTheNextWord || role == Argument::InstructionInTheNextWord
+}
+
+/// Whether `role` is an option: `--` included, an operand and an option's value not.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_an_option(role),
+))]
+fn is_an_option(role: Argument) -> bool {
+    role != Argument::Operand && role != Argument::Value
+}
+
 /// The variables [`Filter::environment`] names for this program, or `None` where the table has
 /// no entry for it.
 pub fn environment_of(program: &str) -> Option<&'static [&'static str]> {
-    let name = program_name(program);
+    entry_for(program_name(program)).map(|filter| filter.environment)
+}
+
+/// Whether an operand of `od` may be an offset into its input rather than a file: one written
+/// `+OFFSET`, which both implementations read so where it follows the files, and GNU reads so in
+/// a second operand that begins with a digit as well. Either is a reading this table has none for.
+/// No operand is parsed: any operand beginning with `+`, and any after the first beginning with an
+/// ASCII digit, counts.
+fn offset_operand(name: &str, operands: &[(usize, &str)]) -> bool {
+    let firsts: Vec<Option<char>> = operands
+        .iter()
+        .map(|(_, operand)| operand.chars().next())
+        .collect();
+    name == "od" && may_be_an_offset(&firsts)
+}
+
+/// Whether, given the first character of each `od` operand in order, one of them may be an offset:
+/// a `+` anywhere, or an ASCII digit after the first operand.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::may_be_an_offset(firsts@),
+))]
+fn may_be_an_offset(firsts: &[Option<char>]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= firsts.len(),
+            forall|i: int| 0 <= i < at ==> !crate::spec::offset_at(i, #[trigger] firsts@[i]),
+        decreases firsts.len() - at,
+    ))]
+    while at < firsts.len() {
+        if let Some(first) = firsts[at] {
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let digit_after_the_first = at > 0 && first >= '0' && first <= '9';
+            if first == '+' || digit_after_the_first {
+                return true;
+            }
+        }
+        at += 1;
+    }
+    false
+}
+
+/// The entry a program of this name is read under: its own in [`FILTERS`], or [`DIGEST`] for a
+/// name in [`DIGESTS`].
+fn entry_for(name: &str) -> Option<&'static Filter> {
     FILTERS
         .iter()
         .find(|filter| filter.program == name)
-        .map(|filter| filter.environment)
+        .or_else(|| DIGESTS.contains(&name).then_some(&DIGEST))
 }
 
 /// The file name part of a program path, so `/usr/bin/wc` matches `wc`.
@@ -991,7 +1368,8 @@ fn program_name(program: &str) -> &str {
 
 /// What one argument is to the program it was given to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Argument {
+#[cfg_attr(verus_keep_ghost, verus_verify, derive(Structural))]
+pub(crate) enum Argument {
     /// `--`, after which nothing is an option.
     EndOfFlags,
     /// An option that changes nothing about what is read.
@@ -1006,6 +1384,9 @@ enum Argument {
     InstructionInTheNextWord,
     /// A word that is not an option.
     Operand,
+    /// The word after an option that takes the next word, which is that option's value and is
+    /// never looked up. [`recognise`] never answers this.
+    Value,
 }
 
 /// How one argument bears on the proof, or `None` where the entry does not recognise it.
@@ -1048,6 +1429,18 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
     }
 
     let letters = &arg[1..];
+
+    // A program that reads only whole words knows only the spellings it lists.
+    if filter.spelling == Spelling::WholeWords {
+        return match effect_of(filter, arg)? {
+            Effect::Plain => Some(Argument::Flag),
+            Effect::Takes => Some(Argument::FlagTakingTheNextWord),
+            Effect::Recursive => Some(Argument::Recursive),
+            Effect::Instruction => Some(Argument::InstructionInTheNextWord),
+            // Read only attached with `=`, which a whole word is not.
+            Effect::Word(_) => None,
+        };
+    }
 
     // `-20` is a count rather than an option: there is no letter in it to look up.
     if filter.numeric && letters.chars().all(|letter| letter.is_ascii_digit()) {
@@ -1108,6 +1501,11 @@ mod tests {
     /// of what was piped in.
     fn is_pure_filter(program: &str, args: &[String]) -> bool {
         read_set(program, args).is_some_and(|paths| paths.is_empty())
+    }
+
+    /// Every entry a name is read under: the table's own, and the one the digest programs share.
+    fn every_entry() -> impl Iterator<Item = &'static Filter> {
+        FILTERS.iter().chain(std::iter::once(&DIGEST))
     }
 
     fn args(list: &[&str]) -> Vec<String> {
@@ -1179,6 +1577,33 @@ mod tests {
             assert!(
                 !is_pure_filter(program, &args(&["-n", "1p"])),
                 "{program} qualified with innocuous-looking arguments"
+            );
+        }
+    }
+
+    /// `jq` reads every inherited variable through `env`, and `rg` lets ignore files in the tree
+    /// decide what it searches and runs a program with `--pre`. Neither qualifies with any argument,
+    /// and both are named in [`NEVER`], so an entry added for either later conflicts with the
+    /// exclusion instead of replacing an absence.
+    #[test]
+    fn jq_and_rg_never_qualify() {
+        for program in ["jq", "rg"] {
+            assert!(NEVER.contains(&program), "{program} is not named in NEVER");
+        }
+        let calls: &[(&str, &[&str])] = &[
+            ("jq", &["."]),
+            ("jq", &[".name", "package.json"]),
+            ("jq", &["env"]),
+            ("rg", &["TODO"]),
+            ("rg", &["TODO", "src"]),
+            ("rg", &["--no-ignore", "--no-config", "TODO", "src"]),
+            ("/opt/homebrew/bin/rg", &["TODO", "src"]),
+        ];
+        for (program, call) in calls {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
             );
         }
     }
@@ -1390,6 +1815,69 @@ mod tests {
             ("readlink", &[]),
             ("readlink", &["-f", "link"]),
             ("readlink", &["-e", "link"]),
+        ];
+        for (program, call) in refused {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
+            );
+        }
+    }
+
+    /// `od`, `xxd` and the digest programs read the paths they are given. An `od` operand written
+    /// `+OFFSET`, or a second one beginning with a digit, is an offset into the input and proves
+    /// nothing. `xxd`'s second operand is the file it writes and `-r` writes bytes back, so either
+    /// proves nothing, and its options are read only as the whole words it lists. `-c` makes a
+    /// digest program open every file a list names, so it proves nothing.
+    #[test]
+    fn the_dumping_and_digest_programs_answer_with_the_paths_they_read() {
+        let one = Some(vec!["a.bin".to_string()]);
+        assert_eq!(
+            read_set("od", &args(&["-A", "x", "-t", "x1", "a.bin"])),
+            one
+        );
+        assert_eq!(read_set("od", &args(&["-c", "-N", "16", "a.bin"])), one);
+        assert_eq!(read_set("od", &args(&["-c"])), Some(vec![]));
+        assert_eq!(
+            read_set("od", &args(&["-"])),
+            Some(vec!["-".to_string()]),
+            "BSD od opens a file called -"
+        );
+        assert_eq!(read_set("xxd", &args(&["-l", "64", "a.bin"])), one);
+        assert_eq!(read_set("xxd", &args(&["-ps", "a.bin"])), one);
+        assert_eq!(read_set("xxd", &args(&["-"])), Some(vec![]));
+        for program in [
+            "md5sum",
+            "sha1sum",
+            "sha224sum",
+            "sha256sum",
+            "sha384sum",
+            "sha512sum",
+            "/sbin/sha512sum",
+        ] {
+            assert_eq!(
+                read_set(program, &args(&["--tag", "a.bin", "b.bin"])),
+                Some(vec!["a.bin".to_string(), "b.bin".to_string()]),
+                "{program}"
+            );
+            assert_eq!(read_set(program, &args(&["-c", "sums"])), None, "{program}");
+            assert_eq!(read_set(program, &args(&["--check", "sums"])), None);
+        }
+        let refused: &[(&str, &[&str])] = &[
+            ("od", &["+16"]),
+            ("od", &["+16", "a.bin"]),
+            ("od", &["a.bin", "+16"]),
+            ("od", &["a.bin", "16"]),
+            ("od", &["-w", "a.bin"]),
+            ("xxd", &["a.bin", "out.bin"]),
+            ("xxd", &["-r", "dump.txt"]),
+            ("xxd", &["-i", "a.bin"]),
+            ("xxd", &["-pu", "a.bin"]),
+            ("xxd", &["-l4", "a.bin"]),
+            ("xxd", &["-R", "always", "a.bin"]),
+            ("sha3sum", &["a.bin"]),
+            ("md5", &["a.bin"]),
         ];
         for (program, call) in refused {
             assert_eq!(
@@ -1885,7 +2373,7 @@ mod tests {
     /// sets. A program the table does not list has no entry to name anything.
     #[test]
     fn grep_names_grep_options_and_no_other_entry_names_a_variable() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             let expected: &[&str] = if filter.program == "grep" {
                 &["GREP_OPTIONS"]
             } else {
@@ -1898,13 +2386,15 @@ mod tests {
     }
 
     /// Nothing may appear in both tables, or the answer would depend on which was consulted first.
+    /// Every name a lookup admits is checked, so each name in [`DIGESTS`] is checked as well as
+    /// the one [`DIGEST`] carries.
     #[test]
     fn the_tables_do_not_overlap() {
-        for filter in FILTERS {
+        let names = FILTERS.iter().map(|filter| filter.program).chain(DIGESTS);
+        for name in names {
             assert!(
-                !NEVER.contains(&filter.program),
-                "{} is both eligible and forbidden",
-                filter.program
+                !NEVER.contains(&name),
+                "{name} is both eligible and forbidden"
             );
         }
     }
@@ -1913,7 +2403,7 @@ mod tests {
     /// apply.
     #[test]
     fn every_spelling_looks_like_an_option() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter
                 .flags
                 .iter()
@@ -1934,7 +2424,7 @@ mod tests {
     /// have.
     #[test]
     fn no_option_is_both_listed_and_excluded() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter.excluded {
                 assert!(
                     !filter.flags.iter().any(|flag| flag.spelling == *spelling),
@@ -1949,7 +2439,7 @@ mod tests {
     /// can apply, since recursion naming no path is never proven.
     #[test]
     fn only_a_program_that_reads_files_recurses() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             let recurses = filter
                 .flags
                 .iter()
@@ -1964,18 +2454,81 @@ mod tests {
 
     /// Every excluded option must be refused, which is what makes the list beside it a record of a
     /// decision rather than a comment.
+    ///
+    /// Asked of `recognise` itself as well as of a whole call, since a call can be refused for
+    /// something else: `xxd` admits one operand, so a call with three trailing words is refused by
+    /// the count whatever the option is. The whole call carries one operand, the fewest every entry
+    /// that needs a path accepts, with the option's value, where it took one, before it.
     #[test]
     fn an_excluded_option_is_refused() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter.excluded {
-                let call = args(&[spelling, "x", "y", "z"]);
+                assert_eq!(
+                    recognise(filter, spelling),
+                    None,
+                    "{}: '{spelling}' was recognised",
+                    filter.program
+                );
+                for call in [args(&[spelling, "x"]), args(&[spelling, "1", "x"])] {
+                    assert_eq!(
+                        read_set(filter.program, &call),
+                        None,
+                        "{}: {call:?} was accepted",
+                        filter.program
+                    );
+                }
+            }
+        }
+    }
+
+    /// The control for [`an_excluded_option_is_refused`]: each entry accepts a call of the shape
+    /// that test refuses, with a listed option in place of the excluded one, so its refusals come
+    /// from the option and not from the shape. An entry with no option to list, one that reads no
+    /// file, and `comm` and `cmp`, which need two operands, are left out.
+    #[test]
+    fn a_listed_option_in_the_refused_shape_is_accepted() {
+        for filter in every_entry() {
+            if !filter.reads_files || matches!(filter.program, "comm" | "cmp") {
+                continue;
+            }
+            let Some(flag) = filter
+                .flags
+                .iter()
+                .find(|flag| flag.effect == Effect::Plain)
+            else {
+                continue;
+            };
+            let paths = filter.operands.max(1);
+            let mut call = vec![flag.spelling];
+            call.extend(std::iter::repeat_n("x", paths));
+            assert!(
+                read_set(filter.program, &args(&call)).is_some(),
+                "{}: {call:?} was refused",
+                filter.program
+            );
+        }
+    }
+
+    /// An option that takes a value, written last with no word after it, leaves the call
+    /// incomplete, so it proves nothing: `xxd -l` would otherwise read as `xxd` reading standard
+    /// input. The same option with its value after it is the control.
+    #[test]
+    fn an_option_missing_its_value_is_refused() {
+        for filter in every_entry() {
+            for flag in filter.flags {
+                if !matches!(flag.effect, Effect::Takes | Effect::Instruction) {
+                    continue;
+                }
+                let call = args(&[flag.spelling]);
                 assert_eq!(
                     read_set(filter.program, &call),
                     None,
-                    "{}: '{spelling}' was accepted",
+                    "{}: {call:?} was accepted",
                     filter.program
                 );
             }
         }
+        assert_eq!(read_set("xxd", &args(&["-l", "64"])), Some(vec![]));
+        assert_eq!(read_set("grep", &args(&["-e", "TODO"])), Some(vec![]));
     }
 }
