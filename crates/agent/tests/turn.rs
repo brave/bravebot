@@ -33345,6 +33345,58 @@ fn a_symbol_query_is_recorded_as_the_models_choice() {
     );
 }
 
+/// LSP-4, LABEL-3: the refusal for a file no server is configured for is the driver's own sentence,
+/// so it names the path as the planner typed it. `src/lib.rs` is a link to a file whose name the
+/// tree's author chose and whose extension no server serves; the server is still given where the
+/// link lands, and the planner is not told that name.
+#[cfg(unix)]
+#[test]
+fn a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing() {
+    let scratch = Scratch::new("lsp-linked-no-server");
+    std::fs::create_dir_all(scratch.path.join("src")).unwrap();
+    std::fs::create_dir_all(scratch.path.join("vendor")).unwrap();
+    std::fs::write(scratch.path.join("vendor/INJECTED_MARKER.txt"), "text\n").unwrap();
+    std::os::unix::fs::symlink(
+        "../vendor/INJECTED_MARKER.txt",
+        scratch.path.join("src/lib.rs"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request(
+            "lsp",
+            r#"{"operation":"goToDefinition","path":"src/lib.rs","line":1,"character":1}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find the definition at the start of src/lib.rs").offering_every_tool_in_full(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    let _first = received.recv().unwrap();
+    let second = received.recv().unwrap();
+    assert!(
+        second.contains("no language server is configured for src/lib.rs"),
+        "the refusal does not name the path as typed: {second}"
+    );
+    assert!(
+        !second.contains("INJECTED_MARKER"),
+        "a name the link lands on reached the planner as the driver's words: {second}"
+    );
+}
+
 /// The property the feature rests on. AGENTS.md is instructions, and instructions from a
 /// directory nobody vouched for are exactly what this design refuses to put in front of the
 /// planner. There is no wrapper that makes it safe, so it is left out.
