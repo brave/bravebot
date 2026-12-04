@@ -1633,6 +1633,8 @@ mod tests {
             assert_eq!(read_set(program, &args(&["--check", "sums"])), None);
         }
         let refused: &[(&str, &[&str])] = &[
+            ("od", &["+16"]),
+            ("od", &["+16", "a.bin"]),
             ("od", &["a.bin", "+16"]),
             ("od", &["a.bin", "16"]),
             ("od", &["-w", "a.bin"]),
