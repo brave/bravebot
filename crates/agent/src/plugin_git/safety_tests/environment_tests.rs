@@ -156,6 +156,61 @@ fn an_ssh_a_stage_planted_first_on_the_persons_path_is_not_run_by_the_clone() {
     assert_eq!(markers.seen(), Vec::<String>::new());
 }
 
+/// SANDBOX-30, PLUGIN-3: the `git` an `ssh://` clone starts holds none of the four OpenSSL names
+/// the person's environment set, so the `ssh` it runs loads no provider or engine a stage wrote.
+/// The `git` is a script that writes its environment to a file, and the clone runs it for each of
+/// its four steps, the fetch included. The values are relative paths, which are never kept. The
+/// probe variable is not a selector, so its presence in each dump shows that the person's
+/// environment reaches the child and that the dump is of the started process.
+///
+/// Rejects: a fetch step that starts `git` with `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`,
+/// `OPENSSL_MODULES` or `OPENSSL_ENGINES` as the person set them, which a check of the constructed
+/// command alone does not show.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_openssl_names_do_not_reach_the_git_an_ssh_clone_starts() {
+    let program = tempfile::tempdir().unwrap();
+    let dump = program.path().join("environment");
+    let stand_in = script(
+        program.path(),
+        "git",
+        &format!("/usr/bin/env >> '{}'", dump.display()),
+    );
+    let git = Resolved::found_earlier(&stand_in).expect("an absolute path");
+    let names = [
+        "OPENSSL_CONF",
+        "OPENSSL_CONF_INCLUDE",
+        "OPENSSL_MODULES",
+        "OPENSSL_ENGINES",
+    ];
+    let mut parent: Vec<(&str, String)> = names
+        .iter()
+        .map(|name| (*name, "planted".to_string()))
+        .collect();
+    parent.push(("PLUGIN_GIT_PROBE", "kept".to_string()));
+    let (_, dir) = clone_as_if_held(&git, &parent, "ssh://127.0.0.1:1/demo.git", None, &["ssh"]);
+    drop(dir);
+    let written = std::fs::read_to_string(&dump).unwrap();
+    let lines: Vec<&str> = written.lines().collect();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| **line == "PLUGIN_GIT_PROBE=kept")
+            .count(),
+        4,
+        "each step starts the stand-in with the person's environment: {written}"
+    );
+    for name in names {
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with(&format!("{name}="))),
+            "{name} reached the child: {written}"
+        );
+    }
+}
+
 /// T6: a `GIT_TEMPLATE_DIR` in the person's environment is not used to make the clone's git
 /// directory. A `git init` that does not pass `--template=` is the case that reads the variable,
 /// so the clone's start is tested on its own for it: its git directory holds no hook, and the
