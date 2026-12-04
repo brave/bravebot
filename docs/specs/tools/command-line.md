@@ -729,7 +729,9 @@ Until it has, no stage is read-proven, even one whose entry names no variable, s
 reported is not a name known to be absent. A name is compared without regard to ASCII case on
 Windows, which compares names so, and as written elsewhere, where `grep_options` is another
 variable than `GREP_OPTIONS`. A name that is not text is left out rather than rendered, since no
-entry names one. A variable that only changes
+entry names one. The table is asked about the name of the file the program resolved to, taken from
+the path before it is rendered, so a directory whose name is not text does not cost a program its
+entry, and a file whose own name is not text has none. A variable that only changes
 how output is drawn, such as a locale or a colour, is not named. The table's entries are claims about the programs a system provides under those
 names and are matched on the name a program resolved to, which identifies no file: so a file called
 `wc` in the tree being inspected would answer as the audited one, and it reaches that answer whether
