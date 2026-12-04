@@ -9745,10 +9745,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             {
                 return None;
             }
-            let program = step.resolved.to_string_lossy();
-            let reads = crate::pure::reads(&program, &step.args)?;
+            let program = audited_name(&step.resolved)?;
+            let reads = crate::pure::reads(program, &step.args)?;
             // An option the line does not show is an option the audit did not check.
-            if !self.environment_admits(&program) {
+            if !self.environment_admits(program) {
                 return None;
             }
             // A name a filename pattern matched is text out of a directory listing, which the
@@ -11533,6 +11533,21 @@ fn named_in_a_refusal(program: &str) -> String {
 /// the line points at, including a file in the directory the line runs in.
 fn names_a_path(program: &str) -> bool {
     program.contains('/') || (cfg!(windows) && program.contains('\\'))
+}
+
+/// The name the audited table is asked about for a program resolved to `resolved`, or `None` where
+/// it is not text.
+///
+/// Taken from the path before it is text, so a parent directory whose name is not text does not
+/// cost a program its entry, and a file name that is not text has none rather than the entry its
+/// rendering might spell. Off Unix it is the whole path, which the table refuses because it
+/// matches the name after the last `/` (CMDLINE-8).
+fn audited_name(resolved: &std::path::Path) -> Option<&str> {
+    if cfg!(windows) {
+        resolved.to_str()
+    } else {
+        resolved.file_name()?.to_str()
+    }
 }
 
 /// Every name the trust map may hold a rule about an operand under.
@@ -15537,6 +15552,40 @@ five
         assert!(
             !policy.before_plan(&piped).expect("runs").is_trusted(),
             "a grep stage inheriting GREP_OPTIONS was labelled from what it read"
+        );
+    }
+
+    /// CMDLINE-8 and PATH-001: the table is asked about the name of the file a program resolved
+    /// to, taken from the path before it is text. A system directory whose name is not text leaves
+    /// `wc` its entry, and a file whose own name is not text gives no name to look up. The last
+    /// assertion rejects a name taken from a lossy rendering, which would be `wc\u{FFFD}`: no entry
+    /// has that name today, so only the name, and not the answer, tells the two apart.
+    #[cfg(unix)]
+    #[test]
+    fn an_audited_name_is_taken_from_the_path_before_it_is_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let resolved_to = |bytes: &[u8]| {
+            let mut step = step_named("wc", &["-l", "a.md"]);
+            step.resolved = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+            step.started_as = step.resolved.clone();
+            plan_of(vec![step])
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+        assert!(
+            !policy.plan_needs_approval(&resolved_to(b"/usr/bin/wc")),
+            "the control, wc under a directory whose name is text, asked"
+        );
+        assert!(
+            !policy.plan_needs_approval(&resolved_to(b"/opt/\xff/bin/wc")),
+            "wc under a directory whose name is not text lost its entry"
+        );
+        assert_eq!(
+            audited_name(std::path::Path::new(std::ffi::OsStr::from_bytes(
+                b"/usr/bin/wc\xff"
+            ))),
+            None,
+            "a file name that is not text was given a name to look up"
         );
     }
 
