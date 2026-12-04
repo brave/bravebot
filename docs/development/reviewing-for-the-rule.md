@@ -278,7 +278,8 @@ interactive answer and nobody can be asked. What the planner observes therefore 
 permission mode as well as on the names, and a decline gives one bit. A configured `allow` rule is
 matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
 approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
-scope, a write, a tree nobody vouched for and an assignment require approval before the rule is read.
+scope, a write, a line that runs outside the workspace root without every stage vouched for, and an
+assignment require approval before the rule is read.
 Where an `allow` rule grants the line, no question is put, so the names decide whether the question
 is put, with the same limits. The information in each is
 listed in [specs/labels.md](../specs/labels.md) under Known costs. A change

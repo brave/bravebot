@@ -95,8 +95,8 @@ nobody can be asked, it is declined and the planner is told so, so what the plan
 on the permission mode as well as on the names. A configured `allow` rule is matched against the
 same expanded argv, so the names also decide whether an `allow` rule supplies approval. A line is
 granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
-write, a tree nobody vouched for and an assignment require approval before the rule is read. Where
-an `allow` rule grants the line, no question is put, so the names decide whether the question is put,
+write, a line that runs outside the workspace root without every stage vouched for, and an
+assignment require approval before the rule is read. Where an `allow` rule grants the line, no question is put, so the names decide whether the question is put,
 with the same limits. That is recorded under Known costs in
 [labels.md](labels.md#known-costs), and a change that spells such a name to the planner is a
 violation and not covered there.
@@ -1836,8 +1836,9 @@ against them whole. A wrapper added to the table is a decision about both questi
   declined and the planner is told so, so what the planner observes depends on the permission mode.
   A configured `allow` rule is matched against the same expanded argv, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
-  ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a tree nobody vouched for and
-  an assignment require approval before the rule is read. Where an `allow` rule grants the line, no
+  ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a line that runs outside the
+  workspace root without every stage vouched for, and an assignment require approval before the rule
+  is read. Where an `allow` rule grants the line, no
   question is put, so the names decide whether the question is put, with the same limits.
   A refusal by a `deny` rule names the program of the
   first stage the rule covers, so on a line of several stages the names decide which program it
