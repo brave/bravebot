@@ -9008,8 +9008,10 @@ fn variable_names_match_without_case_only_when_folding() {
 
 /// PATH-003: a variable name that is not text and the name its lossy rendering spells are two
 /// variables, so a step that sets or removes one leaves the other, and the name it resembles,
-/// held. Asked with case folded and not, since the two take different arms of the comparison.
-/// Rejects a comparison that renders a name that is not text before comparing it.
+/// held, and one removed by its own bytes is gone. Asked with case folded and not. A name that is
+/// not text in another case is the same variable only where case is folded, as Windows folds it.
+/// Rejects a comparison that renders a name that is not text before comparing it, and one that
+/// compares such a name as written whatever the host.
 #[cfg(unix)]
 #[test]
 fn a_variable_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike() {
@@ -9053,6 +9055,13 @@ fn a_variable_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike() {
                 "setting {changed:?} with fold_case {fold_case} replaced another name"
             );
         }
+        let lower = OsStr::from_bytes(b"grep_options\xff");
+        let removed = overlay(held(), [(lower, None)].into_iter(), fold_case);
+        assert_eq!(
+            removed.iter().any(|(name, _)| name == raw),
+            !fold_case,
+            "removing {lower:?} with fold_case {fold_case} decided {raw:?} the wrong way"
+        );
     }
 }
 
