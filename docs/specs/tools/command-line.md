@@ -717,8 +717,10 @@ name a path. `od` dumps the bytes it reads, and an operand written `+OFFSET`, or
 beginning with a digit, is an offset into the input and proves nothing. `xxd` admits one operand,
 because the second is the file it writes, and never `-r`, which writes bytes back, `-i` or `-n`. Its
 options are read only as the whole words its entry lists, since its own parser reads `-pu` as `-p`
-and ignores the rest. `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum` and `sha512sum`
-share one entry and never take `-c`, which opens every file a list of digests names.
+and ignores the rest, and the value of one that takes a value is read only as the next word: an
+attached value, as in `-l4`, proves nothing. `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`,
+`sha384sum` and `sha512sum` share one entry and never take `-c`, which opens every file a list of
+digests names.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
