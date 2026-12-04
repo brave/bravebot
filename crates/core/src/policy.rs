@@ -15557,9 +15557,10 @@ five
 
     /// CMDLINE-8 and PATH-001: the table is asked about the name of the file a program resolved
     /// to, taken from the path before it is text. A system directory whose name is not text leaves
-    /// `wc` its entry, and a file whose own name is not text gives no name to look up. The last
-    /// assertion rejects a name taken from a lossy rendering, which would be `wc\u{FFFD}`: no entry
-    /// has that name today, so only the name, and not the answer, tells the two apart.
+    /// `wc` its entry, and a file whose own name is not text gives no name to look up, while
+    /// `wc\u{FFFD}`, which is text and is the name its lossy rendering spells, is looked up as
+    /// written. No entry has either name today, so only the name, and not the answer, tells a
+    /// lossy lookup apart.
     #[cfg(unix)]
     #[test]
     fn an_audited_name_is_taken_from_the_path_before_it_is_text() {
@@ -15586,6 +15587,11 @@ five
             ))),
             None,
             "a file name that is not text was given a name to look up"
+        );
+        assert_eq!(
+            audited_name(std::path::Path::new("/usr/bin/wc\u{FFFD}")),
+            Some("wc\u{FFFD}"),
+            "the name a lossy rendering of wc\\xff spells was not looked up as written"
         );
     }
 
