@@ -914,6 +914,50 @@ def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_
         assert victim.read_text() == "keep\n"
 
 
+def test_a_command_that_cannot_be_launched_leaves_no_log_nobody_was_told_about():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        missing = ["bravebot-no-such-program-4891"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            try:
+                quietly(pr_worktree.run_commands, tree, [missing], "x.log")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("a program that does not exist is not reported")
+            assert list(Path(scratch).iterdir()) == [], "the log no output names is removed"
+            # A log that an earlier failure printed the path of is kept for the person to read.
+            try:
+                quietly(pr_worktree.run_commands, tree, [["sh", "-c", "exit 3"], missing], "x.log")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("a program that does not exist is not reported")
+            assert len(list(Path(scratch).iterdir())) == 1, "the log an earlier failure named is kept"
+
+
+def test_the_failure_tail_is_read_from_the_open_log_and_not_from_its_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        made = tempfile.mkstemp
+
+        def replaced(*args, **kwargs):
+            # The path now names a different file, so a read of the path finds the decoy.
+            descriptor, path = made(*args, **kwargs)
+            os.unlink(path)
+            Path(path).write_text("decoy text\n")
+            return descriptor, path
+
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", replaced):
+                code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+            assert code == 1, out
+            assert "broken" in out.splitlines() and "decoy" not in out, out
+
+
 def test_a_pull_request_from_a_remote_this_clone_lacks_names_the_script_that_adds_it():
     view = {
         "url": "https://github.com/brave/bravebot/pull/9",
