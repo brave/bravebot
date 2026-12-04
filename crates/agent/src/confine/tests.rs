@@ -9049,10 +9049,16 @@ fn a_variable_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike() {
                 [(changed, Some(OsStr::new("chosen")))].into_iter(),
                 fold_case,
             );
+            let mut expected: Vec<(OsString, OsString)> = [raw, lookalike, plain]
+                .into_iter()
+                .filter(|name| *name != changed)
+                .map(|name| (name.to_os_string(), OsString::from("held")))
+                .collect();
+            expected.push((changed.to_os_string(), OsString::from("chosen")));
             assert_eq!(
-                set.iter().filter(|(_, value)| value == "held").count(),
-                2,
-                "setting {changed:?} with fold_case {fold_case} replaced another name"
+                set, expected,
+                "setting {changed:?} with fold_case {fold_case} replaced another name or \
+                 stored the value under another name"
             );
         }
         let lower = OsStr::from_bytes(b"grep_options\xff");
