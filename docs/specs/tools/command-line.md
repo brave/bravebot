@@ -288,11 +288,17 @@ endorses, so a file name read out of a directory nobody vouched for is never spe
 sentence the driver writes to the planner, and neither is a count taken from the directory's
 entries. A deny rule's refusal is also made or not made according to the names, because the rule is
 matched against the expanded words ([PERM-1](../permissions.md#PERM-1)): a line is refused when a
-name the pattern matched is one the rule covers, and is not otherwise. An `ask` rule decides in the
-same way whether the line is put to the person, who is shown the expanded plan; where nobody can be
-asked the line is declined and the planner is told so. The refusal and the decline name no operand
-and carry nothing from the directory, and whether either is made is one bit per call, which is
-listed under [Known costs](../labels.md#known-costs). The names are drawn with a control character,
+name the pattern matched is one the rule covers, and is not otherwise. The compile asks the rules
+after each stage's operands are expanded and stops at the first stage a rule covers, and the refusal
+names that stage's program, so on a line of several stages the names also decide which of the line's
+programs the refusal names. The planner wrote every program word and the number of stages, so no
+operand, name or count is spelled, and a single-stage line gives one bit. A refusal that names no
+program for the whole line would remove the choice among stages and is not done, because the
+refusal names the program. An `ask` rule decides in the same way whether the line is put to the
+person, who is shown the expanded plan; where nobody can be asked the line is declined and the
+planner is told so. The decline names no program and no operand and carries nothing from the
+directory, so whether it is made is one bit per call. The information in a refusal and in a decline
+is listed under [Known costs](../labels.md#known-costs). The names are drawn with a control character,
 a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
 lists written as `\u{..}`, so a name holding one does not draw as another name.
 
@@ -372,6 +378,7 @@ everything and asks nothing.
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 `verified-by: bravebot_agent::cmdline::a_redirection_is_told_to_the_planner_with_its_file_as_it_was_written`
 `verified-by: bravebot_core::command::what_the_planner_is_told_names_a_program_by_its_link_alone`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`

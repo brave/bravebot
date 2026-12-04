@@ -114055,10 +114055,16 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
 }
 
 /// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
-/// `names`, where the planner writes `cat incoming/a*` under the deny rule `Bash(cat *.pem)`.
+/// `names`, where the planner writes `command` (a line whose patterns name files in `incoming/`)
+/// under the `deny` command rules.
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn bodies_of_a_glob_under_a_deny_rule_about_its_operands(tag: &str, names: &[&str]) -> Vec<String> {
+fn bodies_of_a_glob_line_under_deny_rules(
+    tag: &str,
+    names: &[&str],
+    deny: &[&str],
+    command: &str,
+) -> Vec<String> {
     let scratch = Scratch::new(tag);
     std::fs::create_dir(scratch.path.join("incoming")).unwrap();
     for name in names {
@@ -114068,17 +114074,17 @@ fn bodies_of_a_glob_under_a_deny_rule_about_its_operands(tag: &str, names: &[&st
 
     run_calls_under(
         &workspace,
-        rules(&["Bash(cat *.pem)"], &[], &[]),
+        rules(deny, &[], &[]),
         bravebot_core::trust::TrustStore::new("/work"),
-        &[("run", r#"{"command":"cat incoming/a*"}"#)],
+        &[("run", &json!({ "command": command }).to_string())],
     )
 }
 
 /// A deny rule that constrains an operand is matched against the names the line's pattern expanded
 /// to, so whether the line is refused depends on names in a directory nobody vouched for. The
-/// refusal is one bit per call and spells no name (CMDLINE-4, PERM-1, the known cost in
-/// labels.md). Matching the words as the planner wrote them would pass `cat incoming/a*` under
-/// `Bash(cat *.pem)` whatever the directory holds.
+/// refusal spells no name (CMDLINE-4, PERM-1, the known cost in labels.md). Matching the words as
+/// the planner wrote them would pass `cat incoming/a*` under `Bash(cat *.pem)` whatever the
+/// directory holds.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -114088,10 +114094,18 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
     // that approves writes only) does not approve it.
     const AT_THE_PROMPT: &str = "the user did not approve running this";
 
-    let holding_a_pem =
-        bodies_of_a_glob_under_a_deny_rule_about_its_operands("glob-deny-operand-pem", &["a.pem"]);
-    let holding_a_txt =
-        bodies_of_a_glob_under_a_deny_rule_about_its_operands("glob-deny-operand-txt", &["a.txt"]);
+    let holding_a_pem = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-pem",
+        &["a.pem"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+    let holding_a_txt = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-txt",
+        &["a.txt"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
 
     let refused = holding_a_pem.last().expect("the round after the refusal");
     assert!(
@@ -114110,6 +114124,49 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
     assert!(
         !refused.contains(AT_THE_PROMPT),
         "a line the rule refused was also put to the person: {refused}"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
+/// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
+/// directory nobody vouched for decide which of the line's programs the refusal names, and the
+/// planner learns a choice among the line's stages and not one bit (CMDLINE-4, PERM-1, the known
+/// cost in labels.md). With `Bash(cat *.pem)` and `Bash(wc *)` on `cat incoming/a* | wc -l`, a
+/// directory holding `a.pem` gets the refusal that names `cat`, and one holding only `a.txt` gets
+/// the refusal that names `wc`. No body spells either name.
+///
+/// The wrong implementation it rejects: a record that claims the planner learns one bit per call
+/// from a deny rule matched against expanded names, which the two sentences here contradict.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover() {
+    const NAMES_CAT: &str = "a deny rule in the settings file covers a `cat` command line";
+    const NAMES_WC: &str = "a deny rule in the settings file covers a `wc` command line";
+    let deny = ["Bash(cat *.pem)", "Bash(wc *)"];
+    let line = "cat incoming/a* | wc -l";
+
+    let holding_a_pem =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-pem", &["a.pem"], &deny, line);
+    let holding_a_txt =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-txt", &["a.txt"], &deny, line);
+
+    let first = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        first.contains(NAMES_CAT) && !first.contains(NAMES_WC),
+        "a name the first stage's pattern matched did not make the refusal name `cat`: {first}"
+    );
+    let second = holding_a_txt.last().expect("the round after the refusal");
+    assert!(
+        second.contains(NAMES_WC) && !second.contains(NAMES_CAT),
+        "with no name the first stage's rule covers, the refusal did not name `wc`: {second}"
     );
     for bodies in [&holding_a_pem, &holding_a_txt] {
         assert!(
