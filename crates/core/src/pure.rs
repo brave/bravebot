@@ -107,6 +107,8 @@ pub struct Filter {
     /// easy to reverse by accident and says nothing about why, and because a test asserts the two
     /// lists stay disjoint.
     pub excluded: &'static [&'static str],
+    /// How the program's parser reads a short option.
+    pub spelling: Spelling,
     /// Whether `-20` is a count this program accepts.
     ///
     /// `head`, `tail` and `grep` all take a number that way, and it is a spelling rather than an
@@ -157,6 +159,18 @@ pub struct Filter {
     /// reading options at the first operand, and [`reads`] already proves nothing from a call
     /// whose reading that would change.
     pub environment: &'static [&'static str],
+}
+
+/// How a program's parser reads a word that begins with one dash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spelling {
+    /// As getopt does: letters may be bundled, and a value may be attached to its letter.
+    Getopt,
+    /// As one whole option, with its value as the next word. For a program whose parser is not
+    /// getopt's: `xxd` reads `-ps` as one option and `-pu` as `-p` with the rest ignored, so a
+    /// bundle or an attached value is a spelling the entry would have to guess at, and the call is
+    /// refused.
+    WholeWords,
 }
 
 /// What a call that names no path operand reads, as both implementations behind a name read it.
@@ -277,6 +291,7 @@ pub const FILTERS: &[Filter] = &[
         // Names a file holding the names of more, so the files actually read would appear nowhere
         // in the answer.
         excluded: &["--files0-from"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -299,6 +314,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--verbose"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 0,
         reads_files: true,
@@ -323,6 +339,7 @@ pub const FILTERS: &[Filter] = &[
         // Following never terminates, so a stage using it would never finish, and --pid waits on a
         // process this knows nothing about.
         excluded: &["-f", "-F", "--follow", "--retry", "--pid"],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 0,
         reads_files: true,
@@ -349,6 +366,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--only-delimited"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -373,6 +391,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--truncate-set1"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 2,
         reads_files: false,
@@ -474,6 +493,7 @@ pub const FILTERS: &[Filter] = &[
             // there and the value under GNU. -C takes a required value under both.
             "--context",
         ],
+        spelling: Spelling::Getopt,
         numeric: true,
         operands: 1,
         reads_files: true,
@@ -488,6 +508,7 @@ pub const FILTERS: &[Filter] = &[
         program: "basename",
         flags: &[plain("-a"), takes("-s")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 2,
         reads_files: false,
@@ -500,6 +521,7 @@ pub const FILTERS: &[Filter] = &[
         program: "dirname",
         flags: &[],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 1,
         reads_files: false,
@@ -514,6 +536,7 @@ pub const FILTERS: &[Filter] = &[
         program: "pwd",
         flags: &[plain("-L"), plain("-P")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: false,
@@ -562,6 +585,7 @@ pub const FILTERS: &[Filter] = &[
             "--dereference-command-line",
             "--color",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -585,6 +609,7 @@ pub const FILTERS: &[Filter] = &[
             plain("--squeeze-blank"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -638,6 +663,7 @@ pub const FILTERS: &[Filter] = &[
             "-S",
             "--buffer-size",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -659,6 +685,7 @@ pub const FILTERS: &[Filter] = &[
             takes("-s"),
         ],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -704,6 +731,7 @@ pub const FILTERS: &[Filter] = &[
             "--from-file",
             "--to-file",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -719,6 +747,7 @@ pub const FILTERS: &[Filter] = &[
         program: "stat",
         flags: &[takes("-c"), takes("--format")],
         excluded: &["-f", "-t", "-L", "--dereference"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -754,6 +783,7 @@ pub const FILTERS: &[Filter] = &[
             "--exclude-from",
             "--files0-from",
         ],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -769,6 +799,7 @@ pub const FILTERS: &[Filter] = &[
         program: "rev",
         flags: &[],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -785,6 +816,7 @@ pub const FILTERS: &[Filter] = &[
         program: "comm",
         flags: &[plain("-1"), plain("-2"), plain("-3"), plain("-i")],
         excluded: &[],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -801,6 +833,7 @@ pub const FILTERS: &[Filter] = &[
         program: "cmp",
         flags: &[plain("-l"), plain("-s"), plain("-b")],
         excluded: &["-i", "--ignore-initial", "-n", "--bytes"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -816,6 +849,7 @@ pub const FILTERS: &[Filter] = &[
         program: "readlink",
         flags: &[plain("-n")],
         excluded: &["-f", "-e", "-m", "--canonicalize"],
+        spelling: Spelling::Getopt,
         numeric: false,
         operands: 0,
         reads_files: true,
@@ -824,15 +858,119 @@ pub const FILTERS: &[Filter] = &[
         most_paths: None,
         environment: &[],
     },
+    // Dumps the bytes it reads. An operand beginning with `+` is an offset into the input under
+    // both implementations, which this table has no reading for, so a call holding one is refused
+    // ([`offset_operand`]), and BSD opens a file called `-`, so `-` is a path. -A, -j, -N and -t
+    // take a value; a type or address letter names nothing read. The single-letter formats (-a,
+    // -b, -c, -d, -o, -x) are the ones both implementations read alike.
+    Filter {
+        program: "od",
+        flags: &[
+            plain("-a"),
+            plain("-b"),
+            plain("-c"),
+            plain("-d"),
+            plain("-o"),
+            plain("-x"),
+            plain("-v"),
+            takes("-A"),
+            takes("-j"),
+            takes("-N"),
+            takes("-t"),
+        ],
+        excluded: &[],
+        spelling: Spelling::Getopt,
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: false,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: None,
+        environment: &[],
+    },
+    // Dumps the bytes it reads as hexadecimal. The second operand is a file it writes, so at most
+    // one is admitted, and -r turns a dump back into bytes and writes them, so it is left out with
+    // the options that name a variable or colour the output from the environment. Its options are
+    // single words spelled with one dash, and a value is the next word.
+    Filter {
+        program: "xxd",
+        flags: &[
+            plain("-a"),
+            plain("-b"),
+            plain("-d"),
+            plain("-e"),
+            plain("-p"),
+            plain("-ps"),
+            plain("-u"),
+            takes("-c"),
+            takes("-g"),
+            takes("-l"),
+            takes("-o"),
+            takes("-s"),
+        ],
+        excluded: &["-r", "-revert", "-i", "-include", "-n", "-name", "-R"],
+        spelling: Spelling::WholeWords,
+        numeric: false,
+        operands: 0,
+        reads_files: true,
+        dash_is_stdin: true,
+        with_no_path: WithNoPath::Stdin,
+        most_paths: Some(1),
+        environment: &[],
+    },
 ];
+
+/// The programs that print a digest of each file they read, which take one entry each because
+/// the table is keyed by name. `-c` and `--check` read a file of names and digests and open the
+/// files it names, which the answer would not hold, so they are left out. The options listed are
+/// the ones the macOS digest program and GNU coreutils both read, and both read `-` as standard
+/// input.
+const DIGESTS: [&str; 6] = [
+    "md5sum",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+];
+
+/// The entry every program of [`DIGESTS`] is read under.
+const DIGEST: Filter = Filter {
+    program: "md5sum",
+    flags: &[
+        plain("-b"),
+        plain("-t"),
+        plain("-z"),
+        plain("--binary"),
+        plain("--text"),
+        plain("--tag"),
+        plain("--zero"),
+    ],
+    excluded: &["-c", "--check"],
+    spelling: Spelling::Getopt,
+    numeric: false,
+    operands: 0,
+    reads_files: true,
+    dash_is_stdin: true,
+    with_no_path: WithNoPath::Stdin,
+    most_paths: None,
+    environment: &[],
+};
 
 /// Programs that must never be eligible, whatever their arguments.
 ///
 /// Held explicitly rather than left absent so the reason survives, and so a test can assert they
 /// stay out. Absence is easy to reverse by accident; a named exclusion is not.
+///
+/// `jq` is an interpreter like `sed` and `awk`: its program is an argument, and `env` and `$ENV`
+/// read every variable the program inherits, so what it prints can hold a credential from the
+/// environment. `rg` reads `.gitignore`, `.ignore` and `.rgignore` in each directory it walks, and
+/// those files decide which of the files beneath them it searches, so what a call prints is decided
+/// by files the line does not name; `--pre` runs a program on each file and `RIPGREP_CONFIG_PATH`
+/// adds options the line does not show.
 pub const NEVER: &[&str] = &[
     "sed", "awk", "gawk", "perl", "python", "python3", "ruby", "sh", "bash", "zsh", "tee", "dd",
-    "xargs", "find",
+    "xargs", "find", "jq", "rg",
 ];
 
 /// The paths a resolved program with these arguments reads, or `None` where nothing here can say.
@@ -885,7 +1023,7 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
         return None;
     }
 
-    let filter = FILTERS.iter().find(|f| f.program == name)?;
+    let filter = entry_for(name)?;
 
     let mut operands: Vec<(usize, &str)> = Vec::new();
     let mut recursing = false;
@@ -957,6 +1095,9 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     } else if recursing && paths.is_empty() {
         return None;
     }
+    if offset_operand(name, &operands) {
+        return None;
+    }
     // Counted before a `-` is dropped: `uniq - out` names its output where an input would be.
     if filter
         .most_paths
@@ -974,11 +1115,27 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 /// The variables [`Filter::environment`] names for this program, or `None` where the table has
 /// no entry for it.
 pub fn environment_of(program: &str) -> Option<&'static [&'static str]> {
-    let name = program_name(program);
+    entry_for(program_name(program)).map(|filter| filter.environment)
+}
+
+/// Whether an operand of `od` is an offset into its input rather than a file: one written
+/// `+OFFSET`, which both implementations read so where it follows the files, and GNU reads so in
+/// a second operand that begins with a digit as well. Either is a reading this table has none for.
+fn offset_operand(name: &str, operands: &[(usize, &str)]) -> bool {
+    name == "od"
+        && operands.iter().enumerate().any(|(at, (_, operand))| {
+            operand.starts_with('+')
+                || (at > 0 && operand.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        })
+}
+
+/// The entry a program of this name is read under: its own in [`FILTERS`], or [`DIGEST`] for a
+/// name in [`DIGESTS`].
+fn entry_for(name: &str) -> Option<&'static Filter> {
     FILTERS
         .iter()
         .find(|filter| filter.program == name)
-        .map(|filter| filter.environment)
+        .or_else(|| DIGESTS.contains(&name).then_some(&DIGEST))
 }
 
 /// The file name part of a program path, so `/usr/bin/wc` matches `wc`.
@@ -1049,6 +1206,18 @@ fn recognise(filter: &Filter, arg: &str) -> Option<Argument> {
 
     let letters = &arg[1..];
 
+    // A program that reads only whole words knows only the spellings it lists.
+    if filter.spelling == Spelling::WholeWords {
+        return match effect_of(filter, arg)? {
+            Effect::Plain => Some(Argument::Flag),
+            Effect::Takes => Some(Argument::FlagTakingTheNextWord),
+            Effect::Recursive => Some(Argument::Recursive),
+            Effect::Instruction => Some(Argument::InstructionInTheNextWord),
+            // Read only attached with `=`, which a whole word is not.
+            Effect::Word(_) => None,
+        };
+    }
+
     // `-20` is a count rather than an option: there is no letter in it to look up.
     if filter.numeric && letters.chars().all(|letter| letter.is_ascii_digit()) {
         return Some(Argument::Flag);
@@ -1108,6 +1277,11 @@ mod tests {
     /// of what was piped in.
     fn is_pure_filter(program: &str, args: &[String]) -> bool {
         read_set(program, args).is_some_and(|paths| paths.is_empty())
+    }
+
+    /// Every entry a name is read under: the table's own, and the one the digest programs share.
+    fn every_entry() -> impl Iterator<Item = &'static Filter> {
+        FILTERS.iter().chain(std::iter::once(&DIGEST))
     }
 
     fn args(list: &[&str]) -> Vec<String> {
@@ -1179,6 +1353,28 @@ mod tests {
             assert!(
                 !is_pure_filter(program, &args(&["-n", "1p"])),
                 "{program} qualified with innocuous-looking arguments"
+            );
+        }
+    }
+
+    /// `jq` reads every inherited variable through `env`, and `rg` lets ignore files in the tree
+    /// decide what it searches and runs a program with `--pre`. Neither qualifies with any argument.
+    #[test]
+    fn jq_and_rg_never_qualify() {
+        let calls: &[(&str, &[&str])] = &[
+            ("jq", &["."]),
+            ("jq", &[".name", "package.json"]),
+            ("jq", &["env"]),
+            ("rg", &["TODO"]),
+            ("rg", &["TODO", "src"]),
+            ("rg", &["--no-ignore", "--no-config", "TODO", "src"]),
+            ("/opt/homebrew/bin/rg", &["TODO", "src"]),
+        ];
+        for (program, call) in calls {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
             );
         }
     }
@@ -1390,6 +1586,59 @@ mod tests {
             ("readlink", &[]),
             ("readlink", &["-f", "link"]),
             ("readlink", &["-e", "link"]),
+        ];
+        for (program, call) in refused {
+            assert_eq!(
+                read_set(program, &args(call)),
+                None,
+                "{program} {call:?} was proven"
+            );
+        }
+    }
+
+    /// `od`, `xxd` and the digest programs read the paths they are given. An `od` operand written
+    /// `+OFFSET`, or a second one beginning with a digit, is an offset into the input and proves
+    /// nothing. `xxd`'s second operand is the file it writes and `-r` writes bytes back, so either
+    /// proves nothing, and its options are read only as the whole words it lists. `-c` makes a
+    /// digest program open every file a list names, so it proves nothing.
+    #[test]
+    fn the_dumping_and_digest_programs_answer_with_the_paths_they_read() {
+        let one = Some(vec!["a.bin".to_string()]);
+        assert_eq!(
+            read_set("od", &args(&["-A", "x", "-t", "x1", "a.bin"])),
+            one
+        );
+        assert_eq!(read_set("od", &args(&["-c", "-N", "16", "a.bin"])), one);
+        assert_eq!(read_set("od", &args(&["-c"])), Some(vec![]));
+        assert_eq!(
+            read_set("od", &args(&["-"])),
+            Some(vec!["-".to_string()]),
+            "BSD od opens a file called -"
+        );
+        assert_eq!(read_set("xxd", &args(&["-l", "64", "a.bin"])), one);
+        assert_eq!(read_set("xxd", &args(&["-ps", "a.bin"])), one);
+        assert_eq!(read_set("xxd", &args(&["-"])), Some(vec![]));
+        for program in ["md5sum", "sha1sum", "sha256sum", "/sbin/sha512sum"] {
+            assert_eq!(
+                read_set(program, &args(&["--tag", "a.bin", "b.bin"])),
+                Some(vec!["a.bin".to_string(), "b.bin".to_string()]),
+                "{program}"
+            );
+            assert_eq!(read_set(program, &args(&["-c", "sums"])), None, "{program}");
+            assert_eq!(read_set(program, &args(&["--check", "sums"])), None);
+        }
+        let refused: &[(&str, &[&str])] = &[
+            ("od", &["a.bin", "+16"]),
+            ("od", &["a.bin", "16"]),
+            ("od", &["-w", "a.bin"]),
+            ("xxd", &["a.bin", "out.bin"]),
+            ("xxd", &["-r", "dump.txt"]),
+            ("xxd", &["-i", "a.bin"]),
+            ("xxd", &["-pu", "a.bin"]),
+            ("xxd", &["-l4", "a.bin"]),
+            ("xxd", &["-R", "always", "a.bin"]),
+            ("sha3sum", &["a.bin"]),
+            ("md5", &["a.bin"]),
         ];
         for (program, call) in refused {
             assert_eq!(
@@ -1885,7 +2134,7 @@ mod tests {
     /// sets. A program the table does not list has no entry to name anything.
     #[test]
     fn grep_names_grep_options_and_no_other_entry_names_a_variable() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             let expected: &[&str] = if filter.program == "grep" {
                 &["GREP_OPTIONS"]
             } else {
@@ -1900,7 +2149,7 @@ mod tests {
     /// Nothing may appear in both tables, or the answer would depend on which was consulted first.
     #[test]
     fn the_tables_do_not_overlap() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             assert!(
                 !NEVER.contains(&filter.program),
                 "{} is both eligible and forbidden",
@@ -1913,7 +2162,7 @@ mod tests {
     /// apply.
     #[test]
     fn every_spelling_looks_like_an_option() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter
                 .flags
                 .iter()
@@ -1934,7 +2183,7 @@ mod tests {
     /// have.
     #[test]
     fn no_option_is_both_listed_and_excluded() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter.excluded {
                 assert!(
                     !filter.flags.iter().any(|flag| flag.spelling == *spelling),
@@ -1949,7 +2198,7 @@ mod tests {
     /// can apply, since recursion naming no path is never proven.
     #[test]
     fn only_a_program_that_reads_files_recurses() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             let recurses = filter
                 .flags
                 .iter()
@@ -1966,7 +2215,7 @@ mod tests {
     /// decision rather than a comment.
     #[test]
     fn an_excluded_option_is_refused() {
-        for filter in FILTERS {
+        for filter in every_entry() {
             for spelling in filter.excluded {
                 let call = args(&[spelling, "x", "y", "z"]);
                 assert_eq!(

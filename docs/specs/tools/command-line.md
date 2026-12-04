@@ -770,7 +770,12 @@ it reads and takes no option. `comm` and `cmp` compare two paths and admit no th
 fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
 differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
 follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
-name a path.
+name a path. `od` dumps the bytes it reads, and an operand written `+OFFSET`, or a second one
+beginning with a digit, is an offset into the input and proves nothing. `xxd` admits one operand,
+because the second is the file it writes, and never `-r`, which writes bytes back, `-i` or `-n`. Its
+options are read only as the whole words its entry lists, since its own parser reads `-pu` as `-p`
+and ignores the rest. `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum` and `sha512sum`
+share one entry and never take `-c`, which opens every file a list of digests names.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
@@ -891,7 +896,12 @@ decide routing, and that is the thing that is never allowed. History is read wit
 the trust map vouches for all of it.
 
 `sed` and `awk` never enter the table, for the reason they are excluded today: they are
-interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
+interpreters, and `awk`'s `system()` reaches the shell this repository excludes. `jq` is an
+interpreter as well, and `env` reads every variable it inherits, so what it prints can hold a
+credential. `rg` never enters either: it reads `.gitignore`, `.ignore` and `.rgignore` in each
+directory it walks, so which files it searches is decided by files the line does not name, and
+`--pre` runs a program on each file. The `search` tool is the road for a regular expression over a
+tree.
 
 `verified-by: bravebot_core::pure::a_named_file_is_the_answer_rather_than_a_refusal`
 `verified-by: bravebot_core::pure::a_recursive_search_answers_with_the_trees_it_walks`
@@ -918,6 +928,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::a_lone_dash_is_a_path_where_bsd_opens_a_file_by_that_name`
 `verified-by: bravebot_core::pure::an_operand_a_program_has_no_reading_for_proves_nothing`
 `verified-by: bravebot_core::pure::interpreters_never_qualify_however_harmless_they_look`
+`verified-by: bravebot_core::pure::jq_and_rg_never_qualify`
 `verified-by: bravebot_core::pure::a_sort_or_uniq_call_that_names_an_output_file_proves_nothing`
 `verified-by: bravebot_core::pure::sort_and_uniq_reading_one_input_answer_with_it`
 `verified-by: bravebot_core::pure::diff_compares_two_paths_and_never_walks_a_tree`
@@ -926,6 +937,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::cat_answers_with_the_files_it_reads`
 `verified-by: bravebot_core::pure::the_comparing_and_reversing_programs_answer_with_the_paths_they_read`
 `verified-by: bravebot_core::policy::the_comparing_and_reversing_programs_are_judged_by_what_they_read`
+`verified-by: bravebot_core::pure::the_dumping_and_digest_programs_answer_with_the_paths_they_read`
+`verified-by: bravebot_core::policy::the_dumping_and_digest_programs_are_judged_by_what_they_read`
 `verified-by: bravebot_core::pure::a_program_spelled_with_a_folded_letter_is_not_in_the_table`
 `verified-by: bravebot_core::pure::a_windows_path_is_not_in_the_table`
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`
