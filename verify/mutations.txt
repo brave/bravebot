@@ -1177,3 +1177,23 @@ replace: let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]; => let mapped 
 mutation: starts_with ignores the first byte of the prefix, so an address outside 64:ff9b::/96 is read as carrying an IPv4 address
 file: crates/sandbox-rules/src/carried_ipv4.rs
 replace: let differs = octets[at] != prefix[at]; => let differs = at > 0 && octets[at] != prefix[at];
+
+mutation: port_from reads 65536 as a port, which wraps to 0 in the u16 the transport is handed
+file: crates/core/src/url.rs
+replace: let past_the_largest = value > 65535; => let past_the_largest = value > 65536;
+
+mutation: port_from reads a byte below `0`, such as a sign or a space, as a digit
+file: crates/core/src/url.rs
+replace: if byte < b'0' || byte > b'9' { => if byte > b'9' {
+
+mutation: port_from reads an empty port after a `:` as port 0, so http://h:/ and https://h:/ name one socket
+file: crates/core/src/url.rs
+replace: if from == text.len() { => if false {
+
+mutation: split_at_port ends an IPv6 literal's host at its first colon
+file: crates/core/src/url.rs
+replace: let bracketed = len > 0 && authority[0] == b'['; => let bracketed = false;
+
+mutation: split_at_port reads a port after a closing bracket with no `:` between them
+file: crates/core/src/url.rs
+replace: if authority[host_end] != b':' { => if false {

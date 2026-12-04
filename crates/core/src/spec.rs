@@ -577,6 +577,76 @@ pub open spec fn starts_under(
         )
 }
 
+/// The number decimal digits spell, most significant first. Leading zeros add nothing.
+pub open spec fn decimal(digits: Seq<u8>) -> int
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        decimal(digits.drop_last()) * 10 + (digits.last() - b'0')
+    }
+}
+
+pub open spec fn all_digits(text: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < text.len() ==> b'0' <= #[trigger] text[i] <= b'9'
+}
+
+/// The port the transport reads from the text after an authority's `:`: one or more ASCII digits
+/// spelling a number that fits a `u16`. A sign, a space, or any other byte is no port, and nor is
+/// nothing at all (SERVERS-18).
+pub open spec fn port_of(text: Seq<u8>) -> Option<u16> {
+    if text.len() > 0 && all_digits(text) && decimal(text) <= 65535 {
+        Some(decimal(text) as u16)
+    } else {
+        None
+    }
+}
+
+/// Digits spell a number of at least zero.
+pub proof fn digits_spell_no_negative(text: Seq<u8>)
+    requires
+        all_digits(text),
+    ensures
+        decimal(text) >= 0,
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        assert(all_digits(text.drop_last()));
+        digits_spell_no_negative(text.drop_last());
+    }
+}
+
+/// A prefix of digits spells no more than the whole, so a prefix past the largest port means the
+/// whole is past it too.
+pub proof fn a_prefix_of_digits_spells_no_more(text: Seq<u8>, at: int)
+    requires
+        0 <= at <= text.len(),
+        all_digits(text),
+    ensures
+        decimal(text.take(at)) <= decimal(text),
+    decreases text.len() - at,
+{
+    if at < text.len() {
+        let shorter = text.take(at);
+        let longer = text.take(at + 1);
+        assert(longer.drop_last() =~= shorter);
+        assert(all_digits(shorter));
+        digits_spell_no_negative(shorter);
+        assert(b'0' <= longer.last() <= b'9');
+        assert(decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'));
+        assert(decimal(shorter) <= decimal(longer)) by (nonlinear_arith)
+            requires
+                decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'),
+                decimal(shorter) >= 0,
+                longer.last() >= b'0',
+        ;
+        a_prefix_of_digits_spells_no_more(text, at + 1);
+    } else {
+        assert(text.take(at) =~= text);
+    }
+}
+
 /// A rule that restricts is copied beneath a place wherever the same pattern as a grant would be,
 /// so reading more spellings as one name can only widen what a deny or ask rule covers (PERM-7).
 pub proof fn a_restricting_rule_starts_under_wherever_a_grant_does(
