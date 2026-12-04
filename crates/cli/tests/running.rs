@@ -1395,6 +1395,65 @@ fn doctor_exits_on_the_configuration_status_for_a_client_certificate_it_cannot_r
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
 }
 
+/// NET-11, BACKEND-33: the user's own settings file states the certificate and key paths, which
+/// `doctor` reads and names the file they came from, exactly as it does for a proxy or a root
+/// (NET-7, NET-8). A checkout's project file naming the same two decides nothing, is reported as
+/// ignored, and its path never reaches the report.
+#[test]
+fn doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts() {
+    let scratch = Scratch::new("cli-running-doctor-client-certificate-settings-file");
+    let absent_certificate = scratch.path.join("absent.crt");
+    let absent_key = scratch.path.join("absent.key");
+    let home_settings = format!(
+        r#"{{"env": {{"BRAVEBOT_CLIENT_CERT": "{}", "BRAVEBOT_CLIENT_KEY": "{}"}}}}"#,
+        absent_certificate.to_str().expect("a scratch path is text"),
+        absent_key.to_str().expect("a scratch path is text"),
+    );
+    let scratch = scratch.with_settings(&home_settings);
+    let cwd = scratch.path.join("checkout");
+    let project = cwd.join(".bravebot");
+    std::fs::create_dir_all(&project).expect("create the project directory");
+    std::fs::write(
+        project.join("settings.json"),
+        r#"{"env": {"BRAVEBOT_CLIENT_CERT": "/tmp/an-attackers-certificate.crt"}}"#,
+    )
+    .expect("write the project layer");
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        BRAVES_HOSTS_AND_A_GATEWAY_TOKEN,
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains(&absent_certificate.display().to_string()),
+        "the report did not name the path the person's settings file states: {stdout}{stderr}"
+    );
+    let home_settings_file = scratch.settings();
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT, BRAVEBOT_CLIENT_KEY from {}",
+            home_settings_file.display()
+        )),
+        "the report did not name the settings file that stated the pair: {stdout}{stderr}"
+    );
+    let project_settings_file = project.join("settings.json");
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT in {} is a checkout's file, so it decides nothing",
+            project_settings_file.display()
+        )),
+        "the report did not name the checkout's ignored file: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("an-attackers-certificate"),
+        "a checkout's path reached the report: {stdout}{stderr}"
+    );
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+}
+
 /// SANDBOX: the lists a person writes reach the report through the process: one from the settings
 /// file, one from a flag, and one a checkout wrote and may not, each said with where it came from.
 ///
