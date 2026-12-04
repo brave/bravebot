@@ -707,7 +707,19 @@ impl SeatbeltSandbox {
             // The program it confines runs under the profile, and `sandbox-exec` is the system's.
             crate::programs::CodeSelectors::Kept,
         );
-        wrapped.arg("-p").arg(Self::profile(policy));
+        // `-p <profile>` puts the whole profile on the command line, which macOS counts against
+        // `ARG_MAX` (#4025): a policy with enough rows, which `writable_without_a_request`
+        // produces one of for every entry of every directory on the way to the home's credential
+        // and persistence directories, makes the start fail with `E2BIG` once the profile outgrows
+        // what a new process may be given. `-f <path>` reads the same text from a file instead, so
+        // the profile's size no longer competes with that limit. The file is never deleted: a
+        // caller using `command()` (`crates/agent/src/confine.rs::wrap`) hands the `Command` back
+        // to spawn later, at a point this function has already returned from, so nothing here can
+        // know when `sandbox-exec` has read the file and it is safe to remove. It sits instead in
+        // `profile_file::directory`, a directory nothing ever grants a confined stage, where it
+        // costs disk and nothing else.
+        let profile = profile_file::write(&Self::profile(policy))?;
+        wrapped.arg("-f").arg(profile);
         wrapped.args(confined_argv(
             program,
             args,
@@ -719,6 +731,72 @@ impl SeatbeltSandbox {
         }
 
         Ok(wrapped)
+    }
+}
+
+/// Where a Seatbelt profile is written so `-f` can read it, and the file it is written as.
+///
+/// A profile holds nothing secret: it is a list of paths the policy already decided, readable
+/// back out of this process by anyone who could read this process's own command line arguments
+/// had it stayed on one (`-p`). The directory only has to be a place no confined stage can write,
+/// so the profile a stage runs under is not one it chose; it does not have to be a place nothing
+/// else can read.
+mod profile_file {
+    use crate::private::{owner_only_directory, random_name};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::PathBuf;
+
+    /// The directory every profile is written in: a subdirectory of the per-user cache directory
+    /// other than the one [`crate::base::with_security_cache`] grants. A policy built from this
+    /// crate's own rules never names this one, so it stays a place no confined stage can write,
+    /// whatever the policy grants elsewhere. The system temporary directory is not used: every
+    /// stage may write there, so a stage could replace the file before `sandbox-exec` opens it
+    /// and pick its own profile.
+    ///
+    /// Falls back to a directory under the account's home when the platform names no cache
+    /// directory, which [`super::user_cache_directory`] can return `None` for. Both are owner-only
+    /// directories this account alone may enter, so neither can be replaced by another account
+    /// first.
+    fn directory() -> std::io::Result<PathBuf> {
+        #[cfg(target_os = "macos")]
+        let cache = super::user_cache_directory();
+        #[cfg(not(target_os = "macos"))]
+        let cache: Option<PathBuf> = None;
+        let base = cache
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+            .ok_or_else(|| {
+                std::io::Error::other("neither a cache directory nor a home directory is named")
+            })?;
+        let directory = base.join("bravebot-seatbelt-profiles");
+        owner_only_directory(&directory)?;
+        Ok(directory)
+    }
+
+    /// `text` in a new file in [`directory`], no confined stage may write, named from the
+    /// operating system's random source so none can create it first.
+    ///
+    /// Not removed on drop, unlike the OpenShell backend's own policy file: that file is written
+    /// and read inside one function, synchronously, with nothing else holding it past the call,
+    /// so a guard can delete it once the call that reads it returns. A profile built by `wrapping`
+    /// can be read by `command()`'s caller at an unknown later point (`crates/agent/src/confine.rs`'s
+    /// `wrap`, which hands the `Command` back for somebody else to spawn), so nothing here can
+    /// know when `sandbox-exec` has read the file and it is safe to remove. It is left for the
+    /// directory to hold, which costs disk and nothing a confined stage can reach.
+    pub(super) fn write(text: &str) -> Result<PathBuf, super::SandboxError> {
+        (|| -> std::io::Result<PathBuf> {
+            let directory = directory()?;
+            let path = directory.join(format!("{}.sb", random_name()?));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true).mode(0o600);
+            let mut file = options.open(&path)?;
+            file.write_all(text.as_bytes())?;
+            Ok(path)
+        })()
+        .map_err(|error| super::SandboxError::SetupFailed {
+            mechanism: "seatbelt",
+            detail: format!("writing the sandbox's profile failed: {error}"),
+        })
     }
 }
 
@@ -1135,6 +1213,33 @@ mod argument_tests {
             );
             assert!(profile.contains(&row), "{row} is not in:\n{profile}");
         }
+    }
+
+    /// #4025: the profile reaches `sandbox-exec` through a file, named with `-f`, and
+    /// never as the text of a `-p` argument, so its size does not compete with `ARG_MAX`. The
+    /// regression it rejects is the profile back on the command line, where a policy large enough
+    /// fails the whole start with `E2BIG` before the confined process is ever reached.
+    #[test]
+    fn the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument() {
+        let policy = SandboxPolicy::strict().allow_read("/usr");
+        let wrapped = SeatbeltSandbox::wrapping(
+            OsStr::new("/usr/bin/true"),
+            &[],
+            &policy,
+            &Environment::Inherited,
+        )
+        .unwrap();
+
+        let args: Vec<&OsStr> = wrapped.get_args().collect();
+        assert!(
+            !args.iter().any(|arg| *arg == "-p"),
+            "the profile was still passed with -p: {args:?}"
+        );
+        let at = args.iter().position(|arg| *arg == "-f");
+        assert!(at.is_some(), "the profile is not passed with -f: {args:?}");
+        let path = args[at.unwrap() + 1];
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(text, SeatbeltSandbox::profile(&policy));
     }
 }
 
