@@ -322,12 +322,14 @@ differently: BSD opens it as a file, GNU takes it as an option. A word spelled l
 operand therefore leaves the step unproven, so `grep -r TODO src -n` is asked about, and
 `grep -r -n TODO src` is not.
 
-Five other things leave a step unproven. Naming the program by path rather than by name, since a file
+Six other things leave a step unproven. Naming the program by path rather than by name, since a file
 called `wc` in the directory the line runs in would otherwise answer as the audited one. A name that
 resolves to a file inside the workspace, the checkout holding it, a directory you added or left
 with `/cd`, or a directory a stage was granted to write, or one an earlier process recorded (and, for a delegate working in a checkout,
 the directory the checkout was made from), for the same reason: a `PATH` entry in the project can
-put one there. An environment assignment, which decides what a program loads before its own arguments are read. A
+put one there. An environment assignment, which decides what a program loads before its own arguments are read,
+and for the same reason a variable the program reads its options from, inherited from the environment
+`bravebot` was started in: `GREP_OPTIONS` for `grep`, and `POSIXLY_CORRECT` for every audited program. A
 redirection, which opens a file the argument list does not name; `2>&1` and a stream sent to `/dev/null`
 (spelled exactly so) open no file, so `ls src 2>/dev/null` is still proven. And running anywhere but the
 directory the trust map's rules are written against.
