@@ -681,7 +681,8 @@ options to reject fails open, because an option nobody thought of reads as harml
 makes a walk follow symlinks out of the tree it was pointed at. Spellings are matched whole, so an
 abbreviation of a long option is not that option: deciding what `--recursi` abbreviates is the
 parsing this road exists to avoid. An option that takes a value says so, and its value is skipped
-whether it is attached or is the next word, so it is never counted as an operand. An option is
+whether it is attached or is the next word, so it is never counted as an operand. A call that ends
+where the value should be proves nothing. An option is
 listed only where the GNU and the BSD implementation both give it a value or both do not: where one
 makes the value optional, a separate word after it is the value to one and an operand to the other.
 Such an option may be listed with the fixed words it takes, read only attached with `=`: `grep`'s
@@ -864,6 +865,7 @@ tree.
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
 `verified-by: bravebot_core::pure::a_listed_option_in_the_refused_shape_is_accepted`
+`verified-by: bravebot_core::pure::an_option_missing_its_value_is_refused`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
 `verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
 `verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
