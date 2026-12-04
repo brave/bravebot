@@ -15537,6 +15537,32 @@ five
         );
     }
 
+    /// CMDLINE-8: `od`, `xxd` and a digest program over vouched paths run unasked, and the same call
+    /// over a distrusted path asks. Rejects an entry that did not count its operands as paths.
+    #[test]
+    fn the_dumping_and_digest_programs_are_judged_by_what_they_read() {
+        let calls: &[(&str, &[&str])] = &[
+            ("od", &["-c", "vendor/lib.js"]),
+            ("xxd", &["-l", "64", "vendor/lib.js"]),
+            ("sha256sum", &["notes.txt", "vendor/lib.js"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over vouched paths asked"
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} over a distrusted path ran unasked"
+            );
+        }
+    }
+
     /// A redirection opens a file the argv does not name, so the answer would not cover what was
     /// read. `2>&1` is not one: it renames a descriptor and opens nothing. Nor is a stream sent to
     /// `/dev/null` spelled exactly so, which discards it; any other spelling of the device is a
