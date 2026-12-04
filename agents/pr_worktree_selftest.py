@@ -944,24 +944,86 @@ def test_the_failure_tail_is_read_from_the_open_log_and_not_from_its_path():
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve()
         git("init", "-q", str(tree), cwd=tree)
-        made = tempfile.mkstemp
-
-        def replaced(*args, **kwargs):
-            # The path now names a different file, so a read of the path finds the decoy.
-            descriptor, path = made(*args, **kwargs)
-            os.unlink(path)
-            Path(path).write_text("decoy text\n")
-            return descriptor, path
-
-        failing = ["sh", "-c", "echo broken; exit 3"]
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            with mock.patch.object(tempfile, "mkstemp", replaced):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path("decoy text\n")):
                 code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
             assert code == 1, out
             assert "broken" in out.splitlines() and "decoy" not in out, out
-            # The path names the decoy now, so it is not offered as the full log.
+            # The path names the decoy, so it is not offered as the full log.
             assert "(full log " not in out and "the full log is unavailable" in out, out
-            assert [one.read_text() for one in Path(scratch).iterdir()] == ["decoy text\n"], out
+            assert (Path(scratch) / "decoy.log").read_text() == "decoy text\n", out
+
+
+def returning_another_path(text):
+    """A `mkstemp` that opens a new file and returns its descriptor with the path `decoy.log` beside it.
+
+    That path names a file holding `text`, or nothing when `text` is None. The opened file is left in
+    place, since Windows refuses to remove a file that is open.
+    """
+    made = tempfile.mkstemp
+
+    def replaced(*args, **kwargs):
+        descriptor, path = made(*args, **kwargs)
+        decoy = Path(path).with_name("decoy.log")
+        if text is not None:
+            decoy.write_text(text)
+        return descriptor, str(decoy)
+
+    return replaced
+
+
+def test_a_passing_run_leaves_a_file_that_replaced_its_log_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        passing = [sys.executable, "-c", "print('fine')"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path("another file\n")):
+                code, out = quietly(pr_worktree.run_commands, tree, [passing], "x.log")
+            assert code == 0, out
+            # The log path names a file this run did not make, so the cleanup leaves it.
+            assert (Path(scratch) / "decoy.log").read_text() == "another file\n", out
+
+
+def test_a_failure_whose_log_path_is_gone_prints_its_tail_and_no_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path(None)):
+                code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+            assert code == 1, out
+            assert "the full log is unavailable" in out and "(full log " not in out, out
+            assert "broken" in out.splitlines(), out
+
+
+def test_the_check_log_is_made_in_a_scratch_directory_whose_name_is_not_utf8():
+    # Only Linux takes a name that is not UTF-8; macOS and Windows refuse to create one.
+    if not sys.platform.startswith("linux"):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        original = os.path.join(os.fsencode(tmp), b"scratch-\xff")
+        lookalike = os.path.join(os.fsencode(tmp), "scratch-\ufffd".encode())
+        os.mkdir(original)
+        os.mkdir(lookalike)
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            mock.patch.object(tempfile, "tempdir", temp),
+            mock.patch.dict(os.environ, {"BRAVEBOT_SCRATCH_DIR": os.fsdecode(original)}),
+        ):
+            code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
+            assert code == 1, out
+            assert os.listdir(temp) == [], "nothing is written to the temp directory"
+        logs = os.listdir(original)
+        assert len(logs) == 1, logs
+        with open(os.path.join(original, logs[0]), "rb") as log:
+            assert b"broken" in log.read(), logs
+        assert os.listdir(lookalike) == [], "nothing is written to the lookalike"
 
 
 def test_the_check_log_is_made_in_the_sessions_scratch_directory_when_one_is_named():
