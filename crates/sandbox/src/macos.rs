@@ -759,7 +759,11 @@ mod profile_file {
     /// directories this account alone may enter, so neither can be replaced by another account
     /// first.
     fn directory() -> std::io::Result<PathBuf> {
-        let base = super::user_cache_directory()
+        #[cfg(target_os = "macos")]
+        let cache = super::user_cache_directory();
+        #[cfg(not(target_os = "macos"))]
+        let cache: Option<PathBuf> = None;
+        let base = cache
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
             .ok_or_else(|| {
                 std::io::Error::other("neither a cache directory nor a home directory is named")
