@@ -1787,7 +1787,15 @@ mod tests {
         assert_eq!(read_set("xxd", &args(&["-l", "64", "a.bin"])), one);
         assert_eq!(read_set("xxd", &args(&["-ps", "a.bin"])), one);
         assert_eq!(read_set("xxd", &args(&["-"])), Some(vec![]));
-        for program in ["md5sum", "sha1sum", "sha256sum", "/sbin/sha512sum"] {
+        for program in [
+            "md5sum",
+            "sha1sum",
+            "sha224sum",
+            "sha256sum",
+            "sha384sum",
+            "sha512sum",
+            "/sbin/sha512sum",
+        ] {
             assert_eq!(
                 read_set(program, &args(&["--tag", "a.bin", "b.bin"])),
                 Some(vec!["a.bin".to_string(), "b.bin".to_string()]),
