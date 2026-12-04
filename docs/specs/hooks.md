@@ -429,6 +429,7 @@ by hand, and the failure it most often has is a typo.
 `verified-by: bravebot_agent::hooks::a_hook_whose_program_is_not_there_is_reported`
 `verified-by: bravebot_agent::hooks::a_hook_that_outstays_the_bound_is_stopped`
 `verified-by: bravebot_agent::hooks::a_stopped_hook_ends_the_programs_it_started`
+`verified-by: bravebot_agent::hooks_windows::a_stopped_hook_ends_the_programs_it_started`
 `verified-by: bravebot_agent::hooks::a_cancel_stops_a_running_hook_and_the_programs_it_started`
 `verified-by: bravebot_agent::hooks::a_cancel_that_is_already_set_starts_no_hook`
 `verified-by: bravebot_agent::hooks::a_cancel_that_stops_one_hook_starts_none_after_it`
