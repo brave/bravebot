@@ -1986,15 +1986,53 @@ fn is_under(
                 .take(from.len())
                 .all(|(at, segment)| case.covers(segment, &names, at, false));
     }
-    if !restricting {
-        return segments.starts_with(from);
+    starts_under(segments, from, restricting, folds_case)
+}
+
+/// [`is_under`] where no source is asked: whether `segments` start with `from`, a segment that
+/// restricts compared in its canonical form as well as its bytes, and one that grants in its bytes
+/// alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::starts_under(segments@, from@, restricting, folds_case),
+))]
+fn starts_under(segments: &[String], from: &[String], restricting: bool, folds_case: bool) -> bool {
+    if segments.len() < from.len() {
+        return false;
     }
-    segments.len() >= from.len()
-        && segments.iter().zip(from).all(|(segment, name)| {
-            segment == name
-                || crate::trust::canonical_form(segment, folds_case)
-                    == crate::trust::canonical_form(name, folds_case)
-        })
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= from.len(),
+            from.len() <= segments.len(),
+            forall|before: int| 0 <= before < at ==> crate::spec::same_segment(
+                #[trigger] segments@[before]@,
+                from@[before]@,
+                restricting,
+                folds_case,
+            ),
+        decreases from.len() - at,
+    ))]
+    while at < from.len() {
+        let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str());
+        // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+        let equivalent = restricting && same_form(&segments[at], &from[at], folds_case);
+        if !same && !equivalent {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether two segments share the canonical form [`crate::trust::canonical_form`] gives them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::same_form(a@, b@, folds_case),
+))]
+fn same_form(a: &str, b: &str, folds_case: bool) -> bool {
+    crate::trust::canonical_form(a, folds_case) == crate::trust::canonical_form(b, folds_case)
 }
 
 /// How one segment of a pattern is compared with one segment of a path.
