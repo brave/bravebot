@@ -14824,6 +14824,45 @@ five
         }
     }
 
+    /// A line that ends before an option's value is asked about and comes back untrusted, since
+    /// the audited table proves nothing from it, and the same line with its value runs unasked and
+    /// comes back trusted. Nothing else vouches for either line.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_line_missing_an_option_value_is_asked_about() {
+        let lines: &[(&str, &[&str], &[&str])] = &[
+            ("xxd", &["-l"], &["-l", "64"]),
+            ("head", &["-c"], &["-c", "8"]),
+        ];
+        for (program, incomplete, complete) in lines {
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            let line = plan_of(vec![step_named(program, incomplete)]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {incomplete:?} ran unasked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                !policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {incomplete:?} came back trusted"
+            );
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            let line = plan_of(vec![step_named(program, complete)]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {complete:?} asked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {complete:?} came back untrusted"
+            );
+        }
+    }
+
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
     /// tree, and a step that names an output file or a link-following option makes the line ask.
     #[test]
