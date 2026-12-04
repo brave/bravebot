@@ -432,18 +432,23 @@ fn taken_out(value: &Value, place: &[Step]) -> Value {
 }
 
 /// The payloads to take fields out of: one of each kind, a write with its remark, and a command
-/// that is both confined and said not to be, so that taking out its confinement is caught by the
-/// field being missing and not by the command no longer saying how it is confined.
+/// that nothing confines. The confined command's `notSandboxed` is `null` and the unconfined one's
+/// `confinement` is, so taking either out is caught by the field being missing and not by the
+/// command no longer saying how it is confined.
 fn every_kind_with_every_field() -> Vec<(&'static str, Value)> {
     let mut kinds = every_kind();
     kinds.push(("confirm", hostile_write()));
-    let said = with(
-        &run_tests(),
+    kinds.push(("run", unconfined()));
+    kinds
+}
+
+/// A command nothing confines, with the sentence saying so.
+fn unconfined() -> Value {
+    with(
+        &with(&run_tests(), "confinement", Value::Null),
         "notSandboxed",
         json!("Nothing confines this command."),
-    );
-    kinds.push(("run", said));
-    kinds
+    )
 }
 
 /// The startup question as the bridge sends it to a client that may keep a yes.
@@ -563,22 +568,20 @@ fn a_field_drawn_by_its_spelling_is_left_out() {
     assert!(card("run", &with(&run_tests(), "confinement", confinement)).is_none());
 }
 
-/// A command is either confined or carries the sentence saying it is not.
+/// A command is either confined or carries the sentence saying it is not. One with neither, or with
+/// both, which would be a card that says two things about it, is unanswerable.
 #[test]
-fn a_command_neither_confined_nor_said_to_be_unconfined_is_unanswerable() {
-    let bare = with(&run_tests(), "confinement", Value::Null);
-    assert!(card("run", &bare.clone()).is_none());
-    assert!(
-        card(
-            "run",
-            &with(
-                &bare,
-                "notSandboxed",
-                json!("Nothing confines this command.")
-            )
-        )
-        .is_some()
+fn a_command_confined_and_said_not_to_be_or_neither_is_unanswerable() {
+    assert!(card("run", &run_tests()).is_some());
+    assert!(card("run", &unconfined()).is_some());
+    let neither = with(&run_tests(), "confinement", Value::Null);
+    assert!(card("run", &neither).is_none());
+    let both = with(
+        &run_tests(),
+        "notSandboxed",
+        json!("Nothing confines this command."),
     );
+    assert!(card("run", &both).is_none());
 }
 
 /// The view's request decides where an answer goes. A payload that names another request is
