@@ -304,7 +304,12 @@ answer. Where the request needs an interactive answer and nobody can be asked
 ([PROMPT-9](../prompting.md#PROMPT-9)), the line is declined and the planner is told so. The decline
 names no program and no operand and carries nothing from the directory, so whether it is made is one
 bit per call. What the planner observes therefore depends on the permission mode as well as on the
-names. The information in a refusal and in a decline is listed under
+names. A configured `allow` rule is matched against the same expanded argv, so the names also decide
+whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a tree nobody
+vouched for and an assignment require approval before the rule is read. Where an `allow` rule grants
+the line, no question is put, so the names decide whether the question is put, with the same limits.
+The information in a refusal and in a decline is listed under
 [Known costs](../labels.md#known-costs). The names are drawn with a control character,
 a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
 lists written as `\u{..}`, so a name holding one does not draw as another name.

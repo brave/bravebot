@@ -1671,8 +1671,9 @@ arrives at all.
   The refusal is made at compile time, before any prompt, by `Policy::before_command_rules`, and
   `Policy::before_plan_rules` gives the same answer for the compiled plan. A planner that writes
   `cat incoming/a*` is told ``a deny rule in the settings file covers a `cat` command line`` when
-  the stage's expanded argv matches the rule, as it does when a name beginning with `a` ends in
-  `.pem`, and gets a plan that goes on to the run prompt when the argv does not match. It learns this
+  the stage's complete expanded argv matches the rule, as it does when `incoming/` holds one name
+  and that name begins with `a` and ends in `.pem`, and gets a plan that goes on to the run prompt
+  when the argv does not match. It learns this
   about the directory with no prompt and no person shown the probe, and finds more by repeating the
   call with other prefixes. The compile takes the stages of a line in order and checks the command
   rules after each stage's operands are expanded, so the first stage a deny rule covers stops the
@@ -1700,6 +1701,14 @@ arrives at all.
   so what the planner can observe from the names depends on the permission mode, and where a decline
   is observable it is one bit per call. The decline sentence is the one every declined line gets and
   carries no name, no count and no program.
+
+  A configured `allow` rule is matched against the same expanded argv, so the names also decide
+  whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+  ([PERM-6](permissions.md#PERM-6)) and no `deny` or `ask` rule covers a stage. Private input, a
+  requested scope, a write, a tree nobody vouched for and an assignment require approval before the
+  rule is read, and an `allow` rule does not override them. Where an `allow` rule does grant the
+  line, no question is put, so the names decide whether the question is put. The limits are the
+  same: what the planner observes depends on the permission mode, and nothing is spelled.
 
   The rules are matched against the expanded words because the words as written would let
   `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells an

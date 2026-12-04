@@ -114278,9 +114278,11 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
 /// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
 /// directory nobody vouched for decide which of the line's programs the refusal names, and the
 /// information per call is bounded by the number of stages plus the outcome with no refusal
-/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(cat *.pem)` and `Bash(wc *)` on
-/// `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal that names `cat`, and one
-/// holding only `a.txt` gets the refusal that names `wc`. No body spells either name.
+/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(wc *)` listed before
+/// `Bash(cat *.pem)` on `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal
+/// that names `cat`, and one holding only `a.txt` gets the refusal that names `wc`. The order of the
+/// stages in the line decides, and the order of the rules in the settings does not. No body spells
+/// either name.
 ///
 /// Faults it rejects: a refusal that names the first stage of the line whatever the directory
 /// holds (it would name `cat` for `a.txt`), a refusal that names the last stage whatever the
@@ -114292,7 +114294,7 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
 fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover() {
     const NAMES_CAT: &str = "a deny rule in the settings file covers a `cat` command line";
     const NAMES_WC: &str = "a deny rule in the settings file covers a `wc` command line";
-    let deny = ["Bash(cat *.pem)", "Bash(wc *)"];
+    let deny = ["Bash(wc *)", "Bash(cat *.pem)"];
     let line = "cat incoming/a* | wc -l";
 
     let holding_a_pem =

@@ -275,7 +275,12 @@ refusal name the program. A line an `ask` rule covers goes to the permission mod
 confirmer: where the mode answers it, no question is put, and otherwise the person is shown the
 expanded plan. The line is declined, and the planner is told so, only where the request needs an
 interactive answer and nobody can be asked. What the planner observes therefore depends on the
-permission mode as well as on the names, and a decline gives one bit. The information in each is
+permission mode as well as on the names, and a decline gives one bit. A configured `allow` rule is
+matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
+approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
+scope, a write, a tree nobody vouched for and an assignment require approval before the rule is read.
+Where an `allow` rule grants the line, no question is put, so the names decide whether the question
+is put, with the same limits. The information in each is
 listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
 that spelled an operand, a name or a count in the refusal or the decline, or chose the sentence from
 one of them, would be a violation of shape 1 or 3 and is not covered by this paragraph.
