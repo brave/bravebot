@@ -1281,3 +1281,31 @@ replace: let differs = ascii_folded(left[at]) != ascii_folded(right[at]); => let
 mutation: ascii_folded leaves a capital as it is, so grep_options is not GREP_OPTIONS
 file: crates/core/src/compare.rs
 replace: c as u32 + 32 => c as u32
+
+mutation: walk proves an option written after an operand
+file: crates/core/src/pure.rs
+replace: let after_an_operand = !operands.is_empty() && is_an_option(role); => let after_an_operand = false;
+
+mutation: walk proves a call that ends before an option's value
+file: crates/core/src/pure.rs
+replace: takes_the_next_word && (at + 1 >= roles.len() || roles[at + 1] != Argument::Value); => takes_the_next_word && false;
+
+mutation: walk proves a value no option before it takes
+file: crates/core/src/pure.rs
+replace: let stray_value = role == Argument::Value && (at == 0 || !takes_next(roles[at - 1])); => let stray_value = false;
+
+mutation: walk drops an operand, so a path the call reads is left out of the answer
+file: crates/core/src/pure.rs
+replace: operands.push(at); => {}
+
+mutation: walk reads no call as recursive, so a tree is answered as a file
+file: crates/core/src/pure.rs
+replace: recursing = true; => {}
+
+mutation: may_be_an_offset ignores an od operand written +OFFSET
+file: crates/core/src/pure.rs
+replace: if first == '+' || digit_after_the_first { => if digit_after_the_first {
+
+mutation: may_be_an_offset ignores a digit after the first od operand
+file: crates/core/src/pure.rs
+replace: let digit_after_the_first = at > 0 && first >= '0' && first <= '9'; => let digit_after_the_first = false;

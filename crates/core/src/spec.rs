@@ -14,6 +14,7 @@ use crate::policy::{
     WriteFacts, WriteReason,
 };
 use crate::programs::Command;
+use crate::pure::Argument;
 use crate::remembered::{
     OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
 };
@@ -949,6 +950,66 @@ pub open spec fn environment_admits(
         (Some(names), Some(held)) => inherits_none(held, names, cfg!(windows)),
         _ => false,
     }
+}
+
+/// Some word of a call has this role.
+pub(crate) open spec fn some_role(roles: Seq<Argument>, role: Argument) -> bool {
+    exists|i: int| 0 <= i < roles.len() && #[trigger] roles[i] == role
+}
+
+/// An option that takes the next word as its value.
+pub(crate) open spec fn takes_the_next_word(role: Argument) -> bool {
+    role == Argument::FlagTakingTheNextWord || role == Argument::InstructionInTheNextWord
+}
+
+/// An option, `--` included: neither an operand nor an option's value.
+pub(crate) open spec fn is_an_option(role: Argument) -> bool {
+    role != Argument::Operand && role != Argument::Value
+}
+
+/// The word at `i` is one the audited table can read where it stands: an option with no operand
+/// before it, an option that takes the next word with its value after it, and a value only after
+/// the option that takes it (CMDLINE-8).
+pub(crate) open spec fn readable_at(roles: Seq<Argument>, i: int) -> bool {
+    &&& is_an_option(roles[i]) ==> !some_role(roles.take(i), Argument::Operand)
+    &&& takes_the_next_word(roles[i]) ==> i + 1 < roles.len() && roles[i + 1] == Argument::Value
+    &&& roles[i] == Argument::Value ==> i > 0 && takes_the_next_word(roles[i - 1])
+}
+
+/// Every word before `n` is readable where it stands.
+pub(crate) open spec fn walkable_to(roles: Seq<Argument>, n: int) -> bool {
+    forall|i: int| 0 <= i < n ==> #[trigger] readable_at(roles, i)
+}
+
+/// Every word of the call is readable where it stands.
+pub(crate) open spec fn walkable(roles: Seq<Argument>) -> bool {
+    walkable_to(roles, roles.len() as int)
+}
+
+/// The positions of the operands, in order.
+pub(crate) open spec fn operand_positions(roles: Seq<Argument>) -> Seq<usize>
+    decreases roles.len(),
+{
+    if roles.len() == 0 {
+        Seq::empty()
+    } else if roles.last() == Argument::Operand {
+        operand_positions(roles.drop_last()).push((roles.len() - 1) as usize)
+    } else {
+        operand_positions(roles.drop_last())
+    }
+}
+
+/// The operand at `i`, whose first character is `first`, may be an offset into `od`'s input.
+pub open spec fn offset_at(i: int, first: Option<char>) -> bool {
+    match first {
+        Some(c) => c == '+' || (i > 0 && '0' <= c && c <= '9'),
+        None => false,
+    }
+}
+
+/// Some `od` operand may be an offset, given the first character of each (CMDLINE-8).
+pub open spec fn may_be_an_offset(firsts: Seq<Option<char>>) -> bool {
+    exists|i: int| 0 <= i < firsts.len() && offset_at(i, #[trigger] firsts[i])
 }
 
 /// Two routes are the same stream, the same way of writing it, and the same path.

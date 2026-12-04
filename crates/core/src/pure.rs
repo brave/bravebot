@@ -90,6 +90,9 @@
 //! what a name means, so a caller must match on what the name resolved to and record it. This module
 //! judges a resolved program; finding out what a name resolves to is the caller's job.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// A program that reads stdin and the paths it is given, and does nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Filter {
@@ -1025,49 +1028,37 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 
     let filter = entry_for(name)?;
 
-    let mut operands: Vec<(usize, &str)> = Vec::new();
-    let mut recursing = false;
-    // Whether an option supplied the instruction, so no operand is part of it.
-    let mut instructed = false;
-    // Past `--` a word is an operand however it is spelled, which is what the program itself does.
-    // Reading `-i` after one as an option would leave a file the program opens out of the answer.
+    // Each word's role, as far as the entry reads it. Past `--` a word is an operand however it is
+    // spelled, which is what the program itself does: reading `-i` after one as an option would
+    // leave a file the program opens out of the answer. The word after an option that takes the
+    // next word is its value and is never looked up. [`walk`] decides from the roles alone.
+    let mut roles: Vec<Argument> = Vec::with_capacity(args.len());
     let mut only_operands_left = false;
-    let mut at = 0usize;
-
-    while let Some(arg) = args.get(at) {
-        let index = at;
-        at += 1;
+    let mut value_next = false;
+    for arg in args {
+        if value_next {
+            value_next = false;
+            roles.push(Argument::Value);
+            continue;
+        }
         if only_operands_left {
-            operands.push((index, arg));
+            roles.push(Argument::Operand);
             continue;
         }
         let argument = recognise(filter, arg)?;
-        // GNU reads this word as an option, and a program that stops reading options at its first
-        // operand opens it as a file. `--` is one of them: past an operand it names a file too.
-        if !operands.is_empty() && argument != Argument::Operand {
-            return None;
-        }
-        match argument {
-            Argument::EndOfFlags => only_operands_left = true,
-            Argument::Flag => {}
-            Argument::Recursive => recursing = true,
-            // The value, wherever it goes, is part of the instruction. Skipped so it is never
-            // counted as an operand, which is what would make a call naming no path look like one
-            // naming a path. A call that ends before the value is one the program refuses, and
-            // proves nothing.
-            Argument::FlagTakingTheNextWord => {
-                args.get(at)?;
-                at += 1;
-            }
-            Argument::Instruction => instructed = true,
-            Argument::InstructionInTheNextWord => {
-                args.get(at)?;
-                instructed = true;
-                at += 1;
-            }
-            Argument::Operand => operands.push((index, arg)),
-        }
+        only_operands_left = argument == Argument::EndOfFlags;
+        value_next = matches!(
+            argument,
+            Argument::FlagTakingTheNextWord | Argument::InstructionInTheNextWord
+        );
+        roles.push(argument);
     }
+    let Walked {
+        operands: at,
+        recursing,
+        instructed,
+    } = walk(&roles)?;
+    let operands: Vec<(usize, &str)> = at.into_iter().map(|at| (at, args[at].as_str())).collect();
     let instruction_operands = if instructed { 0 } else { filter.operands };
 
     // The first `operands` of them are part of the instruction, such as grep's pattern or tr's
@@ -1117,21 +1108,180 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
     })
 }
 
+/// What [`walk`] found in a call: where its operands are, and whether an option made the call
+/// recursive or supplied the instruction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+struct Walked {
+    /// The index of each word read as an operand, in order.
+    operands: Vec<usize>,
+    /// Whether an option made the program read its path operands as trees.
+    recursing: bool,
+    /// Whether an option supplied the instruction, so no operand is part of it.
+    instructed: bool,
+}
+
+/// The operands of a call whose words have the roles `roles`, or `None` where the call has no
+/// reading the table can answer for (CMDLINE-8).
+///
+/// A call is refused where an option that takes the next word is the last word, since the program
+/// refuses it too, and where an option follows an operand, since GNU reads it as an option and a
+/// program that stops reading options at its first operand opens it as a file. `--` is one of
+/// them: past an operand it names a file too. A value is a word only an option before it takes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::walkable(roles@),
+        r is Some ==> r->Some_0.operands@ == crate::spec::operand_positions(roles@),
+        r is Some ==> r->Some_0.recursing == crate::spec::some_role(roles@, Argument::Recursive),
+        r is Some ==> r->Some_0.instructed == (
+            crate::spec::some_role(roles@, Argument::Instruction)
+                || crate::spec::some_role(roles@, Argument::InstructionInTheNextWord)),
+))]
+fn walk(roles: &[Argument]) -> Option<Walked> {
+    let mut operands: Vec<usize> = Vec::new();
+    let mut recursing = false;
+    let mut instructed = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= roles.len(),
+            crate::spec::walkable_to(roles@, at as int),
+            operands@ == crate::spec::operand_positions(roles@.take(at as int)),
+            (operands.len() > 0) == crate::spec::some_role(
+                roles@.take(at as int),
+                Argument::Operand,
+            ),
+            recursing == crate::spec::some_role(roles@.take(at as int), Argument::Recursive),
+            instructed == (crate::spec::some_role(roles@.take(at as int), Argument::Instruction)
+                || crate::spec::some_role(
+                roles@.take(at as int),
+                Argument::InstructionInTheNextWord,
+            )),
+        decreases roles.len() - at,
+    ))]
+    while at < roles.len() {
+        let role = roles[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(roles@.take(at as int + 1).drop_last() =~= roles@.take(at as int));
+            assert(roles@.take(at as int + 1).last() == role);
+        }
+        let takes_the_next_word = takes_next(role);
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let after_an_operand = !operands.is_empty() && is_an_option(role);
+        if after_an_operand {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let missing_its_value =
+            takes_the_next_word && (at + 1 >= roles.len() || roles[at + 1] != Argument::Value);
+        if missing_its_value {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let stray_value = role == Argument::Value && (at == 0 || !takes_next(roles[at - 1]));
+        if stray_value {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!crate::spec::readable_at(roles@, at as int));
+            }
+            return None;
+        }
+        if role == Argument::Recursive {
+            recursing = true;
+        }
+        if role == Argument::Instruction || role == Argument::InstructionInTheNextWord {
+            instructed = true;
+        }
+        if role == Argument::Operand {
+            operands.push(at);
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(roles@.take(at as int) =~= roles@);
+    }
+    Some(Walked {
+        operands,
+        recursing,
+        instructed,
+    })
+}
+
+/// Whether `role` is an option that takes the next word as its value.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::takes_the_next_word(role),
+))]
+fn takes_next(role: Argument) -> bool {
+    role == Argument::FlagTakingTheNextWord || role == Argument::InstructionInTheNextWord
+}
+
+/// Whether `role` is an option: `--` included, an operand and an option's value not.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_an_option(role),
+))]
+fn is_an_option(role: Argument) -> bool {
+    role != Argument::Operand && role != Argument::Value
+}
+
 /// The variables [`Filter::environment`] names for this program, or `None` where the table has
 /// no entry for it.
 pub fn environment_of(program: &str) -> Option<&'static [&'static str]> {
     entry_for(program_name(program)).map(|filter| filter.environment)
 }
 
-/// Whether an operand of `od` is an offset into its input rather than a file: one written
+/// Whether an operand of `od` may be an offset into its input rather than a file: one written
 /// `+OFFSET`, which both implementations read so where it follows the files, and GNU reads so in
 /// a second operand that begins with a digit as well. Either is a reading this table has none for.
+/// No operand is parsed: any operand beginning with `+`, and any after the first beginning with an
+/// ASCII digit, counts.
 fn offset_operand(name: &str, operands: &[(usize, &str)]) -> bool {
-    name == "od"
-        && operands.iter().enumerate().any(|(at, (_, operand))| {
-            operand.starts_with('+')
-                || (at > 0 && operand.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        })
+    let firsts: Vec<Option<char>> = operands
+        .iter()
+        .map(|(_, operand)| operand.chars().next())
+        .collect();
+    name == "od" && may_be_an_offset(&firsts)
+}
+
+/// Whether, given the first character of each `od` operand in order, one of them may be an offset:
+/// a `+` anywhere, or an ASCII digit after the first operand.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::may_be_an_offset(firsts@),
+))]
+fn may_be_an_offset(firsts: &[Option<char>]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= firsts.len(),
+            forall|i: int| 0 <= i < at ==> !crate::spec::offset_at(i, #[trigger] firsts@[i]),
+        decreases firsts.len() - at,
+    ))]
+    while at < firsts.len() {
+        if let Some(first) = firsts[at] {
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let digit_after_the_first = at > 0 && first >= '0' && first <= '9';
+            if first == '+' || digit_after_the_first {
+                return true;
+            }
+        }
+        at += 1;
+    }
+    false
 }
 
 /// The entry a program of this name is read under: its own in [`FILTERS`], or [`DIGEST`] for a
@@ -1153,7 +1303,8 @@ fn program_name(program: &str) -> &str {
 
 /// What one argument is to the program it was given to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Argument {
+#[cfg_attr(verus_keep_ghost, verus_verify, derive(Structural))]
+pub(crate) enum Argument {
     /// `--`, after which nothing is an option.
     EndOfFlags,
     /// An option that changes nothing about what is read.
@@ -1168,6 +1319,9 @@ enum Argument {
     InstructionInTheNextWord,
     /// A word that is not an option.
     Operand,
+    /// The word after an option that takes the next word, which is that option's value and is
+    /// never looked up. [`recognise`] never answers this.
+    Value,
 }
 
 /// How one argument bears on the proof, or `None` where the entry does not recognise it.
