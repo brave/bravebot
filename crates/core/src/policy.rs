@@ -15945,12 +15945,20 @@ five
                 step_named("grep", &["error", "log.txt"]),
                 step_named("wc", &["-l"]),
             ],
+            vec![step_named("xxd", &["-l", "64", "Cargo.toml"])],
+            vec![step_named("sha256sum", &["Cargo.toml"])],
         ] {
             assert!(
                 !policy.plan_may_change_files(&plan_of(line.clone())),
                 "a line the table proves reads only was counted as a write: {line:?}"
             );
         }
+
+        // The table proves nothing from a call that ends before an option's value.
+        assert!(
+            policy.plan_may_change_files(&plan_of(vec![step_named("xxd", &["-l"])])),
+            "xxd missing its -l value was counted as reading only"
+        );
 
         for program in ["cp", "touch", "mv", "sh"] {
             assert!(
