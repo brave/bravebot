@@ -306,8 +306,9 @@ names no program and no operand and carries nothing from the directory, so wheth
 bit per call. What the planner observes therefore depends on the permission mode as well as on the
 names. A configured `allow` rule is matched against the same expanded argv, so the names also decide
 whether an `allow` rule supplies approval. A line is granted only when every stage is granted
-([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a tree nobody
-vouched for and an assignment require approval before the rule is read. Where an `allow` rule grants
+([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
+runs outside the workspace root without every stage vouched for, and an assignment require approval
+before the rule is read. Where an `allow` rule grants
 the line, no question is put, so the names decide whether the question is put, with the same limits.
 The information in a refusal and in a decline is listed under
 [Known costs](../labels.md#known-costs). The names are drawn with a control character,

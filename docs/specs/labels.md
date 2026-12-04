@@ -1705,9 +1705,10 @@ arrives at all.
   A configured `allow` rule is matched against the same expanded argv, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
   ([PERM-6](permissions.md#PERM-6)) and no `deny` or `ask` rule covers a stage. Private input, a
-  requested scope, a write, a tree nobody vouched for and an assignment require approval before the
-  rule is read, and an `allow` rule does not override them. Where an `allow` rule does grant the
-  line, no question is put, so the names decide whether the question is put. The limits are the
+  requested scope, a write, a line that runs outside the workspace root without every stage vouched
+  for, and an assignment require approval before the rule is read, and an `allow` rule does not
+  override them. A line that runs at the workspace root reaches the rule. Where an `allow` rule does
+  grant the line, no question is put, so the names decide whether the question is put. The limits are the
   same: what the planner observes depends on the permission mode, and nothing is spelled.
 
   The rules are matched against the expanded words because the words as written would let
