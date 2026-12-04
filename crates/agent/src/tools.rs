@@ -14231,6 +14231,7 @@ fn download_followed_to<S: Sink, C: Confirmer>(
         host: host.clone(),
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
+        may_keep_host: false,
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch("download_url");
