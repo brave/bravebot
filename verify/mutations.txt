@@ -361,6 +361,18 @@ mutation: pipeline_decision allows an empty pipeline
 file: crates/core/src/permissions.rs
 replace: if each.is_empty() { => if false {
 
+mutation: names_it_or_above starts the search for a covered ancestor below the root, so a deny rule naming the root covers nothing under it
+file: crates/core/src/permissions.rs
+replace: let mut end = 0; => let mut end = 1;
+
+mutation: names_it_or_above lets a restricting pattern cover only what it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = true;
+
+mutation: names_it_or_above lets a granting pattern cover what is below the place it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = false;
+
 mutation: pipeline_decision reads a denied stage as an ask
 file: crates/core/src/permissions.rs
 replace: return Decision::Ruled(Ruling::Deny); => return Decision::Ruled(Ruling::Ask);

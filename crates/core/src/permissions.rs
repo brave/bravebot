@@ -1377,6 +1377,50 @@ fn ruling_of(denied: bool, asked: bool, allowed: bool) -> Option<Ruling> {
     None
 }
 
+/// Whether a pattern covers a path of `len` segments, given `names`, which says whether it names
+/// the path's first `end` segments.
+///
+/// A pattern covers the path it names. A pattern that restricts covers every path below one it
+/// names too, starting from the empty prefix, which is the root the path is held under, so
+/// `Read(./)` in `deny` covers every path under the workspace (PERM-3).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        forall|end: usize| end <= len ==> names.requires((end,)),
+    ensures
+        r ==> names.ensures((len,), true) || (restricting && exists|end: usize|
+            end < len && #[trigger] names.ensures((end,), true)),
+        !r ==> names.ensures((len,), false),
+        !r && restricting ==> forall|end: usize|
+            end < len ==> #[trigger] names.ensures((end,), false),
+))]
+fn names_it_or_above<F: Fn(usize) -> bool>(len: usize, restricting: bool, names: F) -> bool {
+    if names(len) {
+        return true;
+    }
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    let grants = !restricting;
+    if grants {
+        return false;
+    }
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= len,
+            restricting,
+            names.ensures((len,), false),
+            forall|at: usize| at <= len ==> names.requires((at,)),
+            forall|at: usize| at < end ==> #[trigger] names.ensures((at,), false),
+        decreases len - end,
+    ))]
+    while end < len {
+        if names(end) {
+            return true;
+        }
+        end += 1;
+    }
+    false
+}
+
 /// What the rules say about a pipeline, from what they say about each stage.
 ///
 /// Restricting any stage restricts the pipeline: an unwanted program in the middle is still an
@@ -1732,9 +1776,9 @@ impl PathPattern {
     /// held under. A pattern with no segments names that root, so `Read(./)` and `Read(//)` cover
     /// every path under it and not the root alone.
     fn matches(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
-        self.names(path, restricting, case)
-            || (restricting
-                && (0..path.len()).any(|end| self.names(&path[..end], restricting, case)))
+        names_it_or_above(path.len(), restricting, |end: usize| {
+            self.names(&path[..end], restricting, case)
+        })
     }
 
     /// The patterns, spelled relative to the workspace, that cover the part of the workspace this
