@@ -1157,3 +1157,11 @@ replace: if first == '+' || digit_after_the_first { => if digit_after_the_first 
 mutation: may_be_an_offset ignores a digit after the first od operand
 file: crates/core/src/pure.rs
 replace: let digit_after_the_first = at > 0 && first >= '0' && first <= '9'; => let digit_after_the_first = false;
+
+mutation: takes_next reads an option whose value is attached as taking the next word
+file: crates/core/src/pure.rs
+replace: role == Argument::FlagTakingTheNextWord || role == Argument::InstructionInTheNextWord => role == Argument::FlagTakingTheNextWord || role == Argument::Instruction
+
+mutation: is_an_option reads an option's value as an option
+file: crates/core/src/pure.rs
+replace: role != Argument::Operand && role != Argument::Value => role != Argument::Operand
