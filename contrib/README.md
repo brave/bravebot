@@ -636,7 +636,10 @@ against captures whose screen is known and renders nothing; `make check-spec` ru
 An answer landing beside a running turn does not open the view: the turn's own view stays on the
 screen, and a line above the running indicator names the key that opens the answer instead
 (WATCH-19 in [watching.md](../docs/specs/watching.md)). The row itself is drawn only once that key
-is pressed.
+is pressed. The chord `session.bindings().watch_name()` names (`Ctrl-L` by default) opens a list
+where several rows are waiting, and the one row itself where only one is
+(`crates/tui/src/state/watching.rs`'s `open_watching`), so a session with only this one aside opens
+straight onto its own exchange.
 
 Capturing this needs a backend that holds the turn's own reply back, since the capture has to be
 taken while the turn is still running. The configured backend and a plain local `aichat` both
@@ -645,10 +648,12 @@ what the session needs for this one script; `crates/ui-bridge/tests/asking_aside
 is a raw-socket one built for the same reason, and answers `/btw`'s own request at once.
 
 ```
-# Answer the trust prompt, start a turn the stand-in holds forever, then ask /btw beside it.
+# Answer the trust prompt, start a turn the stand-in holds forever, ask /btw beside it, and open
+# the aside with the chord that follows it.
 10   y
 8    tell me something that takes a while\r
 5    /btw why does fetch_page give up so soon\r
+5    \x0c
 15
 ```
 
@@ -656,19 +661,6 @@ is a raw-socket one built for the same reason, and answers `/btw`'s own request 
 contrib/drive_tui.py session.txt --raw capture.txt --cols 100 --rows 22 -- target/debug/bravebot
 contrib/terminal-screenshot.py capture.txt --cols 100 --rows 22 --strict
 ```
-
-```
-> tell me something that takes a while
-
-  answering your /btw question beside the turn; ctrl-l opens the answer when it is ready
-  your /btw question is answered; ctrl-l opens it
-
-  ✹ Planning… (34s · ↓ 11 tokens)
-```
-
-The chord `session.bindings().watch_name()` names (`Ctrl-L` by default) opens a list where several
-rows are waiting, and the one row itself where only one is (`crates/tui/src/state/watching.rs`'s
-`open_watching`), so this one script's only aside opens straight onto its own exchange:
 
 ```
 ⏺ a question asked beside the work
