@@ -3219,9 +3219,26 @@ impl Settings {
             })
     }
 
-    /// The file that stated `name`, for a name in [`Settings::network_values`].
+    /// The file that stated `name`, for a name in [`Settings::network_values`] or
+    /// [`Settings::client_certificate_values`].
     pub fn network_source(&self, name: &str) -> Option<&Path> {
         self.network_by.get(name).map(PathBuf::as_path)
+    }
+
+    /// The names of [`crate::env_var::CLIENT_CERT`] a layer entitled to state them stated, with
+    /// their values, for the process to hand to `bravebot-net` before it resolves the transport
+    /// (NET-11).
+    ///
+    /// Never a name a checkout's file set (BACKEND-33): see [`Settings::network_ignored`].
+    pub fn client_certificate_values(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.network_by
+            .keys()
+            .filter(|name| crate::env_var::CLIENT_CERT.contains(&name.as_str()))
+            .filter_map(|name| {
+                self.env
+                    .get(name)
+                    .map(|value| (name.as_str(), value.as_str()))
+            })
     }
 
     /// A checkout's file that stated one of the network names, and the name, so `doctor` can say it
@@ -11940,6 +11957,76 @@ mod tests {
             );
             assert_eq!(settings.get(name), Some("checkout-value"), "{file}");
         }
+    }
+
+    /// The three names a client certificate, its key and its passphrase are stated by, spelled out
+    /// so that a name dropped from [`crate::env_var::CLIENT_CERT`] fails its own case where a loop
+    /// over that list would pass.
+    const CLIENT_CERTIFICATE_NAMES: [&str; 3] = [
+        "BRAVEBOT_CLIENT_CERT",
+        "BRAVEBOT_CLIENT_KEY",
+        "BRAVEBOT_CLIENT_KEY_PASSPHRASE",
+    ];
+
+    /// NET-11, BACKEND-33: a checkout that stated the certificate, the key or the passphrase would
+    /// choose which certificate identifies this machine to a host it talks to, so these names are
+    /// the person's alone to state. `DEPLOY_TARGET` is the control.
+    #[test]
+    fn the_client_certificate_names_are_person_only() {
+        for name in CLIENT_CERTIFICATE_NAMES {
+            assert!(
+                crate::env_var::is_person_only(name),
+                "{name} is not in the person-only lists"
+            );
+        }
+        assert!(!crate::env_var::is_person_only("DEPLOY_TARGET"));
+    }
+
+    /// NET-11, BACKEND-33: the person's own settings file states the certificate, the key and the
+    /// passphrase, handed to `bravebot-net` through [`Settings::client_certificate_values`], and a
+    /// checkout's project and local files decide none of the three: they are read, reported by
+    /// `doctor` and never obeyed.
+    #[test]
+    fn a_checkouts_file_never_wins_a_client_certificate_name() {
+        let person = |name: &str| format!(r#"{{"env": {{"{name}": "person-value"}}}}"#);
+        let checkout = |name: &str| format!(r#"{{"env": {{"{name}": "checkout-value"}}}}"#);
+
+        for name in CLIENT_CERTIFICATE_NAMES {
+            let with_project = Layers::new(&format!("client-cert-person-only-project-{name}"))
+                .global(&person(name))
+                .project(&checkout(name))
+                .read();
+            let with_local = Layers::new(&format!("client-cert-person-only-local-{name}"))
+                .global(&person(name))
+                .local(&checkout(name))
+                .read();
+            for (file, settings) in [("project", &with_project), ("local", &with_local)] {
+                let reported: Vec<(&str, &Path)> = settings.overridden().collect();
+                assert!(
+                    reported.is_empty(),
+                    "{name}: a {file} file was reported as winning it: {reported:?}"
+                );
+                assert_eq!(
+                    settings.get(name),
+                    Some("person-value"),
+                    "{name}: a {file} file decided it"
+                );
+                let ignored: Vec<&str> = settings.network_ignored().map(|(_, n)| n).collect();
+                assert!(
+                    ignored.contains(&name),
+                    "{name}: a {file} file was not reported as ignored"
+                );
+            }
+        }
+
+        let own = Layers::new("client-cert-person-only-home")
+            .global(&person(CLIENT_CERTIFICATE_NAMES[0]))
+            .read();
+        assert_eq!(
+            own.client_certificate_values().collect::<Vec<_>>(),
+            [(CLIENT_CERTIFICATE_NAMES[0], "person-value")]
+        );
+        assert_eq!(own.network_ignored().count(), 0);
     }
 
     /// BACKEND-33: which AWS account, region, profile and tier models receive a conversation is the

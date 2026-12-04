@@ -36,7 +36,7 @@ pub const CLIENT_CERTIFICATE: &str = "BRAVEBOT_CLIENT_CERT";
 pub const CLIENT_KEY: &str = "BRAVEBOT_CLIENT_KEY";
 
 /// The variable holding the passphrase of an encrypted [`CLIENT_KEY`]. Read from the environment
-/// only, never from a settings file, and never printed.
+/// first, then a settings file's own layers (BACKEND-33), and never printed.
 pub const CLIENT_KEY_PASSPHRASE: &str = "BRAVEBOT_CLIENT_KEY_PASSPHRASE";
 
 /// The variables a proxy is named in, in the order the transport reads them. Each is read in lower
@@ -46,8 +46,10 @@ pub const PROXY_VARIABLES: &[&str] = &["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"]
 /// The variable naming the hosts a proxy is not used for.
 pub const NO_PROXY: &str = "NO_PROXY";
 
-/// The names a settings file may state in place of the environment, which is BACKEND-33's reading of
-/// these six and no others. A caller that owns the settings hands them to [`Transport::settle`].
+/// The names a settings file may state in place of the environment for the trust roots and the
+/// proxy, which is BACKEND-33's reading of these six and no others. A caller that owns the settings
+/// hands them to [`Transport::settle`]. See [`CLIENT_SETTINGS_NAMES`] for the client certificate,
+/// its key and its passphrase, which a settings file states on different terms (NET-11).
 pub const SETTINGS_NAMES: [&str; 6] = [
     CERTIFICATE_FILE,
     CERTIFICATE_DIRECTORY,
@@ -56,6 +58,13 @@ pub const SETTINGS_NAMES: [&str; 6] = [
     "HTTP_PROXY",
     NO_PROXY,
 ];
+
+/// The names a settings file may state in place of the environment for the client certificate, the
+/// key and its passphrase (NET-11, BACKEND-33), read from the person's own layers alone: a
+/// checkout's file states none of them. A caller that owns the settings hands them to
+/// [`Transport::settle`] beside [`SETTINGS_NAMES`].
+pub const CLIENT_SETTINGS_NAMES: [&str; 3] =
+    [CLIENT_CERTIFICATE, CLIENT_KEY, CLIENT_KEY_PASSPHRASE];
 
 /// Which certificate authorities a server is validated against.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,8 +141,16 @@ impl fmt::Display for TrustError {
 
 impl std::error::Error for TrustError {}
 
-/// What a settings file stated, set once by [`Transport::settle`].
+/// What a settings file stated for [`SETTINGS_NAMES`], set once by [`Transport::settle`].
 static FROM_FILE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+
+/// What a settings file stated for [`CLIENT_SETTINGS_NAMES`], set once by [`Transport::settle`].
+///
+/// Separate from [`FROM_FILE`] rather than a fourth entry read out of it: [`Transport::stated_by_file`]
+/// exists so a test can hold what a settings file states for the roots and the proxy to what a
+/// client is built with, and must keep saying nothing about the client pair, which only a caller
+/// entitled to state it reaches this through.
+static CLIENT_FROM_FILE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
 
 /// What the environment and that file resolved to, read once for the whole process.
 static SHARED: OnceLock<Transport> = OnceLock::new();
@@ -168,6 +185,9 @@ pub struct Transport {
     /// The passphrase of the key, kept to open it again when the files are read again (NET-11).
     /// Never printed: [`Transport`]'s `Debug` says only whether one was given.
     client_passphrase: Option<String>,
+    /// Whether the client certificate in force is what a settings file named, the environment
+    /// naming neither path.
+    client_from_file: bool,
 }
 
 /// The certificate and key the named files held at one reading, or why they could not be used.
@@ -252,15 +272,21 @@ impl Transport {
         SHARED.get_or_init(Self::from_env)
     }
 
-    /// Hand over what a settings file stated for [`SETTINGS_NAMES`], before the first call to
-    /// [`Transport::shared`] resolves them.
+    /// Hand over what a settings file stated for [`SETTINGS_NAMES`] and [`CLIENT_SETTINGS_NAMES`],
+    /// before the first call to [`Transport::shared`] resolves them. This is when settings are
+    /// applied to the process, ahead of whatever the environment did not already decide: the one
+    /// other trigger that reads the client certificate and key again is a connection-level failure
+    /// on the first hop of a request that presents them (NET-6, NET-11).
     ///
     /// Returns whether they will be read: false where something already resolved the transport, or
     /// where an earlier call settled it, since a value arriving after the answer is a value that
     /// decides nothing and the caller is the one to say so. A blank value names nothing, as it does
-    /// in the environment, and a name outside the six is not kept.
+    /// in the environment, and a name outside the nine is not kept.
     pub fn settle(values: impl IntoIterator<Item = (String, String)>) -> bool {
-        FROM_FILE.set(stated_names(values)).is_ok() && SHARED.get().is_none()
+        let values: Vec<(String, String)> = values.into_iter().collect();
+        let network = FROM_FILE.set(stated_names(values.iter().cloned())).is_ok();
+        let client = CLIENT_FROM_FILE.set(stated_client_names(values)).is_ok();
+        (network || client) && SHARED.get().is_none()
     }
 
     /// What a settings file states and the environment does not, resolved as [`Transport::shared`]
@@ -268,22 +294,31 @@ impl Transport {
     ///
     /// Exists so a test can hold the route and the roots a file produces to what a client is built
     /// with, which is otherwise reachable only through the process-wide answer every other test in
-    /// the suite shares.
+    /// the suite shares. Never the client certificate, the key or the passphrase: those are read
+    /// from [`CLIENT_FROM_FILE`], which this leaves untouched, so a test holding what this says
+    /// about the client pair is holding what the environment alone says.
     pub fn stated_by_file(values: impl IntoIterator<Item = (String, String)>) -> Self {
         let stated = stated_names(values);
         Self::from_sources(
             &|_| None,
             &|name| stated.get(name).map(OsString::from),
+            &|_| None,
             || None,
         )
     }
 
     fn from_env() -> Self {
         let stated = FROM_FILE.get();
+        let client_stated = CLIENT_FROM_FILE.get();
         Self::from_sources(
             &|name| std::env::var_os(name),
             &|name| {
                 stated
+                    .and_then(|values| values.get(name))
+                    .map(OsString::from)
+            },
+            &|name| {
+                client_stated
                     .and_then(|values| values.get(name))
                     .map(OsString::from)
             },
@@ -296,16 +331,18 @@ impl Transport {
         )
     }
 
-    /// The environment and a settings file, the environment first (NET-7, NET-8).
+    /// The environment and a settings file, the environment first (NET-7, NET-8, NET-11).
     ///
     /// Each answer comes whole from one of the two: the roots from the environment if it names
-    /// either path, and the proxy from the environment if it names any of the three variables,
-    /// whether or not they parse. Mixing them name by name would let a file's `ALL_PROXY` outrank an
-    /// exported `HTTPS_PROXY`, which is the file beating the environment through the order the
-    /// variables are read in.
+    /// either path, the proxy from the environment if it names any of the three variables, whether
+    /// or not they parse, and the client certificate and key from the environment if it names either
+    /// path. Mixing them name by name would let a file's `ALL_PROXY` outrank an exported
+    /// `HTTPS_PROXY`, which is the file beating the environment through the order the variables are
+    /// read in, and would let a file's key answer for an environment-named certificate.
     fn from_sources(
         environment: &impl Fn(&str) -> Option<OsString>,
         file: &impl Fn(&str) -> Option<OsString>,
+        client_file: &impl Fn(&str) -> Option<OsString>,
         environment_proxy: impl FnOnce() -> Option<Proxy>,
     ) -> Self {
         let (roots, roots_from_file) = match TrustRoots::from_env(environment) {
@@ -353,12 +390,13 @@ impl Transport {
             transport.roots_from_file = roots_from_file;
             transport
         };
-        // The environment alone: a pair of files is a credential's address, and a settings file is
-        // not where NET-11 reads one from.
-        transport.use_client_pair(
-            ClientPaths::from_env(environment),
-            named_passphrase(environment),
-        );
+        // The environment first, and the file only where it names neither path (NET-11): a
+        // credential's address is one statement, so a file's key never answers for a certificate
+        // the environment named, or the reverse.
+        let (client_paths, client_passphrase, client_from_file) =
+            client_pair_stated(environment, client_file);
+        transport.use_client_pair(client_paths, client_passphrase);
+        transport.client_from_file = client_from_file;
         transport
     }
 
@@ -517,6 +555,7 @@ impl Transport {
             client_paths: ClientPaths::default(),
             client_problems: Vec::new(),
             client_passphrase: None,
+            client_from_file: false,
         }
     }
 
@@ -524,6 +563,12 @@ impl Transport {
     /// a report can say which file to edit.
     pub fn roots_from_file(&self) -> bool {
         self.roots_from_file
+    }
+
+    /// Whether the client certificate and key in force are what a settings file named, the
+    /// environment naming neither path, on the same terms (NET-11).
+    pub fn client_from_file(&self) -> bool {
+        self.client_from_file
     }
 
     /// Whether the proxy in force is what a settings file named, on the same terms.
@@ -990,6 +1035,39 @@ fn stated_names(values: impl IntoIterator<Item = (String, String)>) -> BTreeMap<
         .into_iter()
         .filter(|(name, value)| SETTINGS_NAMES.contains(&name.as_str()) && !value.trim().is_empty())
         .collect()
+}
+
+/// The names of [`CLIENT_SETTINGS_NAMES`] a file stated with something in them, on the same terms
+/// as [`stated_names`].
+fn stated_client_names(
+    values: impl IntoIterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    values
+        .into_iter()
+        .filter(|(name, value)| {
+            CLIENT_SETTINGS_NAMES.contains(&name.as_str()) && !value.trim().is_empty()
+        })
+        .collect()
+}
+
+/// What names the client certificate, the key and the passphrase: the environment where it names
+/// either path, or a settings file's own layers where it names neither (NET-11). Whole from one of
+/// the two, as the pair's two files are always read together: an environment that names a
+/// certificate is never completed by a file's key, or the reverse.
+fn client_pair_stated(
+    environment: &impl Fn(&str) -> Option<OsString>,
+    file: &impl Fn(&str) -> Option<OsString>,
+) -> (ClientPaths, Option<String>, bool) {
+    let from_environment = ClientPaths::from_env(environment);
+    if from_environment.certificate.is_some() || from_environment.key.is_some() {
+        return (from_environment, named_passphrase(environment), false);
+    }
+    let from_file = ClientPaths::from_env(file);
+    if from_file.certificate.is_some() || from_file.key.is_some() {
+        (from_file, named_passphrase(file), true)
+    } else {
+        (from_environment, named_passphrase(environment), false)
+    }
 }
 
 /// The first of the proxy variables a lookup holds that reads as a proxy, carrying `no_proxy`'s
@@ -1601,9 +1679,12 @@ mod tests {
         stated: &[(&str, &str)],
         exported_proxy: Option<&str>,
     ) -> Transport {
-        Transport::from_sources(&environment(exported), &environment(stated), || {
-            exported_proxy.and_then(|uri| Proxy::new(uri).ok())
-        })
+        Transport::from_sources(
+            &environment(exported),
+            &environment(stated),
+            &environment(stated),
+            || exported_proxy.and_then(|uri| Proxy::new(uri).ok()),
+        )
     }
 
     fn proxy_port_of(transport: &Transport) -> Option<u16> {
@@ -1784,6 +1865,23 @@ mod tests {
         );
     }
 
+    /// The client-certificate channel keeps only [`CLIENT_SETTINGS_NAMES`] with something in them,
+    /// on the same terms [`a_settings_file_hands_over_the_six_names_and_nothing_else`] holds
+    /// [`stated_names`] to.
+    #[test]
+    fn the_client_channel_hands_over_the_three_names_and_nothing_else() {
+        let kept = stated_client_names([
+            (CLIENT_CERTIFICATE.to_string(), "/a/cert.pem".to_string()),
+            (CLIENT_KEY.to_string(), "   ".to_string()),
+            ("AWS_REGION".to_string(), "eu-west-1".to_string()),
+        ]);
+
+        assert_eq!(
+            kept.keys().map(String::as_str).collect::<Vec<_>>(),
+            [CLIENT_CERTIFICATE]
+        );
+    }
+
     const CLIENT_A_KEY: [&str; 3] = [
         "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNI5exiW0VUAX6Zlh",
         "2xpQpP9Ul/tkSYnXIk0Ew/P6G1qhRANCAAQvxnDQ3AYHDeZGt/rINkorQdR29nsI",
@@ -1845,7 +1943,8 @@ mod tests {
             std::fs::write(&key_path, key).expect("key");
             pairs.push((CLIENT_KEY, key_path.to_str().unwrap()));
         }
-        let transport = Transport::from_sources(&environment(&pairs), &|_| None, || None);
+        let transport =
+            Transport::from_sources(&environment(&pairs), &|_| None, &|_| None, || None);
         (transport, certificate_path, key_path)
     }
 
@@ -1883,6 +1982,7 @@ mod tests {
     fn naming_no_client_certificate_presents_none() {
         let transport = Transport::from_sources(
             &environment(&[(CLIENT_CERTIFICATE, ""), (CLIENT_KEY, "")]),
+            &|_| None,
             &|_| None,
             || None,
         );
@@ -1931,6 +2031,7 @@ mod tests {
                 (CLIENT_CERTIFICATE, certificate.to_str().unwrap()),
                 (CLIENT_KEY, key.to_str().unwrap()),
             ]),
+            &|_| None,
             &|_| None,
             || None,
         );
@@ -2034,10 +2135,14 @@ mod tests {
         assert!(!format!("{transport:?}").contains(PASSPHRASE));
     }
 
-    /// NET-11: the passphrase and the two paths are read from the environment only. A settings
-    /// file that states all three leaves the transport naming and presenting nothing, and a
-    /// passphrase the file states does not open a key the environment names. Rejects a reader that
-    /// adds the passphrase or the paths to `SETTINGS_NAMES` or looks them up in the file's names.
+    /// NET-11: the generic settings-file channel `SETTINGS_NAMES` carries (`stated_by_file`, which is
+    /// how a project or local file's map would arrive were it ever handed over) states none of the
+    /// passphrase or the two paths. A map offered through it that states all three leaves the
+    /// transport naming and presenting nothing, and a passphrase it states does not open a key the
+    /// environment names. Rejects a reader that adds the passphrase or the paths to
+    /// `SETTINGS_NAMES` or looks them up in that channel's names. The person's own settings layers
+    /// reach the transport through a different, dedicated channel
+    /// (`a_settings_file_states_the_client_pair_and_its_passphrase`), which this leaves untouched.
     #[test]
     fn a_settings_file_cannot_state_the_client_pair_or_its_passphrase() {
         let directory = scratch("client-pair-from-a-settings-file");
@@ -2070,6 +2175,7 @@ mod tests {
                 (CLIENT_KEY, key.to_str().unwrap()),
             ]),
             &|name| file.get(name).cloned(),
+            &|_| None,
             || None,
         );
         assert!(!transport.presents_client_certificate());
@@ -2077,6 +2183,63 @@ mod tests {
             panic!("one problem expected: {:?}", transport.client_problems());
         };
         assert!(problem.detail.contains(CLIENT_KEY_PASSPHRASE), "{problem}");
+    }
+
+    /// NET-11, BACKEND-33: the person's own settings layers state the certificate, the key and the
+    /// passphrase through the dedicated channel `bravebot-agent` hands [`Transport::settle`], which
+    /// [`client_pair_stated`] reads where the environment names neither path. The environment still
+    /// wins where it names either one (NET-7, NET-8's rule applied to the pair), and a file's
+    /// passphrase travels with a file's pair rather than an environment-named one.
+    #[test]
+    fn a_settings_file_states_the_client_pair_and_its_passphrase() {
+        let directory = scratch("client-pair-from-the-dedicated-channel");
+        let certificate = directory.join("client.crt");
+        let key = directory.join("client.key");
+        std::fs::write(&certificate, certificate_for_encrypted_key()).expect("certificate");
+        std::fs::write(&key, encrypted_key()).expect("key");
+        let stated = vec![
+            (
+                CLIENT_CERTIFICATE.to_string(),
+                certificate.to_str().unwrap().to_string(),
+            ),
+            (CLIENT_KEY.to_string(), key.to_str().unwrap().to_string()),
+            (CLIENT_KEY_PASSPHRASE.to_string(), PASSPHRASE.to_string()),
+        ];
+        let file = stated
+            .into_iter()
+            .map(|(name, value)| (name, OsString::from(value)))
+            .collect::<HashMap<_, _>>();
+
+        let transport = Transport::from_sources(
+            &|_| None,
+            &|_| None,
+            &|name| file.get(name).cloned(),
+            || None,
+        );
+
+        assert!(transport.client_from_file());
+        assert!(
+            transport.client_problems().is_empty(),
+            "{:?}",
+            transport.client_problems()
+        );
+        assert!(transport.presents_client_certificate());
+        assert!(!format!("{transport:?}").contains(PASSPHRASE));
+
+        // An environment-named path still wins: the file's pair is not consulted, and this one
+        // cannot be read, so the environment's silence about it is what is reported.
+        let absent = directory.join("absent.crt");
+        let transport = Transport::from_sources(
+            &environment(&[(CLIENT_CERTIFICATE, absent.to_str().unwrap())]),
+            &|_| None,
+            &|name| file.get(name).cloned(),
+            || None,
+        );
+        assert!(!transport.client_from_file());
+        let [problem] = transport.client_problems() else {
+            panic!("one problem expected: {:?}", transport.client_problems());
+        };
+        assert_eq!(problem.path, absent);
     }
 
     /// NET-11: a key that opens but belongs to another certificate is refused as any other
@@ -2100,6 +2263,7 @@ mod tests {
                 (CLIENT_KEY, directory.join("client.key").to_str().unwrap()),
                 (CLIENT_KEY_PASSPHRASE, PASSPHRASE),
             ]),
+            &|_| None,
             &|_| None,
             || None,
         );
@@ -2154,7 +2318,7 @@ mod tests {
             pairs.push((CLIENT_KEY_PASSPHRASE, passphrase));
         }
         (
-            Transport::from_sources(&environment(&pairs), &|_| None, || None),
+            Transport::from_sources(&environment(&pairs), &|_| None, &|_| None, || None),
             key,
         )
     }

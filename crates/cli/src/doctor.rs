@@ -2493,11 +2493,13 @@ pub(crate) fn network(transport: &Transport, settings: &bravebot_config::Setting
     }
 
     // Which file supplied what, where the environment said nothing and a settings file did: the
-    // roots and the proxy are otherwise the environment's by every other line here, and a person
-    // looking for where `SSL_CERT_FILE` is set would not find it. Names and the file, never a value.
+    // roots, the proxy and the client certificate are otherwise the environment's by every other
+    // line here, and a person looking for where `SSL_CERT_FILE` or `BRAVEBOT_CLIENT_CERT` is set
+    // would not find it. Names and the file, never a value.
     for (in_force, names) in [
         (transport.roots_from_file(), &env_var::NETWORK[..2]),
         (transport.proxy_from_file(), &env_var::NETWORK[2..5]),
+        (transport.client_from_file(), &env_var::CLIENT_CERT[..]),
     ] {
         let supplied: Vec<(&Path, &str)> = names
             .iter()
