@@ -30,7 +30,7 @@ The client of a bridge session or of the local host, in Rust, that the phone app
 
 The phone's side of a connection to the host is here too: checking the host's key against the pin, the phone's certificate, reading an invitation and pairing, answering the host's heartbeat and writing a blank line at each tick of a keepalive, and telling apart why the host refused a join. Each is computed with the functions the host checks the same thing with, from `bravebot-listener`. So is the paired phone's connection over the life of the app, the link: when it connects, what it does when a connection ends, joining again the sessions it held, and keeping a send through a restart of the app.
 
-Not here: the bindings the platforms call the client through, which are the rest of the first item of the [mobile plan](../design/mobile/implementation-plan.md#1-write-the-phones-client-in-rust), and the screens, which decide when to offer the person a Join again, a retry or a discard.
+Not here: the bindings the platforms call the client through, which [session-bindings.md](session-bindings.md) covers, and the screens, which decide when to offer the person a Join again, a retry or a discard.
 
 ## Clauses
 
