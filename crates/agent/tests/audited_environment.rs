@@ -21,7 +21,6 @@ use mock_model::{
     Scratch, a_scripted_turn, a_turn_with_result_of, reply_with, tool_request, trust_of,
 };
 
-/// The variable that tells the child which scenario to run.
 const SCENARIO: &str = "BRAVEBOT_TEST_AUDITED_ENVIRONMENT";
 const TEST: &str = "an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about";
 const LINE: &str = "grep -rl planted .";
