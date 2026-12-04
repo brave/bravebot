@@ -9006,6 +9006,71 @@ fn variable_names_match_without_case_only_when_folding() {
     assert_eq!(lookup(&held, "TEMP", true), None);
 }
 
+/// PATH-003: a variable name that is not text and the name its lossy rendering spells are two
+/// variables, so a step that sets or removes one leaves the other, and the name it resembles,
+/// held, and one removed by its own bytes is gone. Asked with case folded and not. A name that is
+/// not text in another case is the same variable only where case is folded, as Windows folds it.
+/// Rejects a comparison that renders a name that is not text before comparing it, and one that
+/// compares such a name as written whatever the host.
+#[cfg(unix)]
+#[test]
+fn a_variable_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+    let raw = OsStr::from_bytes(b"GREP_OPTIONS\xff");
+    let lookalike = OsStr::new("GREP_OPTIONS\u{FFFD}");
+    let plain = OsStr::new("GREP_OPTIONS");
+    assert_eq!(
+        raw.to_string_lossy(),
+        lookalike.to_string_lossy(),
+        "the two names must share a lossy rendering for this test to distinguish anything"
+    );
+    let held = || -> Vec<(OsString, OsString)> {
+        [raw, lookalike, plain]
+            .into_iter()
+            .map(|name| (name.to_os_string(), OsString::from("held")))
+            .collect()
+    };
+    for fold_case in [true, false] {
+        for changed in [raw, lookalike, plain] {
+            let removed = overlay(held(), [(changed, None)].into_iter(), fold_case);
+            let left: Vec<&OsStr> = removed.iter().map(|(name, _)| name.as_os_str()).collect();
+            let expected: Vec<&OsStr> = [raw, lookalike, plain]
+                .into_iter()
+                .filter(|name| *name != changed)
+                .collect();
+            assert_eq!(
+                left, expected,
+                "removing {changed:?} with fold_case {fold_case} took another name"
+            );
+
+            let set = overlay(
+                held(),
+                [(changed, Some(OsStr::new("chosen")))].into_iter(),
+                fold_case,
+            );
+            let mut expected: Vec<(OsString, OsString)> = [raw, lookalike, plain]
+                .into_iter()
+                .filter(|name| *name != changed)
+                .map(|name| (name.to_os_string(), OsString::from("held")))
+                .collect();
+            expected.push((changed.to_os_string(), OsString::from("chosen")));
+            assert_eq!(
+                set, expected,
+                "setting {changed:?} with fold_case {fold_case} replaced another name or \
+                 stored the value under another name"
+            );
+        }
+        let lower = OsStr::from_bytes(b"grep_options\xff");
+        let removed = overlay(held(), [(lower, None)].into_iter(), fold_case);
+        assert_eq!(
+            removed.iter().any(|(name, _)| name == raw),
+            !fold_case,
+            "removing {lower:?} with fold_case {fold_case} decided {raw:?} the wrong way"
+        );
+    }
+}
+
 fn hosts_listing(allowed: Option<&[&str]>) -> Hosts {
     let entry = |name: &&str| bravebot_config::sandbox_network::HostEntry {
         entry: name.to_string(),

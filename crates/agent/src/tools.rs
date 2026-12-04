@@ -11806,6 +11806,32 @@ struct Settled {
     lent_a_kept_scope: bool,
 }
 
+/// The names of the variables a `run` step inherits: this process's environment less what every
+/// step is started without ([`bravebot_config::scrub::withheld`]), which is what
+/// `exec::command_for` hands it before the line's own assignments.
+fn inherited_variable_names() -> Vec<String> {
+    names_inherited(
+        std::env::vars_os().map(|(name, _)| name),
+        &bravebot_config::scrub::withheld(),
+    )
+}
+
+/// [`inherited_variable_names`] over the names `names` and the withheld names `withheld`.
+///
+/// A name that is not text is left out, and is never rendered with a replacement character: no
+/// entry of the audited table names one, and a lossy rendering would make a name that is not
+/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003).
+fn names_inherited(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .filter(|name| !withheld.iter().any(|gone| gone == name))
+        .collect()
+}
+
 /// The other names each file a `run` line's audited steps read has, by the operand as the line
 /// spelled it (TRUST-2, CMDLINE-8): what [`Policy::learn_operand_names`] is given.
 ///
@@ -12956,6 +12982,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),
     };
+
+    // The names of the variables a step is started with, after what is withheld from every step,
+    // said before any road that proves a step reads them: an audited program that inherits one its
+    // entry names is not proven (CMDLINE-8). Names only; no value reaches the policy.
+    policy.set_inherited_variables(inherited_variable_names());
 
     // Asked of the plan with its patterns left as the line wrote them: the names a pattern took out
     // of a directory nobody may have vouched for do not decide it (CMDLINE-4). A plan that cannot
