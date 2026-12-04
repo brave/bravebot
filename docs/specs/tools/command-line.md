@@ -307,9 +307,15 @@ bit per call. What the planner observes therefore depends on the permission mode
 names. A configured `allow` rule is matched against the same expanded argv, so the names also decide
 whether an `allow` rule supplies approval. A line is granted only when every stage is granted
 ([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
-runs outside the workspace root without every stage vouched for, and an assignment require approval
-before the rule is read. Where an `allow` rule grants
-the line, no question is put, so the names decide whether the question is put, with the same limits.
+runs outside the workspace root without every stage vouched for, and an assignment come before an
+`allow` rule in the choice of the approval reason, so they prevent an `allow` rule from answering the
+approval question, and a `deny` rule is applied at compile time, before any approval question
+([MODE-6](../permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
+precedence over directory-trust approval, both run the line unasked, but only directory-trust approval
+applies the per-line closed network profile to an otherwise open session ([RUN-5](run.md#RUN-5)), and a
+line granted by a rule keeps the network the session had. The names that decide whether a rule matches
+therefore also decide which network profile the line runs with.
 The information in a refusal and in a decline is listed under
 [Known costs](../labels.md#known-costs). The names are drawn with a control character,
 a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)

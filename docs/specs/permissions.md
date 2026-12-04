@@ -96,8 +96,15 @@ on the permission mode as well as on the names. A configured `allow` rule is mat
 same expanded argv, so the names also decide whether an `allow` rule supplies approval. A line is
 granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
 write, a line that runs outside the workspace root without every stage vouched for, and an
-assignment require approval before the rule is read. Where an `allow` rule grants the line, no question is put, so the names decide whether the question is put,
-with the same limits. That is recorded under Known costs in
+assignment come before an `allow` rule in the choice of the approval reason, so they prevent an `allow`
+rule from answering the approval question, and a `deny` rule is applied at compile time, before any
+approval question ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no
+question is put, so the names decide whether the question is put, with the same limits. Where an
+`allow` rule takes precedence over directory-trust approval, both run the line unasked, but only
+directory-trust approval applies the per-line closed network profile to an otherwise open session
+([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The names
+that decide whether a rule matches therefore also decide which network profile the line runs with.
+That is recorded under Known costs in
 [labels.md](labels.md#known-costs), and a change that spells such a name to the planner is a
 violation and not covered there.
 
@@ -1837,9 +1844,16 @@ against them whole. A wrapper added to the table is a decision about both questi
   A configured `allow` rule is matched against the same expanded argv, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
   ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a line that runs outside the
-  workspace root without every stage vouched for, and an assignment require approval before the rule
-  is read. Where an `allow` rule grants the line, no
-  question is put, so the names decide whether the question is put, with the same limits.
+  workspace root without every stage vouched for, and an assignment come before an `allow` rule in the
+  choice of the approval reason, so they prevent an `allow` rule from answering the approval
+  question, and a `deny` rule is applied at compile time, before any approval question
+  ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+  so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
+  precedence over directory-trust approval, both run the line unasked, but only directory-trust
+  approval applies the per-line closed network profile to an otherwise open session
+  ([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The
+  names that decide whether a rule matches therefore also decide which network profile the line runs
+  with.
   A refusal by a `deny` rule names the program of the
   first stage the rule covers, so on a line of several stages the names decide which program it
   names, and a single-stage line and a decline give one bit. The planner wrote every program word
