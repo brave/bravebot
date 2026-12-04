@@ -1102,8 +1102,9 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r is Some ==> crate::spec::roles_follow(recognised@, r->Some_0@),
-        r is None ==> exists|i: int| 0 <= i < recognised.len() && crate::spec::unreadable(
-            #[trigger] recognised@[i],
+        r is None ==> forall|other: Seq<Argument>| !crate::spec::roles_follow(
+            recognised@,
+            other,
         ),
 ))]
 fn roles_of(recognised: &[Option<Argument>]) -> Option<Vec<Argument>> {
@@ -1130,7 +1131,14 @@ fn roles_of(recognised: &[Option<Argument>]) -> Option<Vec<Argument>> {
                 Some(Argument::Value) | None => {
                     #[cfg(verus_keep_ghost)]
                     proof! {
-                        assert(crate::spec::unreadable(recognised@[at as int]));
+                        assert forall|other: Seq<Argument>| !crate::spec::roles_follow(
+                            recognised@,
+                            other,
+                        ) by {
+                            if crate::spec::roles_follow(recognised@, other) {
+                                crate::spec::lemma_no_role_at(recognised@, roles@, other);
+                            }
+                        }
                     }
                     return None;
                 }

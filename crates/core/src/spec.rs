@@ -609,6 +609,67 @@ pub(crate) proof fn lemma_ended_before_push(roles: Seq<Argument>, role: Argument
     }
 }
 
+/// Two sequences of roles that follow the rules for the same words agree on every word the
+/// shorter one covers: each role is decided by the word and the roles before it.
+pub(crate) proof fn lemma_roles_follow_agree(
+    recognised: Seq<Option<Argument>>,
+    a: Seq<Argument>,
+    b: Seq<Argument>,
+    n: int,
+)
+    requires
+        a.len() <= recognised.len(),
+        0 <= n <= a.len(),
+        roles_follow(recognised.take(a.len() as int), a),
+        roles_follow(recognised, b),
+    ensures
+        forall|i: int| 0 <= i < n ==> a[i] == b[i],
+    decreases n,
+{
+    if n > 0 {
+        lemma_roles_follow_agree(recognised, a, b, n - 1);
+        let i = n - 1;
+        assert(role_follows(recognised.take(a.len() as int), a, i));
+        assert(role_follows(recognised, b, i));
+        assert(recognised.take(a.len() as int)[i] == recognised[i]);
+        if ended_before(a, i) {
+            let k = choose|k: int| 0 <= k < i && #[trigger] a[k] == Argument::EndOfFlags;
+            assert(b[k] == Argument::EndOfFlags);
+        }
+        if ended_before(b, i) {
+            let k = choose|k: int| 0 <= k < i && #[trigger] b[k] == Argument::EndOfFlags;
+            assert(a[k] == Argument::EndOfFlags);
+        }
+    }
+}
+
+/// Where the roles for the words before `roles.len()` follow the rules, the next word is not a
+/// value and not past `--`, and what `recognise` made of it gives it no role, no sequence of roles
+/// for all the words follows the rules.
+pub(crate) proof fn lemma_no_role_at(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    other: Seq<Argument>,
+)
+    requires
+        roles.len() < recognised.len(),
+        roles_follow(recognised.take(roles.len() as int), roles),
+        !(roles.len() > 0 && takes_the_next_word(roles[roles.len() - 1])),
+        !ended_before(roles, roles.len() as int),
+        unreadable(recognised[roles.len() as int]),
+        roles_follow(recognised, other),
+    ensures
+        false,
+{
+    let n = roles.len() as int;
+    lemma_roles_follow_agree(recognised, roles, other, n);
+    assert(role_follows(recognised, other, n));
+    if ended_before(other, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] other[k] == Argument::EndOfFlags;
+        assert(roles[k] == Argument::EndOfFlags);
+    }
+}
+
 /// A role that follows the rules for the next word keeps every earlier role following them.
 pub(crate) proof fn lemma_roles_follow_push(
     recognised: Seq<Option<Argument>>,
