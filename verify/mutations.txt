@@ -101,6 +101,22 @@ mutation: Plan::can_be_remembered lets a line fed a reference be remembered
 file: crates/core/src/command.rs
 replace: && self.stdin.is_none() => && true
 
+mutation: Step::from_a_pattern reads a mark list of the wrong length as marking no argument, so a name a pattern matched reaches the planner as trusted output of basename
+file: crates/core/src/command.rs
+replace: let unknown_order_marks_every_one = true; => let unknown_order_marks_every_one = false;
+
+mutation: Step::from_a_pattern reads an index past a list of marks as unmarked
+file: crates/core/src/command.rs
+replace: let unmatched_index_is_marked = true; => let unmatched_index_is_marked = false;
+
+mutation: Step::patterns_are_read lets the first argument a pattern produced through where the program does not read it as a path
+file: crates/core/src/command.rs
+replace: if self.from_a_pattern(index) && !holds(positions, index) { => if self.from_a_pattern(index) && !holds(positions, index) && index > 0 {
+
+mutation: holds finds every index in the positions
+file: crates/core/src/command.rs
+replace: if positions[at] == index { => if true {
+
 mutation: Step::is_its_entry lets a step carrying a literal assignment be remembered
 file: crates/core/src/command.rs
 replace: environment.is_empty() && expansions.is_empty() && every_route_opens_no_file(routes) => expansions.is_empty() && every_route_opens_no_file(routes)

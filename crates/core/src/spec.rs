@@ -145,6 +145,29 @@ pub open spec fn opens_no_file(route: Route) -> bool {
     }
 }
 
+/// Whether the compiler marked the argument at `index` as produced by a filename pattern
+/// (CMDLINE-4). A list of marks one for one with the arguments says which; an empty list marks
+/// none; a list of any other length cannot say which argument is which, so it marks every one.
+pub open spec fn from_a_pattern(step: Step, index: int) -> bool {
+    if step.matched@.len() == 0 {
+        false
+    } else if step.matched@.len() == step.args@.len() {
+        0 <= index < step.matched@.len() ==> step.matched@[index]
+    } else {
+        true
+    }
+}
+
+/// Every argument a filename pattern produced is one the program reads as a path, so the trust
+/// map answers for it (CMDLINE-4). A name a pattern matched is out of a directory listing, and
+/// anywhere else the program hands it on as text.
+pub open spec fn patterns_are_read(step: Step, positions: Seq<usize>) -> bool {
+    forall|index: int|
+        0 <= index < step.args@.len() && #[trigger] from_a_pattern(step, index) ==> positions.contains(
+            index as usize,
+        )
+}
+
 /// An entry holds a step's resolved file, the path that starts it and its arguments
 /// (`programs::Command`), so a step may be remembered only where every other field that decides
 /// what it does is empty. Every field is named, so a field added to `Step` does not compile here
