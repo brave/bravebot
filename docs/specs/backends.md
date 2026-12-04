@@ -615,28 +615,27 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
 | Ollama chat | `tools`, `tool_choice` |
-| Responses | the fields [BACKEND-61](#BACKEND-61) lists as the request's own |
+| Responses | the fields [BACKEND-61](#BACKEND-61) lists as the request's own, `web_search_options`, and the entries of `plugins` that name the web plugin |
 
-The two chat-completions names after the tool keys switch on the service's own web retrieval. A
-service that retrieves adds pages to the model's context, and the reply is labelled from the context
-this process built ([LABEL-8](labels.md#LABEL-8)), so no option supplies them. `web_search_options`
+The two names after the tool keys switch on the service's own web retrieval. A service that
+retrieves adds pages to the model's context, and the reply is labelled from the context this process
+built ([LABEL-8](labels.md#LABEL-8)), so no option supplies them. `web_search_options`
 is held whole. `plugins` is merged without its web entries, which are an object whose `id` is `web`,
 in any letter case, and the bare string `web`: its other entries reach the body, a `plugins` value
 that is not a list is held whole, and a list with no entry left adds no key. Which key names to hold
 is decided from the names in this clause and the shape of what the person wrote, and no byte of a
-reply or a page enters it. The two names were not checked against any provider's documentation, so no
-date of a reading is claimed for them, and a gateway's other switches are not held
-([Known costs in labels.md](labels.md#known-costs)).
+reply or a page enters it. The two names were not checked against any provider's documentation, so
+no date of a reading is claimed for them, and a gateway's other switches are not held
+([Known costs in labels.md](labels.md#known-costs)). The Responses client takes the filter from the
+same function as the chat-completions client and holds back no tool key of that protocol's, so
+`parallel_tool_calls`, which the Responses protocol takes, still reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
 `Model::request_options` in the config crate returns what the person wrote and reserves nothing,
-since only a client knows the names its wire uses. The two retrieval names are held for the
-chat-completions client only. The Anthropic, Google and Ollama clients hold back the tool keys in the
-table. The Responses client holds back
-the fields [BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice`
-among others and do not include `plugins` or `web_search_options`, so either key set in a model's
-options on the Responses route reaches the body as written. That is a known cost
-([Known costs in labels.md](labels.md#known-costs)). Bedrock merges no options and has no such list.
+since only a client knows the names its wire uses. The Anthropic, Google and Ollama clients hold
+back the tool keys in the table. The Responses client holds back the fields
+[BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice` among
+others. Bedrock merges no options and has no such list.
 
 **Why.** A gateway's routing controls are its own invention, so a schema enumerating them is one that
 has to change when the gateway adds a field, and supporting the shape of gateways generally is what
@@ -664,6 +663,8 @@ never reached it.
 `verified-by: bravebot_aichat::lib::model_options_cannot_overwrite_what_the_turn_built`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_supply_the_keys_naming_a_requests_tools`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
@@ -680,8 +681,8 @@ A configured model may carry `variants`, a map of a name to an object. A variant
 merged into the request body as the model's `options` are ([BACKEND-15](#BACKEND-15)): carried as
 written, and unable to replace a field the turn itself built, which includes the level
 `/effort` chose ([BACKEND-20](#BACKEND-20)) and the model and the messages, or to supply a field that
-names the request's tools or, for a chat-completions gateway, switches on the service's own web
-retrieval, which BACKEND-15 lists. Where a variant and the
+names the request's tools or switches on the service's own web
+retrieval, which BACKEND-15 lists for each protocol that holds it. Where a variant and the
 model's `options` set one field the variant's wins, and a request that names no variant carries the
 options alone, so a model with variants sends the body it sent before it had them. A variant with
 `"disabled": true`, or whose body is not an object, is not listed and cannot be picked.
@@ -721,6 +722,8 @@ a file from deciding what was asked, and keeping the choice a person's is what k
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_agent::turn::a_chosen_variant_is_merged_into_the_planners_request`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_variant_the_model_offers_is_picked_and_reaches_the_next_turn`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_model_offering_no_variants_takes_no_pick`
@@ -5015,7 +5018,9 @@ The body is built from the conversation as these fields:
 - No `temperature`, `top_p` or other sampling field is added by this program. On an entry, a model's own
   `options` reach the body as [BACKEND-15](#BACKEND-15) says and carry the fields a person chose to send,
   and none of them supplies or replaces a field the request owns, whether or not the turn set it: the model,
-  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`.
+  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. Nor do
+  they supply the service's own web retrieval: `web_search_options` and the entries of `plugins` that name
+  the web plugin are not merged, as [BACKEND-15](#BACKEND-15) says.
   The ChatGPT account carries no `options` ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)).
 
 The body is that JSON as it is built for every service but the ChatGPT account. A request to the account
@@ -5147,6 +5152,8 @@ clause was written for.
 `verified-by: bravebot_aichat::client::an_unlisted_failure_in_a_responses_stream_is_written_once_and_not_asked_for_again`
 `verified-by: bravebot_aichat::client::a_level_a_responses_service_refuses_costs_the_field_and_not_the_turn`
 `verified-by: bravebot_aichat::client::a_models_options_reach_the_responses_body_and_cannot_overwrite_what_the_turn_built`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_aichat::client::a_refused_responses_request_does_not_repeat_the_key`
 `verified-by: bravebot_aichat::client::a_responses_call_is_named_before_its_arguments_arrive_and_they_are_never_charged`
 `verified-by: bravebot_aichat::client::a_final_responses_event_in_a_shape_this_cannot_read_is_not_asked_for_again`
