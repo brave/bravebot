@@ -15,6 +15,7 @@ guards:
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/conversation.rs: 1
       - crates/agent/src/hunks.rs: 2
+      - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
       - crates/agent/src/mcp.rs: 2
