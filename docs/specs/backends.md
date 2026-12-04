@@ -4592,19 +4592,22 @@ the service that serves it, as the `model` key is.
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_plan_model_is_not_obeyed`
 
 <a id="BACKEND-57"></a>
-### BACKEND-57: an `anthropic` entry is reached through the Messages API, with its key in `x-api-key` and nowhere else
+### BACKEND-57: an `anthropic` entry, or one naming the Anthropic SDK under any id, is reached through the Messages API, with its key in `x-api-key` and nowhere else
 
 A `provider` entry keyed `anthropic` reaches Anthropic's API at the endpoint [BACKEND-17](#BACKEND-17)
-compiles in, in the Messages protocol and not in chat completions. A request goes to the endpoint's
-`/messages` route and names the model by the part of the name after the id
+compiles in, in the Messages protocol and not in chat completions. So does an entry under any other
+id that names `@ai-sdk/anthropic`, at the `baseURL` it states: there is no endpoint compiled in for
+an id of someone's choosing, so such an entry naming none reaches nowhere. A request goes to the
+endpoint's `/messages` route and names the model by the part of the name after the id
 ([BACKEND-18](#BACKEND-18)). It carries the key, where the entry names a place for one to live
 ([BACKEND-16](#BACKEND-16)), in the `x-api-key` header, in no `authorization` header and in no part of
 the body, and it carries `anthropic-version` with the date this build writes requests for, key or no
 key. The key is attached as a socket header ([NET-2](network-egress.md#NET-2)): a redirect that
 leaves the scheme, host and port of the endpoint is sent the conversation and not the key, on the
 roster request as on a message. An entry naming no place for a key sends none, and an exported `ANTHROPIC_API_KEY` is read only
-where the entry names it. An endpoint the entry states is where requests go regardless, and is spoken
-to in the same protocol, unless the entry names the OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
+where the entry names it and is keyed `anthropic`. An endpoint the `anthropic` entry states is where
+requests go regardless, and is spoken to in the same protocol, unless the entry names the
+OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
 The key is in no trace, no error text a refused request produces, and no session record.
 
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
@@ -4657,6 +4660,12 @@ from errors and records is [CRED-23](credential-protection.md#CRED-23)'s concern
 header. A block naming no key sends none because the table supplies an address and nothing else:
 `ANTHROPIC_API_KEY` is a name other tools read, a key exported for one of them may be scoped for it,
 and it is sent here only where the person wrote the name down.
+
+An entry under another id names the SDK because the id a proxy is kept under is the person's own,
+and nothing compiled in says what protocol an arbitrary name speaks. Naming `@ai-sdk/anthropic`
+is how opencode's own configuration already says a block speaks this protocol, so reading it under
+any id costs no second place for a key header to be chosen from a block's text: the header still
+follows the protocol, as it does for the `anthropic` id.
 
 The walk is shared because both services take the same shape and every rule in it answers a refusal of
 the service's: two turns of one role, a call block with no tool declared, an empty text block and a
@@ -4736,6 +4745,9 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_agent::backend::a_failed_messages_call_keeps_its_attempts_and_what_the_service_counted`
 `verified-by: bravebot_agent::failure_categories::a_failure_anthropic_reports_keeps_its_actionable_category`
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
+`verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
+`verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
+`verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
@@ -6522,10 +6534,6 @@ cancel kills it rather than asking it to stop.
   (BACKEND-17). Telling the two blocks apart by the endpoint is not done, since a proxy in front of
   Anthropic's API is also a block with an endpoint and no SDK, and is what opencode reads that block
   as.
-
-- **An `@ai-sdk/anthropic` entry under another id is not reached in Anthropic's protocol.** Only the
-  `anthropic` id is, so a proxy kept under a name of its own is configured as a gateway speaking chat
-  completions, and the import leaves such an entry ([IMPORT-3](import.md#IMPORT-3)).
 
 - **An Anthropic request does not carry a run's `--output-schema`.** The reply is still checked
   against the schema once it arrives, and a run whose reply is off it ends as
