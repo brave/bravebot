@@ -76,6 +76,7 @@ fn the_line_is_proven() {
 /// The case, run in a child started with `GREP_OPTIONS=-S`: the line is asked about, refused it
 /// shows the planner nothing, approved its output reaches the planner as a reference, and the turn
 /// counts it as a write tried.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_line_is_not_proven() {
     let (_scratch, work) = workspace("agent-audited-line-environment-case");
     let refused = a_scripted_turn(
@@ -198,8 +199,9 @@ fn in_a_child(scenario: &str, grep_options: Option<&str>) {
             break Some(status);
         }
         if started.elapsed() >= CHILD_DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
+            // A child that ended between the poll and the kill is reaped by the wait either way.
+            child.kill().ok();
+            child.wait().ok();
             break None;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -209,10 +211,14 @@ fn in_a_child(scenario: &str, grep_options: Option<&str>) {
         std::fs::read_to_string(&stdout).unwrap_or_default(),
         std::fs::read_to_string(&stderr).unwrap_or_default()
     );
-    let status = status.unwrap_or_else(|| {
-        panic!("{scenario}: the child ran past {CHILD_DEADLINE:?} and was stopped: {report}")
-    });
-    assert!(status.success(), "{scenario}: {report}");
+    assert!(
+        status.is_some(),
+        "{scenario}: the child ran past {CHILD_DEADLINE:?} and was stopped: {report}"
+    );
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "{scenario}: {report}"
+    );
     assert!(
         report.contains("1 passed"),
         "{scenario}: the child did not run the test: {report}"
