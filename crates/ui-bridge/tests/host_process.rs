@@ -1889,6 +1889,58 @@ fn quit_stops_the_host_while_a_client_is_connected() {
     client.leave();
 }
 
+/// A client whose channel the host cannot keep a copy of for `quit` is not served, and `quit`
+/// stops the host. A test hook makes the copy fail.
+///
+/// Rejects a host that serves the client anyway: `quit` has no copy of the channel to end, so the
+/// host waits for the client program to close its end and does not stop.
+#[test]
+fn quit_stops_the_host_when_a_clients_channel_could_not_be_kept() {
+    let scratch = Scratch::new();
+    let endpoint = a_model_service(ends_the_turn, || {});
+    let mut environment = model_service(&endpoint).to_vec();
+    environment.push(("BRAVEBOT_TEST_HOST_FAIL_TO_KEEP_CHANNEL", OsStr::new("1")));
+    let mut host = Host::launch(Start {
+        home: &scratch.home(),
+        sessions_root: &scratch.root(),
+        workspace: &scratch.project(),
+        relay: &scratch.directory.path().join("relay.sock"),
+        settings: None,
+        current_dir: None,
+        environment: &environment,
+        stdout: Stdio::null(),
+        stderr: support::discarded(),
+        clients: support::ONE_CLIENT,
+    });
+    // The host says it could not start the client. A host that serves it says nothing of the kind.
+    let refusal = host.says("cannot start client test");
+    assert!(
+        refusal.contains("the channel cannot be kept for quit"),
+        "{refusal}"
+    );
+    // The client counts as not connected, so a `launch` of it is accepted and refused for the
+    // same reason. A host that kept it counted would say it is still connected instead.
+    host.command("launch test");
+    let again = host.says("cannot start client test");
+    assert!(
+        again.contains("the channel cannot be kept for quit"),
+        "{again}"
+    );
+    host.command("quit");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = host.child.try_wait().unwrap() {
+            assert!(status.success(), "{status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "quit was ignored while a client was served whose channel could not be kept"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A client program or argument that is not valid UTF-8 is a path like any other, not a panic.
 #[test]
 fn a_client_path_that_is_not_utf8_is_not_a_panic() {

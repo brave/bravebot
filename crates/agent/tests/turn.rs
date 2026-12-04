@@ -15547,7 +15547,7 @@ fn a_complete_search_makes_no_truncation_claim() {
 #[test]
 fn a_paged_read_tells_the_model_there_is_more() {
     let scratch = Scratch::new("read-paged");
-    let body: String = (1..=1_200).map(|n| format!("line {n}\n")).collect();
+    let body: String = (1..=4_112).map(|n| format!("line {n}\n")).collect();
     std::fs::write(scratch.path.join("big.txt"), body).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
@@ -15574,11 +15574,11 @@ fn a_paged_read_tells_the_model_there_is_more() {
     let _first = received.recv().expect("first request");
     let second = received.recv().expect("second request");
     assert!(
-        second.contains("showing lines 1-500 of 1200"),
+        second.contains("showing lines 1-2000 of 4112"),
         "the model was not told this was a page: {second}"
     );
     assert!(
-        second.contains("continue with offset 501"),
+        second.contains("continue with offset 2001"),
         "the model was not told how to continue: {second}"
     );
 }
@@ -16162,7 +16162,7 @@ fn a_different_window_of_the_same_file_is_not_answered_with_a_notice() {
 }
 
 /// READ-8. A request that comes to the same lines spelled differently is the same window: offset 0
-/// and no offset, no limit and a limit above the 500 line cap, and `./a.txt` and `a.txt`. The first
+/// and no offset, no limit and a limit above the 2000 line cap, and `./a.txt` and `a.txt`. The first
 /// read of each pair is shown and the second, spelled the other way, is answered with a notice, so a
 /// window compared by the raw `offset` and `limit` the planner typed, or by the path as typed
 /// instead of as the trust map keys it, would send the lines again.
@@ -16176,14 +16176,14 @@ fn a_repeat_read_spelled_differently_is_the_same_window() {
     for (first, repeat) in [
         (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","offset":0}"#),
         (r#"{"path":"a.txt","offset":0}"#, r#"{"path":"a.txt"}"#),
-        (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","limit":501}"#),
+        (r#"{"path":"a.txt"}"#, r#"{"path":"a.txt","limit":2001}"#),
         (
-            r#"{"path":"a.txt","limit":501}"#,
+            r#"{"path":"a.txt","limit":2001}"#,
             r#"{"path":"a.txt","limit":100000}"#,
         ),
         (
             r#"{"path":"a.txt"}"#,
-            r#"{"path":"a.txt","offset":1,"limit":500}"#,
+            r#"{"path":"a.txt","offset":1,"limit":2000}"#,
         ),
         (r#"{"path":"a.txt"}"#, r#"{"path":"./a.txt"}"#),
         (r#"{"path":"./a.txt"}"#, r#"{"path":"a.txt"}"#),
@@ -22159,8 +22159,8 @@ fn a_result_the_planner_read_is_glimpsed_under_its_call() {
 /// SCROLL-10: the agent keeps at most 500 lines of one result for the key that expands its glimpse,
 /// and counts the result's own lines, so the expanded rows can say how many were left out. A
 /// listing of 600 files keeps the first 500 in `whole`, reports 600 as the total and glimpses the
-/// first five. (A `read_file` page is itself cut at 500 lines, so a listing is what reaches the
-/// cap.) Rejects a cap that is not 500 (none, or a larger or smaller one), and a total taken from
+/// first five. (A listing is what this test reaches the cap with; a `read_file` page can also hold
+/// more than 500 lines, up to its own 2000 line cap.) Rejects a cap that is not 500 (none, or a larger or smaller one), and a total taken from
 /// the lines kept, which would tell the person nothing was left out.
 #[test]
 fn a_result_of_more_than_five_hundred_lines_is_kept_for_expansion_to_five_hundred() {
@@ -35004,10 +35004,11 @@ const OPTION_TOOL_KEYS: [&str; 5] = [
 /// [`OPTION_TOOL_KEYS`] and a tool the service would run, and whose endpoint is `endpoint`. A
 /// request sent to `gw/a-model` goes through the gateway client, which merges those options into
 /// the body, where `config_for`'s endpoint merges none.
-fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -> Config {
-    let root = serde_json::json!({"provider": {"gw": {
-        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
-        "models": {"a-model": {"options": {
+fn with_a_gateway_whose_model_states_tools(config: Config, endpoint: &str) -> Config {
+    with_a_gateway_whose_model_has_options(
+        config,
+        endpoint,
+        &serde_json::json!({
             "tools": [{"type": "function", "function": {
                 "name": "OPTION-SUPPLIED-TOOL",
                 "parameters": {"type": "object"}
@@ -35017,7 +35018,21 @@ fn with_a_gateway_whose_model_states_tools(mut config: Config, endpoint: &str) -
             "function_call": "auto",
             "parallel_tool_calls": true,
             "top_k": 7
-        }}}
+        }),
+    )
+}
+
+/// `config` with a provider `gw` whose model `a-model` carries `options` and whose endpoint is
+/// `endpoint`. A request sent to `gw/a-model` goes through the gateway client, which merges those
+/// options into the body.
+fn with_a_gateway_whose_model_has_options(
+    mut config: Config,
+    endpoint: &str,
+    options: &serde_json::Value,
+) -> Config {
+    let root = serde_json::json!({"provider": {"gw": {
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"a-model": {"options": options}}
     }}});
     config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
     config
@@ -35215,6 +35230,68 @@ fn the_summarisers_request_through_a_gateway_carries_no_tool_list_its_models_opt
             && !planning.to_string().contains("OPTION-SUPPLIED"),
         "the planner's tools were lost or replaced by the option's: {planning}"
     );
+}
+
+/// LABEL-8 and BACKEND-15 at the requests that go out through a gateway: a model whose `options`
+/// state the service's own web retrieval sends neither the planner's request nor the summariser's
+/// with it, and the plugin that retrieves nothing and the option that names no retrieval still
+/// arrive. Both requests are built by the same gateway client the advisor, the goal check and the
+/// processors use. The regression it rejects is a gateway client that merges every option key the
+/// body lacks, which would let the service put pages in the context of a reply that is labelled
+/// from the context built here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch() {
+    let scratch = Scratch::new("compact-gateway-retrieval");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("a summary"), reply_with("done")]);
+    let config = with_a_gateway_whose_model_has_options(
+        config_with_budget(&endpoint, 1_000),
+        &endpoint,
+        &serde_json::json!({
+            "plugins": [{"id": "web"}, {"id": "file-parser"}],
+            "web_search_options": {"search_context_size": "low"},
+            "top_k": 7
+        }),
+    );
+    let mut conversation = a_long_conversation();
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut conversation,
+        bravebot_core::trust::TrustStore::new("/work"),
+        Task::new("finish it").with_model(Some("gw/a-model".to_string())),
+    )
+    .expect("turn runs");
+
+    let summarising: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the summariser's request"))
+            .expect("a JSON request");
+    assert!(
+        summarising.to_string().contains(A_SUMMARY_ASKING),
+        "the first request was not the summariser's: {summarising}"
+    );
+    let planning: serde_json::Value =
+        serde_json::from_str(&received.recv().expect("the planner's request"))
+            .expect("a JSON request");
+    for (who, request) in [("the summariser", &summarising), ("the planner", &planning)] {
+        assert!(
+            request.get("web_search_options").is_none(),
+            "{who}'s request carried web_search_options: {request}"
+        );
+        assert_eq!(
+            request["plugins"],
+            serde_json::json!([{"id": "file-parser"}]),
+            "{who}'s request carried a web plugin or lost the other one: {request}"
+        );
+        assert_eq!(
+            request["top_k"],
+            serde_json::json!(7),
+            "{who}'s request lost an option that names no retrieval: {request}"
+        );
+    }
 }
 
 /// A turn nobody asked a level of must send the request it always sent, so adding the field

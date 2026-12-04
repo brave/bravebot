@@ -1,7 +1,7 @@
 /**
  * One place the renderer reaches Leo (Nala) React wrappers from.
  *
- * Call sites import components here rather than deep paths into `@brave/leo`.
+ * Call sites import components here rather than deep paths into `@brave/nala`.
  * The token stylesheet and icon base path are set from `nala-setup.ts` so Node
  * tests that load React components through esbuild do not have to emit CSS.
  *
@@ -14,13 +14,13 @@
  * Segoe, and this app does not load Inter or Poppins.
  */
 
-import LeoButton from '@brave/leo/react/button'
-import LeoButtonMenu from '@brave/leo/react/buttonMenu'
-import LeoInput from '@brave/leo/react/input'
-import LeoNavigation from '@brave/leo/react/navigation'
-import LeoNavigationItem from '@brave/leo/react/navigationItem'
-import LeoTextArea from '@brave/leo/react/textarea'
-import LeoToggle from '@brave/leo/react/toggle'
+import LeoButton from '@brave/nala/react/button'
+import LeoButtonMenu from '@brave/nala/react/buttonMenu'
+import LeoInput from '@brave/nala/react/input'
+import LeoNavigation from '@brave/nala/react/navigation'
+import LeoNavigationItem from '@brave/nala/react/navigationItem'
+import LeoTextArea from '@brave/nala/react/textarea'
+import LeoToggle from '@brave/nala/react/toggle'
 import { withPlainMenuAnchor, withShadowAttrs } from './nala-a11y'
 
 export const Button = withShadowAttrs(LeoButton, 'button, a')
@@ -31,23 +31,23 @@ export const NavigationItem = withShadowAttrs(LeoNavigationItem, 'button, a')
 export const TextArea = withShadowAttrs(LeoTextArea, 'textarea', { flattenTabindex: true })
 export const Toggle = withShadowAttrs(LeoToggle, 'button')
 
-export { default as Alert } from '@brave/leo/react/alert'
-export { default as Checkbox } from '@brave/leo/react/checkbox'
-export { default as Collapse } from '@brave/leo/react/collapse'
-export { default as Dialog } from '@brave/leo/react/dialog'
-export { default as Dropdown } from '@brave/leo/react/dropdown'
-export { default as FormItem } from '@brave/leo/react/formItem'
-export { default as Hr } from '@brave/leo/react/hr'
-export { default as Icon } from '@brave/leo/react/icon'
-export { default as Label } from '@brave/leo/react/label'
-export { default as Link } from '@brave/leo/react/link'
-export { default as Menu } from '@brave/leo/react/menu'
-export { default as ProgressBar } from '@brave/leo/react/progressBar'
-export { default as ProgressRing } from '@brave/leo/react/progressRing'
-export { default as SegmentedControl } from '@brave/leo/react/segmentedControl'
-export { default as ControlItem } from '@brave/leo/react/segmentedControlItem'
-export { default as Tabs } from '@brave/leo/react/tabs'
-export { default as TabItem } from '@brave/leo/react/tabItem'
-export { default as Tooltip } from '@brave/leo/react/tooltip'
-export type { IconName } from '@brave/leo/icons/meta'
-export { setIconBasePath } from '@brave/leo/react/icon'
+export { default as Alert } from '@brave/nala/react/alert'
+export { default as Checkbox } from '@brave/nala/react/checkbox'
+export { default as Collapse } from '@brave/nala/react/collapse'
+export { default as Dialog } from '@brave/nala/react/dialog'
+export { default as Dropdown } from '@brave/nala/react/dropdown'
+export { default as FormItem } from '@brave/nala/react/formItem'
+export { default as Hr } from '@brave/nala/react/hr'
+export { default as Icon } from '@brave/nala/react/icon'
+export { default as Label } from '@brave/nala/react/label'
+export { default as Link } from '@brave/nala/react/link'
+export { default as Menu } from '@brave/nala/react/menu'
+export { default as ProgressBar } from '@brave/nala/react/progressBar'
+export { default as ProgressRing } from '@brave/nala/react/progressRing'
+export { default as SegmentedControl } from '@brave/nala/react/segmentedControl'
+export { default as ControlItem } from '@brave/nala/react/segmentedControlItem'
+export { default as Tabs } from '@brave/nala/react/tabs'
+export { default as TabItem } from '@brave/nala/react/tabItem'
+export { default as Tooltip } from '@brave/nala/react/tooltip'
+export type { IconName } from '@brave/nala/icons/meta'
+export { setIconBasePath } from '@brave/nala/react/icon'

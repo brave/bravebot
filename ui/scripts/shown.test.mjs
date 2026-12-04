@@ -23,7 +23,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
 const plainLeoButton = {
   name: 'plain-leo-button',
   setup(built) {
-    built.onResolve({ filter: /^@brave\/leo\/react\/(button|alert)$/ }, ({ path }) => ({ path: path.split('/').pop(), namespace: 'plain-leo-button' }))
+    built.onResolve({ filter: /^@brave\/nala\/react\/(button|alert)$/ }, ({ path }) => ({ path: path.split('/').pop(), namespace: 'plain-leo-button' }))
     built.onLoad({ filter: /^button$/, namespace: 'plain-leo-button' }, () => ({
       loader: 'js',
       resolveDir: process.cwd(),

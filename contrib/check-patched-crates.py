@@ -359,7 +359,10 @@ def selftest(deny):
 
     def wrong_checksum(root):
         file = root / "third_party" / "README.md"
-        file.write_text(re.sub(r"checksum\n`[0-9a-f]", "checksum\n`0", file.read_text(), count=1))
+        # The fixture .crate is gzip and carries the time it was made, so its first hex digit
+        # changes between runs; swap it for a different digit so the checksum is always wrong.
+        flip = lambda m: m.group(1) + ("1" if m.group(2) == "0" else "0")
+        file.write_text(re.sub(r"(checksum\n`)([0-9a-f])", flip, file.read_text(), count=1))
 
     ct = advisory("RUSTSEC-2099-9001", "crossterm", [">= 0.29.1"])
     ri = advisory("RUSTSEC-2099-9002", "ratatui-image", [">= 11.1.1"])

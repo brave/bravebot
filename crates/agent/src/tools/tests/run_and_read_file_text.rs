@@ -673,6 +673,42 @@ fn inside_a_loop_read_file_says_there_is_nothing_to_arrange() {
     );
 }
 
+/// A read without `limit` returns one page, not the file. A planner told it reads the whole file
+/// plans its reads on a page size it was not given, and a file of a few thousand lines then takes
+/// several rounds that each re-send the conversation. The description has to give the caps the
+/// read applies, and the way to continue.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn read_file_limit_states_the_page_caps_and_does_not_promise_the_whole_file() {
+    let tool = available(
+        Scheduling::ArrangingALook,
+        Arming::Allowed { free: 1 },
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    )
+    .into_iter()
+    .find(|t| t.function.name == "read_file")
+    .expect("read_file is offered");
+    let limit = tool.function.parameters["properties"]["limit"]["description"]
+        .as_str()
+        .expect("limit is described");
+
+    assert!(
+        !limit.contains("whole file"),
+        "limit says a read without it reads the whole file: {limit}"
+    );
+    for stated in [
+        format!("{} lines", crate::workspace::MAX_PAGE_LINES),
+        format!("{} characters", crate::workspace::MAX_PAGE_CHARS),
+        "says where to continue".to_string(),
+    ] {
+        assert!(
+            limit.contains(&stated),
+            "limit does not say '{stated}': {limit}"
+        );
+    }
+}
+
 fn read_file_description(scheduling: Scheduling) -> String {
     tool_description(scheduling, "read_file")
 }

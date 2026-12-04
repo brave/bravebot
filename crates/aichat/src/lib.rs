@@ -775,11 +775,16 @@ impl<'a> AichatClient<'a> {
     /// egress path, so what a gateway changes is the host, the credential, and a body that may carry
     /// pass-through options; everything after this point is shared.
     ///
-    /// The options are merged at the top level of the body and never interpreted. They come from the
+    /// The options are merged at the top level of the body and reach it as written. The program reads
+    /// only the key names named here and the `id` of each `plugins` entry. They come from the
     /// settings file, which is the person's own configuration surface, so they are trusted exactly as
     /// far as a variable they exported would be. A key the request already set wins, because a
     /// configuration must not rewrite the model or the messages a turn built, and the keys in
-    /// [`protocol::TOOL_KEYS`] are the request's whether or not the turn set them.
+    /// [`protocol::TOOL_KEYS`] are the request's whether or not the turn set them. The keys in
+    /// [`protocol::RETRIEVAL_KEYS`] and the web-search entries of `plugins` are not merged either,
+    /// since a service that retrieves puts pages into the context that the reply's label does not
+    /// account for (`protocol::merged_option` decides it,
+    /// [LABEL-8](../../../docs/specs/labels.md#LABEL-8)).
     ///
     /// The model is the exception, and the one field a gateway rewrites. A request may name it
     /// qualified by the provider id, which is how it says which service is meant and is a name that
@@ -823,7 +828,13 @@ impl<'a> AichatClient<'a> {
                 .model(&gateway.model)
                 .and_then(|model| model.request_options(request.variant.as_deref()))
             {
-                merge_options(&mut body, &options, &protocol::TOOL_KEYS);
+                let merged: serde_json::Map<String, serde_json::Value> = options
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        protocol::merged_option(key, value).map(|value| (key.clone(), value))
+                    })
+                    .collect();
+                merge_options(&mut body, &merged, &protocol::TOOL_KEYS);
             }
             let mut http = Request::post(gateway.provider.chat_completions_url(), encode(&body)?)
                 .with_client_certificate()
@@ -2588,6 +2599,74 @@ mod tests {
         ] {
             assert!(body.get(key).is_none(), "{key} reached {body}");
         }
+    }
+
+    /// BACKEND-15 and LABEL-8: a model's options and the variant a request names cannot turn on
+    /// the service's own web retrieval, which would put pages into the model's context and give the
+    /// reply the label of a context that never held them. `web_search_options` is held whole, and
+    /// `plugins` loses its entries with the id `web` and keeps the others. A key that is not a
+    /// retrieval switch still reaches the body.
+    ///
+    /// The regressions it rejects are an implementation that withholds only `web_search_options`,
+    /// one that withholds the whole `plugins` list and so drops a plugin that retrieves nothing,
+    /// one that lets the list through whole, one that compares the id with case, one that lets a
+    /// `plugins` value that is not a list through, and one that does not read the bare name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn options_and_a_variant_cannot_switch_on_the_services_web_retrieval() {
+        let config = config();
+        let egress = Egress::new();
+        let provider = provider(
+            r#"{"m": {
+                "options": {
+                    "plugins": [{"id": "web"}, {"id": "file-parser", "pdf": {"engine": "native"}}],
+                    "web_search_options": {"search_context_size": "low"},
+                    "top_k": 5
+                },
+                "variants": {
+                    "v": {"web_search_options": {}, "seed": 7},
+                    "all-web": {"plugins": [{"id": "web", "max_results": 1}, {"id": "WEB"}]},
+                    "not-a-list": {"plugins": "web"},
+                    "bare": {"plugins": ["web", "file-parser"]},
+                    "none-web": {"plugins": [{"id": "file-parser"}]}
+                }
+            }}"#,
+        );
+        let sent = |variant: Option<&str>| {
+            let http = AichatClient::new(&config, &egress)
+                .for_gateway(&provider, "m", Some(Secret::new("a-token")))
+                .prepare(&request("m").with_variant(variant.map(str::to_string)))
+                .expect("prepared");
+            body(&http)
+        };
+        let kept = serde_json::json!([{"id": "file-parser", "pdf": {"engine": "native"}}]);
+
+        for variant in [None, Some("v")] {
+            let body = sent(variant);
+            assert!(
+                body.get("web_search_options").is_none(),
+                "web_search_options reached {body}"
+            );
+            assert_eq!(body.get("plugins"), Some(&kept), "plugins in {body}");
+            assert_eq!(body.get("top_k"), Some(&serde_json::json!(5)));
+        }
+        assert_eq!(sent(Some("v")).get("seed"), Some(&serde_json::json!(7)));
+
+        for variant in ["all-web", "not-a-list"] {
+            let body = sent(Some(variant));
+            assert!(
+                body.get("plugins").is_none(),
+                "a web plugin reached the body through the variant {variant}: {body}"
+            );
+        }
+        assert_eq!(
+            sent(Some("bare")).get("plugins"),
+            Some(&serde_json::json!(["file-parser"]))
+        );
+        assert_eq!(
+            sent(Some("none-web")).get("plugins"),
+            Some(&serde_json::json!([{"id": "file-parser"}]))
+        );
     }
 
     /// BACKEND-66: the variant a request names reaches the body as `options` do, and a request that

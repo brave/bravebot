@@ -179,6 +179,8 @@ const RESPONSES_ONLY_MODELS: &[&str] = &[
 /// A reply is labelled from the context this process built, which holds only where the model answers
 /// from that context. A model on this list adds the pages its provider's search returns, so its
 /// reply is not a function of the context and is not offered or requested over chat completions.
+/// The list holds ids. The request keys that switch the service's search on are not here: the
+/// chat-completions client does not merge them from a model's options ([BACKEND-15]).
 ///
 /// OpenAI's web search guide, read on 2026-11-13, says that the Chat Completions search models
 /// always search before responding and that search over the Responses API is a tool. Nothing in
@@ -188,6 +190,7 @@ const RESPONSES_ONLY_MODELS: &[&str] = &[
 ///
 /// [LABEL-8]: ../../../docs/specs/labels.md#LABEL-8
 /// [BACKEND-19]: ../../../docs/specs/backends.md#BACKEND-19
+/// [BACKEND-15]: ../../../docs/specs/backends.md#BACKEND-15
 const RETRIEVING_MODELS: &[&str] = &[
     "gpt-5-search-api",
     "gpt-4o-search-preview",
@@ -478,7 +481,9 @@ pub struct Model {
     /// Read for the service that states a ceiling in every request, which is Anthropic's. Nothing
     /// else sends one, so for every other gateway it is carried and unused.
     pub output_limit: Option<u64>,
-    /// Whatever `options` held, merged into the request body and never interpreted.
+    /// Whatever `options` held, merged into the request body. Except for the key names a client
+    /// holds back (BACKEND-15) and, for `plugins` at a chat-completions gateway, the `id` of each
+    /// entry, the program reads none of it.
     ///
     /// Opaque on purpose: a gateway's routing controls are its own invention, and a schema
     /// enumerating them is a schema that changes when the gateway adds a field. Trusted exactly as
@@ -496,7 +501,7 @@ pub struct Model {
 pub struct Variant {
     /// What a person types to pick it.
     pub name: String,
-    /// Merged into the request body, never interpreted.
+    /// Merged into the request body as `options` are, and read no further than they are.
     pub options: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -514,7 +519,9 @@ impl Model {
     /// to add.
     ///
     /// Nothing is reserved here: the keys come back as the person wrote them. A client skips the
-    /// ones that name a request's tools (BACKEND-15), since only it knows the names its wire uses.
+    /// ones that name a request's tools, and the chat-completions client also skips the ones that
+    /// switch on the service's own web retrieval (BACKEND-15), since only a client knows the names
+    /// its wire uses.
     pub fn request_options(
         &self,
         variant: Option<&str>,
@@ -1606,13 +1613,18 @@ impl Provider {
     /// The ids of the models that search the web before they reply, which this service is not
     /// offered and does not request ([LABEL-8], [BACKEND-19]).
     ///
-    /// Empty for an entry reached in the Responses protocol, where search is a tool a request has
-    /// to ask for and a model's options cannot add. Every entry reached over chat completions has
-    /// the list, whatever its host: a proxy that relays a search model searches as OpenAI's own
-    /// API does, and the entry that names the model is the person's own configuration.
+    /// Empty for an entry reached in the Responses protocol, where search is a tool a request has to
+    /// ask for and a model's options cannot add (the fields [BACKEND-61] lists as the request's own
+    /// include its tools). The list holds ids only: over chat completions the request keys that
+    /// switch the service's search on are held back from a model's options by the client, not named
+    /// here ([BACKEND-15]). Every entry reached over chat completions has the list, whatever its
+    /// host: a proxy that relays a search model searches as OpenAI's own API does, and the entry that
+    /// names the model is the person's own configuration.
     ///
     /// [LABEL-8]: ../../../docs/specs/labels.md#LABEL-8
     /// [BACKEND-19]: ../../../docs/specs/backends.md#BACKEND-19
+    /// [BACKEND-15]: ../../../docs/specs/backends.md#BACKEND-15
+    /// [BACKEND-61]: ../../../docs/specs/backends.md#BACKEND-61
     pub fn retrieving_models(&self) -> &'static [&'static str] {
         if self.protocol == Protocol::ChatCompletions {
             RETRIEVING_MODELS

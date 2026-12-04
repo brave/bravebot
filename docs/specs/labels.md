@@ -745,6 +745,16 @@ list come from OpenAI's web search guide, read on 2026-11-13, and the claim that
 request has not been exercised against the service. A model that retrieves and is not on the list is
 not detected: see [Known costs](#known-costs).
 
+A request's options are the other way to reach retrieval, and the chat-completions client closes it the
+way it closes a tool list: `web_search_options` and the entries of `plugins` that name the web plugin are
+not merged from a model's `options` or from a chosen variant ([BACKEND-15](backends.md#BACKEND-15)),
+so no setting of a model supplies either of them to a request. The list of those names is a
+developer's, written from configuration key names, and no byte of a
+reply or a page enters it. The two names were not checked against any provider's documentation, so no
+date of a reading is recorded for them. A switch under another name, a model that retrieves and is not
+on the list, and either key in a model's options on the Responses route, are not detected: see
+[Known costs](#known-costs).
+
 A reply arrives from a backend wrapped in the label the *network* gave it, because a JSON string
 carries no provenance and a transport can know nothing else. Taking it out of that envelope and
 giving it the context's label is one step in the policy layer, not two in a driver: a driver doing
@@ -829,6 +839,8 @@ is told that it answered and given a reference to the reply, and the reply is in
 `verified-by: bravebot_ui_bridge::fork::a_conversation_whose_planner_was_shown_private_content_forks_private`
 `verified-by: bravebot_config::lib::a_model_that_searches_the_web_is_refused_over_chat_completions_only`
 `verified-by: bravebot_aichat::models::a_listing_is_not_offered_a_model_that_searches_the_web_over_chat_completions`
+`verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_agent::turn::the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch`
 
 <a id="LABEL-9"></a>
 ### LABEL-9: context integrity falls when the planner is shown something, never when a turn reads it
@@ -1607,13 +1619,23 @@ arrives at all.
   extension against one suffix. A change that makes the test before the vouch, or that tests any
   other part of the name, is a violation of shape 1 and is not covered here.
 
-- **A model that searches the web is kept out by a list of ids, and a model nobody listed is not.**
-  Whether a model adds retrieved pages to its context is not something a request or a reply states,
-  so `RETRIEVING_MODELS` is a list a developer writes from a provider's documentation
+- **A model that searches the web is kept out by a list of ids and a list of request keys, and a model
+  or a key nobody listed is not.** Whether a model adds retrieved pages to its context is not something
+  a reply states, so `RETRIEVING_MODELS` is a list a developer writes from a provider's documentation
   ([LABEL-8](#LABEL-8)). A search model released since, an id under a proxy's own name, and a model
   that a gateway routes to a search backend are requested and labelled from the context this program
-  built, which is the label the pages did not earn. The list is compared with the name a request
-  carries and with nothing a reply says, so no byte from outside decides it.
+  built, which is the label the pages did not earn. A request can state that the service is to
+  search: a model's `options` and its variants can carry the switch, and the chat-completions client holds
+  back `web_search_options` and the `web` entries of `plugins` ([BACKEND-15](backends.md#BACKEND-15)).
+  Those two names were not checked against any provider's documentation. The Responses client holds
+  back neither: the keys it holds back are the request's own fields ([BACKEND-61](backends.md#BACKEND-61)),
+  so either key set in a model's `options` on the Responses route reaches the body as written, and the
+  reply is labelled from the context this program built. A switch a gateway reads under another name, a model id
+  that carries the switch in its own spelling (a suffix a gateway reads from the model name), and a
+  gateway that routes a model to a search backend with no switch in the request are not held, and are
+  sent and labelled from the context this program built. Both lists are compared with the name a
+  request carries and with the keys of the person's own configuration, and with nothing a reply
+  says, so no byte from outside decides either.
 
 - **The line count and the byte count a reference states for a line's output depend on whether, and
   on how many names, a pattern in a position the program does not read as a file matched.**

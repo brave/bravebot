@@ -373,7 +373,7 @@ check-reviewdog-full: check-reviewdog-selftest
 #
 # `install --frozen-lockfile --lockfile-only` fails when a lockfile does not satisfy its
 # package.json and fetches nothing. contrib/check-pnpm-lockfiles.py then holds each lockfile's
-# sources to the registry and the one git dependency its manifest names.
+# sources to the registry.
 #
 # The npm tests are the only thing in this tree that runs any of docs/specs/releases.md as
 # code: they call the origin the package script composes with an environment set against it,
@@ -925,8 +925,7 @@ check-mobile:
 	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
-# steps below. Leo's build is cached in pnpm's store, which CI restores, so a warm install does
-# not build it again.
+# steps below.
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)

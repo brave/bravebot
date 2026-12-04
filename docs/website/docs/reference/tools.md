@@ -145,7 +145,7 @@ given. Other Unicode spaces are not tried, and `path_ref` is not respelled. Only
 respells: `edit_file` and `write_file` may name a file that does not exist yet, and the directory
 tools take directories.
 
-Long files come back one page at a time, at most 500 lines and 100,000 characters, with each line
+Long files come back one page at a time, at most 2,000 lines and 100,000 characters, with each line
 shortened to 2,000 characters. A page of long lines ends at the last whole line that fits under the
 character cap. The result says so and gives the offset to continue from. A
 file that is not text is reported as binary, a picture being the exception. A UTF-16 or UTF-32

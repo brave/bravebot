@@ -19,6 +19,59 @@ pub const TOOL_KEYS: [&str; 5] = [
     "parallel_tool_calls",
 ];
 
+/// The body fields of a chat-completions request that switch on the service's own web retrieval
+/// ([LABEL-8], [BACKEND-15]). A service that retrieves adds pages to the model's context, so a
+/// model's `options` are not a source of them: a reply to a request carrying one is a function of
+/// more than the context this process built, and would be labelled as if it were not.
+///
+/// The names were not checked against any provider's documentation, and no read date is claimed
+/// for them. They are `web_search_options` and the `plugins` entry with the id `web`. A gateway's
+/// other switches are not listed ([Known costs](../../../docs/specs/labels.md#known-costs)). The
+/// `plugins` list is held back only for its entries with the id `web`, since the list also carries
+/// plugins that retrieve nothing.
+///
+/// [LABEL-8]: ../../../docs/specs/labels.md#LABEL-8
+/// [BACKEND-15]: ../../../docs/specs/backends.md#BACKEND-15
+pub const RETRIEVAL_KEYS: [&str; 1] = ["web_search_options"];
+
+/// The id of the web-search entry in the `plugins` list of a request body.
+const WEB_PLUGIN: &str = "web";
+
+/// What a model's option `key`, holding `value`, adds to the body of a chat-completions request:
+/// nothing for a key naming the request's tools ([`TOOL_KEYS`]) or switching on the service's own
+/// retrieval ([`RETRIEVAL_KEYS`]), the `plugins` list without its web-search entries, and the value
+/// itself for every other key.
+///
+/// The decision reads the key, the `id` of each `plugins` entry and the shape of what the person
+/// wrote in their settings, and nothing a reply or a page says. A `plugins` value that is not a
+/// list is withheld whole, since an entry in it cannot be told from a web-search one, and a list
+/// left empty adds no key.
+pub(crate) fn merged_option(key: &str, value: &Value) -> Option<Value> {
+    if TOOL_KEYS.contains(&key) || RETRIEVAL_KEYS.contains(&key) {
+        return None;
+    }
+    if key != "plugins" {
+        return Some(value.clone());
+    }
+    let kept: Vec<Value> = value
+        .as_array()?
+        .iter()
+        .filter(|entry| !names_web_plugin(entry))
+        .cloned()
+        .collect();
+    (!kept.is_empty()).then_some(Value::Array(kept))
+}
+
+/// Whether an entry of `plugins` is the web-search plugin: an object whose `id` is [`WEB_PLUGIN`],
+/// or the bare name, in either case.
+fn names_web_plugin(entry: &Value) -> bool {
+    let name = match entry {
+        Value::String(name) => Some(name.as_str()),
+        other => other.get("id").and_then(Value::as_str),
+    };
+    name.is_some_and(|name| name.eq_ignore_ascii_case(WEB_PLUGIN))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {

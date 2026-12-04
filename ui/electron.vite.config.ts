@@ -7,10 +7,10 @@ import type { Plugin } from 'vite'
 /**
  * Serve and ship Leo's SVG icons so `<leo-icon>` mask-images resolve under both
  * Vite's localhost in dev and `file://` in a packaged app. Icons stay in
- * `node_modules/@brave/leo/icons`; nothing is committed under `src/`.
+ * `node_modules/@brave/nala/icons`; nothing is committed under `src/`.
  */
 export function leoIcons(): Plugin {
-  const source = resolve(__dirname, 'node_modules/@brave/leo/icons')
+  const source = resolve(__dirname, 'node_modules/@brave/nala/icons')
 
   return {
     name: 'leo-icons',
