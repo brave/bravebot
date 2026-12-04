@@ -9006,6 +9006,56 @@ fn variable_names_match_without_case_only_when_folding() {
     assert_eq!(lookup(&held, "TEMP", true), None);
 }
 
+/// PATH-003: a variable name that is not text and the name its lossy rendering spells are two
+/// variables, so a step that sets or removes one leaves the other, and the name it resembles,
+/// held. Asked with case folded and not, since the two take different arms of the comparison.
+/// Rejects a comparison that renders a name that is not text before comparing it.
+#[cfg(unix)]
+#[test]
+fn a_variable_name_that_is_not_text_is_not_taken_for_its_lossy_lookalike() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+    let raw = OsStr::from_bytes(b"GREP_OPTIONS\xff");
+    let lookalike = OsStr::new("GREP_OPTIONS\u{FFFD}");
+    let plain = OsStr::new("GREP_OPTIONS");
+    assert_eq!(
+        raw.to_string_lossy(),
+        lookalike.to_string_lossy(),
+        "the two names must share a lossy rendering for this test to distinguish anything"
+    );
+    let held = || -> Vec<(OsString, OsString)> {
+        [raw, lookalike, plain]
+            .into_iter()
+            .map(|name| (name.to_os_string(), OsString::from("held")))
+            .collect()
+    };
+    for fold_case in [true, false] {
+        for changed in [raw, lookalike, plain] {
+            let removed = overlay(held(), [(changed, None)].into_iter(), fold_case);
+            let left: Vec<&OsStr> = removed.iter().map(|(name, _)| name.as_os_str()).collect();
+            let expected: Vec<&OsStr> = [raw, lookalike, plain]
+                .into_iter()
+                .filter(|name| *name != changed)
+                .collect();
+            assert_eq!(
+                left, expected,
+                "removing {changed:?} with fold_case {fold_case} took another name"
+            );
+
+            let set = overlay(
+                held(),
+                [(changed, Some(OsStr::new("chosen")))].into_iter(),
+                fold_case,
+            );
+            assert_eq!(
+                set.iter().filter(|(_, value)| value == "held").count(),
+                2,
+                "setting {changed:?} with fold_case {fold_case} replaced another name"
+            );
+        }
+    }
+}
+
 fn hosts_listing(allowed: Option<&[&str]>) -> Hosts {
     let entry = |name: &&str| bravebot_config::sandbox_network::HostEntry {
         entry: name.to_string(),
