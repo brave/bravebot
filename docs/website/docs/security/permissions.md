@@ -55,8 +55,10 @@ margin is on every drawn row, not every line of content, so a line wider than th
 width by the same step that draws the margin and each row carries a bar of its own.
 
 The questions for `read_output` and `vet_content` show every line of what a yes would release, in
-the terminal, in `--plain` and in ACP. The cap of 40 lines still applies to every other question,
-such as a write.
+the terminal, in `--plain` and in ACP. The write question shows every row of the change in the same
+three places, so a yes never writes a row nobody was shown. The cap of 40 lines still applies to the
+previews beside a question, such as the processor's remark on a write and the head of a file to
+vouch for.
 
 Some characters draw as nothing: zero-width characters, bidirectional controls, variation selectors
 and the tag characters, which write ASCII letters that a model reads. Those two questions write each

@@ -910,10 +910,11 @@ check-agent-client:
 # The gate also checks UniFFI's generator, the build tool that writes the phone apps' Kotlin and
 # Swift code. It is a workspace of its own under uniffi-bindgen/, which no build of the root
 # workspace compiles, so its copy of the clippy lint table is compared with the root's, and it is
-# formatted, linted with warnings failing and run here instead.
+# formatted, linted with warnings failing and run here instead. Then the Kotlin bindings are
+# generated from the bindings crate's library with it, and checked (contrib/check-bindings.py).
 MOBILE_TARGETS := aarch64-linux-android x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
-MOBILE_PURE_CRATES := bravebot-view-wire
-MOBILE_NATIVE_CRATES := bravebot-session-client
+MOBILE_PURE_CRATES := bravebot-view-wire bravebot-session-presenter
+MOBILE_NATIVE_CRATES := bravebot-session-client bravebot-session-bindings
 .PHONY: check-mobile
 check-mobile:
 	python3 contrib/check-mobile.py --selftest
@@ -923,6 +924,8 @@ check-mobile:
 	cargo fmt --manifest-path uniffi-bindgen/Cargo.toml -- --check
 	cargo clippy --manifest-path uniffi-bindgen/Cargo.toml --locked -- -D warnings
 	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
+	python3 contrib/check-bindings.py --selftest
+	python3 contrib/check-bindings.py
 
 # The install the desktop application's recipes start from: here, and for the two Windows packaging
 # steps below.

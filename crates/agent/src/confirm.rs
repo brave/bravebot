@@ -1388,12 +1388,10 @@ fn pictured(text: &str, keep_tab: bool) -> String {
     for c in text.chars() {
         match c {
             '\t' if keep_tab => out.push(c),
-            '\u{7f}' => out.push('\u{2421}'),
-            '\u{0}'..='\u{1f}' => {
-                out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'));
-            }
-            _ if c.is_control() => out.push_str(&bravebot_core::invisible::written_out(c)),
-            _ => out.push(c),
+            _ => match bravebot_core::invisible::control_mark(c) {
+                Some(mark) => out.push_str(&mark),
+                None => out.push(c),
+            },
         }
     }
     out

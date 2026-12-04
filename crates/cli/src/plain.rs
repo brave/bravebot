@@ -4325,6 +4325,49 @@ mod tests {
         assert!(!asked("plain\n", true).contains(&said));
     }
 
+    /// PROMPT-4, PROMPT-13: the question a session in lines puts for a write draws every row of a
+    /// 47-line body, so a yes never writes a row nobody was shown. An implementation that stops at
+    /// the cap writes lines 41 to 47 unseen.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_plain_write_question_draws_every_row_of_a_long_body() {
+        let body: String = (1..=47).map(|n| format!("line {n}\n")).collect();
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "notes.txt".to_string(),
+            contents: body.clone(),
+            existing: None,
+            diff: bravebot_agent::diff::Diff::compute("", &body),
+            intent: bravebot_agent::confirm::Intent::Create,
+            untrusted: false,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+        };
+        let rows = change(&request);
+        assert!(rows.contains(&"+ line 47".to_string()), "{rows:?}");
+        assert!(
+            !rows.contains(&t!(transcript_more_lines, count = 7).to_string()),
+            "{rows:?}"
+        );
+
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(b"n\n".to_vec())),
+            Vec::new(),
+        );
+        asking.confirm_write(&request);
+        let drawn = String::from_utf8(asking.output).expect("text");
+        assert!(drawn.contains("+ line 41\n"), "{drawn}");
+        assert!(drawn.contains("+ line 47\n"), "{drawn}");
+        assert!(
+            !drawn.contains(&t!(transcript_more_lines, count = 7).to_string()),
+            "{drawn}"
+        );
+    }
+
     /// The diff compares lines without their terminators, so an edit that keeps a file's CRLF
     /// endings looks the same as one that does not. The question says which it is.
     #[test]

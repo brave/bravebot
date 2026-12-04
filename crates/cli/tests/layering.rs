@@ -874,12 +874,17 @@ fn the_kernel_and_the_file_type_crate_do_no_io_and_print_nothing() {
 /// and opens nothing. A dependency is added here by deciding that the crate it names does no I/O,
 /// which is the question the manifests test cannot ask: it holds a row's list to the manifest and
 /// grants whatever the row grants.
-const IO_FREE: [(&str, &[&str]); 5] = [
+const IO_FREE: [(&str, &[&str]); 6] = [
     ("core", &[]),
     ("filetype", &[]),
     ("choice", &["bravebot-core", "serde_json"]),
     ("qr", &[]),
     ("sandbox-rules", &[]),
+    // The phone's presenter: the view's shapes are types and their serde derivations alone.
+    (
+        "session-presenter",
+        &["bravebot-core", "bravebot-view-wire", "serde", "serde_json"],
+    ),
 ];
 
 /// The crates a manifest asks for in the tables its own targets link, `[dependencies]` and the

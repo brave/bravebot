@@ -343,6 +343,10 @@ fn until_exit_is_a_boolean_that_needs_a_wait_and_no_kill_beside_it() {
 /// A map that says nothing reads as the whole tree, and a planner told nothing concludes that a
 /// symbol is absent when the map was cut. Each way a map falls short has its own sentence, and a
 /// map that fell short in none says nothing after its body.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fell_short table, one row for each way a map falls short"
+)]
 #[test]
 fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
     use crate::workspace::RepoMap;
@@ -355,6 +359,7 @@ fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
         skipped: 0,
         truncated: false,
         unreadable: false,
+        links: 0,
     };
     assert_eq!(
         map_as_told(&whole),
@@ -410,6 +415,22 @@ fn a_map_says_each_way_it_fell_short_and_a_whole_one_says_nothing() {
                 ..whole.clone()
             },
             "2 source files were left out as unreadable, too large or not safe to show",
+        ),
+        (
+            "symbolic links not entered",
+            RepoMap {
+                links: 2,
+                ..whole.clone()
+            },
+            "2 symbolic links were not entered, so files behind them are not in this map",
+        ),
+        (
+            "one symbolic link not entered",
+            RepoMap {
+                links: 1,
+                ..whole.clone()
+            },
+            "1 symbolic link was not entered, so files behind it are not in this map",
         ),
     ];
     let sentences: Vec<&str> = fell_short.iter().map(|(_, _, said)| *said).collect();

@@ -56,6 +56,10 @@ PATHSPECS = (f":(exclude){OWN_FILE}", *(f":(exclude,glob)**/{name}" for name in 
 
 WORD = re.compile(r"[a-z0-9']+")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
+# The prefixes are given so that `added_blocks` reads `b/<path>` whatever diff.mnemonicPrefix or
+# diff.noprefix the person's git config sets.
+DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0",
+        "--src-prefix=a/", "--dst-prefix=b/")
 
 
 def git(root, *args):
@@ -152,13 +156,11 @@ def sources(root, base, env):
     if env.get("GITHUB_EVENT_NAME") == "pull_request":
         start, tip = pull_request_range(root)
         yield from commit_messages(root, f"{start}..{tip}")
-        diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0",
-                   start, "HEAD", "--", ".", *PATHSPECS)
+        diff = git(root, *DIFF, start, "HEAD", "--", ".", *PATHSPECS)
     else:
         fork = branch_base(root, base)
         yield from commit_messages(root, f"{fork}..HEAD")
-        diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0",
-                   fork, "--", ".", *PATHSPECS)
+        diff = git(root, *DIFF, fork, "--", ".", *PATHSPECS)
         yield from untracked_blocks(root)
     yield from added_blocks(diff)
 
@@ -223,6 +225,8 @@ def selftest():
             )
 
         run("init", "-q", "-b", "main")
+        # A person's config may set this; it writes `i/` and `w/` in place of `a/` and `b/`.
+        run("config", "diff.mnemonicPrefix", "true")
         (root / "a.txt").write_text("one\n")
         run("add", "a.txt")
         run("commit", "-q", "-m", "start")
