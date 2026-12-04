@@ -273,9 +273,14 @@ the refusal spells is new to it, and a single-stage line gives one bit. A refusa
 program for the whole line would remove the choice, and is not done because CMDLINE-4 has the
 refusal name the program. A line an `ask` rule covers goes to the permission mode and then the
 confirmer: where the mode answers it, no question is put, and otherwise the person is shown the
-expanded plan. The line is declined, and the planner is told so, only where the request needs an
-interactive answer and nobody can be asked. What the planner observes therefore depends on the
-permission mode as well as on the names, and a decline gives one bit. A configured `allow` rule is
+expanded plan. A person can decline the run, and their optional note (PROMPT-12) changes how the
+refusal ends, so that sentence follows their answer and not a name. Where the request needs an
+interactive answer and nobody can be asked, the line is declined automatically with no note and the
+planner is told so. What the planner observes therefore depends on the permission mode as well as
+on the names, and the automatic decline gives one bit. An ordinary `ask` match does not refuse the
+line at compile time. The 8.3 short-name check is a separate guard (PERM-5) that can refuse at
+compile time while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is
 matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
 approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
 scope, a write, a line that runs outside the workspace root without every stage vouched for, and an

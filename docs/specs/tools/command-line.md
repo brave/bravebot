@@ -300,11 +300,16 @@ program. An `ask` rule that covers a stage's expanded argv makes the line requir
 names decide whether the rule requires it. The run then goes to the permission mode and the
 confirmer: where the mode answers the run without asking, the person is not asked and the run is
 approved; otherwise the person is shown the expanded plan and the planner is told what follows their
-answer. Where the request needs an interactive answer and nobody can be asked
-([PROMPT-9](../prompting.md#PROMPT-9)), the line is declined and the planner is told so. The decline
-names no program and no operand and carries nothing from the directory, so whether it is made is one
-bit per call. What the planner observes therefore depends on the permission mode as well as on the
-names. A configured `allow` rule is matched against the same expanded argv, so the names also decide
+answer. A person can decline the run, and their optional note ([PROMPT-12](../prompting.md#PROMPT-12))
+changes how the refusal ends, so that sentence follows their answer and not a name. Where the
+request needs an interactive answer and nobody can be asked ([PROMPT-9](../prompting.md#PROMPT-9)),
+the line is declined automatically with no note and the planner is told so. That decline names no
+program and no operand and carries nothing from the directory, so whether it is made is one bit per
+call. What the planner observes therefore depends on the permission mode as well as on the names.
+An ordinary `ask` match does not refuse the line at compile time. The 8.3 short-name check is
+a separate guard that [PERM-5](../permissions.md#PERM-5) describes and can refuse at compile time
+while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is matched against the same expanded argv, so the names also decide
 whether an `allow` rule supplies approval. A line is granted only when every stage is granted
 ([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
 runs outside the workspace root without every stage vouched for, and an assignment come before an

@@ -91,7 +91,9 @@ matched against each stage's program word and complete expanded argv, so which n
 matches can decide whether a line is refused or requires approval. A line a rule asks about goes to
 the permission mode and then the confirmer: where the mode answers it, no question is put, and
 otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
-nobody can be asked, it is declined and the planner is told so, so what the planner observes depends
+nobody can be asked, it is declined automatically with no note and the planner is told so. A person
+who declines instead gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)),
+which changes how the refusal ends. What the planner observes depends
 on the permission mode as well as on the names. A configured `allow` rule is matched against the
 same expanded argv, so the names also decide whether an `allow` rule supplies approval. A line is
 granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
@@ -1842,7 +1844,9 @@ against them whole. A wrapper added to the table is a decision about both questi
   line is refused or requires approval. A line a rule asks about goes to the permission mode and then
   the confirmer: where the mode answers it, no question is put, and otherwise a person is shown the
   expanded plan. Where the request needs an interactive answer and nobody can be asked, it is
-  declined and the planner is told so, so what the planner observes depends on the permission mode.
+  declined automatically with no note and the planner is told so. A person who declines instead
+  gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)), which changes how the
+  refusal ends. What the planner observes depends on the permission mode.
   A configured `allow` rule is matched against the same expanded argv, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
   ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a line that runs outside the
@@ -1858,7 +1862,7 @@ against them whole. A wrapper added to the table is a decision about both questi
   with.
   A refusal by a `deny` rule names the program of the
   first stage the rule covers, so on a line of several stages the names decide which program it
-  names, and a single-stage line and a decline give one bit. The planner wrote every program word
+  names, and a single-stage line and an automatic decline give one bit. The planner wrote every program word
   and the number of stages, and no operand, name or count is spelled. This is listed under Known
   costs in [labels.md](labels.md#known-costs).
 - **A path rule does not reach a program's own file access.** `Read` and `Edit` rules govern the

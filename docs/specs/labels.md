@@ -1688,19 +1688,26 @@ arrives at all.
   line would remove the choice among stages. It is not done, because
   [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the refusal name the program.
 
-  An `ask` rule makes no refusal at compile time. A stage whose expanded argv it covers makes the
-  line require approval, so the names decide whether the rule requires approval. The run then goes to
-  the permission mode and the confirmer. Where the mode answers the run without asking, as bypassing
-  does for every run and auto and accepting runs do for the lines they answer
+  An ordinary `ask` match does not refuse the line at compile time. A stage whose expanded argv the
+  rule covers makes the line require approval, so the names decide whether the rule requires
+  approval. The run then goes to the permission mode and the confirmer. The 8.3 short-name check is
+  a separate guard that [PERM-5](permissions.md#PERM-5) describes: while a `deny` or `ask` command
+  rule is in force it can refuse a line at compile time, before the permission mode or the
+  confirmer runs. This entry does not widen it. Where the mode answers the run without asking, as
+  bypassing does for every run and auto and accepting runs do for the lines they answer
   ([permission-modes.md](permission-modes.md)), no question is put and the line is approved. Where
   the mode has not answered, a person is shown the expanded plan and the sentence the planner is told
-  follows their answer and not a name. Where the request needs an interactive answer and nobody can
-  be asked ([PROMPT-9](prompting.md#PROMPT-9)), the line is declined, and the planner is told
-  `refused: the user did not approve running this. Do not retry the same line`, while a line that
-  no rule and no other reason asks about runs. The decline is made only when no mode has answered,
-  so what the planner can observe from the names depends on the permission mode, and where a decline
-  is observable it is one bit per call. The decline sentence is the one every declined line gets and
-  carries no name, no count and no program.
+  follows their answer and not a name. A person can decline the run, and their optional note
+  ([PROMPT-12](prompting.md#PROMPT-12)) changes how the refusal ends: with a note the sentence ends
+  with a period, and without one it ends with a follow-up question. That sentence follows the
+  person's answer and carries no name. Where the request needs an interactive answer and nobody can
+  be asked ([PROMPT-9](prompting.md#PROMPT-9)), the line is declined automatically, with no note,
+  and the planner is told `refused: the user did not approve running this. Do not retry the same
+  line; ask what they would prefer.`, while a line that no rule and no other reason asks about
+  runs. The automatic decline is made only when no mode has answered, so what the planner can
+  observe from the names depends on the permission mode, and where it is observable it is one bit
+  per call. That sentence is the same for every automatic decline and carries no name, no count and
+  no program.
 
   A configured `allow` rule is matched against the same expanded argv, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
