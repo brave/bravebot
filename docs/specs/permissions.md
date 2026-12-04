@@ -142,9 +142,12 @@ and its `reason` is not read at all.
 gate, so matching on it is the driver deciding from trusted input, which is what the driver is for.
 The words a pattern expanded to are not that: the compile reads them from a directory, and a rule
 compared with them takes a decision from names nobody may have vouched for. They are matched anyway,
-because the words as written would let `cat incoming/*` pass `Bash(cat *.pem)`. The decision is one
-bit per call and spells no name, which labels.md lists under Known costs. A rule matched against a
-file's contents or a program's output would be the driver branching on untrusted content, whatever
+because the words as written would let `cat incoming/*` pass `Bash(cat *.pem)`. The refusal names the
+program of the first stage a rule covers, so on a line of several stages the names also decide which
+of the line's programs it names. The planner wrote every program word and the number of stages, so
+no operand, name or count is spelled, and a single-stage line gives one bit. The entry for a command
+rule under Known costs in labels.md lists this. A rule matched against a file's contents or a
+program's output would be the driver branching on untrusted content, whatever
 the rule said. A reason says why a person wrote a rule, and every surface shows it as their words,
 so a sentence a checkout wrote is not read: a checkout could otherwise write in the person's voice
 about a refusal they did not explain.
@@ -574,7 +577,8 @@ same two gates as a denied program, before the program is looked for. The refusa
 an 8.3 short name when the program word is one, and says it runs one when the short name is a word
 under a wrapper, without repeating that word, which may be an operand ([CMDLINE-4](tools/command-line.md#CMDLINE-4)).
 The word after a wrapper can be an operand the shell expanded from a glob, so the refusal tells the
-planner one bit about a name in the directory, as a deny rule matched against the same word does
+planner whether a name in the directory has that shape, and names the first such stage's program,
+as a deny rule matched against the same word does
 (the entry for a command rule under Known costs in [labels.md](labels.md#known-costs)). With no such
 rule in force nothing is refused, a program given by a path is not read, and the shape is the one a
 path word is refused for on Windows ([PERM-7](#PERM-7)).
@@ -1821,7 +1825,10 @@ against them whole. A wrapper added to the table is a decision about both questi
   so a rule that constrains one is compared with names out of a directory nobody may have vouched
   for, and which names a pattern matches can decide whether a line is refused or asked about. A line
   a rule asks about is put to a person who is shown the expanded plan, and where nobody can be asked
-  it is declined and the planner is told so. That is one bit per call and is listed under Known
+  it is declined and the planner is told so. A refusal by a `deny` rule names the program of the
+  first stage the rule covers, so on a line of several stages the names decide which program it
+  names, and a single-stage line and a decline give one bit. The planner wrote every program word
+  and the number of stages, and no operand, name or count is spelled. This is listed under Known
   costs in [labels.md](labels.md#known-costs).
 - **A path rule does not reach a program's own file access.** `Read` and `Edit` rules govern the
   tools that read and write files. A program is argv to this agent, so `run cat .env` is checked

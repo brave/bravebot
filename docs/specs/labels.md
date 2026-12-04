@@ -1669,12 +1669,20 @@ arrives at all.
   compile time, before any prompt, by `Policy::before_command_rules`, and `Policy::before_plan_rules`
   gives the same answer for the compiled plan. A planner that writes `cat incoming/a*` is told
   ``a deny rule in the settings file covers a `cat` command line`` when a name beginning with `a`
-  ends in `.pem`, and gets a plan that goes on to the run prompt when none does. It learns one bit
-  per call about the directory, with no prompt and no person shown the probe, and finds more by
-  repeating the call with other prefixes. The refusal names the program the planner wrote and no
-  operand, and carries no name and no count, so nothing out of the directory is spelled into a
-  sentence the driver writes. The bit is the same size as the one in the entry above this one, and
-  is bounded by the calls the planner makes.
+  ends in `.pem`, and gets a plan that goes on to the run prompt when none does. It learns this
+  about the directory with no prompt and no person shown the probe, and finds more by repeating the
+  call with other prefixes. The compile takes the stages of a line in order and asks the rules after
+  each stage's operands are expanded, so the first stage a rule covers stops the compile, and the
+  refusal names that stage's program. On a line of several stages, names in the directory therefore
+  decide which of the line's programs the refusal names, as well as whether there is a refusal: with
+  `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused as a `cat` command line
+  when a name ends in `.pem` and as a `wc` command line when none does. The information per call is
+  bounded by the number of stages on the line plus the outcome with no refusal. The planner wrote
+  every program word and the number of stages, so nothing the refusal spells is new to it, and no
+  operand, name or count is spelled. A single-stage line gives one bit. Both are bounded by the calls
+  the planner makes. A refusal that names no program for the whole line would remove the choice
+  among stages. It is not done, because [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the
+  refusal name the program.
 
   An `ask` rule makes no refusal at compile time. It decides whether a line is put to a person, who
   is shown the expanded plan, so the names decide whether the question is put. Where a person
@@ -1682,15 +1690,16 @@ arrives at all.
   be asked ([PROMPT-9](prompting.md#PROMPT-9)), a line the rule asks about is declined, and the
   planner is told `refused: the user did not approve running this. Do not retry the same line`,
   while a line that no rule and no other reason asks about runs. The planner can therefore observe
-  whether the question was put, which depends on the names, and learns the same one bit per call.
-  The decline sentence is the one every declined line gets and carries no name and no count.
+  whether the question was put, which depends on the names, and learns one bit per call. The
+  decline sentence is the one every declined line gets and carries no name, no count and no program.
 
   The rules are matched against the expanded words because the words as written would let
-  `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells a name
-  or a count in a refusal or a decline, or chooses the sentence from either, is a violation of
-  shape 1 or 3 and is not covered here.
+  `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells an
+  operand, a name or a count in a refusal or a decline, or chooses the sentence from one of them, is
+  a violation of shape 1 or 3 and is not covered here.
 
   `verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 
 - **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
   called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`
