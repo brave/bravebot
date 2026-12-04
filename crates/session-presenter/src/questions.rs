@@ -386,6 +386,8 @@ pub struct Fetch {
     pub host: String,
     #[serde(deserialize_with = "crate::questions::sent")]
     pub redirected_from: Option<String>,
+    /// Whether the card may offer to keep the host for the rest of the session.
+    pub may_session: bool,
     pub ambient: Vec<Ambient>,
     pub summary: String,
 }

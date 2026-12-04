@@ -130,6 +130,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
                 host: "evil.test".into(),
                 redirected_from: Some("https://example.com/".into()),
                 classified: Default::default(),
+                may_keep_host: false,
             },
         ),
     );

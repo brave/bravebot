@@ -137,6 +137,7 @@ fn fetch_notes() -> Value {
         "url": "https://docs.example.dev@releases.example.net/2.4",
         "host": "releases.example.net",
         "redirectedFrom": null,
+        "maySession": true,
         "ambient": [],
         "summary": "Fetch one page to summarize it",
     })
