@@ -1058,7 +1058,12 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
         recursing,
         instructed,
     } = walk(&roles)?;
-    let operands: Vec<(usize, &str)> = at.into_iter().map(|at| (at, args[at].as_str())).collect();
+    // `walk` proves positions in `roles`, which holds one role per word of `args`. A position
+    // with no word proves nothing rather than panicking.
+    let operands: Vec<(usize, &str)> = at
+        .into_iter()
+        .map(|at| args.get(at).map(|arg| (at, arg.as_str())))
+        .collect::<Option<_>>()?;
     let instruction_operands = if instructed { 0 } else { filter.operands };
 
     // The first `operands` of them are part of the instruction, such as grep's pattern or tr's
