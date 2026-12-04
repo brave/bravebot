@@ -543,6 +543,57 @@ pub proof fn a_part_fits_where_nothing_is_left(value: int, k: nat)
     }
 }
 
+/// Whether two segments are one name in the form every canonically equivalent spelling shares,
+/// with case folded in full where `folds_case` says so. Uninterpreted: `permissions::same_form`
+/// is assumed to answer it, since `trust::canonical_form` decomposes Unicode with tables Verus
+/// does not read.
+pub uninterp spec fn same_form(a: Seq<char>, b: Seq<char>, folds_case: bool) -> bool;
+
+/// Whether one segment of a pattern and one of a place name the same directory, as a rule about
+/// that place is read (PERM-7). A rule that restricts reads a segment in every spelling that
+/// shares its canonical form; a rule that grants reads only the bytes written.
+pub open spec fn same_segment(
+    segment: Seq<char>,
+    name: Seq<char>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segment == name || (restricting && same_form(segment, name, folds_case))
+}
+
+/// Whether `segments` start with the place `from`, segment by segment as `same_segment` reads one.
+pub open spec fn starts_under(
+    segments: Seq<String>,
+    from: Seq<String>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segments.len() >= from.len() && forall|at: int|
+        0 <= at < from.len() ==> same_segment(
+            #[trigger] segments[at]@,
+            from[at]@,
+            restricting,
+            folds_case,
+        )
+}
+
+/// A rule that restricts is copied beneath a place wherever the same pattern as a grant would be,
+/// so reading more spellings as one name can only widen what a deny or ask rule covers (PERM-7).
+pub proof fn a_restricting_rule_starts_under_wherever_a_grant_does(
+    segments: Seq<String>,
+    from: Seq<String>,
+    folds_case: bool,
+)
+    ensures
+        starts_under(segments, from, false, folds_case) ==> starts_under(
+            segments,
+            from,
+            true,
+            folds_case,
+        ),
+{
+}
+
 /// Whether two held paths are the same bytes. Uninterpreted, and `compare::same_path_buf` is
 /// assumed to answer it.
 pub uninterp spec fn same_path_buf(held: PathBuf, seen: PathBuf) -> bool;
