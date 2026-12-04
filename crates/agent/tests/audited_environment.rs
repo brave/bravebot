@@ -78,12 +78,24 @@ fn the_line_is_proven() {
 /// counts it as a write tried.
 fn the_line_is_not_proven() {
     let (_scratch, work) = workspace("agent-audited-line-environment-case");
-    let (asked, result) =
-        a_turn_with_result_of(&work, LINE, RunDecision::reject(), |w| trust_of(w, false));
+    let refused = a_scripted_turn(
+        &work,
+        vec![
+            tool_request("run", &serde_json::json!({ "command": LINE }).to_string()),
+            reply_with("done"),
+        ],
+        RunDecision::reject(),
+        |w| trust_of(w, false),
+    );
+    let result = refused.bodies.get(1).cloned().unwrap_or_default();
     assert_eq!(
-        asked.len(),
+        refused.asked.len(),
         1,
         "a line whose grep inherits GREP_OPTIONS ran unasked"
+    );
+    assert_eq!(
+        refused.work.commands, 0,
+        "a line the person refused ran anyway"
     );
     assert!(
         !result.contains("notes.txt"),
