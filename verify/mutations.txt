@@ -1137,3 +1137,23 @@ replace: crate::compare::is_name(seen) => true
 mutation: Remembered::covers_while reads a private context as public for a scope
 file: crates/core/src/remembered.rs
 replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)
+
+mutation: port_from reads 65536 as a port, which wraps to 0 in the u16 the transport is handed
+file: crates/core/src/url.rs
+replace: let past_the_largest = value > 65535; => let past_the_largest = value > 65536;
+
+mutation: port_from reads a byte below `0`, such as a sign or a space, as a digit
+file: crates/core/src/url.rs
+replace: if byte < b'0' || byte > b'9' { => if byte > b'9' {
+
+mutation: port_from reads an empty port after a `:` as port 0, so http://h:/ and https://h:/ name one socket
+file: crates/core/src/url.rs
+replace: if from == text.len() { => if false {
+
+mutation: split_at_port ends an IPv6 literal's host at its first colon
+file: crates/core/src/url.rs
+replace: let bracketed = len > 0 && authority[0] == b'['; => let bracketed = false;
+
+mutation: split_at_port reads a port after a closing bracket with no `:` between them
+file: crates/core/src/url.rs
+replace: if authority[host_end] != b':' { => if false {
