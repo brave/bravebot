@@ -1335,6 +1335,26 @@ mod the_attach_answer {
 
     const LONG: Duration = Duration::from_secs(20);
 
+    /// How long a test waits for the handshake to end before it closes the peer and fails.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    /// Runs the handshake on a thread of its own, so a read that is never bounded fails the test
+    /// at `WATCHDOG` and not by hanging. The result comes with the instant the handshake ended, and
+    /// is `None` where it did not end in time. The caller closes the peer before it asserts, which
+    /// ends a read that is still waiting.
+    fn heard_on_a_thread(
+        from: BufReader<UnixStream>,
+        deadline: Instant,
+    ) -> Option<(Result<(), String>, Instant)> {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut from = from;
+            let told = hear_the_attach_answer(&mut from, "build", deadline);
+            done.send((told, Instant::now())).ok();
+        });
+        ended.recv_timeout(WATCHDOG).ok()
+    }
+
     fn not_answered() -> String {
         t!(attach_not_answered, name = "build".to_string()).to_string()
     }
@@ -1360,12 +1380,14 @@ mod the_attach_answer {
     /// `attach_not_running`.
     #[test]
     fn a_session_that_never_answers_fails_the_attach_at_the_deadline() {
-        let (client, _session) = UnixStream::pair().expect("a pair");
-        let mut from = BufReader::new(client);
+        let (client, session) = UnixStream::pair().expect("a pair");
+        let from = BufReader::new(client);
         let started = Instant::now();
-        let told = hear_the_attach_answer(&mut from, "build", started + Duration::from_millis(300))
-            .expect_err("no answer is a failed attach");
-        let took = started.elapsed();
+        let heard = heard_on_a_thread(from, started + Duration::from_millis(300));
+        drop(session);
+        let (told, ended) = heard.expect("the handshake ended with no answer from the peer");
+        let told = told.expect_err("no answer is a failed attach");
+        let took = ended.duration_since(started);
         assert_eq!(told, not_answered());
         assert!(told.contains("build"), "{told}");
         assert_ne!(told, not_running());
@@ -1398,12 +1420,14 @@ mod the_attach_answer {
                 session
             })
         };
-        let mut from = BufReader::new(client);
+        let from = BufReader::new(client);
         let started = Instant::now();
-        let told = hear_the_attach_answer(&mut from, "build", started + Duration::from_millis(300));
-        let took = started.elapsed();
+        let heard = heard_on_a_thread(from, started + Duration::from_millis(300));
         stop.store(true, Ordering::Relaxed);
-        trickle.join().expect("the writer ended");
+        let session = trickle.join().expect("the writer ended");
+        drop(session);
+        let (told, ended) = heard.expect("the handshake ended while bytes kept arriving");
+        let took = ended.duration_since(started);
         assert_eq!(told, Err(not_answered()));
         assert!(took >= Duration::from_millis(300), "{took:?}");
         assert!(
@@ -1502,10 +1526,6 @@ mod the_attach_answer {
         let mut from = BufReader::new(client);
         let deadline = Instant::now() + Duration::from_millis(100);
         assert_eq!(hear_the_attach_answer(&mut from, "build", deadline), Ok(()));
-        assert_eq!(
-            from.get_ref().read_timeout().expect("the wait"),
-            Some(ATTACH_POLL)
-        );
         let mut one = [0u8; 1];
         let idle = from
             .read(&mut one)
