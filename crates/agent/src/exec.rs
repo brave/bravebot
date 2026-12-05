@@ -2486,11 +2486,10 @@ mod tests {
     }
 
     /// SANDBOX-29: `started_before` recurses through a `Substitution`'s `Inside` cause to set the
-    /// `before` of the `NotConfined` (or `NotStarted`) it wraps, rather than leaving the wrapper's
-    /// own `before` unset and the error inside untouched. The regression it rejects is `before`
-    /// applied to the outer `Substitution` value, which has no such field and so would be
-    /// silently dropped, or not applied at all, which leaves the inner error at whatever
-    /// `StartedBefore` it was given when it was made.
+    /// `before` of the `NotConfined` (or `NotStarted`) it wraps, carrying the outer line's own
+    /// `before` down to it. The regression it rejects is the wrapped refusal retaining the
+    /// substitution's own `StartedBefore` instead of the outer line's: the inner error left at
+    /// whatever `before` it was given when it was made, rather than the value this call passes.
     #[test]
     fn started_before_recurses_through_a_substitution_to_the_notconfined_it_wraps() {
         let not_confined = ExecError::NotConfined {
