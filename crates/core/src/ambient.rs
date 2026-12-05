@@ -40,6 +40,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::command::Plan;
 
 /// An authority nothing here has custody of and nobody can refuse a use of.
@@ -425,27 +428,25 @@ pub fn spent_by(plan: &Plan) -> Vec<Spent> {
     spent
 }
 
-/// One dotted part of an address spelling, as a number of the bytes it holds.
+/// One dotted part of an address spelling, as a number.
 ///
 /// A leading `0x` is hexadecimal and a leading `0` octal, which are how `getaddrinfo` reads a
-/// part, so `0xA9` and `0251` are both 169 here as well.
-fn part_bytes(part: &str, bytes: usize) -> Option<u32> {
+/// part, so `0xA9` and `0251` are both 169 here as well. How many bytes the part may hold is
+/// [`dotted_octets`]'s to decide.
+fn part_value(part: &str) -> Option<u32> {
     // `from_str_radix` accepts a leading sign, which a resolver does not.
     if part.starts_with(['+', '-']) || part.strip_prefix("0x").is_some_and(|r| r.starts_with('+')) {
         return None;
     }
-    let value = if let Some(rest) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
-        u32::from_str_radix(rest, 16).ok()?
+    if let Some(rest) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        u32::from_str_radix(rest, 16).ok()
     } else if part.len() > 1 && part.starts_with('0') {
-        u32::from_str_radix(&part[1..], 8).ok()?
+        u32::from_str_radix(&part[1..], 8).ok()
     } else if part.is_empty() {
-        return None;
+        None
     } else {
-        part.parse::<u32>().ok()?
-    };
-    // The part names however many bytes are given it, which is one for everything but the last.
-    let limit = 1u64 << (8 * bytes);
-    ((value as u64) < limit).then_some(value)
+        part.parse::<u32>().ok()
+    }
 }
 
 /// The address a host spelling denotes, when that spelling is a number rather than a name.
@@ -463,22 +464,90 @@ fn parse_ipv4(host: &str) -> Option<Ipv4Addr> {
     }
     let earlier = earlier
         .iter()
-        .map(|part| part_bytes(part, 1))
+        .map(|part| part_value(part))
         .collect::<Option<Vec<_>>>()?;
-    let last = part_bytes(last, 5 - parts.len())?;
+    dotted_octets(&earlier, part_value(last)?).map(Ipv4Addr::from)
+}
+
+/// The four bytes of an address spelled as `earlier` parts and a `last` one, by the POSIX rules:
+/// at most three earlier parts, each one byte, and the last part the bytes left over, most
+/// significant first (CRED-5). A part too large for the bytes it is given names no address, so
+/// `1.2.3.256` is not `1.2.3.0` and `1.65536` is not `1.0.0.0`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each cast is of a value below 256, which Verus proves the cast keeps"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::dotted_fits(earlier@, last),
+        r is Some ==> forall|at: int|
+            0 <= at < earlier@.len() ==> r->Some_0@[at] as int == #[trigger] earlier@[at] as int,
+        r is Some ==> forall|k: nat|
+            k < 4 - earlier@.len() ==> #[trigger] r->Some_0@[3 - k] as int == (last as int
+                / crate::spec::pow256(k)) % 256,
+))]
+fn dotted_octets(earlier: &[u32], last: u32) -> Option<[u8; 4]> {
+    if earlier.len() > 3 {
+        return None;
+    }
     let mut octets = [0u8; 4];
-    for (index, value) in earlier.iter().enumerate() {
-        octets[index] = *value as u8;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= earlier.len(),
+            earlier.len() <= 3,
+            forall|before: int| 0 <= before < at ==> earlier@[before] < 256,
+            forall|before: int|
+                0 <= before < at ==> octets@[before] as int == #[trigger] earlier@[before] as int,
+        decreases earlier.len() - at,
+    ))]
+    while at < earlier.len() {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let past_a_byte = earlier[at] > 255;
+        if past_a_byte {
+            return None;
+        }
+        octets[at] = earlier[at] as u8;
+        at += 1;
     }
-    // The last part holds the most significant of its bytes first, as `169.254.43518` being
-    // 169.254.169.254 shows.
-    for (index, byte) in last.to_be_bytes()[4 - (5 - parts.len())..]
-        .iter()
-        .enumerate()
-    {
-        octets[earlier.len() + index] = *byte;
+    // The last part fills the bytes from the end back to the earlier parts, one byte of it at a
+    // time, and names an address only where nothing of it is left over.
+    let mut left = last;
+    let mut taken: usize = 0;
+    let room = 4 - earlier.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            earlier.len() <= 3,
+            room == 4 - earlier.len(),
+            taken <= room,
+            left as int == last as int / crate::spec::pow256(taken as nat),
+            forall|before: int|
+                0 <= before < earlier.len() ==> octets@[before] as int == #[trigger] earlier@[
+                    before
+                ] as int,
+            forall|before: int| 0 <= before < earlier.len() ==> earlier@[before] < 256,
+            forall|k: nat|
+                k < taken ==> #[trigger] octets@[3 - k] as int == (last as int
+                    / crate::spec::pow256(k)) % 256,
+        decreases room - taken,
+    ))]
+    while taken < room {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            crate::spec::a_byte_more_of_a_part(last as int, taken as nat);
+        }
+        octets[3 - taken] = (left % 256) as u8;
+        left /= 256;
+        taken += 1;
     }
-    Some(Ipv4Addr::from(octets))
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        crate::spec::a_part_fits_where_nothing_is_left(last as int, room as nat);
+    }
+    if left != 0 {
+        return None;
+    }
+    Some(octets)
 }
 
 /// The address a host spelling denotes, whether that spelling is `std`'s or a resolver's.
@@ -506,11 +575,61 @@ fn parse_address(host: &str) -> Option<IpAddr> {
 /// `ipv4_form` in `bravebot_sandbox::address` computes the same form; neither crate may depend on
 /// the other, so a change here is made there too.
 fn carried_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
-    if let Some(v4) = address.to_ipv4_mapped() {
-        return Some(v4);
+    carried_octets(address.octets()).map(Ipv4Addr::from)
+}
+
+/// [`carried_ipv4`] over the sixteen bytes of the address: the last four, where the first twelve
+/// are `::ffff:0:0/96` or `64:ff9b::/96`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::carries_ipv4(octets@),
+        r is Some ==> r->Some_0@ == octets@.subrange(12, 16),
+))]
+fn carried_octets(octets: [u8; 16]) -> Option<[u8; 4]> {
+    let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+    let nat64 = [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(mapped@ =~= crate::spec::ipv4_mapped_prefix());
+        assert(nat64@ =~= crate::spec::nat64_prefix());
     }
-    let [a, b, c, d] = [12, 13, 14, 15].map(|index| address.octets()[index]);
-    (address.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| Ipv4Addr::new(a, b, c, d))
+    if !starts_with(&octets, &mapped) && !starts_with(&octets, &nat64) {
+        return None;
+    }
+    let carried = [octets[12], octets[13], octets[14], octets[15]];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(carried@ =~= octets@.subrange(12, 16));
+    }
+    Some(carried)
+}
+
+/// Whether the first twelve bytes of an IPv6 address are `prefix`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (octets@.subrange(0, 12) == prefix@),
+))]
+fn starts_with(octets: &[u8; 16], prefix: &[u8; 12]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= 12,
+            forall|before: int| 0 <= before < at ==> octets@[before] == prefix@[before],
+        decreases 12 - at,
+    ))]
+    while at < 12 {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let differs = octets[at] != prefix[at];
+        if differs {
+            return false;
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(octets@.subrange(0, 12) =~= prefix@);
+    }
+    true
 }
 
 /// A host in the one form two spellings of the same host share.

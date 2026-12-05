@@ -459,6 +459,95 @@ pub proof fn the_program_env_runs_assigns_nothing(
     }
 }
 
+/// 256 to the power `k`: what one byte more of a part multiplies its value by.
+pub open spec fn pow256(k: nat) -> int
+    decreases k,
+{
+    if k == 0 {
+        1
+    } else {
+        256 * pow256((k - 1) as nat)
+    }
+}
+
+/// Whether `earlier` parts and a `last` one spell an address by the POSIX rules: at most three
+/// earlier parts, each one byte, and the last part no more than the bytes left over hold.
+pub open spec fn dotted_fits(earlier: Seq<u32>, last: u32) -> bool {
+    earlier.len() <= 3 && (forall|at: int| 0 <= at < earlier.len() ==> #[trigger] earlier[at] < 256)
+        && (last as int) < pow256((4 - earlier.len()) as nat)
+}
+
+pub proof fn pow256_is_positive(k: nat)
+    ensures
+        pow256(k) > 0,
+    decreases k,
+{
+    if k > 0 {
+        pow256_is_positive((k - 1) as nat);
+    }
+}
+
+/// Dividing what is left of a part by 256 leaves the part divided by one power of 256 more.
+pub proof fn a_byte_more_of_a_part(value: int, k: nat)
+    requires
+        value >= 0,
+    ensures
+        (value / pow256(k)) / 256 == value / pow256(k + 1),
+{
+    pow256_is_positive(k);
+    vstd::arithmetic::div_mod::lemma_div_denominator(value, pow256(k), 256);
+    assert(pow256(k + 1) == 256 * pow256(k));
+    assert(pow256(k) * 256 == 256 * pow256(k)) by (nonlinear_arith);
+}
+
+/// A part leaves nothing over after `k` bytes exactly where it is below 256 to the power `k`.
+pub proof fn a_part_fits_where_nothing_is_left(value: int, k: nat)
+    requires
+        value >= 0,
+    ensures
+        (value / pow256(k) == 0) <==> value < pow256(k),
+{
+    pow256_is_positive(k);
+    let d = pow256(k);
+    if value < d {
+        vstd::arithmetic::div_mod::lemma_basic_div(value, d);
+    } else {
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(value, d);
+        assert(value / d >= 1) by {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(d, value, d);
+            vstd::arithmetic::div_mod::lemma_div_by_self(d);
+        }
+    }
+}
+
+/// The first twelve bytes of an IPv4-mapped IPv6 address, `::ffff:0:0/96`.
+pub open spec fn ipv4_mapped_prefix() -> Seq<u8> {
+    seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xffu8, 0xffu8]
+}
+
+/// The first twelve bytes of an address in the NAT64 prefix `64:ff9b::/96`.
+pub open spec fn nat64_prefix() -> Seq<u8> {
+    seq![0u8, 0x64u8, 0xffu8, 0x9bu8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+}
+
+/// An IPv6 address a connection reaches as the IPv4 address in its last four bytes: an
+/// IPv4-mapped one, or one in the NAT64 prefix. Not the deprecated IPv4-compatible `::a.b.c.d`,
+/// which would read `::1` as `0.0.0.1` (CRED-5).
+pub open spec fn carries_ipv4(octets: Seq<u8>) -> bool {
+    octets.len() == 16 && (octets.subrange(0, 12) == ipv4_mapped_prefix() || octets.subrange(0, 12)
+        == nat64_prefix())
+}
+
+/// `::1`, the IPv6 loopback address, is not read as an IPv4 address.
+pub proof fn loopback_carries_no_ipv4()
+    ensures
+        !carries_ipv4(seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]),
+{
+    let loopback = seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8];
+    assert(loopback.subrange(0, 12)[10] != ipv4_mapped_prefix()[10]);
+    assert(loopback.subrange(0, 12)[1] != nat64_prefix()[1]);
+}
+
 /// Whether two held paths are the same bytes. Uninterpreted, and `compare::same_path_buf` is
 /// assumed to answer it.
 pub uninterp spec fn same_path_buf(held: PathBuf, seen: PathBuf) -> bool;
