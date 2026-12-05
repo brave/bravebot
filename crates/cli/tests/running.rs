@@ -4021,15 +4021,29 @@ fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
     std::fs::write(&lookalike, "").unwrap();
     assert!(!odd.exists(), "the name that is not UTF-8 is on disk");
 
-    let output = prepared(
+    let written = scratch.path.join("doctor.stdout");
+    let errors = scratch.path.join("doctor.stderr");
+    let mut doctor = prepared(
         &home,
         Some(&work),
         &[("PATH", &path)],
         &["doctor", "--push-identity"],
     )
     .env("OPENSSL_CONF", odd.as_os_str())
-    .output()
-    .unwrap();
+    .stdout(std::fs::File::create(&written).unwrap())
+    .stderr(std::fs::File::create(&errors).unwrap())
+    .spawn()
+    .expect("doctor --push-identity starts");
+    let Some(status) = ended_within(&mut doctor, Duration::from_secs(60)) else {
+        let _ = doctor.kill();
+        let _ = doctor.wait();
+        panic!("doctor --push-identity did not exit within 60 seconds");
+    };
+    let output = Output {
+        status,
+        stdout: std::fs::read(&written).unwrap(),
+        stderr: std::fs::read(&errors).unwrap(),
+    };
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
