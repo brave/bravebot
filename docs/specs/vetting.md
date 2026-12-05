@@ -137,6 +137,7 @@ A check over a picture has no string to encode: the picture goes in a part of it
 `verified-by: bravebot_agent::vet::control_is_re_asserted_after_the_content`
 `verified-by: bravebot_agent::turn::a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last`
 `verified-by: bravebot_agent::turn::a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes`
+`verified-by: bravebot_agent::turn::a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes`
 `verified-by: bravebot_core::policy::a_check_over_a_picture_carries_the_file_apart_from_its_metadata`
 
 <a id="CHECK-3"></a>
