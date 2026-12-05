@@ -20092,6 +20092,10 @@ fn an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so()
         took >= Duration::from_secs(9),
         "gave up before the deadline: {took:?}"
     );
+    assert!(
+        took < Duration::from_secs(15),
+        "the deadline is not the ten seconds the spec states: {took:?}"
+    );
     assert_eq!(heard_lines, [token, "attach".to_string()]);
 
     drop(lease);
