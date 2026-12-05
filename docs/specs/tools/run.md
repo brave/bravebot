@@ -424,6 +424,7 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_held_recursive_copy_of_a_directory_holding_an_untrusted_file_asks`
 `verified-by: bravebot_core::policy::a_held_line_naming_a_path_outside_the_root_with_no_rule_asks`
 `verified-by: bravebot_core::policy::a_held_line_the_table_proves_read_only_is_not_asked_about_the_paths_it_reads`
+`verified-by: bravebot_core::policy::a_held_read_of_a_distrusted_path_is_asked_about_where_it_inherits_a_listed_variable`
 `verified-by: bravebot_agent::confined_lines::a_held_audited_read_of_an_unruled_outside_path_runs_unasked_and_a_line_that_writes_asks`
 `verified-by: bravebot_core::policy::a_held_key_equals_path_operand_is_asked_about_as_the_path_it_names`
 `verified-by: bravebot_core::policy::a_held_line_with_a_path_attached_to_a_short_option_is_asked_about_as_the_path_it_names`
