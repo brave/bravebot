@@ -6,7 +6,11 @@
 //! that depends on nothing, so Verus can prove it (docs/development/verification.md). What the
 //! platform does with the result is the platform's, and is not proved.
 //!
-//! This crate does no I/O and takes no input but the strings it is given.
+//! [`carried_ipv4`] reads the IPv4 address an IPv6 address carries from its sixteen bytes, which
+//! `bravebot-sandbox` asks for the host list and the public check, and which `bravebot-core`
+//! includes by path, since the kernel depends on no crate.
+//!
+//! This crate does no I/O and takes no input but the strings and address bytes it is given.
 
 #![forbid(unsafe_code)]
 // A Verus contract on a loop is an attribute on an expression, which rustc takes only behind this
