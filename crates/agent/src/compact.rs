@@ -140,9 +140,8 @@ pub fn named_model_or_session<'a>(
         crate::backend::Serving::Unconfigured { id } => {
             Err(SideModelRefusal::Unconfigured { model: named, id })
         }
-        crate::backend::Serving::NothingConfigured { .. } => {
-            Err(SideModelRefusal::NotServed(named))
-        }
+        crate::backend::Serving::NothingConfigured { .. }
+        | crate::backend::Serving::BedrockWithoutAModel => Err(SideModelRefusal::NotServed(named)),
         crate::backend::Serving::Configured => {
             match crate::backend::Backend::needs_sign_in(config, &named) {
                 true => Err(SideModelRefusal::NeedsSignIn(named)),
