@@ -5406,8 +5406,11 @@ mod tests {
     }
 
     /// A request holding a registered value offers nothing that lasts, from the shared accessors
-    /// alone, so no front end repeats the rule. Rejects accessors that ignore `private_value` (the
-    /// rule then lives in each client), and ones that change the answer for a request without it.
+    /// alone, so no front end repeats the rule. The fixture offers the reach shapes, the key choice
+    /// and both digit answers before the value is set (control), so each of those accessors
+    /// has an answer to withhold. Rejects an accessor that ignores `private_value` for the reach
+    /// shapes, for the key choice or for the digit answers (the rule then lives in each client),
+    /// and one that changes the answer for a request without it.
     #[test]
     fn a_request_holding_a_private_value_offers_nothing_that_lasts() {
         use bravebot_core::private_values::Category;
@@ -5421,9 +5424,43 @@ mod tests {
         assert!(!run.can_be_remembered());
         assert!(!run.may_record());
         assert_eq!(run.offered_scope(), None);
-        assert!(!run.offers_to_keep_reach());
-        assert_eq!(run.offered_key_choice(), None);
-        assert_eq!(run.key_answer_for(0), None);
+
+        // A line that asks for a credential scope, in a session that records reaches and offers
+        // a key choice, offers both until the value is set.
+        let mut kept = a_run();
+        kept.reach_record = Some(std::path::PathBuf::from("/home/.bravebot/reach.jsonl"));
+        kept.confined = Some(Confined {
+            reads_the_machine: false,
+            directories: Vec::new(),
+            network: bravebot_sandbox::network::Network::Open,
+            filesystem: Default::default(),
+            requested: vec![(
+                "git".to_string(),
+                Asked::Scope(bravebot_sandbox::scope::Scope::Remote),
+            )],
+            requested_reaches: Vec::new(),
+            carried: Vec::new(),
+            writes_git_directories: false,
+        });
+        let choice = KeyChoice {
+            address: bravebot_sandbox::scope::Address::spelled("github.com", "acme")
+                .unwrap_or_else(|| unreachable!("github.com/acme is an address")),
+            candidates: vec!["/home/someone/.ssh/id_ed25519.pub".into()],
+            record: std::path::PathBuf::from("/home/.bravebot/reach.jsonl"),
+        };
+        kept.key_choice = Some(Box::new(choice.clone()));
+        assert_eq!(kept.kept_reach_shapes(), vec!["git log".to_string()]);
+        assert!(kept.offers_to_keep_reach(), "the control offers the reach");
+        assert_eq!(kept.offered_key_choice(), Some(&choice));
+        assert_eq!(kept.key_answer_for(0), Some(KeyAnswer::SshDefault));
+        assert_eq!(kept.key_answer_for(1), Some(KeyAnswer::Candidate(0)));
+        assert_eq!(kept.key_answer_for(2), None);
+        kept.private_value = Some(Category::Email);
+        assert!(kept.kept_reach_shapes().is_empty());
+        assert!(!kept.offers_to_keep_reach());
+        assert_eq!(kept.offered_key_choice(), None);
+        assert_eq!(kept.key_answer_for(0), None);
+        assert_eq!(kept.key_answer_for(1), None);
 
         let fetch = |may_keep_host, private_value| FetchRequest {
             url: "https://example.com/a".into(),
