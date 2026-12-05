@@ -145,6 +145,29 @@ pub open spec fn opens_no_file(route: Route) -> bool {
     }
 }
 
+/// Whether the compiler marked the argument at `index` as produced by a filename pattern
+/// (CMDLINE-4). A list of marks one for one with the arguments says which; an empty list marks
+/// none; a list of any other length cannot say which argument is which, so it marks every one.
+pub open spec fn from_a_pattern(step: Step, index: int) -> bool {
+    if step.matched@.len() == 0 {
+        false
+    } else if step.matched@.len() == step.args@.len() {
+        0 <= index < step.matched@.len() ==> step.matched@[index]
+    } else {
+        true
+    }
+}
+
+/// Every argument a filename pattern produced is one the program reads as a path, so the trust
+/// map answers for it (CMDLINE-4). A name a pattern matched is out of a directory listing, and
+/// anywhere else the program hands it on as text.
+pub open spec fn patterns_are_read(step: Step, positions: Seq<usize>) -> bool {
+    forall|index: int|
+        0 <= index < step.args@.len() && #[trigger] from_a_pattern(step, index) ==> positions.contains(
+            index as usize,
+        )
+}
+
 /// An entry holds a step's resolved file, the path that starts it and its arguments
 /// (`programs::Command`), so a step may be remembered only where every other field that decides
 /// what it does is empty. Every field is named, so a field added to `Step` does not compile here
@@ -350,6 +373,127 @@ pub open spec fn strength(decision: Option<Integrity>) -> u8 {
 /// `strength` that ranked an undecided boundary above a trust fails the contract on it.
 pub open spec fn grants_no_more(a: Option<Integrity>, b: Option<Integrity>) -> bool {
     a == Some(Integrity::Untrusted) || a == b || (a is None && b == Some(Integrity::Trusted))
+}
+
+/// Whether two segments are one name in the form every canonically equivalent spelling shares,
+/// with case folded in full where `folds_case` says so. Uninterpreted: `permissions::same_form`
+/// is assumed to answer it, since `trust::canonical_form` decomposes Unicode with tables Verus
+/// does not read.
+pub uninterp spec fn same_form(a: Seq<char>, b: Seq<char>, folds_case: bool) -> bool;
+
+/// Whether one segment of a pattern and one of a place name the same directory, as a rule about
+/// that place is read (PERM-7). A rule that restricts reads a segment in every spelling that
+/// shares its canonical form; a rule that grants reads only the bytes written.
+pub open spec fn same_segment(
+    segment: Seq<char>,
+    name: Seq<char>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segment == name || (restricting && same_form(segment, name, folds_case))
+}
+
+/// Whether `segments` start with the place `from`, segment by segment as `same_segment` reads one.
+pub open spec fn starts_under(
+    segments: Seq<String>,
+    from: Seq<String>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segments.len() >= from.len() && forall|at: int|
+        0 <= at < from.len() ==> same_segment(
+            #[trigger] segments[at]@,
+            from[at]@,
+            restricting,
+            folds_case,
+        )
+}
+
+/// The number decimal digits spell, most significant first. Leading zeros add nothing.
+pub open spec fn decimal(digits: Seq<u8>) -> int
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        decimal(digits.drop_last()) * 10 + (digits.last() - b'0')
+    }
+}
+
+pub open spec fn all_digits(text: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < text.len() ==> b'0' <= #[trigger] text[i] <= b'9'
+}
+
+/// The port the transport reads from the text after an authority's `:`: one or more ASCII digits
+/// spelling a number that fits a `u16`. A sign, a space, or any other byte is no port, and nor is
+/// nothing at all (SERVERS-18).
+pub open spec fn port_of(text: Seq<u8>) -> Option<u16> {
+    if text.len() > 0 && all_digits(text) && decimal(text) <= 65535 {
+        Some(decimal(text) as u16)
+    } else {
+        None
+    }
+}
+
+/// Digits spell a number of at least zero.
+pub proof fn digits_spell_no_negative(text: Seq<u8>)
+    requires
+        all_digits(text),
+    ensures
+        decimal(text) >= 0,
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        assert(all_digits(text.drop_last()));
+        digits_spell_no_negative(text.drop_last());
+    }
+}
+
+/// A prefix of digits spells no more than the whole, so a prefix past the largest port means the
+/// whole is past it too.
+pub proof fn a_prefix_of_digits_spells_no_more(text: Seq<u8>, at: int)
+    requires
+        0 <= at <= text.len(),
+        all_digits(text),
+    ensures
+        decimal(text.take(at)) <= decimal(text),
+    decreases text.len() - at,
+{
+    if at < text.len() {
+        let shorter = text.take(at);
+        let longer = text.take(at + 1);
+        assert(longer.drop_last() =~= shorter);
+        assert(all_digits(shorter));
+        digits_spell_no_negative(shorter);
+        assert(b'0' <= longer.last() <= b'9');
+        assert(decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'));
+        assert(decimal(shorter) <= decimal(longer)) by (nonlinear_arith)
+            requires
+                decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'),
+                decimal(shorter) >= 0,
+                longer.last() >= b'0',
+        ;
+        a_prefix_of_digits_spells_no_more(text, at + 1);
+    } else {
+        assert(text.take(at) =~= text);
+    }
+}
+
+/// A rule that restricts is copied beneath a place wherever the same pattern as a grant would be,
+/// so reading more spellings as one name can only widen what a deny or ask rule covers (PERM-7).
+pub proof fn a_restricting_rule_starts_under_wherever_a_grant_does(
+    segments: Seq<String>,
+    from: Seq<String>,
+    folds_case: bool,
+)
+    ensures
+        starts_under(segments, from, false, folds_case) ==> starts_under(
+            segments,
+            from,
+            true,
+            folds_case,
+        ),
+{
 }
 
 /// Whether two held paths are the same bytes. Uninterpreted, and `compare::same_path_buf` is
