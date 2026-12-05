@@ -106,12 +106,19 @@ nobody else. Where a check cannot tell, it warns.
 
 The input is two blocks, the driver's own facts about the content first and the content second.
 The content is written as **one JSON string literal**, so it occupies one physical line whatever
-it holds and a newline in it is written as an escape.
+it holds and a line break in it is written as an escape. A line break here is any character a reader
+may take as the end of a line: line feed, vertical tab, form feed, carriage return, next line
+(U+0085), line separator (U+2028) and paragraph separator (U+2029) are mandatory breaks of the
+Unicode line breaking algorithm (UAX #14), and U+001C to U+001E are listed because line-splitting
+functions such as Python's `str.splitlines` end a line at each. The encoding writes every control
+character in that list as an escape JSON defines, and U+0085, U+2028 and U+2029, which JSON allows
+raw, as `\u0085`, `\u2028` and `\u2029`. The same encoding is applied to the `origin` and `expects`
+strings of the metadata block.
 
 **The containment is that encoding, not the block markers.** The markers are fixed ASCII with no
 nonce, and content may spell them; it cannot put one at the start of a line, because it cannot
-produce a line. Do not replace the encoding with a nonce under the impression the markers are
-what is holding.
+produce a line break of any kind. Do not replace the encoding with a nonce under the impression
+the markers are what is holding.
 
 The last thing in the request is the driver's, after the content rather than only before it, and
 it says both that the block was data and what an answer looks like.
@@ -120,9 +127,11 @@ A check over a picture has no string to encode: the picture goes in a part of it
 [CHECK-15](#CHECK-15) says why nothing mechanical holds it there.
 
 `verified-by: bravebot_core::vetting::encoded_content_occupies_one_line`
+`verified-by: bravebot_core::vetting::the_separators_outside_ascii_are_written_as_escapes`
 `verified-by: bravebot_core::vetting::content_that_spells_the_fence_cannot_forge_one`
 `verified-by: bravebot_core::vetting::a_quote_in_the_content_does_not_end_the_literal`
 `verified-by: bravebot_core::policy::content_that_spells_the_fence_cannot_end_its_own_block`
+`verified-by: bravebot_core::policy::content_that_spells_the_fence_with_unicode_breaks_cannot_end_its_own_block`
 `verified-by: bravebot_core::policy::the_metadata_is_a_separate_block_before_the_content`
 `verified-by: bravebot_core::policy::a_composed_check_input_is_still_quarantined`
 `verified-by: bravebot_agent::vet::control_is_re_asserted_after_the_content`

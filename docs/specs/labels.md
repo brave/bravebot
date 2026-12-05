@@ -69,7 +69,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 79
+      - crates/core/src/policy.rs: 82
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
@@ -110,7 +110,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 73
+      - crates/core/src/policy.rs: 76
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -299,7 +299,7 @@ guards:
   - symbol: Policy::before_vetting
     sites:
       - crates/agent/src/tools.rs: 4
-      - crates/core/src/policy.rs: 10
+      - crates/core/src/policy.rs: 13
   - symbol: ProcessorSpec::instruction
     sites:
       - crates/agent/src/permission_mode.rs: 4
@@ -1660,6 +1660,77 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **Whether a `run` line is refused by a `deny` command rule, or requires approval by an `ask` one,
+  can depend on names in a directory nobody vouched for.** A rule is matched against each stage's
+  program word and complete expanded argv after the compile has expanded the line's patterns
+  ([PERM-1](permissions.md#PERM-1), [PERM-5](permissions.md#PERM-5),
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4)), so a rule that constrains an argument, such as
+  `Bash(cat *.pem)`, is compared with the stage's argv holding the names `incoming/a*` matched. The
+  result of that stage match decides, and the presence of one filename is only one way to make it.
+  The refusal is made at compile time, before any prompt, by `Policy::before_command_rules`, and
+  `Policy::before_plan_rules` gives the same answer for the compiled plan. A planner that writes
+  `cat incoming/a*` is told ``a deny rule in the settings file covers a `cat` command line`` when
+  the stage's complete expanded argv matches the rule, as it does when `incoming/` holds one name
+  and that name begins with `a` and ends in `.pem`, and gets a plan that goes on to the run prompt
+  when the argv does not match. It learns this
+  about the directory with no prompt and no person shown the probe, and finds more by repeating the
+  call with other prefixes. The compile takes the stages of a line in order and checks the command
+  rules after each stage's operands are expanded, so the first stage a deny rule covers stops the
+  compile, and the refusal names that stage's program. On a line of several stages, names in the
+  directory therefore decide which of the line's programs the refusal names, as well as whether
+  there is a refusal: with `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused
+  as a `cat` command line when the `cat` stage's argv matches and as a `wc` command line when it does
+  not. The information per call is bounded by the number of stages on the line plus the outcome with
+  no refusal. The planner wrote every program word and the number of stages, so nothing the refusal
+  spells is new to it, and no operand, name or count is spelled. A single-stage line gives one bit.
+  Both are bounded by the calls the planner makes. A refusal that names no program for the whole
+  line would remove the choice among stages. It is not done, because
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the refusal name the program.
+
+  An ordinary `ask` match does not refuse the line at compile time. A stage whose expanded argv the
+  rule covers makes the line require approval, so the names decide whether the rule requires
+  approval. The run then goes to the permission mode and the confirmer. The 8.3 short-name check is
+  a separate guard that [PERM-5](permissions.md#PERM-5) describes: while a `deny` or `ask` command
+  rule is in force it can refuse a line at compile time, before the permission mode or the
+  confirmer runs. This entry does not widen it. Where the mode answers the run without asking, as
+  bypassing does for every run and auto and accepting runs do for the lines they answer
+  ([permission-modes.md](permission-modes.md)), no question is put and the line is approved. Where
+  the mode has not answered, a person is shown the expanded plan and the sentence the planner is told
+  follows their answer and not a name. A person can decline the run, and their optional note
+  ([PROMPT-12](prompting.md#PROMPT-12)) changes how the refusal ends: with a note the sentence ends
+  with a period, and without one it ends with a follow-up question. That sentence follows the
+  person's answer and carries no name. Where the request needs an interactive answer and nobody can
+  be asked ([PROMPT-9](prompting.md#PROMPT-9)), the line is declined automatically, with no note,
+  and the planner is told `refused: the user did not approve running this. Do not retry the same
+  line; ask what they would prefer.`, while a line that no rule and no other reason asks about
+  runs. The automatic decline is made only when no mode has answered, so what the planner can
+  observe from the names depends on the permission mode, and where it is observable it is one bit
+  per call. That sentence is the same for every automatic decline and carries no name, no count and
+  no program.
+
+  A configured `allow` rule is matched against the same expanded argv, so the names also decide
+  whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+  ([PERM-6](permissions.md#PERM-6)) and no `deny` or `ask` rule covers a stage. Private input, a
+  requested scope, a write, a line that runs outside the workspace root without every stage vouched
+  for, and an assignment come before an `allow` rule in the choice of the approval reason, so they
+  prevent an `allow` rule from answering the approval question, and a `deny` rule is applied at compile
+  time, before any approval question ([MODE-6](permission-modes.md#MODE-6)). A line that runs at the
+  workspace root reaches the rule. Where an `allow` rule does grant the line, no question is put, so
+  the names decide whether the question is put. Where an `allow` rule takes precedence over
+  directory-trust approval, both run the line unasked, but only directory-trust approval applies the
+  per-line closed network profile to an otherwise open session ([RUN-5](tools/run.md#RUN-5)), and a
+  line granted by a rule keeps the network the session had. The names that decide whether a rule
+  matches therefore also decide which network profile the line runs with. The limits are the same:
+  what the planner observes depends on the permission mode, and nothing is spelled.
+
+  The rules are matched against the expanded words because the words as written would let
+  `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells an
+  operand, a name or a count in a refusal or a decline, or chooses the sentence from one of them, is
+  a violation of shape 1 or 3 and is not covered here.
+
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 
 - **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
   called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`

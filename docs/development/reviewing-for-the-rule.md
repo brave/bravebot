@@ -261,6 +261,41 @@ remains is one bit per call, whether the count passed the bound, which
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
 
+The same holds for whether a `run` line is refused by a `deny` command rule, or requires approval by
+an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
+matched against each stage's program word and complete expanded argv, and matching the words as
+written would let `cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
+each stage's operands are expanded and stops at the first stage a deny rule covers, and the refusal
+names that stage's program and no operand. On a line of several stages the names therefore decide
+which of the line's programs the refusal names, so the planner learns a choice among the line's
+stages and not one bit. The planner wrote every program word and the number of stages, so nothing
+the refusal spells is new to it, and a single-stage line gives one bit. A refusal that names no
+program for the whole line would remove the choice, and is not done because CMDLINE-4 has the
+refusal name the program. A line an `ask` rule covers goes to the permission mode and then the
+confirmer: where the mode answers it, no question is put, and otherwise the person is shown the
+expanded plan. A person can decline the run, and their optional note (PROMPT-12) changes how the
+refusal ends, so that sentence follows their answer and not a name. Where the request needs an
+interactive answer and nobody can be asked, the line is declined automatically with no note and the
+planner is told so. What the planner observes therefore depends on the permission mode as well as
+on the names, and the automatic decline gives one bit. An ordinary `ask` match does not refuse the
+line at compile time. The 8.3 short-name check is a separate guard (PERM-5) that can refuse at
+compile time while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is
+matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
+approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
+scope, a write, a line that runs outside the workspace root without every stage vouched for, and an
+assignment come before an `allow` rule in the choice of the approval reason, so they prevent an
+`allow` rule from answering the approval question, and a `deny` rule is applied at compile time, before
+any approval question (MODE-6). Where an `allow` rule grants the line, no question is put, so the
+names decide whether the question is put, with the same limits. Where an `allow` rule takes precedence
+over directory-trust approval, both run the line unasked, but only directory-trust approval applies the
+per-line closed network profile to an otherwise open session (RUN-5), and a line granted by a rule
+keeps the network the session had. The names that decide whether a rule matches therefore also decide
+which network profile the line runs with. The information in each is
+listed in [specs/labels.md](../specs/labels.md) under Known costs. A change
+that spelled an operand, a name or a count in the refusal or the decline, or chose the sentence from
+one of them, would be a violation of shape 1 or 3 and is not covered by this paragraph.
+
 A measurement of file names, lengths and modification times that the driver compares and reduces to
 one bool is not a branch on untrusted content, for the same reason an exit status is not. The work
 record's write signal for a `run` line (`crates/agent/src/workspace/tree_mark.rs`) is one: the

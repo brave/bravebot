@@ -84,7 +84,31 @@ shell: there is none, and a specifier is matched against one stage's program and
 
 A specifier is matched against a **routing** field and nothing else: a path, a stage's argv, a
 host, or a server's alias and tool name. Never a file's contents, never a program's output, never a
-call's arguments, never anything else a turn observed.
+call's arguments, never anything else a turn observed. A stage's argv is routing except for the
+words a pattern in the planner's line expanded to: those are names read out of a directory, and a
+directory nobody vouched for may hold names its author chose. A `deny` or `ask` command rule is
+matched against each stage's program word and complete expanded argv, so which names a pattern
+matches can decide whether a line is refused or requires approval. A line a rule asks about goes to
+the permission mode and then the confirmer: where the mode answers it, no question is put, and
+otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
+nobody can be asked, it is declined automatically with no note and the planner is told so. A person
+who declines instead gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)),
+which changes how the refusal ends. What the planner observes depends
+on the permission mode as well as on the names. A configured `allow` rule is matched against the
+same expanded argv, so the names also decide whether an `allow` rule supplies approval. A line is
+granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
+write, a line that runs outside the workspace root without every stage vouched for, and an
+assignment come before an `allow` rule in the choice of the approval reason, so they prevent an `allow`
+rule from answering the approval question, and a `deny` rule is applied at compile time, before any
+approval question ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no
+question is put, so the names decide whether the question is put, with the same limits. Where an
+`allow` rule takes precedence over directory-trust approval, both run the line unasked, but only
+directory-trust approval applies the per-line closed network profile to an otherwise open session
+([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The names
+that decide whether a rule matches therefore also decide which network profile the line runs with.
+That is recorded under Known costs in
+[labels.md](labels.md#known-costs), and a change that spells such a name to the planner is a
+violation and not covered there.
 
 `WebFetch` takes `domain:` and nothing else, so `WebFetch(domain:example.com)` covers that host and
 its subdomains. A URL prefix would read as covering a path, and the boundary is a label boundary: a
@@ -130,12 +154,20 @@ or `--settings` layer, which is the layering `summaryModel` and the `provider` b
 The rule itself is unaffected: a lower layer's `deny` or `ask` rule decides what it decided before,
 and its `reason` is not read at all.
 
-**Why.** Routing is trusted and public before it reaches any gate, so matching on it is the driver
-deciding from trusted input, which is what the driver is for. A rule matched against observed bytes
-would be the driver branching on untrusted content, whatever the rule said. A reason says why a
-person wrote a rule, and every surface shows it as their words, so a sentence a checkout wrote is
-not read: a checkout could otherwise write in the person's voice about a refusal they did not
-explain.
+**Why.** Routing the planner wrote, or a person typed, is trusted and public before it reaches any
+gate, so matching on it is the driver deciding from trusted input, which is what the driver is for.
+The words a pattern expanded to are not that: the compile reads them from a directory, and a rule
+is compared with the stage's argv holding them, so it takes a decision from names nobody may have
+vouched for. They are matched anyway,
+because the words as written would let `cat incoming/*` pass `Bash(cat *.pem)`. The refusal names the
+program of the first stage a deny rule covers, so on a line of several stages the names also decide
+which of the line's programs it names. The planner wrote every program word and the number of stages, so
+no operand, name or count is spelled, and a single-stage line gives one bit. The entry for a command
+rule under Known costs in labels.md lists this. A rule matched against a file's contents or a
+program's output would be the driver branching on untrusted content, whatever
+the rule said. A reason says why a person wrote a rule, and every surface shows it as their words,
+so a sentence a checkout wrote is not read: a checkout could otherwise write in the person's voice
+about a refusal they did not explain.
 
 `verified-by: bravebot_core::permissions::a_bare_family_name_covers_every_use_of_it`
 `verified-by: bravebot_core::permissions::a_rule_for_one_family_does_not_decide_another`
@@ -562,10 +594,11 @@ same two gates as a denied program, before the program is looked for. The refusa
 an 8.3 short name when the program word is one, and says it runs one when the short name is a word
 under a wrapper, without repeating that word, which may be an operand ([CMDLINE-4](tools/command-line.md#CMDLINE-4)).
 The word after a wrapper can be an operand the shell expanded from a glob, so the refusal tells the
-planner one bit about a name in the directory, as a deny rule matched against the same word does.
-With no such rule in force
-nothing is refused, a program given by a path is not read, and the shape is the one a path word is
-refused for on Windows ([PERM-7](#PERM-7)).
+planner whether a name in the directory has that shape, and names the first such stage's program,
+as a deny rule matched against the same word does
+(the entry for a command rule under Known costs in [labels.md](labels.md#known-costs)). With no such
+rule in force nothing is refused, a program given by a path is not read, and the shape is the one a
+path word is refused for on Windows ([PERM-7](#PERM-7)).
 
 **Why.** Matched against the words run together into one line, `"ls /x"` read as `ls` given `/x`,
 so `Bash(ls *)` stopped the prompt and a script nobody had seen ran unasked. The asymmetry is
@@ -1803,7 +1836,33 @@ against them whole. A wrapper added to the table is a decision about both questi
   by `Bash(touch *)`; the form of the path is not read, so `/usr/bin/touch x` is not. A pattern
   constraining arguments is weaker than it looks, and a `deny` list is not a sandbox:
   [sandboxing.md](sandboxing.md) is what confines a process, and the label on a program's output is
-  what holds regardless.
+  what holds regardless. The arguments are the words after the compile expanded the line's patterns,
+  so a rule that constrains one is matched against a stage's complete expanded argv holding names out
+  of a directory nobody may have vouched for, and which names a pattern matches can decide whether a
+  line is refused or requires approval. A line a rule asks about goes to the permission mode and then
+  the confirmer: where the mode answers it, no question is put, and otherwise a person is shown the
+  expanded plan. Where the request needs an interactive answer and nobody can be asked, it is
+  declined automatically with no note and the planner is told so. A person who declines instead
+  gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)), which changes how the
+  refusal ends. What the planner observes depends on the permission mode.
+  A configured `allow` rule is matched against the same expanded argv, so the names also decide
+  whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+  ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a line that runs outside the
+  workspace root without every stage vouched for, and an assignment come before an `allow` rule in the
+  choice of the approval reason, so they prevent an `allow` rule from answering the approval
+  question, and a `deny` rule is applied at compile time, before any approval question
+  ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+  so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
+  precedence over directory-trust approval, both run the line unasked, but only directory-trust
+  approval applies the per-line closed network profile to an otherwise open session
+  ([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The
+  names that decide whether a rule matches therefore also decide which network profile the line runs
+  with.
+  A refusal by a `deny` rule names the program of the
+  first stage the rule covers, so on a line of several stages the names decide which program it
+  names, and a single-stage line and an automatic decline give one bit. The planner wrote every program word
+  and the number of stages, and no operand, name or count is spelled. This is listed under Known
+  costs in [labels.md](labels.md#known-costs).
 - **A path rule does not reach a program's own file access.** `Read` and `Edit` rules govern the
   tools that read and write files. A program is argv to this agent, so `run cat .env` is checked
   against the `Bash` rules and against the run prompt, not against a `Read` rule covering `.env`.

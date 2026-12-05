@@ -114054,6 +114054,134 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
     );
 }
 
+/// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
+/// `names`, where the planner writes `command` (a line whose patterns name files in `incoming/`)
+/// under the `deny` command rules.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bodies_of_a_glob_line_under_deny_rules(
+    tag: &str,
+    names: &[&str],
+    deny: &[&str],
+    command: &str,
+) -> Vec<String> {
+    let scratch = Scratch::new(tag);
+    std::fs::create_dir(scratch.path.join("incoming")).unwrap();
+    for name in names {
+        std::fs::write(scratch.path.join("incoming").join(name), "one\n").unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    run_calls_under(
+        &workspace,
+        rules(deny, &[], &[]),
+        bravebot_core::trust::TrustStore::new("/work"),
+        &[("run", &json!({ "command": command }).to_string())],
+    )
+}
+
+/// A deny rule that constrains an operand is matched against the names the line's pattern expanded
+/// to, so whether the line is refused depends on names in a directory nobody vouched for. The
+/// refusal spells no name (CMDLINE-4, PERM-1, the known cost in labels.md). Matching the words as
+/// the planner wrote them would pass `cat incoming/a*` under `Bash(cat *.pem)` whatever the
+/// directory holds.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none() {
+    const REFUSAL: &str = "a deny rule in the settings file covers a `cat` command line";
+    // What the planner is told when a line reaches the run prompt and the person (here a double
+    // that approves writes only) does not approve it.
+    const AT_THE_PROMPT: &str = "the user did not approve running this";
+
+    let holding_a_pem = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-pem",
+        &["a.pem"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+    let holding_a_txt = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-txt",
+        &["a.txt"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+
+    let refused = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        refused.contains(REFUSAL),
+        "a name the pattern matched did not make the rule refuse the line: {refused}"
+    );
+    let not_refused = holding_a_txt.last().expect("the round after the call");
+    assert!(
+        !not_refused.contains(REFUSAL),
+        "a rule about `*.pem` refused a line whose pattern matched no such name: {not_refused}"
+    );
+    assert!(
+        not_refused.contains(AT_THE_PROMPT),
+        "a line whose pattern matched no name the rule covers did not reach the run prompt: {not_refused}"
+    );
+    assert!(
+        !refused.contains(AT_THE_PROMPT),
+        "a line the rule refused was also put to the person: {refused}"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
+/// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
+/// directory nobody vouched for decide which of the line's programs the refusal names, and the
+/// information per call is bounded by the number of stages plus the outcome with no refusal
+/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(wc *)` listed before
+/// `Bash(cat *.pem)` on `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal
+/// that names `cat`, and one holding only `a.txt` gets the refusal that names `wc`. The order of the
+/// stages in the line decides, and the order of the rules in the settings does not. No body spells
+/// either name.
+///
+/// Faults it rejects: a refusal that names the first stage of the line whatever the directory
+/// holds (it would name `cat` for `a.txt`), a refusal that names the last stage whatever the
+/// directory holds (it would name `wc` for `a.pem`), and a refusal or any other body that spells a
+/// name the pattern matched.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover() {
+    const NAMES_CAT: &str = "a deny rule in the settings file covers a `cat` command line";
+    const NAMES_WC: &str = "a deny rule in the settings file covers a `wc` command line";
+    let deny = ["Bash(wc *)", "Bash(cat *.pem)"];
+    let line = "cat incoming/a* | wc -l";
+
+    let holding_a_pem =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-pem", &["a.pem"], &deny, line);
+    let holding_a_txt =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-txt", &["a.txt"], &deny, line);
+
+    let first = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        first.contains(NAMES_CAT) && !first.contains(NAMES_WC),
+        "a name the first stage's pattern matched did not make the refusal name `cat`: {first}"
+    );
+    let second = holding_a_txt.last().expect("the round after the refusal");
+    assert!(
+        second.contains(NAMES_WC) && !second.contains(NAMES_CAT),
+        "with no name the first stage's rule covers, the refusal did not name `wc`: {second}"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
 /// A job started from a line with a pattern is accounted for in the planner's words when it ends.
 #[cfg(unix)]
 #[test]
