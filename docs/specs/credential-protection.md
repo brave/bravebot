@@ -1359,6 +1359,8 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_agent::tools::tests::private_values::a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host`
 `verified-by: bravebot_agent::tools::tests::private_values::keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing`
 `verified-by: bravebot_agent::tools::tests::private_values::a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it`
+`verified-by: bravebot_agent::turn::a_redirect_question_says_when_the_url_carries_a_registered_value`
+`verified-by: bravebot_agent::permissions::a_registered_private_value_reaches_the_policy_through_both_constructors`
 `verified-by: bravebot_ui_bridge::wire::a_fetch_carrying_a_registered_value_says_so_on_the_wire`
 `verified-by: bravebot_ui_bridge::wire::a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer`
 

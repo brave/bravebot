@@ -77724,6 +77724,74 @@ fn a_redirect_off_the_approved_host_is_put_to_the_person_and_followed_on_a_yes()
     );
 }
 
+/// CRED-27: the question put for a redirect's host says so when the URL being fetched carries a
+/// registered private value, and does not say so for a URL that carries none. The regression it
+/// rejects is the redirect question built with the flag left false, which sends a URL carrying the
+/// person's address on to a host the server chose with the sentence about it missing from the
+/// prompt. The control URL is allowed by a rule and carries no value, so the first question is not
+/// asked and the hop's flag is read from a request the fixture can tell apart from the other.
+#[test]
+fn a_redirect_question_says_when_the_url_carries_a_registered_value() {
+    let allow = ["WebFetch(domain:127.0.0.1)"];
+    let registered = ["person@example.test"];
+
+    for (path, carries) in [
+        ("/start?e=person%40example.test", true),
+        ("/start?e=nobody", false),
+    ] {
+        let scratch = Scratch::new(&format!("fetch-hop-private-{carries}"));
+        let workspace = Workspace::new(&scratch.path).unwrap();
+
+        // Never reached: the person declines the hop before anything is sent to it.
+        let (site, _requests) =
+            serve_pages(vec![moved_to("https://sentinel-redirect.test/landed")]);
+        let (endpoint, _received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}{path}"}}"#)),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut confirmer = ApprovesFetchesAndWrites {
+            declines_hops: true,
+            ..ApprovesFetchesAndWrites::default()
+        };
+        let task = Task::new("read the start page").with_permissions(
+            rules(&[], &[], &allow).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(registered),
+            ),
+        );
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            confirmer.hops.len(),
+            1,
+            "{path}: the redirect was not put to the person, so nothing here was tested"
+        );
+        assert_eq!(
+            confirmer.hop_private_values,
+            [carries],
+            "{path}: the redirect question did not match what the URL carried"
+        );
+        assert_eq!(
+            confirmer.asked_private_values,
+            if carries { vec![true] } else { Vec::new() },
+            "{path}: the first question did not match what the URL carried, or an allow rule \
+             did not answer the control"
+        );
+    }
+}
+
 /// FETCH-3, FETCH-4: a redirect's question is asked with a yes and a no. The host a server
 /// chose is not one a person was shown in the planner's URL, so it is never kept for the session,
 /// and a fetch of it later is asked again. `localhost` is a name other than the `127.0.0.1` the
@@ -79594,6 +79662,10 @@ struct ApprovesFetchesAndWrites {
     declines_hops: bool,
     /// The URL each of those questions carried: the one that was approved, not where it led.
     hop_urls: Vec<String>,
+    /// Whether each question about a planner's URL said it carries a registered private value.
+    asked_private_values: Vec<bool>,
+    /// Whether each question about a redirect's host said the same.
+    hop_private_values: Vec<bool>,
     /// Words sent with each answer to a write.
     note: Option<&'static str>,
     /// Run when a write is put to it, as something else on the machine can act while a person
@@ -79692,6 +79764,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         if let Some(from) = &request.redirected_from {
             self.hops.push((request.host.clone(), from.clone()));
             self.hop_urls.push(request.url.clone());
+            self.hop_private_values.push(request.private_value);
             return if self.declines_hops {
                 bravebot_agent::Decision::Reject
             } else {
@@ -79700,6 +79773,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         }
         self.asked.push(request.url.clone());
         self.hosts.push(request.host.clone());
+        self.asked_private_values.push(request.private_value);
         bravebot_agent::Decision::Approve
     }
 
