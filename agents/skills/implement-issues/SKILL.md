@@ -70,7 +70,7 @@ itself.
   review wait is running. After a context summary, "continue" means carry on from the ledger. The
   only other stops are a commit that will not sign, a pull request that someone merged or closed
   (step 7), three failed rounds of CI, and the review limits in step 8. A pull request is not
-  finished while netzenbot-reviewer's review of the head asks for changes. A group that needs the
+  finished while a reviewer's review of the head asks for changes. A group that needs the
   person (a locked worktree, a declined call)
   is blocked alone: record it and carry on with the rest.
 - **Decide, record, continue.** Do not stop to ask. Use the best reading of the code, the specs and
@@ -518,10 +518,11 @@ Mark the items `done`.
 ## 8. Wait for the checks and the review
 
 The pull request is not done when it is opened. It is done when the checks have finished and
-netzenbot-reviewer has reviewed the current head and asks for nothing, or a limit below ends the
+a reviewer has reviewed the current head and asks for nothing, or a limit below ends the
 wait. A review fix is a push, so each one starts this step again.
 
-**Checks.** `... review <pr>` asks netzenbot-reviewer for a review, then `... ci <pr> --wait` with
+**Checks.** `... review <pr>` asks for a review (each account that has reviewed the pull request, else
+netzenbot-reviewer), then `... ci <pr> --wait` with
 `deadline_seconds: 600`. The wait also ends, with exit 3, when a reviewer writes a thread comment or
 a review that asks for a change while it runs. Then do not wait out the checks: run the fix round
 below for that feedback, and wait again after its push. On a failure, fix it as steps 3 and 5 of the pr-fix skill say, in the
@@ -533,7 +534,8 @@ left.
 
 **The verdict.** Read it for the current head with
 `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,reviews,reviewRequests`
-(`scopes: ["remote"]`). Only a review by netzenbot-reviewer made at `headRefOid` counts: a push makes
+(`scopes: ["remote"]`). Only a review made at `headRefOid` by an account that reviewed this pull request
+(or netzenbot-reviewer, where none has) counts: a push makes
 every earlier review a review of different code, so the verdict after a push is pending until the
 reviewer looks again. Reviews in the `PENDING` (never submitted) or `DISMISSED` state say nothing
 about the code and are ignored.
