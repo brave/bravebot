@@ -730,6 +730,7 @@ fn an_advisor_nothing_is_configured_to_answer_is_refused_and_the_held_one_stays(
 /// Rejects leaving `Serving::BedrockWithoutAModel` out of the answers `set_advisor` refuses on,
 /// which takes the name and offers the planner a tool whose every call fails.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_advisor_with_bedrock_on_and_no_tier_model_is_refused_and_the_held_one_stays() {
     let config = Config::from_lookup(|key| match key {
         "SERVICES_KEY_AICHAT" => Some("test-key".into()),

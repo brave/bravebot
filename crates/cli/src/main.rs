@@ -5760,6 +5760,7 @@ mod tests {
     /// `put_processor_model_in_force` refuses on, which puts a name in force that no service answers
     /// and fails at the first processor step.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run() {
         let mut config = Config::from_lookup(|key| match key {
             "SERVICES_KEY_AICHAT" => Some("test-key".into()),
