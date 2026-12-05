@@ -367,8 +367,9 @@ while it waits for the session to send, so it leaves when its input ends or `/de
 though the session sends nothing and nothing wakes its read.
 
 `bravebot attach` waits for the process to accept the attachment and answer `ok`, `attached` or
-`stopping`, and the wait ends at one fixed deadline of ten seconds, counted from the moment the
-terminal sends its first line. The deadline covers the whole read of the answer's first line, so a
+`stopping`, and the wait ends at one fixed deadline of ten seconds, counted from just before the
+terminal sends its first line. The write of that line is not bounded. The deadline covers the
+whole read of the answer's first line, so a
 process that sends bytes and never ends the line is cut off at the same time as one that sends
 nothing, and each byte received leaves the deadline where it was. When the deadline passes the
 terminal closes the connection and `attach` fails with a sentence that names the session and says it
