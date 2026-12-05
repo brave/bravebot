@@ -1,0 +1,1003 @@
+//! RUN-2, RUN-4 and RUN-5 through a whole turn: a pipeline of several stages is approved as the
+//! plan that executes, and what it prints is labelled by what was vouched for, whatever else was
+//! approved in the same turn.
+//!
+//! The unit tests hold each guarantee alone: the policy tests hold the endorsement, the vouching
+//! and the label, and the exec tests hold the pipeline. None of them holds that the plan a person
+//! is shown at the prompt is the plan that runs, or that the label the trail states for a
+//! multi-stage line is the label of every one of its stages. These tests drive `run` through
+//! `turn::resume` with a scripted model and read what the turn leaves behind: what the confirmer
+//! was asked, the trail's `grant` and `provenance` entries, and the requests the planner was sent.
+//! Where a test says so it also reads a file a line wrote (`upper.txt`, `fed.txt`), to show which
+//! plan ran. The requests carry what a program printed only where the line was vouched for, and
+//! the tests assert both that they do and that they do not for any other line.
+//!
+//! The trail's `provenance` entry is the assertion point for a line's label, and the planner's
+//! request is the second one: output of a line nobody vouched for is behind a reference, and
+//! output of a vouched line is the text itself, so its presence or absence in a request shows the
+//! label the driver acted on.
+//!
+//! No confinement is involved, so none of these depends on the platform's sandbox; the programs
+//! they start (`echo`, `tr`, `cat`, `sh`) are the ones every Unix has, so the file is Unix only.
+#![cfg(unix)]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "a file that is not there yet is removed before a test writes it, and a test fails by panicking"
+)]
+
+use bravebot_agent::confirm::{RunDecision, RunRequest};
+use bravebot_agent::turn::{self, Task};
+use bravebot_agent::{Confirmer, Workspace};
+use bravebot_core::cancel::Cancel;
+use bravebot_core::event::{Event, RecordingSink};
+use bravebot_core::label::Label;
+use bravebot_core::permissions::{Anchors, Permissions};
+use bravebot_core::programs::{Command, TrustedPrograms};
+use std::collections::VecDeque;
+use std::path::Path;
+
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+use mock_model::{
+    Scratch, answers::Answers, config_for, reply_with, serve_sequence, tool_request, trust_of,
+};
+
+/// A confirmer that answers the first runs it is asked about as it was told, in order, and every
+/// later run with `after`. Everything else is [`Answers`], which approves the exposing reads,
+/// writes, read output, vetted reads, fetches, servers, manifests, vouches and tool lists it is
+/// asked about, and refuses MCP calls, paths, hosts, messages and moves.
+struct Scripted {
+    answers: Answers,
+    queue: VecDeque<RunDecision>,
+    after: RunDecision,
+}
+
+impl Scripted {
+    fn new(queue: impl IntoIterator<Item = RunDecision>, after: RunDecision) -> Self {
+        Self {
+            answers: Answers::new(after.clone()),
+            queue: queue.into_iter().collect(),
+            after,
+        }
+    }
+}
+
+impl Confirmer for Scripted {
+    fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
+        self.answers.run = self.queue.pop_front().unwrap_or_else(|| self.after.clone());
+        self.answers.confirm_run(request)
+    }
+    fn confirm_exposing_read(
+        &mut self,
+        request: &bravebot_agent::confirm::ExposureRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_exposing_read(request)
+    }
+    fn confirm_write(
+        &mut self,
+        request: &bravebot_agent::confirm::WriteRequest,
+    ) -> bravebot_agent::confirm::WriteDecision {
+        self.answers.confirm_write(request)
+    }
+    fn confirm_read_output(
+        &mut self,
+        request: &bravebot_agent::confirm::OutputRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_read_output(request)
+    }
+    fn confirm_vetted_read(
+        &mut self,
+        request: &bravebot_agent::confirm::VetRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_vetted_read(request)
+    }
+    fn confirm_fetch(
+        &mut self,
+        request: &bravebot_agent::confirm::FetchRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_fetch(request)
+    }
+    fn confirm_server(
+        &mut self,
+        request: &bravebot_agent::confirm::ServerRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_server(request)
+    }
+    fn confirm_manifest(
+        &mut self,
+        request: &bravebot_agent::confirm::ManifestRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_manifest(request)
+    }
+    fn confirm_vouch(
+        &mut self,
+        request: &bravebot_agent::confirm::VouchRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_vouch(request)
+    }
+    fn confirm_tool_list(
+        &mut self,
+        request: &bravebot_agent::confirm::ToolListRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_tool_list(request)
+    }
+    fn confirm_mcp_call(
+        &mut self,
+        request: &bravebot_agent::confirm::McpCallRequest,
+    ) -> bravebot_agent::confirm::CallDecision {
+        self.answers.confirm_mcp_call(request)
+    }
+    fn confirm_path(
+        &mut self,
+        request: &bravebot_agent::confirm::PathRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_path(request)
+    }
+    fn confirm_host(
+        &mut self,
+        request: &bravebot_agent::confirm::HostRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_host(request)
+    }
+    fn confirm_message(
+        &mut self,
+        request: &bravebot_agent::confirm::MessageRequest,
+    ) -> bravebot_agent::confirm::MessageDecision {
+        self.answers.confirm_message(request)
+    }
+    fn confirm_move(
+        &mut self,
+        request: &bravebot_agent::confirm::MoveRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        self.answers.confirm_move(request)
+    }
+    fn ask_user(&mut self, asking: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
+        self.answers.ask_user(asking)
+    }
+    fn interjection(&mut self) -> Option<String> {
+        self.answers.interjection()
+    }
+}
+
+/// What one scripted turn left behind. The planner's requests hold the output of a vouched line as
+/// text and of any other line as a reference; nothing else here holds a byte a program printed.
+struct Turned {
+    /// What the confirmer was asked about a run, in order.
+    asked: Vec<RunRequest>,
+    /// The trail, in order.
+    trail: Vec<Event>,
+    /// Every request the model received. The first holds the task, the next one each tool result.
+    bodies: Vec<String>,
+    /// What the session has vouched for when the turn ends.
+    programs: TrustedPrograms,
+}
+
+impl Turned {
+    /// How many endorsements of a plan were issued, and how many were consumed by a run.
+    fn endorsements(&self) -> (usize, usize) {
+        let count = |wanted: &str| {
+            self.trail
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        Event::GatePassed { gate: "grant", detail } if detail.starts_with(wanted)
+                    )
+                })
+                .count()
+        };
+        (
+            count("endorsed run.plan"),
+            count("consumed endorsement for run.plan"),
+        )
+    }
+
+    /// The label each `run` line's `provenance` entry states for its output, in order.
+    fn labels(&self) -> Vec<String> {
+        self.trail
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "provenance",
+                    detail,
+                } => detail
+                    .strip_prefix("run: output labelled ")?
+                    .split_once(", ")
+                    .map(|(label, _)| label.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The result the planner was sent for its `n`th call (from 0), which is the request after it.
+    fn result_of(&self, call: usize) -> &str {
+        self.bodies
+            .get(call + 1)
+            .map(String::as_str)
+            .unwrap_or_else(|| panic!("no request after call {call}: {} bodies", self.bodies.len()))
+    }
+}
+
+/// The settings a turn is run under.
+struct Settings {
+    programs: TrustedPrograms,
+    permissions: Permissions,
+    /// A state directory and a session, where a test records an answer past the turn.
+    remembering: Option<(std::path::PathBuf, String)>,
+}
+
+impl Settings {
+    fn none() -> Self {
+        Self {
+            programs: TrustedPrograms::new(),
+            permissions: Permissions::default(),
+            remembering: None,
+        }
+    }
+
+    fn vouching(programs: Vec<Command>) -> Self {
+        Self {
+            programs: TrustedPrograms::from_iter(programs),
+            ..Self::none()
+        }
+    }
+}
+
+/// One turn in `work`, a trusted directory whose startup answer did not say confined lines run, in
+/// which the planner makes each call of `calls` to `run` in order and then says it is done.
+///
+/// The turn confines none of its runs, so what asks, and what a line prints is labelled, is the
+/// approval and the vouching and not the platform.
+fn turn_making(
+    work: &Path,
+    calls: &[serde_json::Value],
+    confirmer: &mut Scripted,
+    settings: Settings,
+) -> Turned {
+    let _starting = SCRIPT_WRITES
+        .read()
+        .unwrap_or_else(|held| held.into_inner());
+    let workspace = Workspace::new(work).expect("workspace");
+    let mut replies: Vec<String> = calls
+        .iter()
+        .map(|call| tool_request("run", &call.to_string()))
+        .collect();
+    replies.push(reply_with("done"));
+    let (endpoint, received) = serve_sequence(replies);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut task = Task::new("run it").with_permissions(settings.permissions);
+    if let Some((home, session)) = settings.remembering {
+        task = task.with_home(Some(home)).remembering(Some(session));
+    }
+    let trust = trust_of(&workspace, false);
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::Conversation::new(),
+        confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        settings.programs,
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.as_ref().expect("the turn runs");
+    Turned {
+        asked: std::mem::take(&mut confirmer.answers.runs),
+        trail: sink.events().to_vec(),
+        bodies: received.try_iter().collect(),
+        programs: completed.decisions.programs,
+    }
+}
+
+/// A vouched entry for `program` under `args`, given in `tree`, as a run looks it up.
+///
+/// The entry holds the path the plan starts the program by and the canonical spelling of `tree`,
+/// which is the one a run's directory comes back in: an entry spelled any other way names a tree
+/// no run is ever in, so it would cover nothing and a test resting on it would pass for the wrong
+/// reason. Each test also asserts that its control is not asked about, so an entry that matched
+/// nothing is found there.
+fn vouched_in(program: &str, args: &[&str], tree: &Path) -> Command {
+    let found = bravebot_agent::programs::find(program, tree).expect("the program exists");
+    Command::new(
+        found.resolved,
+        args.iter().map(|arg| arg.to_string()).collect(),
+        tree.canonicalize().expect("the tree exists"),
+    )
+    .started_as(found.started_as)
+}
+
+fn run_of(command: &str) -> serde_json::Value {
+    serde_json::json!({ "command": command })
+}
+
+fn the_stages(request: &RunRequest) -> Vec<(String, Vec<String>)> {
+    request
+        .plan
+        .steps()
+        .iter()
+        .map(|step| (step.program.clone(), step.args.clone()))
+        .collect()
+}
+
+fn untrusted_private() -> String {
+    Label::untrusted_private().to_string()
+}
+
+fn trusted_private() -> String {
+    Label::trusted_private().to_string()
+}
+
+/// RUN-2, RUN-4 and RUN-5 through a turn, the walking skeleton: a two-stage line is put to the
+/// person as the two stages it compiled to, the approval is issued for that plan and spent by the
+/// run, the programs run, and what they printed is stated as `(U,priv)` and reaches the planner as
+/// a reference and not as bytes.
+///
+/// The controls are what stop this passing for the wrong reason. The output file holds the
+/// uppercased text, so both stages ran in the order the prompt showed and the approval was acted
+/// on, and the planner's request carries the call's own words, lowercase, so the absence of the
+/// uppercase text is not an absence of everything. The same two stages, each vouched for, are the
+/// control that the label is not `(U,priv)` for every line.
+#[test]
+fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private() {
+    let scratch = Scratch::new("run-approval-skeleton");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let workspace = Workspace::new(&work).expect("workspace");
+    let line = "echo alpha | tr a-z A-Z > upper.txt";
+
+    let mut person = Scripted::new(
+        [RunDecision::approve(), RunDecision::approve()],
+        RunDecision::reject(),
+    );
+    // The second line prints `bmqib`, which the planner's own words never spell, so the absence of
+    // it below can fail: the first line prints nothing, its stdout going to the file.
+    let printing = "echo alpha | tr a-z b-z";
+    let turned = turn_making(
+        &work,
+        &[run_of(line), run_of(printing)],
+        &mut person,
+        Settings::none(),
+    );
+
+    let [request, printed] = turned.asked.as_slice() else {
+        panic!("the lines were asked about {} times", turned.asked.len());
+    };
+    assert_eq!(
+        the_stages(printed)[1],
+        ("tr".to_string(), vec!["a-z".to_string(), "b-z".to_string()]),
+        "the second question was not about the line that prints"
+    );
+    assert_eq!(
+        the_stages(request),
+        [
+            ("echo".to_string(), vec!["alpha".to_string()]),
+            ("tr".to_string(), vec!["a-z".to_string(), "A-Z".to_string()]),
+        ],
+        "the prompt did not show the two stages the line compiled to, in order"
+    );
+    for step in request.plan.steps() {
+        assert!(
+            step.resolved.is_absolute(),
+            "{} was not resolved before it was put to the person: {:?}",
+            step.program,
+            step.resolved
+        );
+    }
+    assert_eq!(request.plan.directory, workspace.root());
+    assert_eq!(request.plan.writes, [workspace.root().join("upper.txt")]);
+    assert!(request.plan.stdin.is_none());
+    assert!(!request.feeds_a_reference());
+
+    assert_eq!(
+        std::fs::read_to_string(work.join("upper.txt")).expect("the line ran"),
+        "ALPHA\n",
+        "the approved plan did not run, or ran its stages in another order"
+    );
+    assert_eq!(
+        turned.endorsements(),
+        (2, 2),
+        "one approval was not issued for each plan and spent by its run"
+    );
+    assert_eq!(turned.labels(), [untrusted_private(), untrusted_private()]);
+    assert!(
+        turned.programs.is_empty(),
+        "a one-shot yes vouched for a program"
+    );
+    let told = turned.result_of(0);
+    assert!(
+        told.contains("It exited 0."),
+        "the planner was not told the line succeeded: {told}"
+    );
+    assert!(
+        told.contains("ref:"),
+        "the planner was not handed a reference to the output: {told}"
+    );
+    let told = turned.result_of(1);
+    assert!(
+        told.contains("It exited 0.") && told.contains("ref:"),
+        "the line that prints was not run, or not handed back as a reference: {told}"
+    );
+    assert!(
+        !told.contains("bmqib") && !told.contains("BMQIB"),
+        "what the line printed reached the planner: {told}"
+    );
+
+    // The control: the same two stages, each vouched for, with no redirection to ask about. What
+    // they print is the planner's to read, which is what makes the absence above mean something.
+    let line = "echo alpha | tr a-z A-Z";
+    let vouched = Settings::vouching(vec![
+        vouched_in("echo", &["alpha"], &work),
+        vouched_in("tr", &["a-z", "A-Z"], &work),
+    ]);
+    let mut person = Scripted::new([], RunDecision::reject());
+    let turned = turn_making(&work, &[run_of(line)], &mut person, vouched);
+    assert!(
+        turned.asked.is_empty(),
+        "a line whose every stage was vouched for was asked about, so the entries did not match"
+    );
+    assert_eq!(turned.endorsements(), (1, 1));
+    assert_eq!(turned.labels(), [trusted_private()]);
+    let told = turned.result_of(0);
+    assert!(told.contains("It exited 0."));
+    assert!(
+        told.contains("ALPHA"),
+        "what the vouched line printed was not handed to the planner as text: {told}"
+    );
+}
+
+/// Rules as a settings file would carry them. A rule that does not parse is dropped, and a test
+/// resting on a dropped rule would pass by matching nothing.
+fn allowing(allow: &[&str]) -> Permissions {
+    let owned: Vec<String> = allow.iter().map(|rule| rule.to_string()).collect();
+    let (permissions, rejected) = Permissions::parse(&[], &[], &owned, &Anchors::none());
+    assert!(rejected.is_empty(), "a rule in this test did not parse");
+    permissions
+}
+
+/// RUN-5 and RUN-4 through a turn: stages vouched for one line at a time are covered when a later
+/// line joins them, in either order, and what the joined line prints is `(T,priv)`. A joined line
+/// with one stage nobody vouched for is asked about and, after a one-shot yes, prints `(U,priv)`
+/// and leaves the vouched stages as they were: the yes vouches for nothing.
+///
+/// This is the recombination control for the approval cases below, which a fixture that refused
+/// every line it had not seen whole would fail. It rejects a driver that records a vouch for the
+/// line and not for its stages (the joined line would ask), one that treats a vouch as covering
+/// any line containing a vouched stage (the line with `tr a-z b-z` would not ask), and one that
+/// lets a stage's vouch label the whole line (the line with the unvouched stage would print
+/// `(T,priv)`).
+#[test]
+fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines() {
+    let scratch = Scratch::new("run-approval-recombine");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+
+    let mut person = Scripted::new(
+        [
+            RunDecision::approve_always(),
+            RunDecision::approve_always(),
+            RunDecision::approve(),
+        ],
+        RunDecision::reject(),
+    );
+    let turned = turn_making(
+        &work,
+        &[
+            run_of("echo alpha"),
+            run_of("tr a-z A-Z"),
+            run_of("echo alpha | tr a-z A-Z"),
+            run_of("tr a-z A-Z | echo alpha"),
+            run_of("echo alpha | tr a-z b-z"),
+        ],
+        &mut person,
+        Settings::none(),
+    );
+
+    let lines: Vec<Vec<(String, Vec<String>)>> = turned.asked.iter().map(the_stages).collect();
+    assert_eq!(
+        lines.len(),
+        3,
+        "the two vouched lines and the one with an unvouched stage were not the lines asked \
+         about: {lines:#?}"
+    );
+    assert_eq!(
+        lines[2],
+        [
+            ("echo".to_string(), vec!["alpha".to_string()]),
+            ("tr".to_string(), vec!["a-z".to_string(), "b-z".to_string()]),
+        ],
+        "the third question was not about the line with the stage nobody vouched for"
+    );
+    assert_eq!(
+        turned.labels(),
+        [
+            trusted_private(),
+            trusted_private(),
+            trusted_private(),
+            trusted_private(),
+            untrusted_private(),
+        ],
+        "the label of each line was not that of its stages: vouched ones trusted, and the line \
+         with one unvouched stage untrusted"
+    );
+    assert_eq!(turned.endorsements(), (5, 5));
+    assert_eq!(
+        turned.programs.len(),
+        2,
+        "the vouched programs are not exactly the two the person said always to, or the one-shot \
+         yes vouched for the third stage"
+    );
+    for call in 0..5 {
+        assert!(
+            turned.result_of(call).contains("It exited 0."),
+            "call {call} did not run: {}",
+            turned.result_of(call)
+        );
+    }
+    // The request carries every earlier result as well, so only the newest result of a call is
+    // searched. The vouched lines' output is the planner's to read, and the line with an unvouched
+    // stage is the only one whose output is behind a reference.
+    let newest = |call: usize| {
+        turned
+            .result_of(call)
+            .rsplit("Result of run")
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // Only the uppercased text is searched for: the lowercase `alpha` is also in the line the
+    // result names, so it would not show that the output itself was handed over.
+    assert!(
+        newest(2).contains("ALPHA"),
+        "what the vouched line printed was not handed to the planner as text: {}",
+        newest(2)
+    );
+    let newest = newest(4);
+    assert!(
+        newest.contains("It exited 0.") && newest.contains("ref:"),
+        "the newest result was not found: {newest}"
+    );
+    assert!(
+        !newest.contains("bmqib") && !newest.contains("ALPHA"),
+        "what the line with an unvouched stage printed reached the planner: {}",
+        newest
+    );
+}
+
+/// RUN-2 through a turn: the person's yes is for the plan they were shown. A line that differs in
+/// one stage, its argument, the order of its stages, the directory it runs in or the file it
+/// writes is a different plan, so it is put to the person again, and a refusal leaves it
+/// unrun and unendorsed.
+///
+/// Each variant is the line `echo alpha | tr a-z A-Z > upper.txt` with one thing changed, and each
+/// pair is checked to differ in the plan's canonical form, which is what an endorsement is bound
+/// to, so a variant that compiled to the same plan could not pass. The first answer is a yes and
+/// every later one a refusal. The control is the same pairs under a yes for both, which run:
+/// each variant is a line that works, so the refusal is the person's and not a failure.
+///
+/// It rejects a driver that takes the yes for the first line as the answer to the next one, and
+/// one that endorses the second line without asking. The plan a person endorses is the plan
+/// `exec` runs because both are one value in `run_line`; the endorsement's key is the policy
+/// unit tests' subject.
+#[test]
+fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
+    let scratch = Scratch::new("run-approval-changed");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(work.join("sub")).expect("work");
+    let original = "echo alpha | tr a-z A-Z > upper.txt";
+    // (what changed, the second call, the file the second plan would write if it ran)
+    let variants: [(&str, serde_json::Value, &str); 5] = [
+        (
+            "a stage",
+            run_of("echo alpha | cat > upper.txt"),
+            "upper.txt",
+        ),
+        (
+            "an argument",
+            run_of("echo alpha | tr a-z a-z > upper.txt"),
+            "upper.txt",
+        ),
+        (
+            "the order of the stages",
+            run_of("tr a-z A-Z | echo alpha > upper.txt"),
+            "upper.txt",
+        ),
+        (
+            "the directory",
+            serde_json::json!({ "command": original, "directory": "sub" }),
+            "sub/upper.txt",
+        ),
+        (
+            "the destination",
+            run_of("echo alpha | tr a-z A-Z > lower.txt"),
+            "lower.txt",
+        ),
+    ];
+
+    for (changed, second, lands) in variants {
+        let _ = std::fs::remove_file(work.join("upper.txt"));
+        let _ = std::fs::remove_file(work.join("lower.txt"));
+        let _ = std::fs::remove_file(work.join("sub/upper.txt"));
+        let calls = [run_of(original), second];
+
+        let mut person = Scripted::new([RunDecision::approve()], RunDecision::reject());
+        let turned = turn_making(&work, &calls, &mut person, Settings::none());
+        let [first, next] = turned.asked.as_slice() else {
+            panic!("{changed}: {} questions, not two", turned.asked.len());
+        };
+        assert_ne!(
+            first.plan.canonical(),
+            next.plan.canonical(),
+            "{changed}: the variant compiled to the same plan, so it proves nothing"
+        );
+        // The first plan writes `ALPHA\n`. The stage, argument and order variants write `alpha\n`
+        // to the same file if they run, so the file holding the first plan's bytes is what shows
+        // the refused plan did not run; the other two write to a file of their own.
+        assert_eq!(
+            std::fs::read_to_string(work.join("upper.txt")).expect("the approved plan did not run"),
+            "ALPHA\n",
+            "{changed}: the approved plan did not run, or the refused plan overwrote its file"
+        );
+        let landed = work.join(lands);
+        assert!(
+            lands == "upper.txt" || !landed.exists(),
+            "{changed}: the refused plan wrote {lands}"
+        );
+        assert!(
+            turned
+                .result_of(1)
+                .contains("refused: the user did not approve running this"),
+            "{changed}: the changed plan was not refused: {}",
+            turned.result_of(1)
+        );
+        assert_eq!(
+            turned.endorsements(),
+            (1, 1),
+            "{changed}: the changed plan was endorsed"
+        );
+        assert_eq!(turned.labels(), [untrusted_private()], "{changed}");
+
+        // The control: a yes to both runs both.
+        let _ = std::fs::remove_file(work.join("upper.txt"));
+        let mut person = Scripted::new([], RunDecision::approve());
+        let turned = turn_making(&work, &calls, &mut person, Settings::none());
+        assert_eq!(turned.asked.len(), 2, "{changed}");
+        assert!(
+            landed.exists(),
+            "{changed}: the control did not write {lands}, so the refusal above is not the person's"
+        );
+        if lands == "upper.txt" {
+            assert_ne!(
+                std::fs::read_to_string(&landed).expect("the control wrote the file"),
+                "ALPHA\n",
+                "{changed}: the variant writes the first plan's bytes, so the check above cannot \
+                 tell it ran"
+            );
+        }
+        assert_eq!(turned.endorsements(), (2, 2), "{changed}");
+        assert_eq!(
+            turned.labels(),
+            [untrusted_private(), untrusted_private()],
+            "{changed}"
+        );
+    }
+}
+
+/// Held shared by every turn and exclusively while a script is written. A program another test's
+/// turn starts while a script's write handle is open can inherit the handle, and executing the
+/// script then fails with "text file busy" on Linux, so no turn starts a program during a write.
+static SCRIPT_WRITES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// An executable that a link leads to, written as `body`.
+fn a_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let _writing = SCRIPT_WRITES
+        .write()
+        .unwrap_or_else(|held| held.into_inner());
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).expect("script");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// RUN-2 through a turn: the same words resolving to another executable are another plan. The line
+/// `./tool` is approved while `tool` leads to one script, the link is then repointed by a line the
+/// person also approved, and the next `./tool` is put to the person again and, refused, starts
+/// the other script. The two plans have the same program word, arguments and directory and differ
+/// only in the file the program resolved to.
+///
+/// The control is the first script, which ran under the first yes, and the third line's own plan,
+/// which is shown the second file. It rejects an approval keyed to the words of the line.
+#[test]
+fn a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file() {
+    let scratch = Scratch::new("run-approval-resolved");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    a_script(&work.join("first.sh"), "echo one > ran-first");
+    a_script(&work.join("second.sh"), "echo two > ran-second");
+    std::os::unix::fs::symlink("first.sh", work.join("tool")).expect("link");
+
+    let mut person = Scripted::new(
+        [RunDecision::approve(), RunDecision::approve()],
+        RunDecision::reject(),
+    );
+    let turned = turn_making(
+        &work,
+        &[
+            run_of("./tool"),
+            run_of("ln -sf second.sh tool"),
+            run_of("./tool"),
+        ],
+        &mut person,
+        Settings::none(),
+    );
+
+    let [before, _, after] = turned.asked.as_slice() else {
+        panic!("{} questions, not three", turned.asked.len());
+    };
+    let (before_step, after_step) = (before.plan.steps()[0], after.plan.steps()[0]);
+    assert_eq!(before_step.program, after_step.program);
+    assert_eq!(before_step.args, after_step.args);
+    assert_eq!(before.plan.directory, after.plan.directory);
+    assert_ne!(
+        before_step.resolved, after_step.resolved,
+        "the link was not repointed, so the plans are not told apart by the file they resolve to"
+    );
+    assert_ne!(before.plan.canonical(), after.plan.canonical());
+    assert!(
+        work.join("ran-first").exists(),
+        "the approved line did not run"
+    );
+    assert!(
+        !work.join("ran-second").exists(),
+        "the second script ran under a yes given for the first"
+    );
+    assert!(
+        turned
+            .result_of(2)
+            .contains("refused: the user did not approve running this"),
+        "{}",
+        turned.result_of(2)
+    );
+    assert_eq!(turned.endorsements(), (2, 2));
+
+    // The control: the link now leads to the second script, and a yes to `./tool` runs it, so the
+    // absence of `ran-second` above is the refusal's and not a script that cannot run.
+    let _ = std::fs::remove_file(work.join("ran-first"));
+    let mut person = Scripted::new([], RunDecision::approve());
+    let turned = turn_making(&work, &[run_of("./tool")], &mut person, Settings::none());
+    assert_eq!(turned.asked.len(), 1);
+    assert!(turned.result_of(0).contains("It exited 0."));
+    assert_eq!(
+        std::fs::read_to_string(work.join("ran-second")).expect("the approved line ran"),
+        "two\n",
+        "the second script did not run when it was approved, so its absence above proves nothing"
+    );
+    assert!(
+        !work.join("ran-first").exists(),
+        "the repointed link started the first script"
+    );
+}
+
+/// RUN-5 and RUN-4 through a turn: an `allow` rule written in advance stops the question for a
+/// pipeline and leaves its output `(U,priv)`, and a line the rule does not cover is asked about.
+/// A remembered line (`approve_and_record`) does the same in a later session for the same line
+/// only. Neither vouches for a program.
+///
+/// The controls are the same line vouched for, which prints `(T,priv)`, so the label assertion
+/// can fail, and the line a rule does not cover, which asks, so the silence is the rule's. It
+/// rejects an answer that stops the asking and also trusts the output, which would turn a line in
+/// a settings file into a way to label what a program printed as the person's.
+#[test]
+fn an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted() {
+    let scratch = Scratch::new("run-approval-permission-only");
+    let work = scratch.path.join("work");
+    let home = scratch.path.join("home");
+    for directory in [&work, &home] {
+        std::fs::create_dir_all(directory).expect("directory");
+    }
+    let line = "echo alpha | tr a-z A-Z";
+
+    let mut person = Scripted::new([], RunDecision::reject());
+    let ruled = Settings {
+        permissions: allowing(&["Bash(echo *)", "Bash(tr *)"]),
+        ..Settings::none()
+    };
+    let turned = turn_making(
+        &work,
+        &[run_of(line), run_of("echo alpha | cat")],
+        &mut person,
+        ruled,
+    );
+    assert_eq!(
+        turned.asked.len(),
+        1,
+        "the line the rules cover was asked about, or the one they do not cover was not: {:#?}",
+        turned.asked.iter().map(the_stages).collect::<Vec<_>>()
+    );
+    assert_eq!(the_stages(&turned.asked[0])[1].0, "cat");
+    assert!(turned.result_of(0).contains("It exited 0."));
+    assert_eq!(
+        turned.labels(),
+        [untrusted_private()],
+        "a line a rule answered was labelled as more than a line nobody vouched for"
+    );
+    assert!(turned.programs.is_empty());
+
+    let remembering = |session: &str| Settings {
+        remembering: Some((home.clone(), session.to_string())),
+        ..Settings::none()
+    };
+    let mut person = Scripted::new([RunDecision::approve_and_record()], RunDecision::reject());
+    let first = turn_making(&work, &[run_of(line)], &mut person, remembering("first"));
+    assert_eq!(first.asked.len(), 1, "the control was not asked about");
+    assert_eq!(first.labels(), [untrusted_private()]);
+    let record = bravebot_agent::remembered::Store::new(
+        &home,
+        Workspace::new(&work).expect("workspace").root(),
+    )
+    .read();
+    assert_eq!(
+        record.iter().count(),
+        1,
+        "the answer was not recorded, so the turn below proves nothing"
+    );
+
+    let mut person = Scripted::new([], RunDecision::reject());
+    let later = turn_making(
+        &work,
+        &[run_of(line), run_of("echo alpha | tr a-z b-z")],
+        &mut person,
+        remembering("second"),
+    );
+    assert_eq!(
+        later.asked.len(),
+        1,
+        "the remembered line was asked about, or the line that differs from it was not"
+    );
+    assert_eq!(the_stages(&later.asked[0])[1].1, ["a-z", "b-z"]);
+    assert_eq!(
+        later.labels(),
+        [untrusted_private()],
+        "a remembered line was labelled as more than a line nobody vouched for"
+    );
+    assert!(later.programs.is_empty());
+    assert!(later.result_of(0).contains("It exited 0."));
+}
+
+/// RUN-3, RUN-4 and RUN-6 through a turn: an earlier line's output named as `stdin_ref` for
+/// the first stage of a pipeline is put to the person with the reference named, no answer to it
+/// vouches for a program or records the line, what the pipeline prints is `(U,priv)`, and the
+/// planner is sent the reference and never the bytes.
+///
+/// The bytes are `FIXTURE-BYTES`, which the planner's own calls never spell whole (`printf` is
+/// given the halves), so a copy of them in a request is the driver's. They reach the program: the
+/// file the last stage writes holds them lowercased by the first stage, which is the control that
+/// the reference was fed and that the absence from the planner's requests is not an absence of
+/// everything. The second control is the same two stages vouched for and given no reference, which
+/// are not asked about and print `(T,priv)`; given the reference they are asked about whatever is
+/// vouched for and print `(U,priv)`.
+///
+/// It rejects a reference fed to a program with nobody asked, an answer of `always` or a record
+/// that stands for a line fed a reference, and a label that follows the vouch and not the input.
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+#[test]
+fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output() {
+    let scratch = Scratch::new("run-approval-stdin-ref");
+    let work = scratch.path.join("work");
+    let home = scratch.path.join("home");
+    for directory in [&work, &home] {
+        std::fs::create_dir_all(directory).expect("directory");
+    }
+    let feed = run_of("printf '%s%s\\n' FIXTURE- BYTES");
+    let fed = serde_json::json!({
+        "command": "tr A-Z a-z | cat > fed.txt",
+        "stdin_ref": "ref:1",
+    });
+
+    for pressed in [
+        RunDecision::approve(),
+        RunDecision::approve_always(),
+        RunDecision::approve_and_record(),
+    ] {
+        let _ = std::fs::remove_file(work.join("fed.txt"));
+        let mut person = Scripted::new(
+            [RunDecision::approve(), pressed.clone()],
+            RunDecision::reject(),
+        );
+        let settings = Settings {
+            remembering: Some((home.clone(), "session".to_string())),
+            ..Settings::none()
+        };
+        let turned = turn_making(&work, &[feed.clone(), fed.clone()], &mut person, settings);
+
+        let [_, request] = turned.asked.as_slice() else {
+            panic!("{} questions, not two", turned.asked.len());
+        };
+        assert_eq!(request.stdin.as_deref(), Some("ref:1"));
+        assert_eq!(
+            request.plan.stdin,
+            Some(Label::untrusted_private()),
+            "{pressed:?}: the plan did not carry the label of what it is fed"
+        );
+        assert!(request.feeds_a_reference() && request.releases_private());
+        assert!(
+            !request.can_be_remembered(),
+            "{pressed:?}: a standing answer was offered for a line fed a reference"
+        );
+        assert_eq!(
+            std::fs::read_to_string(work.join("fed.txt")).expect("the line ran"),
+            "fixture-bytes\n",
+            "{pressed:?}: the reference was not fed to the first stage"
+        );
+        assert_eq!(
+            turned.labels(),
+            [untrusted_private(), untrusted_private()],
+            "{pressed:?}"
+        );
+        assert!(
+            turned.programs.is_empty(),
+            "{pressed:?}: answering a fed line vouched for a program"
+        );
+        assert!(
+            bravebot_agent::remembered::Store::new(
+                &home,
+                Workspace::new(&work).expect("workspace").root()
+            )
+            .read()
+            .is_empty(),
+            "{pressed:?}: answering a fed line recorded it"
+        );
+        for body in &turned.bodies {
+            assert!(
+                !body.contains("FIXTURE-BYTES") && !body.to_lowercase().contains("fixture-bytes"),
+                "{pressed:?}: the bytes reached the planner"
+            );
+        }
+        assert!(
+            turned.result_of(0).contains("ref:1"),
+            "{pressed:?}: the planner was not given the reference the feed names: {}",
+            turned.result_of(0)
+        );
+        assert!(turned.result_of(1).contains("It exited 0."));
+    }
+
+    // The vouched control: not asked without a reference, asked with one, and the label follows
+    // the input.
+    let vouched = || {
+        Settings::vouching(vec![
+            vouched_in("tr", &["A-Z", "a-z"], &work),
+            vouched_in("cat", &[], &work),
+        ])
+    };
+    let mut person = Scripted::new(
+        [RunDecision::approve(), RunDecision::approve()],
+        RunDecision::reject(),
+    );
+    let turned = turn_making(
+        &work,
+        &[
+            feed,
+            run_of("tr A-Z a-z | cat"),
+            serde_json::json!({ "command": "tr A-Z a-z | cat", "stdin_ref": "ref:1" }),
+        ],
+        &mut person,
+        vouched(),
+    );
+    assert_eq!(
+        turned.asked.len(),
+        2,
+        "the vouched line was asked about without a reference, or not with one"
+    );
+    assert!(turned.asked[1].feeds_a_reference());
+    assert_eq!(
+        turned.labels(),
+        [untrusted_private(), trusted_private(), untrusted_private()],
+        "a vouched line's label did not follow what it was fed"
+    );
+}
