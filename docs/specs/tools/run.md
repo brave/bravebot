@@ -371,6 +371,18 @@ A suffix that names a path outside the root with no rule counts as untrusted lik
 when an option carries such a path, for example `gcc -I/usr/include` or `gcc -o/dev/null`, as it
 already did when the value was a separate word (`gcc -I /usr/include`).
 
+A word the program decodes into a path by a rule of its own is looked up as the word and not as the
+path, so a line that names an untrusted file this way is not asked about. On macOS, bsdtar reads
+`@fetched.tar` in create mode as the members of that archive, so `tar -cf - @fetched.tar
+| tar -xf -` extracts them; xmllint and xsltproc open `file:///root/fetched.xml` (and `file://localhost/...`
+and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.md file:///root/fetched.xml`
+writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
+program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
+them. A line of this kind that writes `AGENTS.md`, a rule file or a skill leaves bytes the map held
+untrusted where the next turn loads them as the person's standing instructions. This is an
+accepted cost of a yes that covers confined lines. The rule `Bash(*)` in `permissions.ask` restores a
+question for every line.
+
 A program that names no path in its argument list does not meet the condition on untrusted paths: `sh -c`
 and `python3 -c` take a string they read as a line, and `make` reads a file of its own. A path inside such a
 string, or a file such a program opens by itself, is not looked up. An untrusted file copied by one of them
