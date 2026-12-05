@@ -5329,6 +5329,7 @@ mod tests {
     #[test]
     fn a_fetch_hop_is_asked_with_the_host_it_came_from() {
         let request = FetchRequest {
+            private_value: false,
             url: "https://other.example/a".to_string(),
             host: "other.example".to_string(),
             redirected_from: Some("example.com".to_string()),
@@ -5715,6 +5716,7 @@ mod tests {
         assert_eq!(
             asked(&mut |asking| {
                 asking.confirm_fetch(&FetchRequest {
+                    private_value: false,
                     url: "https://example.com/a".to_string(),
                     host: "example.com".to_string(),
                     redirected_from: None,

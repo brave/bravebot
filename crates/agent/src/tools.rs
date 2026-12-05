@@ -12281,6 +12281,7 @@ fn consult_about_a_run<S: Sink>(
     protected: bool,
 ) -> crate::confirm::Classified {
     if unconfined
+        || policy.names_a_private_value(plan)
         || profile_of(confinement, plan) != Profile::Holding
         || tools.permission_mode.get() != crate::PermissionMode::Auto
     {
@@ -12328,7 +12329,9 @@ fn consult_about_a_fetch<S: Sink>(
     url: &str,
     host: &str,
 ) -> crate::confirm::Classified {
-    if tools.permission_mode.get() != crate::PermissionMode::Auto {
+    if tools.permission_mode.get() != crate::PermissionMode::Auto
+        || policy.fetch_names_a_private_value(url)
+    {
         return crate::confirm::Classified::NotAsked;
     }
     let Some(classifying) = tools.classifying.as_ref() else {
@@ -12375,6 +12378,9 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // argument list, so the order is a matter of reading rather than of correctness.
     let varied = policy.arguments_have_varied(plan);
     policy.asked_about(plan);
+    // Whether the line carries a value the person registered as private (CRED-27). Worked out
+    // from the compiled plan the prompt draws, so the question and the flag cannot disagree.
+    let private_value = policy.names_a_private_value(plan);
     // Whether a stage is lent a credential scope the person's own record holds, worked out from
     // the confinement the prompt is drawn from and the compiled steps, as the policy was told.
     let lent_a_kept_scope = is_lent_a_kept_scope(confinement.as_ref(), plan);
@@ -12400,6 +12406,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         record: record
             .filter(|_| {
                 policy.may_remember(plan)
+                    && !private_value
                     && requested.is_empty()
                     && !lent_a_kept_scope
                     && !unconfined
@@ -12455,6 +12462,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         classified,
         protected,
         destinations,
+        private_value,
     };
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
@@ -12489,6 +12497,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // omission: an entry names the directory it was given in, so a line outside the workspace
     // root is one an entry can hold as written, and it grants there and nowhere else.
     if answer.remember
+        && !private_value
         && let Some(vouch) = plan.vouch(request.asked())
     {
         policy.remember_vouch(vouch);
@@ -12573,6 +12582,7 @@ fn remember_the_answer<S: Sink>(
     // the store, for the mode that adds nothing to the state directory. The scope answer of
     // RUN-20 is asked of the table again by `scope_to_record`.
     if policy.may_remember(plan)
+        && !policy.names_a_private_value(plan)
         && requested.is_empty()
         && !lent_a_kept_scope
         && !unconfined
@@ -14019,19 +14029,23 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     if !policy.fetch_needs_approval_keeping(url, &kept) {
         return None;
     }
+    let private_value = policy.fetch_names_a_private_value(url);
     let request = crate::confirm::FetchRequest {
         url: url.to_string(),
         host: host.to_string(),
         redirected_from: None,
         classified,
-        may_keep_host: keeping.is_some(),
+        may_keep_host: keeping.is_some() && !private_value,
+        private_value,
     };
     let crate::confirm::FetchDecision {
         decision: answer,
         keep_host,
     } = confirmer.confirm_fetch_for_the_session(&request);
     // A keep is taken only where the question offered it, whatever a front end sent back.
-    if let Some(workspace) = keeping.filter(|_| keep_host && answer == Decision::Approve) {
+    if let Some(workspace) =
+        keeping.filter(|_| keep_host && answer == Decision::Approve && !private_value)
+    {
         workspace.keep_fetch_host(host);
         policy.record_fetch_host_kept(host);
     }
@@ -14193,6 +14207,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
         may_keep_host: false,
+        private_value: policy.fetch_names_a_private_value(url),
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch("fetch_url");
@@ -17550,6 +17565,8 @@ mod tests {
     /// PANEL-16: the issues and pull requests the planner's own arguments name, read after the gate
     /// that reads them and only in a context that has met nothing untrusted.
     mod references;
+
+    mod private_values;
 
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;

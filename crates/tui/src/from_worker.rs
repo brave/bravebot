@@ -181,6 +181,7 @@ mod tests {
         let mut session = Session::new("turn");
         let questions = [
             ToMain::Fetch(bravebot_agent::confirm::FetchRequest {
+                private_value: false,
                 url: "https://example.test/".into(),
                 host: "example.test".into(),
                 redirected_from: None,

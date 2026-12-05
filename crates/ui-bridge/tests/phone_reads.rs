@@ -77,6 +77,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
     );
 
     let confined = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -126,6 +127,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
         &wire::fetch_request(
             1,
             &FetchRequest {
+                private_value: false,
                 url: "https://example.com@evil.test/docs".into(),
                 host: "evil.test".into(),
                 redirected_from: Some("https://example.com/".into()),

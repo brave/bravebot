@@ -739,6 +739,13 @@ fn effect_rows(request: &RunRequest, width: usize) -> Vec<Line<'static>> {
 
     // The second and independent reason to be careful, on confidentiality rather than integrity.
     // Only said when it applies, so it does not become noise that hides the case it is for.
+    if request.private_value {
+        lines.extend(indented(
+            t!(run_private_value),
+            Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
     if request.releases_private() {
         lines.push(Line::from(Span::styled(
             format!("  {}", t!(run_releases_private)),
@@ -1230,6 +1237,7 @@ mod tests {
             append: false,
         }];
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2036,6 +2044,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2158,6 +2167,7 @@ mod tests {
             routes: Vec::new(),
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2551,6 +2561,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
