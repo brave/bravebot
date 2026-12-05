@@ -2113,6 +2113,20 @@ function YesOrNo({
 }
 
 /**
+ * The row a run or fetch card draws where the action holds a value the person registered as
+ * private. `category` is the phrase the bridge sent ("an email address"), never the value. The
+ * sentence is the terminal's `prompt-private-value`, and the row is one the approval waits on.
+ */
+function PrivateValueRow({ category }: { category: string }): React.JSX.Element {
+  return (
+    <p className="permission-scope" data-test="private-value" data-deciding="all">
+      <strong>Private value:</strong> this holds {category} you registered as private, so it is asked
+      about every time and no answer here is remembered
+    </p>
+  )
+}
+
+/**
  * A fetch's answers where the card may keep the host for the chat (FETCH-3): no, this page, and
  * this site for the rest of the chat. The third is its own button, outlined as a standing answer
  * is, because it answers fetches not yet asked.
@@ -2695,7 +2709,7 @@ function Card({
           }}
           head={<CardHead icon="window-console" intent={commands === 1 ? 'Run a command' : `Run ${commands} commands`} deciding
             subject={<code className="path" data-tooltip={request.shownDirectory}>{request.shownDirectory}</code>} />}
-          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered, refuse: (note) => onDecide('run', request.request, false, false, note) }}
+          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered && !request.privateValue, refuse: (note) => onDecide('run', request.request, false, false, note) }}
           actions={<>
             <NotedReject kind="run" request={request.request} onDecide={onDecide}>
               Don’t run
@@ -2703,7 +2717,7 @@ function Card({
             {/* Separate from "Run once" rather than a checkbox beside it: remembering
                 answers every later question about these programs, so it should take its
                 own deliberate press. The tooltip says exactly what it would cover. */}
-            {request.canBeRemembered && (
+            {request.canBeRemembered && !request.privateValue && (
               <Approve
                 kind="outline" className="approve always" standing
                 tooltip={`Stop asking about: ${request.vouches.map((v) => v.display).join(', ')}. Revoke through Permissions.`}
@@ -2717,6 +2731,10 @@ function Card({
             </NotedApprove>
           </>}
         >
+          {/* What the line holds that the person registered as private: the category the bridge
+              sent, never the value. A row the approval waits on, and no standing answer is drawn
+              beside it. */}
+          {!!request.privateValue && <PrivateValueRow category={request.privateValue} />}
           {/* The line the planner wrote, above the plan and as context. It is not what the
               answer binds to: two spellings that compile alike are one thing to agree to, and
               the plan below is the one being agreed to. Drawn all the same, because a reader
@@ -2797,7 +2815,7 @@ function Card({
           )}
           {/* Outside the fold: "Trust command and output" is a standing grant, and what it covers
               has to be readable at the moment it can be pressed, not only on hover or after a click. */}
-          {answerable && decision === null && request.canBeRemembered && <p className="permission-scope" data-deciding="standing"><strong>Remembered approval:</strong> {request.vouches.map((v) => v.display).join('; ')}. Covers these exact commands and their output in this conversation.</p>}
+          {answerable && decision === null && request.canBeRemembered && !request.privateValue && <p className="permission-scope" data-deciding="standing"><strong>Remembered approval:</strong> {request.vouches.map((v) => v.display).join('; ')}. Covers these exact commands and their output in this conversation.</p>}
         </DecisionCard>
       )
     }
@@ -2897,7 +2915,7 @@ function Card({
           decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? allowed : 'You refused this fetch' }}
           head={<CardHead icon="globe" intent="Fetch"
             subject={<code className="path" data-deciding="first">{request.url}</code>} />}
-          actions={request.maySession
+          actions={request.maySession && !request.privateValue
             ? <FetchAnswers request={request.request} host={request.host} onDecide={onDecide} />
             : <YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
         >
@@ -2907,6 +2925,9 @@ function Card({
           <p className="permission-scope fetch-host" data-deciding="all">
             <strong>Talking to:</strong> <code>{request.host}</code>
           </p>
+
+          {/* The category the bridge sent, never the value; a row the approval waits on. */}
+          {!!request.privateValue && <PrivateValueRow category={request.privateValue} />}
 
           {/* Where a server sent a fetch that was approved for another host: the hop is a
               destination nobody was shown, so it is said to be one. */}
@@ -2923,7 +2944,7 @@ function Card({
             What comes back stays confined however you answer: the model can pass it to a
             processor or write it to a file, and cannot read it or be told what it says.
             “Fetch once” covers this address only, and the next fetch asks again.
-            {request.maySession && (
+            {request.maySession && !request.privateValue && (
               <>
                 {' '}
                 “Fetch from this site for this chat” fetches any later page of{' '}

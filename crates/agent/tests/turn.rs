@@ -123526,3 +123526,862 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
         "a log, which reads no reflog, was closed by a rule over the reflog: {log}"
     );
 }
+
+// A value the person registered (`permissions.privateValues`) in a run line or a URL: the action is
+// put to the person whatever else would answer, and nothing is remembered or kept.
+
+/// The value every test below registers. Its category is an email address.
+const REGISTERED: &str = "alice@example.com";
+
+fn registered_values() -> bravebot_core::private_values::PrivateValues {
+    bravebot_core::private_values::PrivateValues::new(vec![REGISTERED.to_string()])
+}
+
+/// A confirmer that records every run and every fetch put to it and answers from a queue, so a
+/// test sees what was asked and not only what happened. Past the end of a queue it refuses.
+struct PutToThePerson {
+    runs: Arc<std::sync::Mutex<Vec<bravebot_agent::RunRequest>>>,
+    fetches: Arc<std::sync::Mutex<Vec<bravebot_agent::confirm::FetchRequest>>>,
+    run_answers: std::collections::VecDeque<bravebot_agent::RunDecision>,
+    fetch_answers: std::collections::VecDeque<bravebot_agent::confirm::FetchDecision>,
+}
+
+impl PutToThePerson {
+    fn new() -> Self {
+        Self {
+            runs: Arc::new(std::sync::Mutex::new(Vec::new())),
+            fetches: Arc::new(std::sync::Mutex::new(Vec::new())),
+            run_answers: std::collections::VecDeque::new(),
+            fetch_answers: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn running(mut self, answers: Vec<bravebot_agent::RunDecision>) -> Self {
+        self.run_answers = answers.into();
+        self
+    }
+
+    fn fetching(mut self, answers: Vec<bravebot_agent::confirm::FetchDecision>) -> Self {
+        self.fetch_answers = answers.into();
+        self
+    }
+
+    fn runs(&self) -> Vec<bravebot_agent::RunRequest> {
+        self.runs.lock().unwrap().clone()
+    }
+
+    fn fetches(&self) -> Vec<bravebot_agent::confirm::FetchRequest> {
+        self.fetches.lock().unwrap().clone()
+    }
+}
+
+impl bravebot_agent::Confirmer for PutToThePerson {
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &bravebot_agent::confirm::FetchRequest,
+    ) -> bravebot_agent::confirm::FetchDecision {
+        self.fetches.lock().unwrap().push(request.clone());
+        self.fetch_answers
+            .pop_front()
+            .unwrap_or(bravebot_agent::confirm::FetchDecision::once(
+                bravebot_agent::Decision::Reject,
+            ))
+    }
+
+    fn confirm_fetch(
+        &mut self,
+        request: &bravebot_agent::confirm::FetchRequest,
+    ) -> bravebot_agent::Decision {
+        self.confirm_fetch_for_the_session(request).decision
+    }
+
+    fn confirm_run(&mut self, request: &bravebot_agent::RunRequest) -> bravebot_agent::RunDecision {
+        self.runs.lock().unwrap().push(request.clone());
+        self.run_answers
+            .pop_front()
+            .unwrap_or_else(bravebot_agent::RunDecision::reject)
+    }
+
+    fn confirm_server(
+        &mut self,
+        _request: &bravebot_agent::confirm::ServerRequest,
+    ) -> bravebot_agent::Decision {
+        bravebot_agent::Decision::Reject
+    }
+
+    fn confirm_write(
+        &mut self,
+        _request: &bravebot_agent::WriteRequest,
+    ) -> bravebot_agent::WriteDecision {
+        bravebot_agent::WriteDecision::reject()
+    }
+
+    fn confirm_read_output(
+        &mut self,
+        _request: &bravebot_agent::confirm::OutputRequest,
+    ) -> bravebot_agent::Decision {
+        bravebot_agent::Decision::Reject
+    }
+
+    fn confirm_vetted_read(
+        &mut self,
+        _request: &bravebot_agent::confirm::VetRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        bravebot_agent::confirm::Decision::Reject
+    }
+
+    fn confirm_host(
+        &mut self,
+        _request: &bravebot_agent::confirm::HostRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        bravebot_agent::confirm::Decision::Reject
+    }
+
+    fn confirm_message(
+        &mut self,
+        _request: &bravebot_agent::confirm::MessageRequest,
+    ) -> bravebot_agent::confirm::MessageDecision {
+        bravebot_agent::confirm::MessageDecision::Decline
+    }
+
+    fn confirm_manifest(
+        &mut self,
+        _request: &bravebot_agent::confirm::ManifestRequest,
+    ) -> bravebot_agent::Decision {
+        bravebot_agent::Decision::Reject
+    }
+
+    fn confirm_vouch(
+        &mut self,
+        _request: &bravebot_agent::confirm::VouchRequest,
+    ) -> bravebot_agent::Decision {
+        bravebot_agent::Decision::Reject
+    }
+
+    fn confirm_exposing_read(
+        &mut self,
+        _request: &bravebot_agent::confirm::ExposureRequest,
+    ) -> bravebot_agent::Decision {
+        bravebot_agent::Decision::Reject
+    }
+
+    fn confirm_tool_list(
+        &mut self,
+        _request: &bravebot_agent::confirm::ToolListRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        bravebot_agent::confirm::Decision::Reject
+    }
+
+    fn confirm_mcp_call(
+        &mut self,
+        _request: &bravebot_agent::confirm::McpCallRequest,
+    ) -> bravebot_agent::confirm::CallDecision {
+        bravebot_agent::confirm::CallDecision::reject()
+    }
+
+    fn confirm_path(
+        &mut self,
+        _request: &bravebot_agent::confirm::PathRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        bravebot_agent::confirm::Decision::Reject
+    }
+
+    fn confirm_move(
+        &mut self,
+        _request: &bravebot_agent::confirm::MoveRequest,
+    ) -> bravebot_agent::confirm::Decision {
+        bravebot_agent::confirm::Decision::Reject
+    }
+
+    fn ask_user(
+        &mut self,
+        _asking: &bravebot_core::ask::Asking,
+    ) -> Vec<bravebot_core::ask::Answer> {
+        Vec::new()
+    }
+
+    fn interjection(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// One turn with `REGISTERED` listed as private, in `workspace`, with the planner and any
+/// classifier already served as `served`. Returns the trail and what the model's server received.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_holding_a_registered_value<C: bravebot_agent::confirm::Confirmer + Send>(
+    workspace: &Workspace,
+    served: (String, MockRequests),
+    task: Task,
+    confirmer: &mut C,
+) -> (RecordingSink, MockRequests) {
+    let (endpoint, received) = served;
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    turns::run_with_trust(
+        &config,
+        &egress,
+        workspace,
+        &task.with_private_values(registered_values()),
+        confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+    (sink, received)
+}
+
+fn a_run_call(command: &str) -> String {
+    tool_request_2("run", &json!({ "command": command }).to_string())
+}
+
+fn a_fetch_call(url: &str) -> String {
+    tool_request_2("fetch_url", &json!({ "url": url }).to_string())
+}
+
+/// The `approval` entries of the trail, for the tests that say which of them are there.
+fn approval_trail(sink: &RecordingSink) -> Vec<String> {
+    sink.events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "approval",
+                detail,
+            } => Some(detail.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A URL the planner wrote on the page server `site`, holding the registered address.
+fn a_registered_url(site: &str, path: &str) -> String {
+    format!("{site}/{path}?q={REGISTERED}")
+}
+
+/// PRIVATE-3, FETCH-2: a rule that allows a host does not answer a fetch whose URL holds a value
+/// the person registered. The fetch is put to them with the category and not the value, and a URL
+/// on the same host holding nothing registered still goes through on the rule, so the rule is not
+/// just switched off. The fault it rejects: an allow rule answering the registered URL because
+/// the host matched, which sends the person's address off the machine with nobody asked.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fetch_to_a_host_a_rule_allows_is_put_to_the_person_when_the_url_holds_a_registered_value() {
+    use bravebot_core::private_values::Category;
+    let scratch = Scratch::new("private-fetch-ruled");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, requests) = serve_pages(vec![page("an ordinary page")]);
+    let registered = a_registered_url(&site, "registered");
+    let ordinary = format!("{site}/ordinary?q=bob@example.com");
+    let served = serve_sequence(vec![
+        a_fetch_call(&registered),
+        a_fetch_call(&ordinary),
+        reply_with("done"),
+    ]);
+    let mut confirmer = PutToThePerson::new();
+
+    let task =
+        Task::new("fetch both").with_permissions(rules(&[], &[], &["WebFetch(domain:127.0.0.1)"]));
+    let _turn = a_turn_holding_a_registered_value(&workspace, served, task, &mut confirmer);
+
+    let asked = confirmer.fetches();
+    assert_eq!(
+        asked.iter().map(|ask| ask.url.clone()).collect::<Vec<_>>(),
+        [registered],
+        "the registered URL was not put to the person, or the ordinary one was"
+    );
+    assert_eq!(asked[0].private_value, Some(Category::Email));
+    assert!(
+        !asked[0].may_keep_host,
+        "the question offered to keep a host for a URL holding a registered value"
+    );
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(
+        sent.len(),
+        1,
+        "the person refused the registered URL, so only the ordinary one is sent: {sent:?}"
+    );
+    assert!(sent[0].contains("/ordinary"), "{sent:?}");
+}
+
+/// PRIVATE-3, FETCH-3: a host kept for the session does not answer a URL holding a registered
+/// value, and a keep answer to that question keeps nothing. First turn: the host is kept by an
+/// ordinary URL, then two registered URLs are each asked about and answered "keep", and an
+/// ordinary URL after them is still answered by the earlier keep. Second turn: nothing was kept
+/// before, a registered URL is answered "keep", and an ordinary URL after it is asked about. The
+/// faults it rejects: a kept host answering the registered URL, and a keep taken from the answer
+/// to a question that did not offer it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fetch_of_a_host_kept_for_the_session_is_put_to_the_person_when_the_url_holds_a_registered_value()
+ {
+    use bravebot_agent::confirm::FetchDecision;
+    use bravebot_core::private_values::Category;
+    let scratch = Scratch::new("private-fetch-kept");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _requests) =
+        serve_pages(vec![page("one"), page("two"), page("three"), page("four")]);
+    let first = format!("{site}/one");
+    let second = a_registered_url(&site, "two");
+    let third = format!("{site}/three");
+    let fourth = a_registered_url(&site, "four");
+    let served = serve_sequence(vec![
+        a_fetch_call(&first),
+        a_fetch_call(&second),
+        a_fetch_call(&third),
+        a_fetch_call(&fourth),
+        reply_with("done"),
+    ]);
+    let mut confirmer = PutToThePerson::new().fetching(vec![
+        FetchDecision::for_the_session(),
+        FetchDecision::for_the_session(),
+        FetchDecision::for_the_session(),
+    ]);
+
+    let _turn =
+        a_turn_holding_a_registered_value(&workspace, served, Task::new("fetch"), &mut confirmer);
+
+    let asked = confirmer.fetches();
+    assert_eq!(
+        asked.iter().map(|ask| ask.url.clone()).collect::<Vec<_>>(),
+        [first, second, fourth],
+        "a kept host answered a registered URL, or stopped answering an ordinary one"
+    );
+    assert_eq!(
+        asked
+            .iter()
+            .map(|ask| ask.private_value)
+            .collect::<Vec<_>>(),
+        [None, Some(Category::Email), Some(Category::Email)]
+    );
+    assert_eq!(
+        asked
+            .iter()
+            .map(|ask| ask.may_keep_host)
+            .collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert!(workspace.fetch_host_kept("127.0.0.1"));
+
+    // Nothing was kept before this turn, so only the answer to the registered URL could keep it.
+    let scratch = Scratch::new("private-fetch-kept-by-a-registered-answer");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _requests) = serve_pages(vec![page("one"), page("two")]);
+    let registered = a_registered_url(&site, "one");
+    let ordinary = format!("{site}/two");
+    let served = serve_sequence(vec![
+        a_fetch_call(&registered),
+        a_fetch_call(&ordinary),
+        reply_with("done"),
+    ]);
+    let mut confirmer = PutToThePerson::new().fetching(vec![FetchDecision::for_the_session()]);
+    let _turn =
+        a_turn_holding_a_registered_value(&workspace, served, Task::new("fetch"), &mut confirmer);
+    assert_eq!(
+        confirmer
+            .fetches()
+            .iter()
+            .map(|ask| ask.url.clone())
+            .collect::<Vec<_>>(),
+        [registered, ordinary],
+        "a keep answer to a registered URL kept the host"
+    );
+    assert!(
+        !workspace.fetch_host_kept("127.0.0.1"),
+        "a keep answer to a registered URL kept the host"
+    );
+}
+
+/// The turn of [`a_run_turn_remembering`] with `values` listed as private.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_turn_remembering_holding(
+    scratch: &Scratch,
+    home: &std::path::Path,
+    session: &str,
+    arguments: &str,
+    confirmer: &mut AskedAboutRuns,
+    values: &[&str],
+) {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) =
+        serve_sequence(vec![tool_request("run", arguments), reply_with("done")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("run it")
+            .with_home(Some(home.to_path_buf()))
+            .remembering(Some(session.to_string()))
+            .with_private_values(bravebot_core::private_values::PrivateValues::new(
+                values.iter().map(|value| value.to_string()).collect(),
+            )),
+        &mut bravebot_agent::Conversation::new(),
+        confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+}
+
+/// PRIVATE-3, RUN-19: a line an earlier session recorded does not run unasked once it holds a
+/// registered value, and answering "remember" to the question records nothing, so it is asked
+/// about in every later session. The first session records the line while nothing is registered,
+/// and the last one, with nothing registered, shows the record still covers it. The faults it
+/// rejects: the record answering the line before the registered value is looked for, and the
+/// answer's record key writing the line again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_covered_by_a_remembered_line_is_put_to_the_person_when_it_holds_a_registered_value_and_a_remember_answer_records_nothing()
+ {
+    use bravebot_core::private_values::Category;
+    let scratch = Scratch::new("private-run-remembered");
+    let home = Scratch::new("private-run-remembered-home");
+    let line = format!(r#"{{"command":"touch {REGISTERED}"}}"#);
+    let made = scratch.path.join(REGISTERED);
+
+    let mut recording =
+        AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_and_record());
+    a_run_turn_remembering_holding(&scratch, &home.path, "first", &line, &mut recording, &[]);
+    assert_eq!(recording.seen.lock().unwrap().len(), 1);
+    assert!(
+        !record_for(&home.path, &scratch).read().is_empty(),
+        "this test needs a record that covers the line"
+    );
+    let recorded = std::fs::read(record_for(&home.path, &scratch).path()).unwrap();
+    std::fs::remove_file(&made).expect("the first run happened");
+
+    let mut remembering =
+        AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_and_record());
+    a_run_turn_remembering_holding(
+        &scratch,
+        &home.path,
+        "second",
+        &line,
+        &mut remembering,
+        &[REGISTERED],
+    );
+    {
+        let seen = remembering.seen.lock().unwrap();
+        assert_eq!(
+            seen.len(),
+            1,
+            "the remembered line answered the registered value"
+        );
+        assert_eq!(seen[0].private_value, Some(Category::Email));
+        assert!(
+            seen[0].record.is_none(),
+            "the question offered to remember a line holding a registered value"
+        );
+    }
+    assert!(made.exists(), "the person approved it, so it ran");
+    assert_eq!(
+        std::fs::read(record_for(&home.path, &scratch).path()).unwrap(),
+        recorded,
+        "a remember answer to a registered value changed the record"
+    );
+    std::fs::remove_file(&made).unwrap();
+
+    let mut again = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    a_run_turn_remembering_holding(
+        &scratch,
+        &home.path,
+        "third",
+        &line,
+        &mut again,
+        &[REGISTERED],
+    );
+    assert_eq!(
+        again.seen.lock().unwrap().len(),
+        1,
+        "the answer to the second session stood for the third"
+    );
+    assert!(!made.exists());
+
+    // Control: with nothing registered the record still covers the line.
+    let mut unregistered = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    a_run_turn_remembering_holding(
+        &scratch,
+        &home.path,
+        "fourth",
+        &line,
+        &mut unregistered,
+        &[],
+    );
+    assert!(
+        unregistered.seen.lock().unwrap().is_empty(),
+        "the control: the record no longer covers the line, so nothing here was tested"
+    );
+    assert!(made.exists());
+}
+
+/// AUTO-3, PRIVATE-3: auto mode does not put a run or a fetch holding a registered value to the
+/// classifier, whatever it would say, and the person is asked. The classifier allows everything
+/// and is counted: it is asked about the ordinary fetch (and the ordinary run, where a sandbox
+/// confines it), so it is not simply never consulted. The fault it rejects: the classifier
+/// consulted before the registered-value gate, whose "allow" then answers the question, or whose
+/// request carries the person's address to a model.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auto_mode_does_not_consult_the_classifier_about_a_registered_value() {
+    use bravebot_agent::PermissionMode;
+    use bravebot_core::private_values::Category;
+    let confinable = bravebot_sandbox::base::Prelude::current().is_some();
+    let scratch = Scratch::new("private-auto");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut calls = vec![
+        a_fetch_call("https://docs.example.invalid/guide"),
+        a_fetch_call(&format!("https://docs.example.invalid/?q={REGISTERED}")),
+    ];
+    if confinable {
+        calls.push(a_run_call("touch control.txt"));
+    }
+    calls.push(a_run_call(&format!("touch {REGISTERED}")));
+    calls.push(reply_with("done"));
+    let served =
+        serve_sequence_answering_checks_with((0..4).map(|_| reply_with("allow")).collect(), calls);
+    let live = bravebot_agent::LiveMode::new(PermissionMode::Auto);
+    let mut asked = PutToThePerson::new().running(vec![bravebot_agent::RunDecision::approve()]);
+    let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
+
+    let (sink, received) = a_turn_holding_a_registered_value(
+        &workspace,
+        served,
+        Task::new("read and make")
+            .with_permission_mode(live)
+            .with_confined_runs(true),
+        &mut confirmer,
+    );
+
+    let classifier: Vec<String> = received
+        .try_iter()
+        .filter(|body| body.contains(A_CLASSIFIER_ASKING))
+        .collect();
+    assert_eq!(
+        classifier.len(),
+        1 + usize::from(confinable),
+        "the classifier was not asked about exactly the ordinary calls: {classifier:?}"
+    );
+    assert!(
+        classifier.iter().all(|body| !body.contains("alice")),
+        "the classifier was shown the registered value"
+    );
+    let fetches = asked.fetches();
+    assert_eq!(
+        fetches.len(),
+        1,
+        "the registered fetch was not put to the person"
+    );
+    assert_eq!(fetches[0].private_value, Some(Category::Email));
+    assert!(matches!(
+        fetches[0].classified,
+        bravebot_agent::confirm::Classified::NotAsked
+    ));
+    let runs = asked.runs();
+    assert_eq!(
+        runs.len(),
+        1,
+        "the registered run was not put to the person"
+    );
+    assert_eq!(runs[0].private_value, Some(Category::Email));
+    assert!(matches!(
+        runs[0].classified,
+        bravebot_agent::confirm::Classified::NotAsked
+    ));
+    assert!(
+        scratch.path.join(REGISTERED).exists(),
+        "the person approved the run, so it ran"
+    );
+    let credited = approval_trail(&sink)
+        .iter()
+        .filter(|entry| *entry == "answered by auto mode, nobody was asked")
+        .count();
+    assert_eq!(
+        credited,
+        1 + usize::from(confinable),
+        "auto mode was credited with an answer to a registered value: {:?}",
+        approval_trail(&sink)
+    );
+}
+
+/// PERM-7, PRIVATE-3: a deny rule refuses a run and a fetch holding a registered value, and
+/// nobody is asked: the registered-value question comes after the rules. Neither the run nor the
+/// fetch happens, and the trail says nothing of the registered value, which it would if the gate
+/// were consulted first. The fault it rejects: the gate before the rules, which asks a person a
+/// question their own rule closed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_refuses_a_registered_value_without_asking() {
+    let scratch = Scratch::new("private-denied");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, requests) = serve_pages(vec![page("never served")]);
+    let served = serve_sequence(vec![
+        a_run_call(&format!("touch {REGISTERED}")),
+        a_fetch_call(&a_registered_url(&site, "denied")),
+        reply_with("done"),
+    ]);
+    let mut confirmer = PutToThePerson::new()
+        .running(vec![bravebot_agent::RunDecision::approve()])
+        .fetching(vec![bravebot_agent::confirm::FetchDecision::once(
+            bravebot_agent::Decision::Approve,
+        )]);
+
+    let task = Task::new("do both").with_permissions(rules(
+        &["Bash(touch *)", "WebFetch(domain:127.0.0.1)"],
+        &[],
+        &[],
+    ));
+    let (sink, received) =
+        a_turn_holding_a_registered_value(&workspace, served, task, &mut confirmer);
+
+    assert!(
+        confirmer.runs().is_empty(),
+        "a denied run was put to the person"
+    );
+    assert!(
+        confirmer.fetches().is_empty(),
+        "a denied fetch was put to the person"
+    );
+    assert!(!scratch.path.join(REGISTERED).exists(), "a denied run ran");
+    assert_eq!(requests.try_iter().count(), 0, "a denied fetch was sent");
+    let _first = received.recv().expect("first request");
+    let after_the_run = newest_tool_result(received.recv().expect("second request"));
+    assert!(after_the_run.contains("deny rule"), "{after_the_run}");
+    let after_the_fetch = newest_tool_result(received.recv().expect("third request"));
+    assert!(after_the_fetch.contains("deny rule"), "{after_the_fetch}");
+    assert!(
+        !approval_trail(&sink)
+            .iter()
+            .any(|entry| entry.contains("put to the person whatever else would answer")),
+        "the registered value was looked for before the deny rule: {:?}",
+        approval_trail(&sink)
+    );
+}
+
+/// PRIVATE-4: what the person is asked and what the trail records name the category and never
+/// the value. The request is searched with the words the planner wrote removed (the plan, the
+/// URL), because those are what the person reads and the driver did not add them: what remains
+/// holds neither the address nor its percent-encoded form. The trail holds none of either, and
+/// says "an email address". The fault it rejects: the value, or the part of the line that matched,
+/// copied into the question's other fields or the trail.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_prompt_for_a_registered_value_never_holds_the_value() {
+    let scratch = Scratch::new("private-never-held");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join(REGISTERED), "x\n").unwrap();
+    let (site, _requests) = serve_pages(vec![page("never served")]);
+    let url = format!("{site}/p?q=alice%40example.com");
+    let served = serve_sequence(vec![
+        a_fetch_call(&url),
+        a_run_call("ls *"),
+        reply_with("done"),
+    ]);
+    let mut confirmer = PutToThePerson::new().running(vec![bravebot_agent::RunDecision::approve()]);
+
+    let (sink, _received) =
+        a_turn_holding_a_registered_value(&workspace, served, Task::new("do both"), &mut confirmer);
+
+    let fetches = confirmer.fetches();
+    let runs = confirmer.runs();
+    assert_eq!(
+        (fetches.len(), runs.len()),
+        (1, 1),
+        "nothing was put to the person"
+    );
+    let held = |text: &str| text.contains(REGISTERED) || text.contains("alice%40");
+    let fetch_debug = format!("{:?}", fetches[0]);
+    assert!(
+        fetch_debug.contains("private_value: Some(Email)"),
+        "{fetch_debug}"
+    );
+    let without_the_url = fetch_debug.replace(&format!("{:?}", fetches[0].url), "");
+    assert!(!held(&without_the_url), "{without_the_url}");
+    let run_debug = format!("{:?}", runs[0]);
+    assert!(
+        run_debug.contains("private_value: Some(Email)"),
+        "{run_debug}"
+    );
+    let without_the_plan = run_debug.replace(&format!("{:?}", runs[0].plan), "");
+    assert!(!held(&without_the_plan), "{without_the_plan}");
+    let trail = format!("{:?}", sink.events());
+    assert!(
+        approval_trail(&sink)
+            .iter()
+            .filter(|entry| entry.contains("an email address"))
+            .count()
+            >= 2,
+        "the trail did not name the category for both: {:?}",
+        approval_trail(&sink)
+    );
+    let trail_without_the_url = trail.replace(&url, "");
+    assert!(
+        !held(&trail_without_the_url),
+        "the trail holds the registered value: {trail_without_the_url}"
+    );
+}
+
+/// PRIVATE-2, CMDLINE-4: the registered value is looked for in the compiled plan, which holds
+/// what a glob expanded to, and not in the line as written. The workspace holds a file named for
+/// the address, and the planner writes `ls *`, which holds nothing registered. The control lists a
+/// different register: the same line, a read the workspace's trust answers, is then not asked
+/// about at all, so the question in the first half is the registered value's. The fault it rejects:
+/// a gate that compares the planner's line, which the glob slips past.
+#[test]
+fn a_registered_value_produced_by_a_glob_in_the_compiled_plan_is_put_to_the_person() {
+    use bravebot_core::private_values::Category;
+    let scratch = Scratch::new("private-glob");
+    std::fs::write(scratch.path.join(REGISTERED), "x\n").unwrap();
+    let line = r#"{"command":"ls *"}"#;
+    assert!(!line.contains(REGISTERED));
+
+    let mut registered = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    a_run_turn_remembering_holding(
+        &scratch,
+        &Scratch::new("private-glob-home").path,
+        "a-session",
+        line,
+        &mut registered,
+        &[REGISTERED],
+    );
+    {
+        let seen = registered.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "nobody was asked");
+        assert_eq!(seen[0].private_value, Some(Category::Email));
+        assert!(
+            seen[0]
+                .plan
+                .steps()
+                .iter()
+                .flat_map(|step| &step.args)
+                .any(|arg| arg == REGISTERED),
+            "the glob did not expand to the registered name, so nothing here was tested"
+        );
+    }
+
+    let mut other = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    a_run_turn_remembering_holding(
+        &scratch,
+        &Scratch::new("private-glob-home-2").path,
+        "a-session",
+        line,
+        &mut other,
+        &["bob@example.com"],
+    );
+    let seen = other.seen.lock().unwrap();
+    assert!(
+        seen.is_empty(),
+        "the control: `ls *` was asked about with nothing registered in it, so the question above \
+         is not the registered value's"
+    );
+}
+
+/// PRIVATE-5: with nobody to ask, a run or a fetch holding a registered value is refused and does
+/// not happen, in the mode that answers everything (bypass) and in one that is answered by rules
+/// alone (ask, with allow rules covering both). The control, in the same turn and mode, is an
+/// ordinary run and fetch that happen, so the refusal is the registered value's. The fault it
+/// rejects: the mode, or an allow rule, answering for a person who is not there.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_unattended_run_holding_a_registered_value_is_refused_and_runs_nothing() {
+    use bravebot_agent::PermissionMode;
+    for mode in [PermissionMode::Bypass, PermissionMode::Ask] {
+        let scratch = Scratch::new(&format!("private-unattended-{mode:?}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (site, requests) = serve_pages(vec![page("an ordinary page")]);
+        let served = serve_sequence(vec![
+            a_run_call("touch control.txt"),
+            a_run_call(&format!("touch {REGISTERED}")),
+            a_fetch_call(&format!("{site}/control")),
+            a_fetch_call(&a_registered_url(&site, "registered")),
+            reply_with("done"),
+        ]);
+        let live = bravebot_agent::LiveMode::new(mode);
+        let mut nobody = bravebot_agent::confirm::Unattended;
+        let mut confirmer = bravebot_agent::Confining::new(&mut nobody, live.clone(), false);
+        let task = Task::new("do all four")
+            .with_permission_mode(live)
+            .with_permissions(rules(
+                &[],
+                &[],
+                &["Bash(touch *)", "WebFetch(domain:127.0.0.1)"],
+            ));
+
+        let (_sink, received) =
+            a_turn_holding_a_registered_value(&workspace, served, task, &mut confirmer);
+
+        assert!(
+            scratch.path.join("control.txt").exists(),
+            "{mode:?}: the control run did not happen, so nothing here was tested"
+        );
+        assert!(
+            !scratch.path.join(REGISTERED).exists(),
+            "{mode:?}: a run holding a registered value ran with nobody to ask"
+        );
+        let sent: Vec<String> = requests.try_iter().collect();
+        assert_eq!(sent.len(), 1, "{mode:?}: {sent:?}");
+        assert!(sent[0].contains("/control"), "{mode:?}: {sent:?}");
+        let _first = received.recv().expect("first request");
+        let _control_run = received.recv().expect("second request");
+        let run = newest_tool_result(received.recv().expect("third request"));
+        assert!(run.contains("did not approve"), "{mode:?}: {run}");
+        let _control_fetch = received.recv().expect("fourth request");
+        let fetch = newest_tool_result(received.recv().expect("fifth request"));
+        assert!(fetch.contains("did not approve"), "{mode:?}: {fetch}");
+    }
+}
+
+/// PRIVATE-3: an approval is for the one run or URL put to the person. A second registered URL on
+/// the same host, a second different registered run, and a repeat of the approved run are each
+/// asked about again. The fault it rejects: the approval spent on the host, on the program, or on
+/// the same line later in the turn, which an ordinary approved line is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approval_for_a_registered_value_is_not_spent_on_another_url() {
+    let scratch = Scratch::new("private-approval-spent");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _requests) = serve_pages(vec![page("one"), page("two")]);
+    let first = a_registered_url(&site, "a");
+    let second = a_registered_url(&site, "b");
+    let served = serve_sequence(vec![
+        a_fetch_call(&first),
+        a_fetch_call(&second),
+        a_run_call(&format!("touch {REGISTERED}")),
+        a_run_call(&format!("touch {REGISTERED}")),
+        a_run_call(&format!("touch {REGISTERED} second")),
+        reply_with("done"),
+    ]);
+    let approve =
+        || bravebot_agent::confirm::FetchDecision::once(bravebot_agent::Decision::Approve);
+    let mut confirmer = PutToThePerson::new()
+        .fetching(vec![approve(), approve()])
+        .running(vec![
+            bravebot_agent::RunDecision::approve(),
+            bravebot_agent::RunDecision::approve(),
+            bravebot_agent::RunDecision::approve(),
+        ]);
+
+    let _turn =
+        a_turn_holding_a_registered_value(&workspace, served, Task::new("all"), &mut confirmer);
+
+    assert_eq!(
+        confirmer
+            .fetches()
+            .iter()
+            .map(|ask| ask.url.clone())
+            .collect::<Vec<_>>(),
+        [first, second],
+        "an approval of one registered URL stood for another"
+    );
+    assert_eq!(
+        confirmer.runs().len(),
+        3,
+        "an approval of a registered run stood for a repeat or a variation of it"
+    );
+}

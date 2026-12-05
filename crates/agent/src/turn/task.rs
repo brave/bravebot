@@ -318,6 +318,12 @@ pub struct Task {
     /// Carried by the caller for the reason [`Task::asked_about`] is: a turn is where a question
     /// is drawn, and a session is where somebody answers the same one all day.
     pub exposed: bravebot_core::credentials::Exposed,
+    /// The values the person listed as private in their own settings (`permissions.privateValues`).
+    ///
+    /// Empty until a caller says otherwise. A delegate's task inherits its parent's. The register
+    /// is read by the driver where it checks a `run` plan or a `fetch_url` address, and its entries
+    /// are never drawn or recorded.
+    pub private_values: bravebot_core::private_values::PrivateValues,
     /// The session this turn belongs to, where a run prompt's answer may outlive it.
     ///
     /// `None` by default and for every turn with nobody to put a prompt to: a one-shot run, a
@@ -776,6 +782,8 @@ impl Task {
             asked_about: bravebot_core::programs::AskedAbout::new(),
             // Nothing agreed to until a caller says so, for the same reason.
             exposed: bravebot_core::credentials::Exposed::new(),
+            // No value is private until a caller reads the person's own settings.
+            private_values: bravebot_core::private_values::PrivateValues::default(),
             // Nothing is remembered past the session unless a caller says which session this is,
             // which is the caller saying there is somebody a prompt could be put to.
             remembering: None,
@@ -998,6 +1006,18 @@ impl Task {
     /// again about each file the scan finds something in.
     pub fn already_exposed(mut self, exposed: bravebot_core::credentials::Exposed) -> Self {
         self.exposed = exposed;
+        self
+    }
+
+    /// The values the person listed as private in their own settings.
+    ///
+    /// Said by a caller that read the person's settings. Without it no `run` plan or address is
+    /// checked against a register.
+    pub fn with_private_values(
+        mut self,
+        private_values: bravebot_core::private_values::PrivateValues,
+    ) -> Self {
+        self.private_values = private_values;
         self
     }
 

@@ -877,6 +877,7 @@ fn fetch_staged<A: Asker + ?Sized>(
         redirected_from: None,
         classified: Classified::NotAsked,
         may_keep_host: false,
+        private_value: None,
     };
     if !asker.confirm_fetch_host(&request) {
         return Err(Refusal::Declined);
@@ -2747,6 +2748,7 @@ mod tests {
                 redirected_from: None,
                 classified: Classified::NotAsked,
                 may_keep_host: false,
+                private_value: None,
             }]
         );
     }
@@ -3393,6 +3395,7 @@ mod tests {
                 redirected_from: None,
                 classified: Classified::NotAsked,
                 may_keep_host: false,
+                private_value: None,
             }]
         );
         assert!(no.updates.is_empty());

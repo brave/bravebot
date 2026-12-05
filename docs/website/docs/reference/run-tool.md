@@ -518,6 +518,11 @@ A target must compile to exactly one literal path. A pattern is refused even whe
 file today, because a destination worked out from what is on disk moves when the tree does, and the
 plan would stop saying where the bytes go.
 
+**A line that holds a value you listed as private is put to you every time**, whatever you have
+vouched for, remembered or allowed by a rule, and in every mode. Nothing is remembered from the
+answer and the prompt offers no `a`. See
+[`permissions.privateValues`](../customize/configuration.md#permissionsprivatevalues).
+
 **A line that writes is put to you every time**, whatever you have vouched for and whatever you have
 remembered. Vouching is keyed on a program and its arguments, and a destination is neither, so a
 remembered command cannot pick one up unseen. Both redirections are among the prompts that

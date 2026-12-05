@@ -30,6 +30,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         answers: Answers::opening(trust, TrustedPrograms::new(), ()),
         egress: bravebot_net::Egress::new(),
         permissions: Default::default(),
+        private_values: Default::default(),
         mode: bravebot_agent::PermissionMode::default(),
         attribution: Default::default(),
         prompts: Default::default(),

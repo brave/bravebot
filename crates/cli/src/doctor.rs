@@ -304,6 +304,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
         "permissions.startInAuto" => t!(doctor_settings_start_in_auto_ignored, path = path),
+        "permissions.privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "acp.slashCommands" => t!(doctor_settings_slash_commands_ignored, path = path),
         "run.scrubEnv" => t!(doctor_settings_scrub_env_ignored, path = path),
         "webSearch.keyFile" => t!(doctor_settings_web_search_key_file_ignored, path = path),
@@ -2272,6 +2273,15 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
             FACT,
         ));
     }
+    // The managed file is not one of the layers `permissions.privateValues` is read from, so it is
+    // said here for the reason above. Only the key and the file are named, never an entry.
+    if managed.names_private_values() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_private_values_ignored, path = &path),
+            FACT,
+        ));
+    }
     if managed.names_slash_commands() {
         lines.push(aligned(
             t!(doctor_settings_ignored),
@@ -4210,6 +4220,47 @@ mod tests {
             let said = managed_layer(&Managed::at(&path)).join("\n");
             assert!(
                 !said.contains("permissions.startInAuto"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
+    /// A managed file that lists a value under `permissions.privateValues` decides nothing, and
+    /// `doctor` says so, names the file and the key, and does not print the value, since an
+    /// administrator who wrote it believes it binds. A file that lists no usable entry is not
+    /// reported. Rejects: the line missing, a blank or non-array list being reported, and the
+    /// sentence carrying the listed value.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn doctor_says_a_managed_file_naming_the_private_values_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-private-values");
+        let path = scratch.path.join("managed.json");
+        std::fs::write(
+            &path,
+            r#"{"permissions": {"privateValues": ["hunter2-not-for-print"]}}"#,
+        )
+        .expect("a managed file");
+
+        let said = managed_layer(&Managed::at(&path)).join("\n");
+        let line = said
+            .lines()
+            .find(|line| line.contains("permissions.privateValues"))
+            .unwrap_or_else(|| panic!("the key is not reported: {said}"));
+        assert!(line.contains("not obeyed"), "{line}");
+        assert!(line.contains(&path.display().to_string()), "{line}");
+        assert!(!said.contains("hunter2-not-for-print"), "{said}");
+
+        for text in [
+            r#"{"permissions": {"privateValues": []}}"#,
+            r#"{"permissions": {"privateValues": ["", "  ", 5, null]}}"#,
+            r#"{"permissions": {"privateValues": "secret"}}"#,
+            "{}",
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("permissions.privateValues"),
                 "{text} was reported: {said}"
             );
         }

@@ -1004,6 +1004,12 @@ export interface FetchRequest {
    * bridge, which offers no such answer.
    */
   maySession?: boolean
+  /**
+   * The kind of value the person registered as private (`permissions.privateValues`) that this URL
+   * holds, in words such as `an email address`. Never the value. Absent where the URL holds none.
+   * The card draws a row for it and offers no answer that lasts: `maySession` is false beside it.
+   */
+  privateValue?: string
   ambient?: Ambient[]
   summary: string
 }
@@ -1335,6 +1341,13 @@ export interface RunRequest {
    * "Trust" only when this is true and does not work the reasons out for itself.
    */
   canBeRemembered: boolean
+  /**
+   * The kind of value the person registered as private (`permissions.privateValues`) that this
+   * line holds, in words such as `an email address`. Never the value. Absent where the line holds
+   * none. The card draws a row for it and offers no answer that lasts: `canBeRemembered` is false
+   * beside it.
+   */
+  privateValue?: string
   /**
    * Access the command reaches that nothing in the agent holds.
    *

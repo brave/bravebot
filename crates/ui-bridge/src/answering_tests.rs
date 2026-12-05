@@ -804,6 +804,7 @@ fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
         redirected_from: None,
         classified: Default::default(),
         may_keep_host: false,
+        private_value: None,
     };
     for (answer, grants) in [(Decision::Approve, true), (Decision::Reject, false)] {
         let answerers = Answerers::default();
@@ -889,6 +890,7 @@ fn a_window_answer_for_the_session_keeps_the_host_and_a_redirect_answer_keeps_no
             redirected_from: None,
             classified: Default::default(),
             may_keep_host,
+            private_value: None,
         };
         let (done, decided) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1125,6 +1127,7 @@ fn a_redirected_fetch_is_refused_unasked_where_only_a_device_could_answer_it() {
             redirected_from: redirected.clone(),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         };
         let (done, decided) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1301,6 +1304,76 @@ fn a_noted_run_answer_reaches_the_agent_with_its_note() {
         c.confirm_run(&a_run(false))
     });
     assert_eq!(decision.note(), None);
+}
+
+/// A run or fetch holding a value the person registered as private is answered once whatever the
+/// window sends: every standing run answer (remember, record, scope, kept reach, chosen key) and a
+/// keep-the-host fetch answer come out of the confirmer as the plain yes, and the same standing
+/// answer to a request with no registered value stays standing (control). A refusal stays a refusal.
+///
+/// The fault it rejects: a bridge that hands the window's `remember` or `keep_host` on to the agent
+/// for such a request, so a card that drew no such key could still record one.
+#[test]
+fn a_standing_answer_to_a_private_value_run_or_fetch_is_read_as_the_one_time_yes() {
+    use bravebot_agent::confirm::{FetchDecision, KeyAnswer};
+    use bravebot_agent::reach::Lasting;
+    use bravebot_core::command::{Pipeline, Stage};
+    use bravebot_core::private_values::Category;
+    let a_run = |private_value| RunRequest {
+        confined: None,
+        key_choice: None,
+        private_value,
+        ..RunRequest::from_pipeline(
+            &Pipeline::new(vec![Stage::new("git", vec!["status".into()])]),
+            &["/usr/bin/git".into()],
+            "/tmp",
+        )
+    };
+    let standing = [
+        RunDecision::approve_always(),
+        RunDecision::approve_and_record(),
+        RunDecision::approve_and_record_scope(),
+        RunDecision::approve_and_keep_reach(Lasting::ThisSession),
+        RunDecision::approve_and_keep_reach(Lasting::EverySession),
+        RunDecision::approve_with_key(KeyAnswer::SshDefault),
+    ];
+    for sent in standing {
+        let mut turn = a_turn(&Answerers::default());
+        let held = sent.clone();
+        let decision = turn.answered("run.request", Reply::Run(sent.clone()), move |c| {
+            c.confirm_run(&a_run(Some(Category::Email)))
+        });
+        assert_eq!(decision, RunDecision::approve(), "{held:?}");
+
+        let mut turn = a_turn(&Answerers::default());
+        let decision = turn.answered("run.request", Reply::Run(sent.clone()), move |c| {
+            c.confirm_run(&a_run(None))
+        });
+        assert_eq!(decision, sent, "a request with no registered value");
+    }
+
+    let a_fetch = |private_value| bravebot_agent::confirm::FetchRequest {
+        url: "https://docs.example.com/start".into(),
+        host: "docs.example.com".into(),
+        redirected_from: None,
+        classified: Default::default(),
+        may_keep_host: true,
+        private_value,
+    };
+    let mut turn = a_turn(&Answerers::default());
+    let decision = turn.answered(
+        "fetch.request",
+        Reply::Fetch(FetchDecision::for_the_session()),
+        move |c| c.confirm_fetch_for_the_session(&a_fetch(Some(Category::Email))),
+    );
+    assert_eq!(decision, FetchDecision::once(Decision::Approve));
+    let mut turn = a_turn(&Answerers::default());
+    let decision = turn.answered(
+        "fetch.request",
+        Reply::Fetch(FetchDecision::for_the_session()),
+        move |c| c.confirm_fetch_for_the_session(&a_fetch(None)),
+    );
+    assert_eq!(decision, FetchDecision::for_the_session());
 }
 
 /// PROMPT-12: a note sent with the answer to a call to an MCP server's tool reaches the agent, and

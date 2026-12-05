@@ -1029,6 +1029,8 @@ that answer it are [`fetch_url`](#fetch_url)'s: an `allow` rule matching the hos
 `deny` rule refuses without asking, a redirect may not leave the approved host, and a name that
 resolves to a non-public address is not fetched. The destination is put to you every time, whatever
 the trust map says about the path, as `url -> path`, and an existing file is shown as an overwrite.
+A URL that holds a value you listed in [`permissions.privateValues`](../customize/configuration.md#permissionsprivatevalues)
+is put to you whatever a rule answers, and nothing is kept from the answer.
 Nothing is sent before you answer. A path outside the working directory and the directories you
 opened is refused before either question.
 

@@ -318,6 +318,15 @@ pub struct RunRequest {
     /// Derived by the driver from the destinations and the file system where the request is
     /// built, never from a byte of any file. A write with no entry here is drawn as its name.
     pub destinations: Vec<RunDestination>,
+    /// The kind of value the person listed as private that the compiled plan holds, where it holds
+    /// one (`permissions.privateValues`).
+    ///
+    /// Set from the plan, which includes what a glob expanded to, and never from the line the
+    /// planner wrote. The prompt names the category and never the value. No mode and no classifier
+    /// answers such a question and no earlier answer stands for it, so `record`, `pattern`,
+    /// `reach_record` and `key_choice` are `None` and nothing is remembered. The person's answer
+    /// covers this plan only.
+    pub private_value: Option<bravebot_core::private_values::Category>,
 }
 
 /// One file a `run` line redirects into, as the driver found it when the line was checked.
@@ -737,6 +746,7 @@ impl RunRequest {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
             plan: bravebot_core::command::Plan {
                 line: String::new(),
                 directory: std::path::PathBuf::from(directory),
@@ -1203,6 +1213,13 @@ pub struct FetchRequest {
     /// host and a redirect hop leave it false, so no front end offers an answer nothing keeps.
     /// Each front end reads this and nothing else to decide whether to offer the answer.
     pub may_keep_host: bool,
+    /// The kind of value the person listed as private that the URL holds, where it holds one
+    /// (`permissions.privateValues`).
+    ///
+    /// The prompt names the category and never the value. No mode, no classifier, no allow rule
+    /// and no host kept for the session answers such a question, and a keep answer to it keeps
+    /// nothing: `may_keep_host` is false for it.
+    pub private_value: Option<bravebot_core::private_values::Category>,
 }
 
 impl FetchRequest {
@@ -4685,6 +4702,7 @@ mod tests {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         };
         let offered = request(
             a_listed_line(),
@@ -4744,6 +4762,7 @@ mod tests {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         };
         let kept = request(Some(confined(crate::reach::Reached::Scope(
             bravebot_sandbox::scope::Scope::Aws,

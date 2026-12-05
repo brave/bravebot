@@ -99,6 +99,33 @@ impl RunAnswer {
     }
 }
 
+/// Whether an answer to this question may last past this one run. A line holding a value the person
+/// registered as private is asked about every time, so none of the keys that remember anything is
+/// drawn or bound for it. The agent ignores them as well; this is the prompt not offering them.
+fn lasting(request: &RunRequest) -> bool {
+    request.private_value.is_none()
+}
+
+/// Whether `a` is offered: the line can be remembered and the question may leave anything behind.
+fn offers_always(request: &RunRequest) -> bool {
+    lasting(request) && request.can_be_remembered()
+}
+
+/// Whether `r` is offered.
+fn offers_record(request: &RunRequest) -> bool {
+    lasting(request) && request.may_record()
+}
+
+/// The scope `s` would record, where it is offered.
+fn offered_scope(request: &RunRequest) -> Option<Scope> {
+    request.offered_scope().filter(|_| lasting(request))
+}
+
+/// Whether `m` and `e` are offered.
+fn offers_to_keep_reach(request: &RunRequest) -> bool {
+    lasting(request) && request.offers_to_keep_reach()
+}
+
 /// Interpret one key press at a run prompt, or `None` for a key that answers nothing.
 ///
 /// Separated from the loop so it can be tested without a terminal.
@@ -128,28 +155,28 @@ pub(super) fn run_answer_for(key: KeyEvent, request: &RunRequest) -> Option<RunR
 
     match key.code {
         KeyCode::Char('y' | 'Y') => Some(RunResponse::Answer(RunAnswer::Approve)),
-        KeyCode::Char('a' | 'A') if request.can_be_remembered() => {
+        KeyCode::Char('a' | 'A') if offers_always(request) => {
             Some(RunResponse::Answer(RunAnswer::ApproveAlways))
         }
         // Unbound where the prompt did not draw it, for the reason `a` is: a key granting something
         // the same screen says cannot be granted is worse than an unbound one, and this key's grant
         // outlives the session that could have corrected it.
-        KeyCode::Char('r' | 'R') if request.may_record() => {
+        KeyCode::Char('r' | 'R') if offers_record(request) => {
             Some(RunResponse::Answer(RunAnswer::ApproveAndRecord))
         }
         // Unbound where the prompt did not draw it, for the same reason, and where the table in
         // the core does not list the line.
-        KeyCode::Char('s' | 'S') if request.offered_scope().is_some() => {
+        KeyCode::Char('s' | 'S') if offered_scope(request).is_some() => {
             Some(RunResponse::Answer(RunAnswer::ApproveAndRecordScope))
         }
         // Unbound where the prompt did not draw them, for the reason `r` is: each writes a standing
         // grant, and the programs it names are worked out from the plan again here and not taken
         // from the drawing.
-        KeyCode::Char('m' | 'M') if request.offers_to_keep_reach() => {
+        KeyCode::Char('m' | 'M') if offers_to_keep_reach(request) => {
             Some(RunResponse::Answer(RunAnswer::KeepReach))
         }
         // Not `k`: that scrolls up at every prompt, and a person scrolling must not write a grant.
-        KeyCode::Char('e' | 'E') if request.offers_to_keep_reach() => {
+        KeyCode::Char('e' | 'E') if offers_to_keep_reach(request) => {
             Some(RunResponse::Answer(RunAnswer::KeepReachEverySession))
         }
         // Bound only to the digits the prompt numbered, for the reason `r` is: each writes a
@@ -157,6 +184,7 @@ pub(super) fn run_answer_for(key: KeyEvent, request: &RunRequest) -> Option<RunR
         KeyCode::Char(digit @ '0'..='9') => digit
             .to_digit(10)
             .and_then(|digit| request.key_answer_for(digit))
+            .filter(|_| lasting(request))
             .map(|answer| RunResponse::Answer(RunAnswer::ChooseKey(answer))),
         KeyCode::Char('n' | 'N') | KeyCode::Esc => Some(RunResponse::Answer(RunAnswer::Reject)),
         KeyCode::Up | KeyCode::Char('k') => Some(RunResponse::Scroll(-1)),
@@ -408,31 +436,33 @@ pub(super) fn draw_run(
     // Worked out once and read by both the explanation and the key row, so a drawing cannot offer a
     // key it has just said is unavailable. [`run_answer_for`] asks the same question again rather
     // than being told the answer, because a grant must not rest on a drawing.
-    let offers_always = request.can_be_remembered();
+    let offers_always = offers_always(request);
 
     let steps = request.plan.steps();
-    let header = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("{} ", t!(run_verb)),
-                Style::default()
-                    .fg(theme::accent())
-                    .add_modifier(Modifier::BOLD),
+    let mut header = vec![Line::from(vec![
+        Span::styled(
+            format!("{} ", t!(run_verb)),
+            Style::default()
+                .fg(theme::accent())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            t!(run_stages, count = steps.len()),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(
+                "  {}",
+                t!(run_in_directory, directory = &request.shown_directory())
             ),
-            Span::styled(
-                t!(run_stages, count = steps.len()),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(
-                    "  {}",
-                    t!(run_in_directory, directory = &request.shown_directory())
-                ),
-                Style::default().fg(theme::muted()),
-            ),
-        ]),
-        Line::raw(""),
-    ];
+            Style::default().fg(theme::muted()),
+        ),
+    ])];
+    // What the line holds that the person registered as private, in rows of the header so that a
+    // long plan cannot push the sentence off the screen while the keys stay on it. The category
+    // and never the value. A draw that cuts the header off cuts the keys off too, and takes no yes.
+    header.extend(private_value_rows(request, inside.width as usize));
+    header.push(Line::raw(""));
     let mut lines = plan_rows(request);
     lines.push(Line::raw(""));
     lines.extend(effect_rows(request, inside.width as usize));
@@ -466,7 +496,7 @@ pub(super) fn draw_run(
     // that it stops the asking without making anything readable. The place it is written down is
     // part of the grant rather than a footnote, because nobody can endorse a record they were not
     // shown, and deleting the line from that file is the way back.
-    if let Some(path) = request.record.as_ref().filter(|_| request.may_record()) {
+    if let Some(path) = request.record.as_ref().filter(|_| offers_record(request)) {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(record_rows(path));
@@ -477,7 +507,7 @@ pub(super) fn draw_run(
     // record. It is put in words, with no argument list and no slot, and the rows under the name
     // say what is covered and what stays fixed, because "any number" and "a group" are the halves
     // a person is most likely to read as wider than they are.
-    if let Some(offered) = request.offered_scope() {
+    if let Some(offered) = offered_scope(request) {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(scope_rows(&offered));
@@ -489,7 +519,11 @@ pub(super) fn draw_run(
     // assume the other way round, since the plan they are looking at asked for the scope: it is
     // asked about again next time, with the scope on it, and nothing is vouched for.
     let kept = request.kept_reach_shapes();
-    if let Some(path) = request.reach_record.as_ref().filter(|_| !kept.is_empty()) {
+    if let Some(path) = request
+        .reach_record
+        .as_ref()
+        .filter(|_| !kept.is_empty() && lasting(request))
+    {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(reach_rows(request, &kept, path));
@@ -499,7 +533,7 @@ pub(super) fn draw_run(
     // The keys a digit chooses between for the owner this push leaves to ssh, numbered as the
     // digits are, with what `y` does instead and where the choice is written. The owner is the
     // host and account the argv names, which the plan above already shows.
-    if let Some(choice) = &request.key_choice {
+    if let Some(choice) = request.key_choice.as_ref().filter(|_| lasting(request)) {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(key_choice_rows(choice, inside.width as usize));
@@ -586,6 +620,20 @@ pub(super) fn draw_run(
     );
 
     drawn
+}
+
+/// The row saying the line holds a value the person registered as private, or none where it holds
+/// none. The category phrase only: the value is never in a question.
+fn private_value_rows(request: &RunRequest, width: usize) -> Vec<Line<'static>> {
+    request.private_value.map_or_else(Vec::new, |category| {
+        indented(
+            t!(prompt_private_value, category = category.phrase()),
+            Style::default()
+                .fg(theme::fail())
+                .add_modifier(Modifier::BOLD),
+            width,
+        )
+    })
 }
 
 /// The rows naming what the plan runs: the line the planner wrote, one row pair per stage, the files
@@ -1125,7 +1173,7 @@ fn run_keys(
     // Drawn only where the driver said where the answer would go. `a` keeps its place on a prompt
     // that offers no `r`, and its label still says which of the two lifetimes it is: the relabelling
     // is what stops one word meaning either, so it is not conditional on this key being there.
-    if request.may_record() {
+    if offers_record(request) {
         key_spans.push(Span::styled(
             "r",
             Style::default()
@@ -1134,7 +1182,7 @@ fn run_keys(
         ));
         key_spans.push(Span::raw(format!(" {}    ", t!(run_remember))));
     }
-    if let Some(offered) = request.offered_scope() {
+    if let Some(offered) = offered_scope(request) {
         key_spans.push(Span::styled(
             "s",
             Style::default()
@@ -1143,7 +1191,7 @@ fn run_keys(
         ));
         key_spans.push(Span::raw(format!(" {}    ", scope_label(&offered))));
     }
-    if request.offers_to_keep_reach() {
+    if offers_to_keep_reach(request) {
         for (key, answer, label) in [
             ("m", RunAnswer::KeepReach, t!(run_keep_reach)),
             (
@@ -1162,7 +1210,7 @@ fn run_keys(
         }
     }
     // Every digit waits on the same rows, so the first key's state is every key's.
-    if let Some(choice) = &request.key_choice {
+    if let Some(choice) = request.key_choice.as_ref().filter(|_| lasting(request)) {
         let live_colour = colour(
             RunAnswer::ChooseKey(KeyAnswer::SshDefault),
             theme::running(),
@@ -1253,6 +1301,7 @@ mod tests {
             classified: Default::default(),
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         }
     }
 
@@ -1312,6 +1361,192 @@ mod tests {
         assert!(!shown.contains("the model wrote"), "{shown}");
         assert!(!shown.contains("it writes these files"), "{shown}");
         assert!(!shown.contains("it is fed the contents of"), "{shown}");
+    }
+
+    /// `request` as the driver builds it for a line holding a value the person registered as private.
+    fn private(request: RunRequest) -> RunRequest {
+        RunRequest {
+            private_value: Some(bravebot_core::private_values::Category::Email),
+            ..request
+        }
+    }
+
+    /// The sentence a prompt says about that request: the category and never the value.
+    fn the_private_value_sentence() -> String {
+        t!(prompt_private_value, category = "an email address").to_string()
+    }
+
+    /// A run holding a registered value says so in a row of its own, naming the category. The wrong
+    /// implementation draws the plan alone, so the person approves a line without being told it
+    /// carries a value they registered.
+    #[test]
+    fn a_run_holding_a_registered_value_draws_its_category_row() {
+        let request = private(a_recordable_run());
+        let (rows, _) = run_screen(&request, (160, 48), 0, &mut RowsShown::default());
+        assert!(
+            box_words(&rows).contains(&words(&the_private_value_sentence())),
+            "{rows:#?}"
+        );
+    }
+
+    /// A prompt for a registered value draws and binds no key whose answer lasts: `a`, `r`, `s`,
+    /// `m`, `e` and the digits. The wrong implementation leaves them bound, so a key pressed out of
+    /// habit writes a standing grant for a line the person was told is asked about every time.
+    /// `y` still runs it and `n` still refuses.
+    #[test]
+    fn a_run_holding_a_registered_value_offers_no_key_that_remembers_and_ignores_them() {
+        for request in [
+            a_recordable_run(),
+            a_scope_run(),
+            a_run_offering_two_keys(),
+            a_run_keeping_remote(),
+        ] {
+            let request = private(request);
+            let (rows, drawn) = run_screen(&request, (160, 48), 0, &mut RowsShown::default());
+            let shown = box_words(&rows);
+            for key in [
+                'a', 'A', 'r', 'R', 's', 'S', 'm', 'M', 'e', 'E', '0', '1', '2',
+            ] {
+                assert_eq!(
+                    drawn.response_to(press(KeyCode::Char(key)), &request),
+                    None,
+                    "`{key}` answered a prompt for a registered value"
+                );
+                assert_eq!(
+                    run_answer_for(press(KeyCode::Char(key)), &request),
+                    None,
+                    "`{key}`"
+                );
+            }
+            for label in [
+                format!("a {}", t!(run_always)),
+                format!("r {}", t!(run_remember)),
+                format!("m {}", t!(run_keep_reach)),
+                format!("e {}", t!(run_keep_reach_always)),
+                format!("1-2 {}", t!(run_key_choose)),
+            ] {
+                assert!(!shown.contains(&label), "`{label}` is drawn: {rows:#?}");
+            }
+            assert!(
+                shown.contains(&words(&format!("y {}", t!(run_yes)))),
+                "{rows:#?}"
+            );
+            assert_eq!(
+                drawn.response_to(press(KeyCode::Char('y')), &request),
+                Some(RunResponse::Answer(RunAnswer::Approve))
+            );
+            assert_eq!(
+                drawn.response_to(press(KeyCode::Char('n')), &request),
+                Some(RunResponse::Answer(RunAnswer::Reject))
+            );
+        }
+        // The same keys are bound where nothing was registered.
+        for (key, request, answer) in [
+            ('a', a_recordable_run(), RunAnswer::ApproveAlways),
+            ('r', a_recordable_run(), RunAnswer::ApproveAndRecord),
+            ('s', a_scope_run(), RunAnswer::ApproveAndRecordScope),
+        ] {
+            assert_eq!(
+                run_answer_for(press(KeyCode::Char(key)), &request),
+                Some(RunResponse::Answer(answer)),
+                "`{key}`"
+            );
+        }
+    }
+
+    /// A yes is not taken at a draw that cuts off the category row, whatever the size of the box.
+    /// The wrong implementation puts the sentence where a short box drops it while the keys stay.
+    #[test]
+    fn a_run_holding_a_registered_value_takes_no_yes_from_a_draw_that_cuts_off_its_category_row() {
+        let request = private(a_recordable_run());
+        let sentence = squeezed(&the_private_value_sentence());
+        for width in [24, 40, 56, 80, 160] {
+            for height in 1..=48 {
+                let (rows, drawn) =
+                    run_screen(&request, (width, height), 0, &mut RowsShown::default());
+                if taken(&drawn, &request).contains(&'y') {
+                    assert!(
+                        box_text(&rows).contains(&sentence),
+                        "{width}x{height} took a yes: {rows:#?}"
+                    );
+                }
+            }
+        }
+        for size in [(80, 3), (80, 4), (24, 6), (2, 40), (1, 1)] {
+            let (rows, drawn) = run_screen(&request, size, 0, &mut RowsShown::default());
+            assert_eq!(taken(&drawn, &request), [], "{size:?}: {rows:#?}");
+        }
+        let (rows, whole) = run_screen(&request, (160, 48), 0, &mut RowsShown::default());
+        assert_eq!(taken(&whole, &request), ['y'], "{rows:#?}");
+    }
+
+    /// A request with no registered value draws no category row and offers every key it offered
+    /// before the field existed. The wrong implementation draws the sentence, or withholds the
+    /// keys, for every request.
+    #[test]
+    fn a_run_holding_no_registered_value_draws_no_category_row_and_offers_every_key() {
+        let ordinary = a_recordable_run();
+        assert_eq!(ordinary.private_value, None);
+        let (rows, drawn) = run_screen(&ordinary, (160, 48), 0, &mut RowsShown::default());
+        assert!(
+            !box_text(&rows).contains(&squeezed("registered as private")),
+            "{rows:#?}"
+        );
+        assert_eq!(taken(&drawn, &ordinary), RUNS_IT);
+        assert_ne!(
+            fully_rendered_run(&ordinary),
+            fully_rendered_run(&private(a_recordable_run()))
+        );
+    }
+
+    /// A request with no registered value draws what it drew before the field existed: the same
+    /// rows as the request that holds one, less the category row, and no row mentions the category
+    /// message. The wrong implementation draws an empty or changed row for every request.
+    #[test]
+    fn a_run_holding_no_registered_value_draws_the_rows_it_drew_before_the_field_existed() {
+        let ordinary = a_run(false);
+        assert_eq!(ordinary.private_value, None);
+        let (plain, _) = run_screen(&ordinary, (160, 48), 0, &mut RowsShown::default());
+        let (marked, _) = run_screen(
+            &private(a_run(false)),
+            (160, 48),
+            0,
+            &mut RowsShown::default(),
+        );
+        // Only the rows above the first grant and the keys: a request holding a registered value
+        // draws no grant rows, which is the other thing this change does and is pinned above.
+        let filled = |rows: &[String]| {
+            box_rows(rows)
+                .into_iter()
+                .filter(|row| !row.trim().is_empty())
+                .take_while(|row| {
+                    let row = row.trim_start();
+                    !row.starts_with("a:") && !row.starts_with("y ")
+                })
+                .collect::<Vec<_>>()
+        };
+        let sentence = squeezed(&the_private_value_sentence());
+        let category_rows = filled(&marked)
+            .into_iter()
+            .filter(|row| sentence.contains(&squeezed(row)))
+            .count();
+        assert!(category_rows >= 1, "{marked:#?}");
+        assert!(
+            filled(&plain)
+                .iter()
+                .all(|row| !sentence.contains(&squeezed(row))),
+            "{plain:#?}"
+        );
+        assert_eq!(
+            filled(&plain).len() + category_rows,
+            filled(&marked).len(),
+            "{plain:#?}\n{marked:#?}"
+        );
+        let without_the_row: Vec<String> = filled(&marked)
+            .into_iter()
+            .filter(|row| !sentence.contains(&squeezed(row)))
+            .collect();
+        assert_eq!(filled(&plain), without_the_row);
     }
 
     /// Wide enough that the lines under test are not wrapped by the box, since what is being
@@ -2055,6 +2290,7 @@ mod tests {
             classified: Default::default(),
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         }
     }
 
@@ -2178,6 +2414,7 @@ mod tests {
             classified: Default::default(),
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         }
     }
 
@@ -2569,6 +2806,7 @@ mod tests {
             classified: Default::default(),
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         }
     }
 

@@ -614,6 +614,11 @@ pub struct Seeded {
     /// Rules written in advance about what to ask about, which do not stop applying because the
     /// asking moved.
     pub permissions: bravebot_core::permissions::Permissions,
+    /// The values the person listed as private, which a delegate's `run` and `fetch_url` are
+    /// checked against as the spawning turn's are.
+    ///
+    /// The spawning turn's register. The Debug impl below names no field it holds.
+    pub private_values: bravebot_core::private_values::PrivateValues,
     /// The session whose run prompts may have their answers remembered past it, where there is one.
     ///
     /// The spawning turn's. A delegate's prompts reach the same person the session's own do, and
@@ -843,6 +848,7 @@ pub fn seed<S: Sink>(
         spec,
         vouched: policy.vouched(),
         permissions: policy.permissions().clone(),
+        private_values: policy.private_values().clone(),
         remembering: remembering.map(str::to_string),
         workspace: None,
         stop: bravebot_core::cancel::DelegateStop::new(),
@@ -1033,6 +1039,7 @@ pub fn run(
         // except that a model which refuses a level is sent none (BACKEND-22).
         .with_effort(delegate_effort)
         .with_permissions(seeded.permissions.clone())
+        .with_private_values(seeded.private_values.clone())
         .with_permission_mode(permission_mode)
         .with_auto_vetting(auto_vetting)
         .with_attribution(attribution.clone())

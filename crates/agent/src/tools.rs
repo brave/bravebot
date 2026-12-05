@@ -11851,6 +11851,10 @@ fn operand_names_of<S: Sink>(
 ///
 /// Decided from the compiled plan, the exit codes of earlier lines and the session's settings,
 /// never from what a program printed. A refusal comes back as the result of the call.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it settles the confinement in one pass over the plan, and each step either refuses the line or narrows what it may do, so the steps read in order and share what the earlier ones worked out"
+)]
 fn settle_the_confinement<S: Sink>(
     policy: &mut Policy<'_, S>,
     tools: &Tools<'_>,
@@ -11858,6 +11862,7 @@ fn settle_the_confinement<S: Sink>(
     requested: &[bravebot_sandbox::scope::Requested],
     unconfined: bool,
     recalled: Option<&bravebot_core::remembered::Remembered>,
+    holds_a_private_value: bool,
 ) -> Result<Settled, Box<Produced>> {
     // No confinement at all for a line the planner asked to run with none: its stages start as
     // they do under the mode `off`, for this line only, and the next line is built from the
@@ -11962,10 +11967,14 @@ fn settle_the_confinement<S: Sink>(
         .map_or(Containment::Unknown, |confinement| {
             confinement.holds(&plan.steps(), &plan.directory)
         });
-    let asking = match unconfined {
-        true => policy.plan_needs_approval_unconfined(),
-        false => policy.plan_needs_approval_lent(plan, &names, &kept, containment),
-    };
+    // A plan holding a value the person registered as private is put to them whatever a rule, a
+    // vouched entry, a remembered line or the trust of the directory would answer, so none of
+    // those is consulted for it. The deny rules already ran when the plan compiled.
+    let asking = holds_a_private_value
+        || match unconfined {
+            true => policy.plan_needs_approval_unconfined(),
+            false => policy.plan_needs_approval_lent(plan, &names, &kept, containment),
+        };
     // A line the person's trust of the directory let through runs as it was judged: with the
     // network closed for this line, where the session's is open. A line any other road answered
     // keeps the network it was approved with.
@@ -12368,6 +12377,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     stdin: Option<String>,
     protected: bool,
     destinations: Vec<crate::confirm::RunDestination>,
+    private: Option<bravebot_core::private_values::Category>,
     confinement: &mut Option<crate::confine::Confinement>,
 ) -> Result<(), Box<Produced>> {
     // Whether this person has already read a prompt for this binary under other arguments,
@@ -12378,17 +12388,22 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // Whether a stage is lent a credential scope the person's own record holds, worked out from
     // the confinement the prompt is drawn from and the compiled steps, as the policy was told.
     let lent_a_kept_scope = is_lent_a_kept_scope(confinement.as_ref(), plan);
-    let classified = consult_about_a_run(
-        policy,
-        tools,
-        plan,
-        told_in,
-        requested,
-        stdin.is_some(),
-        unconfined,
-        confinement.as_ref(),
-        protected,
-    );
+    let classified = match private {
+        // The classifier is not asked about a line holding a value the person registered: its
+        // word does not stand in for theirs.
+        Some(_) => crate::confirm::Classified::NotAsked,
+        None => consult_about_a_run(
+            policy,
+            tools,
+            plan,
+            told_in,
+            requested,
+            stdin.is_some(),
+            unconfined,
+            confinement.as_ref(),
+            protected,
+        ),
+    };
     let request = crate::confirm::RunRequest {
         plan: plan.clone(),
         // Offered only where it would stop a later prompt, which the policy decides: not for a
@@ -12399,7 +12414,8 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         // endorse a record they were not shown.
         record: record
             .filter(|_| {
-                policy.may_remember(plan)
+                private.is_none()
+                    && policy.may_remember(plan)
                     && requested.is_empty()
                     && !lent_a_kept_scope
                     && !unconfined
@@ -12417,7 +12433,8 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         pattern: tools
             .home
             .filter(|_| {
-                varied
+                private.is_none()
+                    && varied
                     && policy.a_rule_could_answer(plan)
                     && requested.is_empty()
                     && !lent_a_kept_scope
@@ -12438,7 +12455,9 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         reach_record: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to())
+            .filter(|_| {
+                private.is_none() && !requested.is_empty() && crate::reach::may_be_added_to()
+            })
             .map(|(home, _)| crate::reach::Store::new(home).path().to_path_buf()),
         unconfined,
         // Offered where the answer can be written down, for the reason `reach_record` is: a
@@ -12446,7 +12465,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         key_choice: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| crate::reach::may_be_added_to())
+            .filter(|_| private.is_none() && crate::reach::may_be_added_to())
             .zip(confinement.as_ref())
             .and_then(|((home, _), confinement)| {
                 confinement.key_choice(&plan.steps(), crate::reach::Store::new(home).path())
@@ -12455,6 +12474,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         classified,
         protected,
         destinations,
+        private_value: private,
     };
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
@@ -12470,6 +12490,11 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
             "refused: the user did not approve running this. Do not retry the same line{}",
             what_next(answer.note().is_some())
         ))));
+    }
+    // Nothing is remembered or kept for a line holding a registered private value, even where
+    // the answer asks for it: a standing answer would let the same value go unasked later.
+    if private.is_some() {
+        return Ok(());
     }
     // Recorded before the run, so a repeat of the same command later in this turn is not
     // asked about again. The policy carries it out of the turn and the session records it.
@@ -12973,6 +12998,13 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         Ok(checked) => checked,
         Err(produced) => return *produced,
     };
+    // After the rules above, so a `deny` rule refuses the line first and nobody is asked. A plan
+    // holding a value the person registered as private is then put to them whatever else would
+    // answer. Only the category is kept.
+    let private = match policy.before_private_value_in_run(&plan) {
+        Ok(private) => private,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
 
     // What the planner named for standard input, turned into bytes and a label before anybody is
     // asked. Three gates, as a write's `contents_ref` has: the name is accepted as a reference
@@ -13041,7 +13073,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // recorded a minute ago in another one is covered by this run, and one deleted a minute ago is
     // not. A session with nobody to put a prompt to reads nothing at all.
     let record = remembered_record(tools);
-    let recalled = record.as_ref().map(|store| store.read());
+    // Not read for a line holding a registered private value: no remembered line answers for it,
+    // so none is handed to the policy or consulted for `covered_by_record`.
+    let recalled = record
+        .as_ref()
+        .filter(|_| private.is_none())
+        .map(|store| store.read());
     if let Some(lines) = &recalled {
         policy.recall(lines.clone());
     }
@@ -13071,6 +13108,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         &requested,
         unconfined,
         recalled.as_ref(),
+        private.is_some(),
     ) {
         Ok(settled) => settled,
         Err(produced) => return *produced,
@@ -13089,6 +13127,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             fed.as_ref().map(|(slot, _, _)| slot.to_string()),
             !protected_writes.is_empty(),
             destinations,
+            private,
             &mut confinement,
         )
     {
@@ -13953,12 +13992,18 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
     confirmer: &mut C,
     url: &str,
     host: &str,
+    private: Option<bravebot_core::private_values::Category>,
 ) -> Option<Produced> {
     let workspace = tools.workspace;
     let kept = |host: &str| workspace.fetch_host_kept(host);
-    let classified = match policy.fetch_needs_approval_keeping(url, &kept) {
-        true => consult_about_a_fetch(policy, tools, url, host),
-        false => crate::confirm::Classified::NotAsked,
+    // A URL holding a registered value is put to the person whatever the policy would say, and the
+    // classifier is not asked: its word does not stand in for theirs.
+    let classified = match private {
+        Some(_) => crate::confirm::Classified::NotAsked,
+        None => match policy.fetch_needs_approval_keeping(url, &kept) {
+            true => consult_about_a_fetch(policy, tools, url, host),
+            false => crate::confirm::Classified::NotAsked,
+        },
     };
     fetch_not_approved(
         policy,
@@ -13969,6 +14014,7 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
         host,
         classified,
         tools.permission_mode.get(),
+        private,
     )
 }
 
@@ -13992,9 +14038,12 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     host: &str,
     classified: crate::confirm::Classified,
     mode: crate::PermissionMode,
+    private: Option<bravebot_core::private_values::Category>,
 ) -> Option<Produced> {
     let kept = |host: &str| keeping.is_some_and(|workspace| workspace.fetch_host_kept(host));
-    if !policy.fetch_needs_approval_keeping(url, &kept) {
+    // A URL holding a registered value is asked about whatever a rule, a kept host or a mode would
+    // answer, so the policy's answer is not read for it.
+    if private.is_none() && !policy.fetch_needs_approval_keeping(url, &kept) {
         return None;
     }
     let request = crate::confirm::FetchRequest {
@@ -14002,20 +14051,25 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
         host: host.to_string(),
         redirected_from: None,
         classified,
-        may_keep_host: keeping.is_some(),
+        // Nothing is kept for a URL holding a registered value.
+        may_keep_host: keeping.is_some() && private.is_none(),
+        private_value: private,
     };
     let crate::confirm::FetchDecision {
         decision: answer,
         keep_host,
     } = confirmer.confirm_fetch_for_the_session(&request);
     // A keep is taken only where the question offered it, whatever a front end sent back.
-    if let Some(workspace) = keeping.filter(|_| keep_host && answer == Decision::Approve) {
+    if let Some(workspace) =
+        keeping.filter(|_| keep_host && answer == Decision::Approve && private.is_none())
+    {
         workspace.keep_fetch_host(host);
         policy.record_fetch_host_kept(host);
     }
     // Recorded for auto alone: no other mode's fetch answer has ever been, and its trail is not
-    // changed here (AUTO-8).
-    if mode == crate::PermissionMode::Auto {
+    // changed here (AUTO-8). A question about a registered value is a person's in every mode, and
+    // `answers_this_fetch_unasked` says so.
+    if mode == crate::PermissionMode::Auto || private.is_some() {
         policy.record_answer(
             mode.answers_this_fetch_unasked(&request)
                 .then(|| mode.name()),
@@ -14065,7 +14119,12 @@ fn fetch_url<S: Sink, C: Confirmer>(
     if let Some(refusal) = fetch_rules_refusal(policy, &url) {
         return refusal;
     }
-    if let Some(refusal) = fetch_url_not_approved(policy, tools, confirmer, &url, &host) {
+    // After the rules, so a `deny` rule refuses first and nobody is asked.
+    let private = match policy.before_private_value_in_url(&url) {
+        Ok(private) => private,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
+    if let Some(refusal) = fetch_url_not_approved(policy, tools, confirmer, &url, &host, private) {
         return refusal;
     }
 
@@ -14171,6 +14230,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
         may_keep_host: false,
+        private_value: None,
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch("fetch_url");
@@ -14263,6 +14323,12 @@ fn download_url<S: Sink, C: Confirmer>(
     if let Some(refusal) = fetch_rules_refusal(policy, &url) {
         return refusal;
     }
+    // Gated as `fetch_url` is, so a download of a URL holding a registered value is also put to
+    // the person, and nothing is kept.
+    let private = match policy.before_private_value_in_url(&url) {
+        Ok(private) => private,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
 
     let found = match path_argument(
         policy,
@@ -14293,6 +14359,7 @@ fn download_url<S: Sink, C: Confirmer>(
         &host,
         crate::confirm::Classified::NotAsked,
         tools.permission_mode.get(),
+        private,
     ) {
         return refusal;
     }

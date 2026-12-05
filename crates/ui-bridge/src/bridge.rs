@@ -6301,6 +6301,7 @@ fn work(work: Work) {
         .with_permission_mode(permission_mode.clone())
         // The rules the session opened under, and not the files as they are now (PERM-12).
         .with_permissions(state.answers.rules.permissions.clone())
+        .with_private_values(state.answers.rules.private_values.clone())
         .with_mcp(mcp)
         // A turn in a bot's conversation is addressed to the bot's definition whatever composed
         // it (MEMORY-10). The name is the session's, set from the bot's row, so nothing the turn

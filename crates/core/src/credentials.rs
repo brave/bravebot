@@ -507,7 +507,7 @@ fn decoded_forms(line: &str) -> Vec<String> {
 
 /// The line with each `%` and two hex digits replaced by the byte they name, or nothing where no
 /// escape was there or the result is not text.
-fn percent_decoded(line: &str) -> Option<String> {
+pub(crate) fn percent_decoded(line: &str) -> Option<String> {
     let (out, changed) = percent_bytes(line.as_bytes());
     changed.then(|| String::from_utf8(out).ok()).flatten()
 }

@@ -324,6 +324,11 @@ pub struct Managed {
     /// Kept apart from [`Managed::pinned`], since nothing is pinned: an administrator who wrote it
     /// believing it binds would otherwise find no word that it does not.
     start_in_auto_named: bool,
+    /// Whether the file listed at least one usable entry under `permissions.privateValues`, which
+    /// is not read from this layer and so decides nothing, for `doctor` to say so. Kept apart from
+    /// [`Managed::pinned`] for the reason `start_in_auto_named` is. Only the fact is kept: the
+    /// entries are values the person typed as private and are not held here.
+    private_values_named: bool,
     /// Whether the file wrote `acp.slashCommands` as `true`, which is not read from this layer and
     /// so decides nothing, for `doctor` to say so (ACP-13). Kept apart from [`Managed::pinned`] for
     /// the reason `start_in_auto_named` is.
@@ -511,6 +516,7 @@ impl Managed {
             narrowing,
             narrowing_unreadable,
             start_in_auto_named: layer.start_in_auto(),
+            private_values_named: layer.names_private_values(),
             slash_commands_named: layer.slash_commands(),
             turned_off: [
                 (CRASH_REPORTS_KEY, root.get(CRASH_REPORTS_KEY)),
@@ -680,6 +686,12 @@ impl Managed {
     /// sessions open in auto is the person's to say (AUTO-1).
     pub fn names_start_in_auto(&self) -> bool {
         self.start_in_auto_named
+    }
+
+    /// Whether the file listed values under `permissions.privateValues`, which a managed file
+    /// cannot do: which values are private is the person's to say.
+    pub fn names_private_values(&self) -> bool {
+        self.private_values_named
     }
 
     /// Whether the file named `acp.slashCommands` as `true`, which a managed file cannot set: which

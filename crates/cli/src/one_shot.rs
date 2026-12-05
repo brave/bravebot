@@ -249,7 +249,10 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         let decision = match self.approver() {
             Some(lines)
-                if !request.asks_for_scopes() && !request.unconfined && !request.protected =>
+                if !request.asks_for_scopes()
+                    && !request.unconfined
+                    && !request.protected
+                    && request.private_value.is_none() =>
             {
                 let said = lines.ask_permission(
                     "run",
@@ -288,7 +291,9 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     /// and the host it names.
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
         let decision = match self.approver() {
-            Some(lines) => {
+            // A program's yes does not stand in for the person where the URL holds a value they
+            // registered as private.
+            Some(lines) if request.private_value.is_none() => {
                 if lines.ask_permission(
                     "fetch",
                     &[("url", request.url.clone()), ("host", request.host.clone())],
@@ -298,7 +303,7 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
                     Decision::Reject
                 }
             }
-            None => self.refusing.confirm_fetch(request),
+            _ => self.refusing.confirm_fetch(request),
         };
         if decision == Decision::Reject {
             self.declined.push(Declined {
@@ -558,6 +563,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         }
     }
 

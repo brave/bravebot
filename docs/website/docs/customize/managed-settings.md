@@ -87,6 +87,11 @@ this file opens nothing. `bravebot doctor` says so where this file names it. The
 administrator remove the mode for a machine is not built yet
 ([#3568](https://github.com/brave/bravebot/issues/3568)).
 
+`"permissions": { "privateValues": [...] }` is not read here either. The list says which values a
+person wants to be asked about, so only the file in a person's own directory and the file `--settings`
+names can write it. `bravebot doctor` says so where this file names it. See
+[`permissions.privateValues`](configuration.md#permissionsprivatevalues).
+
 `"acp": { "slashCommands": true }` is not read here either. The key lets an editor run commands from
 a prompt, so only the file in a person's own directory and the file `--settings` names can write it.
 `bravebot doctor` says so where this file names it.

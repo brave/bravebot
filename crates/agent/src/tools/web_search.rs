@@ -95,6 +95,7 @@ pub(super) fn web_search<S: Sink, C: Confirmer>(
             redirected_from: None,
             classified: crate::confirm::Classified::NotAsked,
             may_keep_host: false,
+            private_value: None,
         };
         if confirmer.confirm_fetch(&request) == Decision::Reject {
             policy.refuse_unapproved_search("web_search");

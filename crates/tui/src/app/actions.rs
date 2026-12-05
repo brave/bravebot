@@ -595,6 +595,7 @@ impl Held<'_> {
             .in_account_session(self.session.account_session().clone())
             .remembering(Some(self.stored.id().to_string()))
             .with_permissions(self.answers.rules.permissions.clone())
+            .with_private_values(self.run_settings.private_values.clone())
             .with_permission_mode(permission_mode.clone())
             .with_auto_vetting(self.session.auto_vetting())
             .with_deadlines(bravebot_agent::exec::Deadlines::from_settings(
