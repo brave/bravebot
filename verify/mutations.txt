@@ -1131,9 +1131,9 @@ file: crates/core/src/ambient.rs
 replace: if earlier.len() > 3 { => if earlier.len() > 4 {
 
 mutation: carried_octets reads the deprecated IPv4-compatible form, so ::1 is read as 0.0.0.1
-file: crates/core/src/ambient.rs
+file: crates/sandbox-rules/src/carried_ipv4.rs
 replace: let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]; => let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 mutation: starts_with ignores the first byte of the prefix, so an address outside 64:ff9b::/96 is read as carrying an IPv4 address
-file: crates/core/src/ambient.rs
+file: crates/sandbox-rules/src/carried_ipv4.rs
 replace: let differs = octets[at] != prefix[at]; => let differs = at > 0 && octets[at] != prefix[at];
