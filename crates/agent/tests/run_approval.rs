@@ -710,20 +710,25 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
 }
 
 /// RUN-2 through a turn: the same line run in another directory is another plan. The line
-/// `echo alpha | tr a-z A-Z` has no redirection, so no path in the plan is built from the
+/// `sed -n p fixture.txt | tr a-z A-Z` has no redirection, so no path in the plan is built from the
 /// directory, and the two plans are asserted to have the same stages, arguments, resolved programs
 /// and routes. What differs is `Plan::directory`, which is what the canonical forms are then
-/// asserted to differ by.
+/// asserted to differ by. `sed` is used because `cat` of a workspace file is a read the policy
+/// answers without asking, and the first line has to be asked about.
 ///
-/// The control is a yes to both, which runs both: the refusal of the second is the person's and
-/// not a failure of the line in that directory. It rejects an approval keyed to the line and its
-/// stages and not to where they run.
+/// The control is a yes to both, which runs both. `fixture.txt` holds 4 bytes in the workspace
+/// root and 8 in `sub`, so the sizes of the two quarantined results show that each line ran in the
+/// directory its plan names and that the refusal of the second is the person's. It rejects an
+/// approval keyed to the line and its stages and not to where they run, and a run that starts the
+/// stages in another directory than the one approved.
 #[test]
 fn a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory() {
     let scratch = Scratch::new("run-approval-directory");
     let work = scratch.path.join("work");
     std::fs::create_dir_all(work.join("sub")).expect("work");
-    let line = "echo alpha | tr a-z A-Z";
+    std::fs::write(work.join("fixture.txt"), "abc\n").expect("fixture");
+    std::fs::write(work.join("sub/fixture.txt"), "abcdefg\n").expect("fixture");
+    let line = "sed -n p fixture.txt | tr a-z A-Z";
     let calls = [
         run_of(line),
         serde_json::json!({ "command": line, "directory": "sub" }),
@@ -778,11 +783,20 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory() {
     let mut person = Scripted::new([], RunDecision::approve());
     let turned = turn_making(&work, &calls, &mut person, Settings::none());
     assert_eq!(turned.asked.len(), 2);
-    assert!(
-        turned.result_of(1).contains("It exited 0."),
-        "the line did not run in the other directory, so the refusal above is not the person's: {}",
-        turned.result_of(1)
-    );
+    // Each result is a reference to what the line printed, whose size is the fixture's: the line
+    // read the `fixture.txt` of the directory it was approved for.
+    for (call, bytes, other) in [
+        (0, "1 lines, 4 bytes", "8 bytes"),
+        (1, "1 lines, 8 bytes", "4 bytes"),
+    ] {
+        let told = turned.result_of(call);
+        assert!(told.contains("It exited 0."), "call {call}: {told}");
+        assert!(
+            told.contains(bytes) && !told.contains(other),
+            "call {call} did not read the fixture of its own directory, so the line did not run \
+             where its plan says: {told}"
+        );
+    }
     assert_eq!(turned.endorsements(), (2, 2));
     assert_eq!(turned.labels(), [untrusted_private(), untrusted_private()]);
 }
