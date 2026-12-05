@@ -366,6 +366,7 @@ fn trusted_private() -> String {
 /// on, and the planner's request carries the call's own words, lowercase, so the absence of the
 /// uppercase text is not an absence of everything. The same two stages, each vouched for, are the
 /// control that the label is not `(U,priv)` for every line.
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 #[test]
 fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private() {
     let scratch = Scratch::new("run-approval-skeleton");
