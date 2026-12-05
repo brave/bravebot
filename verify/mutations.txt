@@ -1097,3 +1097,27 @@ replace: crate::compare::is_name(seen) => true
 mutation: Remembered::covers_while reads a private context as public for a scope
 file: crates/core/src/remembered.rs
 replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)
+
+mutation: dotted_octets takes 256 as one byte, so 169.254.169.256 is read as 169.254.169.0
+file: crates/core/src/ambient.rs
+replace: let past_a_byte = earlier[at] > 255; => let past_a_byte = earlier[at] > 256;
+
+mutation: dotted_octets keeps the low bytes of a last part too large for the bytes left, so 169.254.65705 is read as 169.254.0.169
+file: crates/core/src/ambient.rs
+replace: if left != 0 { => if false {
+
+mutation: dotted_octets fills the last part's bytes from the front, so 169.254.43518 is read with its two bytes swapped
+file: crates/core/src/ambient.rs
+replace: octets[3 - taken] = (left % 256) as u8; => octets[earlier.len() + taken] = (left % 256) as u8;
+
+mutation: dotted_octets takes a fifth part
+file: crates/core/src/ambient.rs
+replace: if earlier.len() > 3 { => if earlier.len() > 4 {
+
+mutation: carried_octets reads the deprecated IPv4-compatible form, so ::1 is read as 0.0.0.1
+file: crates/core/src/ambient.rs
+replace: let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]; => let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+mutation: starts_with ignores the first byte of the prefix, so an address outside 64:ff9b::/96 is read as carrying an IPv4 address
+file: crates/core/src/ambient.rs
+replace: let differs = octets[at] != prefix[at]; => let differs = at > 0 && octets[at] != prefix[at];
