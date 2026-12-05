@@ -330,6 +330,14 @@ check and the server's open of the file are separate steps: a directory on the r
 replaced by a link between them is followed by the server, which runs with the person's own access
 ([LSP-5](#LSP-5)). This applies to every operation that takes a `path`, `diagnostics` included.
 
+A sentence the planner reads about the call names the path as the planner typed it and never the
+path the check resolved: a link's landing is a name whoever made the link chose, and a refusal is
+the driver's own words ([LSP-6](#LSP-6), [LABEL-3](../labels.md#LABEL-3)). The error for a file no
+server is configured for is built again from the typed path, and the error for a file this process
+could not read to send to the server carries no path.
+
+`verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
+`verified-by: bravebot_lsp::server::a_file_that_cannot_be_read_is_reported_without_its_path`
 `verified-by: bravebot_agent::lsp::a_location_outside_the_workspace_says_so`
 `verified-by: bravebot_agent::lsp::naming_an_outside_location_does_not_make_it_readable`
 `verified-by: bravebot_agent::lsp::a_path_that_lands_outside_the_workspace_is_refused_before_a_server_is_asked`
@@ -419,6 +427,10 @@ Where no server is configured for a file's language (neither the table nor a dec
 configured but failed to start are three different sentences, and none of them is an empty result.
 Nothing falls back to searching the tree.
 
+The sentence for a file no server is configured for names the path as the planner typed it. A link
+on that name may land on a file whose extension no server serves, and the landing is a name whoever
+made the link chose ([LABEL-3](../labels.md#LABEL-3)).
+
 **Why.** An absent server reported as "no references found" is a false negative that reads as
 proof, which is the failure [MCP-5](../mcp.md#MCP-5) and
 [SEARCH-3](search.md#SEARCH-3) each exist to prevent, and the consequence here is worse than a
@@ -432,6 +444,7 @@ answers and only one of them was asked.
 `verified-by: bravebot_lsp::server::asking_with_no_server_says_which_of_the_three_cases_it_is`
 `verified-by: bravebot_agent::lsp::nothing_found_is_not_reported_as_no_server`
 `verified-by: bravebot_agent::lsp::no_server_does_not_fall_back_to_a_search`
+`verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
 
 <a id="LSP-7"></a>
 ### LSP-7: a server that has not finished indexing says so
