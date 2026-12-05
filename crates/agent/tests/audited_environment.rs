@@ -22,7 +22,6 @@ use mock_model::{
 };
 
 const SCENARIO: &str = "BRAVEBOT_TEST_AUDITED_ENVIRONMENT";
-const TEST: &str = "an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about";
 const LINE: &str = "grep -rl planted .";
 
 /// Whether a turn that asks for `line` once and then lists files for longer than
@@ -191,11 +190,11 @@ fn the_line_is_not_proven() {
 /// three or four turns against a local mock, which take well under a second each.
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Runs this test again in a child with `GREP_OPTIONS` as `grep_options` says, and fails with the
-/// child's report unless the child's scenario passed within [`CHILD_DEADLINE`]. A child still
-/// running at the deadline is killed and reaped, and the failure names the scenario.
+/// Runs the child-only test `test` in a child with `GREP_OPTIONS` as `grep_options` says, and fails
+/// with the child's report unless it passed within [`CHILD_DEADLINE`] and said it ran `scenario`.
+/// A child still running at the deadline is killed and reaped, and the failure names the scenario.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn in_a_child(scenario: &str, grep_options: Option<&str>) {
+fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
     // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
     // is not reading, and reading the report after it ends cannot wait on anything.
     let scratch = Scratch::new(&format!(
@@ -207,7 +206,7 @@ fn in_a_child(scenario: &str, grep_options: Option<&str>) {
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
-        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .args(["--exact", test, "--test-threads=1", "--nocapture"])
         .env(SCENARIO, scenario)
         .env("BRAVEBOT_UNRELATED_SETTING", "1")
         .stdin(std::process::Stdio::null())
@@ -248,6 +247,42 @@ fn in_a_child(scenario: &str, grep_options: Option<&str>) {
         report.contains("1 passed"),
         "{scenario}: the child did not run the test: {report}"
     );
+    assert!(
+        report.contains(&ran(scenario)),
+        "{scenario}: the child passed without running the scenario: {report}"
+    );
+}
+
+/// The line a child prints once its scenario's assertions have all held.
+fn ran(scenario: &str) -> String {
+    format!("audited-environment scenario {scenario} ran")
+}
+
+/// Whether this process is the child started to run `scenario`. Every other process, including the
+/// run of the whole binary, returns from that scenario's test without asserting anything, which
+/// the driver test below does not take as the scenario passing.
+fn is_the_child_for(scenario: &str) -> bool {
+    std::env::var(SCENARIO).as_deref() == Ok(scenario)
+}
+
+/// The control, in the child the driver starts for it. See the driver.
+#[test]
+fn child_where_no_listed_variable_is_inherited() {
+    if !is_the_child_for("proven") {
+        return;
+    }
+    the_line_is_proven();
+    println!("{}", ran("proven"));
+}
+
+/// The case, in the child the driver starts for it. See the driver.
+#[test]
+fn child_where_grep_inherits_grep_options() {
+    if !is_the_child_for("unproven") {
+        return;
+    }
+    the_line_is_not_proven();
+    println!("{}", ran("unproven"));
 }
 
 /// `grep -rl planted .` over a workspace vouched for whole runs unasked and its answer reaches the
@@ -264,14 +299,19 @@ fn in_a_child(scenario: &str, grep_options: Option<&str>) {
 /// as a write tried, declined or not, and the turn is not told. Rejects a classification that
 /// reads the line without the environment, which would tell a turn that tried a line nothing
 /// proves leaves every file alone.
+///
+/// This test always starts both children and checks that each printed that its scenario ran, so
+/// no variable it inherits can make it pass without them.
 #[test]
 fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
-    match std::env::var(SCENARIO).as_deref() {
-        Ok("proven") => the_line_is_proven(),
-        Ok("unproven") => the_line_is_not_proven(),
-        _ => {
-            in_a_child("proven", None);
-            in_a_child("unproven", Some("-S"));
-        }
-    }
+    in_a_child(
+        "child_where_no_listed_variable_is_inherited",
+        "proven",
+        None,
+    );
+    in_a_child(
+        "child_where_grep_inherits_grep_options",
+        "unproven",
+        Some("-S"),
+    );
 }
