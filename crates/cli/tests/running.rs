@@ -332,13 +332,8 @@ fn a_first_run_with_no_service_configured_says_how_to_configure_one() {
     }
 }
 
-/// BACKEND-39: the Bedrock switch on with a region and no tier model is told as that, in a one-shot
-/// run and in the terminal start, with the sentence `bravebot auth` says, and a tier model leaves
-/// both alone. Without it the run says no service is configured, naming neither Bedrock nor the
-/// tiers. The run is stopped before any request, so nothing listens anywhere.
-///
-/// Rejects a `serving` that leaves this case as `NothingConfigured`, and a front end that words
-/// the new answer from a copy of the sentence instead of the catalog message.
+/// Brave's endpoint with the Bedrock switch on, a valid region, a profile no machine has and no tier
+/// model. The run is stopped before any request, so nothing listens anywhere.
 const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
     ("SERVICES_KEY_AICHAT", "a-services-key"),
     ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
@@ -354,6 +349,14 @@ const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
 
 const NO_AWS_ACCOUNT: &str = "no AWS account is configured for Bedrock: set AWS_REGION and a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL";
 
+/// BACKEND-39: a one-shot run with the Bedrock switch on, a region and no tier model is stopped
+/// before any request and says which setting is missing, with the sentence `bravebot auth` says.
+/// A person told only that no service is configured would not learn that the tier variables are
+/// what to set.
+///
+/// Rejects a `serving` that leaves this case as `NothingConfigured`, whose text names neither
+/// Bedrock nor the tiers, and a front end that words the answer from a copy of the sentence instead
+/// of the catalog message.
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-one-shot");
@@ -399,6 +402,13 @@ fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
 }
 
+/// BACKEND-39: the terminal start with the Bedrock switch on, a region and no tier model ends
+/// before a session opens and says which setting is missing, with the sentence `bravebot auth`
+/// says. A session that opened would send a turn that ends as unconfigured, after the person typed
+/// a prompt.
+///
+/// Rejects a start that opens the session, and one that says the line for a service configured
+/// while the model in force is Brave's own, which sends the person to the `model` key.
 #[cfg(unix)]
 #[test]
 fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
@@ -436,10 +446,11 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account
     );
 }
 
-/// With a tier model nothing changes. Without a model named the run still says the model in force
-/// is Brave's own, as it did before, and with `--model opus` it is not stopped for the missing
-/// account but goes on to Bedrock, which has no credentials under this home. Rejects a check that
-/// stops every Bedrock configuration, not only one with no model.
+/// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
+/// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
+/// which has no credentials under this home.
+///
+/// Rejects a check that stops every Bedrock configuration, not only one with no model.
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
     let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");

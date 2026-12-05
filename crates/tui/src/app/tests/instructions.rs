@@ -724,6 +724,50 @@ fn an_advisor_nothing_is_configured_to_answer_is_refused_and_the_held_one_stays(
     );
 }
 
+/// BACKEND-39. With the Bedrock switch on, a region and no tier model, an advisor is refused with
+/// the line for a model nothing is configured to answer, and the advisor already held stays.
+///
+/// Rejects leaving `Serving::BedrockWithoutAModel` out of the answers `set_advisor` refuses on,
+/// which takes the name and offers the planner a tool whose every call fails.
+#[test]
+fn an_advisor_with_bedrock_on_and_no_tier_model_is_refused_and_the_held_one_stays() {
+    let config = Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com".into()),
+        bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+        bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+        // A profile no machine has, so no session exists whoever runs this.
+        bravebot_config::env_var::AWS_PROFILE => Some("a-profile-no-machine-has".into()),
+        _ => None,
+    })
+    .expect("config");
+    assert_eq!(
+        bravebot_agent::backend::serving(
+            &config,
+            &Egress::new(),
+            &config.model_named("an-unserved-model")
+        ),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel,
+        "the fixture does not describe the account that holds no model"
+    );
+    let mut session = Session::new("none");
+    session.choose_advisor(Some("the-advisor-already-held".to_string()));
+
+    set_advisor(&mut session, &config, "an-unserved-model");
+
+    assert_eq!(
+        session.advisor(),
+        Some("the-advisor-already-held"),
+        "a model nothing answers replaced the advisor in force"
+    );
+    let said = session.transcript.last().expect("a note").text.clone();
+    assert!(
+        said.contains("an-unserved-model") && said.contains("nothing is configured"),
+        "the line did not say which model nothing answers: {said}"
+    );
+}
+
 /// BACKEND-3. An advisor written for a service bravebot knows, where no `provider` block has that
 /// id, is refused with the missing block named, and the advisor already held stays. Taken, every
 /// consult would be sent to Brave's endpoint, which holds no such model.
