@@ -374,8 +374,9 @@ process that sends bytes and never ends the line is cut off at the same time as 
 nothing, and each byte received leaves the deadline where it was. When the deadline passes the
 terminal closes the connection and `attach` fails with a sentence that names the session and says it
 did not answer in time. It does not say the session is not running, it tries nothing again, it
-starts no process, and it changes no record. A process that closes the connection without answering
-is still reported as not running. A wait that cannot be set fails `attach` with the sentence for a
+starts no process, and it changes no record. A process that closes the connection without answering,
+or after part of the first line with no newline, is still reported as not running. A line that
+completes after the deadline has passed is a timeout. A wait that cannot be set fails `attach` with the sentence for a
 session that could not be reached, and no read of the answer is made without a limit. After `ok`
 only the quarter-second look at the terminal's input applies, so an attached session that sends
 nothing for longer than the deadline does not end the attachment. A wait that cannot be set after
@@ -409,6 +410,8 @@ conversation.
 `verified-by: bravebot_cli::background::the_words_a_session_answers_with_are_told_as_they_were_before_the_deadline`
 `verified-by: bravebot_cli::host::a_peer_that_closed_without_answering_is_heard_as_closed`
 `verified-by: bravebot_cli::host::a_line_written_before_the_peer_closed_is_heard_whole`
+`verified-by: bravebot_cli::host::a_line_cut_short_by_the_peer_closing_is_heard_as_closed`
+`verified-by: bravebot_cli::host::a_line_that_completes_after_the_deadline_is_timed_out`
 `verified-by: bravebot_cli::running::an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so`
 
 <a id="BG-10"></a>
