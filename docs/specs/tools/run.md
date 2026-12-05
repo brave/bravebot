@@ -105,6 +105,7 @@ in it.
 `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_a_plan_that_writes_elsewhere`
 `verified-by: bravebot_agent::run_approval::a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private`
 `verified-by: bravebot_agent::run_approval::a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part`
+`verified-by: bravebot_agent::run_approval::a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory`
 `verified-by: bravebot_agent::run_approval::a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file`
 `verified-by: bravebot_agent::exec::a_stage_runs_the_binary_it_was_resolved_to`
 `verified-by: bravebot_agent::exec::a_pipeline_with_missing_resolutions_does_not_run`
