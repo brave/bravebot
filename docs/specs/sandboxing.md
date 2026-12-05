@@ -7226,7 +7226,8 @@ shown by running the program, or not entirely:
   - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked. `cargo doc --open`
     ran `xdg-open` first on every run, with a stub for each of `open` and `xdg-open` first on `PATH`
     (cargo 1.101.0-nightly), so `a_setup_cargo_doc_open_is_not_handed_a_browser` requires the
-    stub to have run on Linux as on macOS.
+    stub to have run on macOS, and on Linux wherever `CI` is set. Elsewhere a Linux run where the
+    stub did not run prints `skipped`, since the opener cargo used there is unknown.
   - `npm`: `npm_config_script_shell`, `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_init_module`,
     `npm_config_userconfig` and `npm_config_globalconfig` (each naming a file with `script-shell` or
     `node-options`), `npm_config_node_options` and `NODE_OPTIONS`.
