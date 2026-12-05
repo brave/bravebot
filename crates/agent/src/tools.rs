@@ -12633,40 +12633,39 @@ fn failed_line_text(
             format!("error: `{said}` stopped at a program that was not started: {error}.")
         }
     };
+    // A program that could not be confined is worded and counted the same way whether it is the
+    // whole of the line or found inside a `$(...)` it read, since either way the sandbox is what
+    // refused it and the one request for no sandbox is earned the same way (SANDBOX-29).
+    if let Some((before, network_closed)) = not_confined_within(error) {
+        let ran = ran(before);
+        let head = head(before);
+        let until = match unconfined_offered {
+            true => "until the person makes one of the changes that follow.",
+            false => "until the session's settings or the platform change.",
+        };
+        let routes = match unconfined_offered {
+            true => {
+                " The person can let it start: run the same line with 'unconfined': true and \
+                 say in 'why' that the sandbox could not confine it, and the person is asked \
+                 to approve that one line, every time, to run with no sandbox; or the person \
+                 can choose the sandbox mode off with /sandbox off or --sandbox off, where the \
+                 administrator allows it."
+            }
+            false => "",
+        };
+        let open = match (unconfined_offered, network_closed) {
+            (true, true) => {
+                " Either way the line runs with the network open, since only the sandbox \
+                 holds it closed."
+            }
+            _ => "",
+        };
+        return format!(
+            "{head} {ran} Running the same line again is refused the same way \
+             {until}{routes}{open}"
+        );
+    }
     match error {
-        crate::exec::ExecError::NotConfined {
-            before,
-            network_closed,
-            ..
-        } => {
-            let ran = ran(before);
-            let head = head(before);
-            let until = match unconfined_offered {
-                true => "until the person makes one of the changes that follow.",
-                false => "until the session's settings or the platform change.",
-            };
-            let routes = match unconfined_offered {
-                true => {
-                    " The person can let it start: run the same line with 'unconfined': true and \
-                     say in 'why' that the sandbox could not confine it, and the person is asked \
-                     to approve that one line, every time, to run with no sandbox; or the person \
-                     can choose the sandbox mode off with /sandbox off or --sandbox off, where the \
-                     administrator allows it."
-                }
-                false => "",
-            };
-            let open = match (unconfined_offered, network_closed) {
-                (true, true) => {
-                    " Either way the line runs with the network open, since only the sandbox \
-                     holds it closed."
-                }
-                _ => "",
-            };
-            format!(
-                "{head} {ran} Running the same line again is refused the same way \
-                 {until}{routes}{open}"
-            )
-        }
         crate::exec::ExecError::NotStarted { before, .. } => {
             format!("{} {}", head(before), ran(before))
         }
@@ -12681,10 +12680,35 @@ fn failed_line_text(
              exists with the 'directory' argument. A command earlier in the line may already \
              have run"
         ),
+
         _ => format!(
             "error: `{said}` may have run in part: {error}; check what it did before running it \
              again"
         ),
+    }
+}
+
+/// The `before` and `network_closed` of a [`crate::exec::ExecError::NotConfined`], read through
+/// any [`crate::exec::SubstitutionFailure::Inside`] wrapping it. A program that could not be
+/// confined is refused the same way whether it is the whole of the line or one a `$(...)` it
+/// read ran, so this is the one place that decides whether an error is that refusal, and
+/// [`failed_line_text`] and [`noted_failure_text`] both ask it instead of matching `NotConfined`
+/// on their own (SANDBOX-29).
+fn not_confined_within(
+    error: &crate::exec::ExecError,
+) -> Option<(&crate::exec::StartedBefore, bool)> {
+    use crate::exec::{ExecError, SubstitutionFailure};
+    match error {
+        ExecError::NotConfined {
+            before,
+            network_closed,
+            ..
+        } => Some((before, *network_closed)),
+        ExecError::Substitution {
+            failure: SubstitutionFailure::Inside(inner),
+            ..
+        } => not_confined_within(inner),
+        _ => None,
     }
 }
 
@@ -12698,7 +12722,7 @@ fn noted_failure_text<S: Sink>(
     said: &str,
     error: &crate::exec::ExecError,
 ) -> String {
-    if matches!(error, crate::exec::ExecError::NotConfined { .. }) {
+    if not_confined_within(error).is_some() {
         tools.confined_failures.note();
     }
     failed_line_text(said, error, unconfined_is_offered(policy, tools))
@@ -13246,14 +13270,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 .having_run_a_program()
             }
             // A program refused for want of confinement is told as a foreground one is and earns
-            // the same request (SANDBOX-17, SANDBOX-29). Read off the error's kind, which the
-            // driver chose.
+            // the same request (SANDBOX-17, SANDBOX-29), whether it is the whole of the line or
+            // one a `$(...)` it read ran.
             Err(error) => {
-                let text = match &error {
-                    crate::exec::ExecError::NotConfined { .. } => {
-                        noted_failure_text(policy, tools, &said, &error)
-                    }
-                    _ => format!("error: `{said}` did not start: {error}"),
+                let text = match not_confined_within(&error) {
+                    Some(_) => noted_failure_text(policy, tools, &said, &error),
+                    None => format!("error: `{said}` did not start: {error}"),
                 };
                 failed_line_result(text, &error).having_started_a_program()
             }
