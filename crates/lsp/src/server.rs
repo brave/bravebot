@@ -3653,13 +3653,15 @@ done
     ///
     /// The client reads the file in two places, each with its own sentence: to open a file the
     /// server has not seen, and to send a changed one it has. The first question opens the file
-    /// while it is readable, so the second reaches the read that sends it.
+    /// while it is valid text, so the second reaches the read that sends it. Both reads are
+    /// `read_to_string`, so bytes that are not UTF-8 fail them whatever the process may read, which
+    /// a file with no permission bits does not (root reads it).
     #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_reported_without_its_path() {
-        use std::os::unix::fs::PermissionsExt;
-
         let (_launching, scratch, file) = a_workspace_a_server_rejects(REJECTS_WITH_PROSE);
+        let valid = std::fs::read(&file).unwrap();
+        let not_utf8: &[u8] = &[0xff, 0xfe, 0xfd];
         let question = Question {
             operation: Operation::Diagnostics,
             path: file.to_str().unwrap(),
@@ -3687,11 +3689,7 @@ done
             }
         };
 
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read_to_string(&file).is_ok() {
-            // A process that reads a file with no permission bits (root) cannot reach this path.
-            return;
-        }
+        std::fs::write(&file, not_utf8).unwrap();
         let mut servers = Servers::new(
             scratch.to_path_buf(),
             None,
@@ -3707,17 +3705,17 @@ done
             "could not read the file to open it",
         );
 
-        // Readable once, so the server holds the file as opened. The server publishes nothing, so
+        // Valid once, so the server holds the file as opened. The server publishes nothing, so
         // this question ends without a report, after the file was sent.
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&file, &valid).unwrap();
         let opened = ask_with_the_server_approved(&mut servers, &question);
         assert!(
             matches!(opened, Err(LspError::NoReport { .. })),
             "the readable file was sent and the server said nothing: {opened:?}"
         );
 
-        // Unreadable again, and now already opened: this is the read that sends a changed file.
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Not text again, and now already opened: this is the read that sends a changed file.
+        std::fs::write(&file, not_utf8).unwrap();
         a_failure_without_the_path(
             ask_with_the_server_approved(&mut servers, &question),
             "could not read the file to send it",
