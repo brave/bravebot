@@ -378,10 +378,13 @@ path, so a line that names an untrusted file this way is not asked about. On mac
 and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.md file:///root/fetched.xml`
 writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
 program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
-them. A line of this kind that writes `AGENTS.md`, a rule file or a skill leaves bytes the map held
-untrusted where the next turn loads them as the person's standing instructions. This is an
-accepted cost of a yes that covers confined lines. The rule `Bash(*)` in `permissions.ask` restores a
-question for every line.
+them. A line of this kind that writes `AGENTS.md` leaves bytes the map held untrusted in the file the
+next turn puts in the system prompt as standing text ([INSTR-5](../instructions.md#INSTR-5)). The same
+holds for a rule file with no `paths` key. A rule file with a `paths` list is added only once a file one
+of its globs matches is touched ([INSTR-16](../instructions.md#INSTR-16)), and a skill's body is read only
+when the skill is loaded, so a line that writes either makes text available and does not put it in force.
+The cost is recorded under Known costs below. The rule `Bash(*)` in `permissions.ask` restores a question
+for every line.
 
 A program that names no path in its argument list does not meet the condition on untrusted paths: `sh -c`
 and `python3 -c` take a string they read as a line, and `make` reads a file of its own. A path inside such a
@@ -2947,6 +2950,18 @@ show that a model follows them.
 
 ## Known costs
 
+- **A program that decodes a word into a path by its own rule is not asked about under
+  [RUN-5](#RUN-5).** A held line is asked about when a word of its arguments names a path the trust
+  map holds untrusted, and the word is looked up as written. bsdtar reads `@fetched.tar` in create
+  mode as the members of that archive, xmllint and xsltproc open `file:///root/fetched.xml` as that
+  file, and `cc` and `clang` read `@fetched.rsp` as a file of arguments, so a line naming an
+  untrusted file this way runs unasked in a directory trusted for confined lines. Each program
+  decides what it decodes, so the spellings have no end and the check does not list them. A line
+  that writes the untrusted bytes into `AGENTS.md` or a rule file with no `paths` key puts them in
+  the system prompt as standing text on the next turn ([INSTR-5](../instructions.md#INSTR-5),
+  [INSTR-16](../instructions.md#INSTR-16)). The person who wants every line asked adds `Bash(*)` to
+  `permissions.ask`. No test pins the cost, since the behaviour it records is a gap in what the check
+  reads.
 - **A command vouched for in a tree with no text spelling cannot be revoked from the desktop
   window.** A tree whose path is not UTF-8 is listed with `directory` null ([RUN-9](#RUN-9)), since
   a revoke compares the text the list sent and no text names that tree. The window draws such a row
