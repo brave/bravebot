@@ -103,6 +103,9 @@ in it.
 
 `verified-by: bravebot_core::policy::a_plan_without_an_endorsement_is_refused`
 `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_a_plan_that_writes_elsewhere`
+`verified-by: bravebot_agent::run_approval::a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private`
+`verified-by: bravebot_agent::run_approval::a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part`
+`verified-by: bravebot_agent::run_approval::a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file`
 `verified-by: bravebot_agent::exec::a_stage_runs_the_binary_it_was_resolved_to`
 `verified-by: bravebot_agent::exec::a_pipeline_with_missing_resolutions_does_not_run`
 `verified-by: bravebot_agent::exec::a_program_named_through_a_link_is_started_by_the_link`
@@ -165,6 +168,7 @@ only the routing part has to be trustworthy.
 `verified-by: bravebot_agent::turn::a_vouched_line_is_asked_again_for_each_page_it_is_fed`
 `verified-by: bravebot_core::policy::a_vouched_line_fed_a_reference_is_asked_about_anyway`
 `verified-by: bravebot_agent::turn::a_background_line_cannot_be_fed_a_reference`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_agent::turn::a_line_naming_a_file_for_standard_input_cannot_also_name_a_reference`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_names_the_reference_it_would_be_fed`
 `verified-by: bravebot_approval::lib::a_run_names_the_reference_it_is_fed_after_what_it_writes_and_only_where_there_is_one`
@@ -219,6 +223,10 @@ about whatever is vouched for ([RUN-3](#RUN-3)).
 `verified-by: bravebot_core::policy::a_vouched_line_fed_a_reference_is_asked_about_anyway`
 `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_the_same_plan_fed_something_else`
 `verified-by: bravebot_core::command::a_plan_fed_a_reference_encodes_apart_from_the_same_plan_fed_nothing`
+`verified-by: bravebot_agent::run_approval::a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private`
+`verified-by: bravebot_agent::run_approval::stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 
 A line a stage of which is lent a credential scope a person kept at an earlier prompt
 ([SANDBOX-27](../sandboxing.md#SANDBOX-27)) is asked about whatever is vouched for, and what it prints
@@ -400,6 +408,8 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_line_remembered_past_the_session_is_not_asked_about`
 `verified-by: bravebot_core::policy::a_rule_the_user_wrote_in_advance_answers_the_run_prompt`
 `verified-by: bravebot_core::policy::an_allow_rule_stops_the_prompt_and_does_not_trust_what_the_command_prints`
+`verified-by: bravebot_agent::run_approval::stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
 `verified-by: bravebot_core::policy::a_vouched_command_is_not_asked_about_again`
 `verified-by: bravebot_core::policy::one_unvouched_step_puts_the_whole_line_to_a_person`
 `verified-by: bravebot_core::policy::a_line_that_only_reads_vouched_for_paths_does_not_ask`
@@ -498,6 +508,7 @@ since an entry would then record a destination that a later line can name differ
 `verified-by: bravebot_agent::turn::a_vouch_made_at_a_line_that_discards_its_output_covers_that_line_again`
 `verified-by: bravebot_agent::turn::always_at_a_prompt_for_a_fed_page_does_not_cover_the_next_page`
 `verified-by: bravebot_core::policy::no_standing_answer_is_offered_for_a_line_fed_a_reference`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_tui::confirm::run::a_run_fed_a_reference_offers_no_standing_permission`
 `verified-by: bravebot_tui::confirm::run::a_run_reading_a_file_offers_no_standing_permission`
 `verified-by: bravebot_tui::confirm::run::a_run_that_releases_private_data_offers_no_standing_permission`
@@ -1911,7 +1922,9 @@ differ every time is not helped at all, which
 `verified-by: bravebot_agent::remembered::a_line_nothing_can_read_leaves_the_rest_of_the_record_answering`
 `verified-by: bravebot_agent::turn::a_line_remembered_past_the_session_runs_without_asking`
 `verified-by: bravebot_agent::turn::a_line_remembered_past_the_session_covers_no_other_line`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
 `verified-by: bravebot_agent::turn::remembering_a_fed_line_does_not_cover_another_page_in_a_later_session`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_agent::turn::a_turn_with_nobody_to_ask_reads_no_record`
 `verified-by: bravebot_agent::turn::answering_with_a_key_the_prompt_did_not_offer_records_nothing`
 `verified-by: bravebot_agent::permission_mode::bypassing_answers_every_permission_question`
