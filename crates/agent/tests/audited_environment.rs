@@ -23,6 +23,8 @@ use mock_model::{
 
 const SCENARIO: &str = "BRAVEBOT_TEST_AUDITED_ENVIRONMENT";
 const LINE: &str = "grep -rl planted .";
+/// What the case sets `GREP_OPTIONS` to: `-S` makes BSD grep follow every link it meets.
+const GREP_OPTIONS: &str = "-S";
 
 /// Whether a turn that asks for `line` once and then lists files for longer than
 /// [`ROUNDS_BEFORE_WRITING`] rounds is told that nothing is written yet (TURN-3).
@@ -206,7 +208,13 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
-        .args(["--exact", test, "--test-threads=1", "--nocapture"])
+        .args([
+            "--exact",
+            test,
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .env(SCENARIO, scenario)
         .env("BRAVEBOT_UNRELATED_SETTING", "1")
         .stdin(std::process::Stdio::null())
@@ -258,17 +266,20 @@ fn ran(scenario: &str) -> String {
     format!("audited-environment scenario {scenario} ran")
 }
 
-/// Whether this process is the child started to run `scenario`. Every other process, including the
-/// run of the whole binary, returns from that scenario's test without asserting anything, which
-/// the driver test below does not take as the scenario passing.
-fn is_the_child_for(scenario: &str) -> bool {
+/// Whether this process is the child started to run `scenario` with `grep_options`, as
+/// [`in_a_child`] starts it. The scenario tests are ignored, so only a run that asks for them
+/// starts them, and one whose marker or `GREP_OPTIONS` is not the one the driver sets returns
+/// without asserting anything, which the driver test below does not take as the scenario passing.
+fn is_the_child_for(scenario: &str, grep_options: Option<&str>) -> bool {
     std::env::var(SCENARIO).as_deref() == Ok(scenario)
+        && std::env::var_os("GREP_OPTIONS").as_deref() == grep_options.map(std::ffi::OsStr::new)
 }
 
 /// The control, in the child the driver starts for it. See the driver.
 #[test]
+#[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_no_listed_variable_is_inherited() {
-    if !is_the_child_for("proven") {
+    if !is_the_child_for("proven", None) {
         return;
     }
     the_line_is_proven();
@@ -277,8 +288,9 @@ fn child_where_no_listed_variable_is_inherited() {
 
 /// The case, in the child the driver starts for it. See the driver.
 #[test]
+#[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_grep_inherits_grep_options() {
-    if !is_the_child_for("unproven") {
+    if !is_the_child_for("unproven", Some(GREP_OPTIONS)) {
         return;
     }
     the_line_is_not_proven();
@@ -312,6 +324,6 @@ fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
     in_a_child(
         "child_where_grep_inherits_grep_options",
         "unproven",
-        Some("-S"),
+        Some(GREP_OPTIONS),
     );
 }
