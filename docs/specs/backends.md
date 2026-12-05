@@ -3417,9 +3417,9 @@ model that a configured service serves does not read either file.
 switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
 the start and the one-shot run are refused with the sentence `bravebot auth login bedrock` says for the
 same configuration, from the same catalog message: no AWS account is configured for Bedrock, set the
-region and a model in one of the tier variables, or run `bravebot auth login import`. It replaces the
-line that names the `model` key, which sends that person to a setting that cannot help while no model is
-configured. `doctor` says it and fails. It is decided from the switch, the region, the tier variables and
+region and a model in one of the tier variables, or run `bravebot auth login import`. The line that
+names the `model` key is not said for it, since that line sends the person to a setting that cannot
+help while no model is configured. `doctor` says it and fails. It is decided from the switch, the region, the tier variables and
 the `provider` blocks, which are the person's own settings, so no content a service sent decides it. With
 a tier model set, or a gateway block beside the account, the answer is the one above. The terminal
 clients, `--plain`, `--bg`, the one-shot run and `doctor` stop in this state before a session opens
@@ -3526,6 +3526,10 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
 `verified-by: bravebot_cli::running::doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_agent::advisor::an_advisor_call_with_bedrock_on_and_no_tier_model_is_answered_as_not_served`
+`verified-by: bravebot_agent::compact::a_summary_model_with_bedrock_on_and_no_tier_model_is_refused_as_not_served`
+`verified-by: bravebot_cli::main::a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_with_bedrock_on_and_no_tier_model_is_refused_and_the_held_one_stays`
 `verified-by: bravebot_agent::backend::an_endpoint_that_is_not_braves_is_a_service_that_was_chosen`
 `verified-by: bravebot_agent::backend::a_premium_key_with_a_braves_premium_host_is_a_service_configured`
 `verified-by: bravebot_agent::subscription::braves_own_deployments_are_told_from_a_host_somebody_chose`

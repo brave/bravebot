@@ -5752,6 +5752,48 @@ mod tests {
         assert_eq!(put_processor_model_in_force(&mut config, None), Ok(()));
     }
 
+    /// BACKEND-39, CLI-34: with the Bedrock switch on, a region and no tier model, a processor model
+    /// that is named is refused before the run as one no configured service answers for, and
+    /// nothing is put in force.
+    ///
+    /// Rejects leaving `Serving::BedrockWithoutAModel` out of the answers
+    /// `put_processor_model_in_force` refuses on, which puts a name in force that no service answers
+    /// and fails at the first processor step.
+    #[test]
+    fn a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run() {
+        let mut config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com".into()),
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            // A profile no machine has, so no session exists whoever runs this.
+            bravebot_config::env_var::AWS_PROFILE => Some("a-profile-no-machine-has".into()),
+            _ => None,
+        })
+        .expect("a configuration");
+        assert_eq!(
+            bravebot_agent::backend::serving(
+                &config,
+                &bravebot_net::Egress::new(),
+                &config.model_named("a-cheap-model")
+            ),
+            bravebot_agent::backend::Serving::BedrockWithoutAModel,
+            "this test needs the account that holds no model"
+        );
+
+        let how = put_processor_model_in_force(&mut config, Some("a-cheap-model"))
+            .expect_err("must be refused");
+        assert!(
+            how.contains("a-cheap-model"),
+            "the refusal did not name the model: {how}"
+        );
+        assert_eq!(
+            config.processor_model, None,
+            "a refused model was put in force"
+        );
+    }
+
     /// CLI-21. A machine whose managed settings refuse a model does not request it for an advisor
     /// either, and the run stops before the first round naming the file that refused it, rather than
     /// starting with an advisor whose first question could not be sent.
