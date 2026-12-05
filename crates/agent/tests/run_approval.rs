@@ -381,7 +381,7 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
     );
     // The second line prints `bmqib`, which the planner's own words never spell, so the absence of
     // it below can fail: the first line prints nothing, its stdout going to the file.
-    let printing = "echo alpha | tr a-z b-z";
+    let printing = "echo alpha | tr alph bmqi";
     let turned = turn_making(
         &work,
         &[run_of(line), run_of(printing)],
@@ -394,7 +394,10 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
     };
     assert_eq!(
         the_stages(printed)[1],
-        ("tr".to_string(), vec!["a-z".to_string(), "b-z".to_string()]),
+        (
+            "tr".to_string(),
+            vec!["alph".to_string(), "bmqi".to_string()]
+        ),
         "the second question was not about the line that prints"
     );
     assert_eq!(
@@ -497,7 +500,7 @@ fn allowing(allow: &[&str]) -> Permissions {
 /// This is the recombination control for the approval cases below, which a fixture that refused
 /// every line it had not seen whole would fail. It rejects a driver that records a vouch for the
 /// line and not for its stages (the joined line would ask), one that treats a vouch as covering
-/// any line containing a vouched stage (the line with `tr a-z b-z` would not ask), and one that
+/// any line containing a vouched stage (the line with `tr alph bmqi` would not ask), and one that
 /// lets a stage's vouch label the whole line (the line with the unvouched stage would print
 /// `(T,priv)`).
 #[test]
@@ -521,7 +524,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             run_of("tr a-z A-Z"),
             run_of("echo alpha | tr a-z A-Z"),
             run_of("tr a-z A-Z | echo alpha"),
-            run_of("echo alpha | tr a-z b-z"),
+            run_of("echo alpha | tr alph bmqi"),
         ],
         &mut person,
         Settings::none(),
@@ -538,7 +541,10 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         lines[2],
         [
             ("echo".to_string(), vec!["alpha".to_string()]),
-            ("tr".to_string(), vec!["a-z".to_string(), "b-z".to_string()]),
+            (
+                "tr".to_string(),
+                vec!["alph".to_string(), "bmqi".to_string()]
+            ),
         ],
         "the third question was not about the line with the stage nobody vouched for"
     );
@@ -802,6 +808,54 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file() {
     );
 }
 
+/// RUN-2, PATH-003 through a turn: the same words resolving to a file whose name is not UTF-8 and
+/// to the file named with its replacement-character rendering are two plans. `./tool` leads to
+/// `tool-\xff` for one turn and to `tool-\u{FFFD}` for the next. The resolver keeps each name's
+/// bytes, and the plans differ, which a lossy rendering of the resolved path would not.
+///
+/// Linux only: the file system of macOS cannot hold the first name.
+#[cfg(target_os = "linux")]
+#[test]
+fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("run-approval-not-text");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let invalid = std::ffi::OsStr::from_bytes(b"tool-\xff");
+    let lookalike = std::ffi::OsStr::new("tool-\u{FFFD}");
+    assert_ne!(invalid, lookalike);
+    assert_eq!(invalid.to_string_lossy(), lookalike.to_string_lossy());
+    a_script(&work.join(invalid), "echo one > ran-invalid");
+    a_script(&work.join(lookalike), "echo two > ran-lookalike");
+
+    let mut plans = Vec::new();
+    for (target, ran) in [(invalid, "ran-invalid"), (lookalike, "ran-lookalike")] {
+        let _ = std::fs::remove_file(work.join("tool"));
+        std::os::unix::fs::symlink(target, work.join("tool")).expect("link");
+        let mut person = Scripted::new([], RunDecision::approve());
+        let turned = turn_making(&work, &[run_of("./tool")], &mut person, Settings::none());
+        let [request] = turned.asked.as_slice() else {
+            panic!("{} questions, not one", turned.asked.len());
+        };
+        let step = request.plan.steps()[0];
+        assert_eq!(
+            step.resolved.file_name().map(std::ffi::OsStr::as_bytes),
+            Some(target.as_bytes()),
+            "the resolver did not keep the bytes of the name the link leads to"
+        );
+        assert!(
+            work.join(ran).exists(),
+            "the approved line did not start {ran}"
+        );
+        plans.push(request.plan.canonical());
+    }
+    assert_ne!(
+        plans[0], plans[1],
+        "the two names were one plan, so a yes to one is a yes to the other"
+    );
+}
+
 /// RUN-5 and RUN-4 through a turn: an `allow` rule written in advance stops the question for a
 /// pipeline and leaves its output `(U,priv)`, and a line the rule does not cover is asked about.
 /// A remembered line (`approve_and_record`) does the same in a later session for the same line
@@ -839,7 +893,14 @@ fn an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_un
         turned.asked.iter().map(the_stages).collect::<Vec<_>>()
     );
     assert_eq!(the_stages(&turned.asked[0])[1].0, "cat");
-    assert!(turned.result_of(0).contains("It exited 0."));
+    let told = turned.result_of(0);
+    assert!(told.contains("It exited 0."));
+    assert!(
+        told.contains("[ref:")
+            && told.contains("(U,priv)). Quarantined")
+            && !told.contains("ALPHA"),
+        "what the line a rule answered printed was not handed back as a quarantined reference: {told}"
+    );
     assert_eq!(
         turned.labels(),
         [untrusted_private()],
@@ -869,7 +930,7 @@ fn an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_un
     let mut person = Scripted::new([], RunDecision::reject());
     let later = turn_making(
         &work,
-        &[run_of(line), run_of("echo alpha | tr a-z b-z")],
+        &[run_of(line), run_of("echo alpha | tr alph bmqi")],
         &mut person,
         remembering("second"),
     );
@@ -878,14 +939,21 @@ fn an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_un
         1,
         "the remembered line was asked about, or the line that differs from it was not"
     );
-    assert_eq!(the_stages(&later.asked[0])[1].1, ["a-z", "b-z"]);
+    assert_eq!(the_stages(&later.asked[0])[1].1, ["alph", "bmqi"]);
     assert_eq!(
         later.labels(),
         [untrusted_private()],
         "a remembered line was labelled as more than a line nobody vouched for"
     );
     assert!(later.programs.is_empty());
-    assert!(later.result_of(0).contains("It exited 0."));
+    let told = later.result_of(0);
+    assert!(told.contains("It exited 0."));
+    assert!(
+        told.contains("[ref:")
+            && told.contains("(U,priv)). Quarantined")
+            && !told.contains("ALPHA"),
+        "what the remembered line printed was not handed back as a quarantined reference: {told}"
+    );
 }
 
 /// RUN-3, RUN-4 and RUN-6 through a turn: an earlier line's output named as `stdin_ref` for
@@ -983,6 +1051,57 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
             turned.result_of(0)
         );
         assert!(turned.result_of(1).contains("It exited 0."));
+
+        // The same feed with no redirection, so nothing but the reference bars a standing answer,
+        // and the output is the call's own result.
+        let plain = serde_json::json!({ "command": "tr A-Z a-z | cat", "stdin_ref": "ref:1" });
+        let mut person = Scripted::new(
+            [RunDecision::approve(), pressed.clone()],
+            RunDecision::reject(),
+        );
+        let settings = Settings {
+            remembering: Some((home.clone(), "session".to_string())),
+            ..Settings::none()
+        };
+        let turned = turn_making(&work, &[feed.clone(), plain], &mut person, settings);
+        let [_, request] = turned.asked.as_slice() else {
+            panic!("{} questions, not two", turned.asked.len());
+        };
+        assert!(request.plan.writes.is_empty() && request.feeds_a_reference());
+        assert!(
+            !request.can_be_remembered(),
+            "{pressed:?}: a standing answer was offered for a line fed a reference, with no \
+             redirection"
+        );
+        assert!(
+            turned.programs.is_empty(),
+            "{pressed:?}: answering a fed line with no redirection vouched for a program"
+        );
+        assert!(
+            bravebot_agent::remembered::Store::new(
+                &home,
+                Workspace::new(&work).expect("workspace").root()
+            )
+            .read()
+            .is_empty(),
+            "{pressed:?}: answering a fed line with no redirection recorded it"
+        );
+        assert_eq!(
+            turned.labels(),
+            [untrusted_private(), untrusted_private()],
+            "{pressed:?}"
+        );
+        let told = turned.result_of(1);
+        assert!(told.contains("It exited 0."), "{pressed:?}: {told}");
+        assert!(
+            told.contains("[ref:") && told.contains("(U,priv)). Quarantined"),
+            "{pressed:?}: what the fed line printed was not handed back as a quarantined \
+             reference: {told}"
+        );
+        assert!(
+            !told.contains("FIXTURE-BYTES") && !told.to_lowercase().contains("fixture-bytes"),
+            "{pressed:?}: what the fed line printed reached the planner: {told}"
+        );
     }
 
     // The vouched control: not asked without a reference, asked with one, and the label follows
