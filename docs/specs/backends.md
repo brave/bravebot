@@ -3526,6 +3526,7 @@ refusal exists because one does not.
 `verified-by: bravebot_agent::backend::a_service_configured_while_the_model_is_braves_own_has_none_for_that_model`
 `verified-by: bravebot_agent::backend::bedrock_switched_on_with_no_tier_model_is_the_account_that_holds_none`
 `verified-by: bravebot_agent::backend::bedrock_with_no_tier_model_is_told_beside_a_named_aws_account_and_with_no_endpoint`
+`verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
