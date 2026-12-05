@@ -293,8 +293,10 @@ stage's expanded argv is one the rule covers, and is not otherwise, so the names
 decide the result of that match. A `deny` rule is also matched against what is left of the stage
 after each leading wrapper ([PERM-20](../permissions.md#PERM-20)), so a line is also refused when
 the expanded argv under a wrapper is one the rule covers, and the names decide that match too. The compile checks the command rules after each stage's operands
-are expanded and stops at the first stage a deny rule covers, and the refusal names that stage's
-program, so on a line of several stages the names also decide which of the line's programs the
+are expanded and stops at the first stage the compiler checks that a deny rule covers, and the refusal names that stage's
+program. The compiler checks a stage before it compiles the substitutions of that stage's assignments,
+so where both are covered the refusal names the enclosing stage, although the compiled plan lists a
+substitution's steps first. On a line of several stages the names also decide which of the line's programs the
 refusal names. The planner wrote every program word and the number of stages, so no operand, name
 or count is spelled, and a single-stage line gives one bit. A refusal that names no program for the
 whole line would remove the choice among stages and is not done, because the refusal names the

@@ -159,7 +159,7 @@ The words a pattern expanded to are not that: the compile reads them from a dire
 is compared with the stage's argv holding them, so it takes a decision from names nobody may have
 vouched for. They are matched anyway,
 because the words as written would let `cat incoming/*` pass `Bash(cat *.pem)`. The refusal names the
-program of the first stage a deny rule covers, so on a line of several stages the names also decide
+program of the first stage the compiler checks that a deny rule covers (a stage before the substitutions of its assignments, although the compiled plan lists those first), so on a line of several stages the names also decide
 which of the line's programs it names. The planner wrote every program word and the number of stages, so
 no operand, name or count is spelled, and a single-stage line gives one bit. The entry for a command
 rule under Known costs in labels.md lists this. A rule matched against a file's contents or a
@@ -1859,7 +1859,7 @@ against them whole. A wrapper added to the table is a decision about both questi
   names that decide whether a rule matches therefore also decide which network profile the line runs
   with.
   A refusal by a `deny` rule names the program of the
-  first stage the rule covers, so on a line of several stages the names decide which program it
+  first stage the compiler checks that the rule covers, so on a line of several stages the names decide which program it
   names, and a single-stage line and an automatic decline give one bit. The planner wrote every program word
   and the number of stages, and no operand, name or count is spelled. This is listed under Known
   costs in [labels.md](labels.md#known-costs).

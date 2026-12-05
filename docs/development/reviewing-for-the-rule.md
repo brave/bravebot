@@ -266,8 +266,10 @@ an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDL
 matched against each stage's program word and complete expanded argv, and also against what is left
 of it after each leading wrapper (PERM-20), and matching the words as written would let
 `cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
-each stage's operands are expanded and stops at the first stage a deny rule covers, and the refusal
-names that stage's program and no operand. On a line of several stages the names therefore decide
+each stage's operands are expanded and stops at the first stage the compiler checks that a deny rule covers, and the refusal
+names that stage's program and no operand. The compiler checks a stage before it compiles the
+substitutions of that stage's assignments, so where both are covered the refusal names the enclosing
+stage, although the compiled plan lists a substitution's steps first. On a line of several stages the names therefore decide
 which of the line's programs the refusal names, so the planner learns a choice among the line's
 stages and not one bit. The planner wrote every program word and the number of stages, so nothing
 the refusal spells is new to it, and a single-stage line gives one bit. A refusal that names no
