@@ -4293,18 +4293,20 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
     let configuration = scratch.path.join("openssl.cnf");
     std::fs::write(&configuration, "").unwrap();
 
-    let output = bravebot_started_in(
+    let output = prepared(
         &home,
-        &work,
+        Some(&work),
         &[
-            ("PATH", &path),
             ("SERVICES_KEY_AICHAT", "livesigningkey"),
             ("BRAVE_SERVICES_KEY_ID", "liveid"),
             ("OPENSSL_MODULES", modules.to_str().unwrap()),
             ("OPENSSL_CONF", configuration.to_str().unwrap()),
         ],
         &["doctor", "--push-identity"],
-    );
+    )
+    .env("PATH", &path)
+    .output()
+    .expect("the built binary runs");
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
@@ -4358,17 +4360,13 @@ fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
 
     let written = scratch.path.join("doctor.stdout");
     let errors = scratch.path.join("doctor.stderr");
-    let mut doctor = prepared(
-        &home,
-        Some(&work),
-        &[("PATH", &path)],
-        &["doctor", "--push-identity"],
-    )
-    .env("OPENSSL_CONF", odd.as_os_str())
-    .stdout(std::fs::File::create(&written).unwrap())
-    .stderr(std::fs::File::create(&errors).unwrap())
-    .spawn()
-    .expect("doctor --push-identity starts");
+    let mut doctor = prepared(&home, Some(&work), &[], &["doctor", "--push-identity"])
+        .env("PATH", &path)
+        .env("OPENSSL_CONF", odd.as_os_str())
+        .stdout(std::fs::File::create(&written).unwrap())
+        .stderr(std::fs::File::create(&errors).unwrap())
+        .spawn()
+        .expect("doctor --push-identity starts");
     let Some(status) = ended_within(&mut doctor, Duration::from_secs(60)) else {
         let _ = doctor.kill();
         let _ = doctor.wait();
@@ -4397,9 +4395,11 @@ fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
 /// `tools` directory, for `doctor --push-identity`. `ssh-keygen` and `ssh` append to
 /// `<tools>/<program>.environment` whether `OPENSSL_MODULES` and `OPENSSL_CONF` were set, and
 /// never their values. Returns the home, the checkout, the tools directory and the `PATH` that
-/// finds the stand-ins.
+/// finds the stand-ins, as an OS string so a scratch path that is not UTF-8 is carried as it is.
 #[cfg(unix)]
-fn doctor_push_identity_stand_ins(scratch: &Scratch) -> (PathBuf, PathBuf, PathBuf, String) {
+fn doctor_push_identity_stand_ins(
+    scratch: &Scratch,
+) -> (PathBuf, PathBuf, PathBuf, std::ffi::OsString) {
     let home = scratch.path.join("home");
     std::fs::create_dir_all(home.join(".ssh")).unwrap();
     std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
@@ -4430,7 +4430,8 @@ fn doctor_push_identity_stand_ins(scratch: &Scratch) -> (PathBuf, PathBuf, PathB
         "git",
         r#"echo "git@github.com:owner${SERVICES_KEY_AICHAT:-withheld}/repo.git""#,
     );
-    let path = format!("{}:/usr/bin:/bin", tools.display());
+    let path =
+        std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     (home, work, tools, path)
 }
 
