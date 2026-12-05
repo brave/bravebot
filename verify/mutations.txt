@@ -1197,3 +1197,11 @@ replace: let bracketed = len > 0 && authority[0] == b'['; => let bracketed = fal
 mutation: split_at_port reads a port after a closing bracket with no `:` between them
 file: crates/core/src/url.rs
 replace: if authority[host_end] != b':' { => if false {
+
+mutation: split_at_port refuses an authority with no written port, so every server url without one names no socket
+file: crates/core/src/url.rs
+replace: return Some((host_end, None)); => return None;
+
+mutation: split_at_port refuses an authority with a valid written port
+file: crates/core/src/url.rs
+replace: Some((host_end, Some(port))) => None

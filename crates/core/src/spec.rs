@@ -604,14 +604,93 @@ pub open spec fn all_digits(text: Seq<u8>) -> bool {
     forall|i: int| 0 <= i < text.len() ==> b'0' <= #[trigger] text[i] <= b'9'
 }
 
-/// The port the transport reads from the text after an authority's `:`: one or more ASCII digits
-/// spelling a number that fits a `u16`. A sign, a space, or any other byte is no port, and nor is
-/// nothing at all (SERVERS-18).
+/// The written port a socket comparison accepts from the text after an authority's `:`: one or
+/// more ASCII digits spelling a number no greater than 65535. A sign, a space, or any other byte is
+/// no port, and nor is nothing at all (SERVERS-11).
 pub open spec fn port_of(text: Seq<u8>) -> Option<u16> {
     if text.len() > 0 && all_digits(text) && decimal(text) <= 65535 {
         Some(decimal(text) as u16)
     } else {
         None
+    }
+}
+
+/// The first offset from `from` in `text` holding `byte`, or the length where none does.
+pub open spec fn first_from(text: Seq<u8>, from: int, byte: u8) -> int
+    decreases text.len() - from,
+{
+    if from >= text.len() {
+        text.len() as int
+    } else if text[from] == byte {
+        from
+    } else {
+        first_from(text, from + 1, byte)
+    }
+}
+
+/// Where an authority's host ends: after a bracketed IPv6 literal's closing bracket, or at the
+/// first `:`. `None` where a bracket is opened and never closed.
+pub open spec fn host_end_of(authority: Seq<u8>) -> Option<int> {
+    if authority.len() > 0 && authority[0] == b'[' {
+        let close = first_from(authority, 1, b']');
+        if close == authority.len() {
+            None
+        } else {
+            Some(close + 1)
+        }
+    } else {
+        Some(first_from(authority, 0, b':'))
+    }
+}
+
+/// How an authority splits into a host and the port written after it, for the socket comparison
+/// (SERVERS-11). The host ends where `host_end_of` says. Nothing after it is a host with no
+/// written port; a `:` and a port `port_of` accepts is a host with that port; anything else names
+/// no socket.
+pub open spec fn authority_split(authority: Seq<u8>) -> Option<(usize, Option<u16>)> {
+    match host_end_of(authority) {
+        None => None,
+        Some(end) => if end == authority.len() {
+            Some((end as usize, None))
+        } else if authority[end] != b':' {
+            None
+        } else {
+            match port_of(authority.subrange(end + 1, authority.len() as int)) {
+                Some(port) => Some((end as usize, Some(port))),
+                None => None,
+            }
+        },
+    }
+}
+
+/// Everything from `from` up to where `first_from` stops is not `byte`, and where it stops before
+/// the end the byte there is.
+pub proof fn first_from_stops_at_the_byte(text: Seq<u8>, from: int, byte: u8)
+    requires
+        0 <= from <= text.len(),
+    ensures
+        from <= first_from(text, from, byte) <= text.len(),
+        forall|at: int| from <= at < first_from(text, from, byte) ==> text[at] != byte,
+        first_from(text, from, byte) < text.len() ==> text[first_from(text, from, byte)] == byte,
+    decreases text.len() - from,
+{
+    if from < text.len() && text[from] != byte {
+        first_from_stops_at_the_byte(text, from + 1, byte);
+    }
+}
+
+/// A scan that has passed bytes other than `byte` from `start` to `at` stops where a scan from
+/// `start` stops.
+pub proof fn first_from_skips_what_it_passed(text: Seq<u8>, start: int, at: int, byte: u8)
+    requires
+        0 <= start <= at <= text.len(),
+        forall|i: int| start <= i < at ==> text[i] != byte,
+    ensures
+        first_from(text, start, byte) == first_from(text, at, byte),
+    decreases at - start,
+{
+    if start < at {
+        first_from_skips_what_it_passed(text, start + 1, at, byte);
     }
 }
 

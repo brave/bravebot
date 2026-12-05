@@ -94,19 +94,7 @@ fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
 /// port, or the authority names no socket.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        r is Some ==> r->Some_0.0 <= authority.len(),
-        r is Some && r->Some_0.1 is None ==> r->Some_0.0 == authority.len(),
-        r is Some && r->Some_0.1 is Some ==> r->Some_0.0 < authority.len()
-            && authority@[r->Some_0.0 as int] == b':'
-            && r->Some_0.1 == crate::spec::port_of(authority@.subrange(
-                r->Some_0.0 + 1,
-                authority.len() as int,
-            )),
-        r is Some && !(authority.len() > 0 && authority@[0] == b'[') ==> forall|i: int|
-            0 <= i < r->Some_0.0 ==> authority@[i] != b':',
-        r is Some && authority.len() > 0 && authority@[0] == b'[' ==> r->Some_0.0 >= 2
-            && authority@[r->Some_0.0 - 1] == b']' && forall|i: int|
-            1 <= i < r->Some_0.0 - 1 ==> authority@[i] != b']',
+        r == crate::spec::authority_split(authority@),
 ))]
 fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
     let len = authority.len();
@@ -127,6 +115,12 @@ fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
     while host_end < len && authority[host_end] != ends {
         host_end += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let start: int = if bracketed { 1 } else { 0 };
+        crate::spec::first_from_skips_what_it_passed(authority@, start, host_end as int, ends);
+        crate::spec::first_from_stops_at_the_byte(authority@, host_end as int, ends);
+    }
     if bracketed {
         // An unclosed bracket names no host.
         if host_end == len {
@@ -144,7 +138,8 @@ fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
     Some((host_end, Some(port)))
 }
 
-/// The port spelled by `text` from `from` to its end, as [`crate::spec::port_of`] reads one.
+/// The port spelled by `text` from `from` to its end, as [`crate::spec::port_of`] reads one for the
+/// socket comparison (SERVERS-11).
 ///
 /// The number is built in a `u32` and refused once it is past `u16::MAX`, so it never wraps
 /// however many digits are written.
