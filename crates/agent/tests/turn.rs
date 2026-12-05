@@ -33385,8 +33385,12 @@ fn a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the
     )
     .unwrap();
 
-    let _first = received.recv().unwrap();
-    let second = received.recv().unwrap();
+    // The mock records a request before it replies, so a turn that sent the tool result back has
+    // both queued once it returns, and a missing one is reported instead of waited for.
+    let _first = received.try_recv().expect("the turn sent no first request");
+    let second = received
+        .try_recv()
+        .expect("the turn returned without sending the refusal back to the planner");
     assert!(
         second.contains("no language server is configured for src/lib.rs"),
         "the refusal does not name the path as typed: {second}"
