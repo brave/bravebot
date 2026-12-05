@@ -205,6 +205,10 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
     ));
     let stdout = scratch.path.join("stdout");
     let stderr = scratch.path.join("stderr");
+    // A state directory of the test's own and empty, so a `run.scrubEnv` in the person's settings
+    // cannot withhold `GREP_OPTIONS` from the stage and make the case look like the control.
+    let state = scratch.path.join("state");
+    std::fs::create_dir_all(&state).expect("state directory");
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
@@ -216,6 +220,7 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
             "--nocapture",
         ])
         .env(SCENARIO, scenario)
+        .env("BRAVEBOT_HOME", &state)
         .env("BRAVEBOT_UNRELATED_SETTING", "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::fs::File::create(&stdout).expect("stdout file"))
