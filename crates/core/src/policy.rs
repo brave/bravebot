@@ -18472,6 +18472,38 @@ five
         assert!(!held("notes.md"), "the control: a relative word asked");
     }
 
+    /// RUN-5 and CMDLINE-8: a held `grep -r` over a distrusted file runs on the directory's
+    /// answer only on its read proof, since the line names a distrusted path. Where grep inherits
+    /// `GREP_OPTIONS` the proof is gone, so the named-path check decides and the line is asked
+    /// about, though nothing else about it changed. A variable no entry names is the control that
+    /// keeps the proof and the answer. Rejects a held road that reads the proof off the line
+    /// without the environment.
+    #[test]
+    fn a_held_read_of_a_distrusted_path_is_asked_about_where_it_inherits_a_listed_variable() {
+        let judged = |inherited: &[&str]| {
+            let mut sink = RecordingSink::new();
+            let mut policy = held_line_policy(
+                &mut sink,
+                trusting_and_allowing_confined_lines(&["fetched.md"]),
+            );
+            policy.set_inherited_variables(inherited.iter().copied());
+            let line = plan_of(vec![step_named("grep", &["-r", "TODO", "fetched.md"])]);
+            let asked = policy.plan_needs_approval_held(&line, &[], Containment::Held);
+            (asked, policy.answered_by_directory_trust())
+        };
+        assert_eq!(
+            judged(&["HOME", "PATH"]),
+            (false, true),
+            "the control: a held proven read of a distrusted path asked"
+        );
+        assert_eq!(
+            judged(&["GREP_OPTIONS"]),
+            (true, false),
+            "a held grep over a distrusted path that inherits GREP_OPTIONS ran on the directory's \
+             answer"
+        );
+    }
+
     /// RUN-5, TRUST-4: a held line the audited table proves read-only is not asked about the paths
     /// it names, because it copies nothing: `cat /etc/hosts` and `ls /usr/lib` name paths outside
     /// the root with no rule and run unasked, and what they print keeps the label of the paths they
