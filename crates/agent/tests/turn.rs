@@ -114344,7 +114344,8 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
 
 /// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
 /// `names`, where the planner writes `command` (a line whose patterns name files in `incoming/`)
-/// under the `deny` command rules.
+/// under the `deny` command rules, and how many runs the person was asked about. The person
+/// declines each one, so a line that reaches the prompt is told so and nothing runs.
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn bodies_of_a_glob_line_under_deny_rules(
@@ -114352,7 +114353,7 @@ fn bodies_of_a_glob_line_under_deny_rules(
     names: &[&str],
     deny: &[&str],
     command: &str,
-) -> Vec<String> {
+) -> (Vec<String>, usize) {
     let scratch = Scratch::new(tag);
     std::fs::create_dir(scratch.path.join("incoming")).unwrap();
     for name in names {
@@ -114360,12 +114361,31 @@ fn bodies_of_a_glob_line_under_deny_rules(
     }
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    run_calls_under(
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", &json!({ "command": command }).to_string()),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut person = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = person.seen.clone();
+
+    let task = Task::new("work with the files")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(deny, &[], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
         &workspace,
-        rules(deny, &[], &[]),
+        &task,
+        &mut person,
+        &mut sink,
         bravebot_core::trust::TrustStore::new("/work"),
-        &[("run", &json!({ "command": command }).to_string())],
     )
+    .expect("turn runs");
+    let asked = seen.lock().expect("the confirmer's record").len();
+    (received.try_iter().collect(), asked)
 }
 
 /// A deny rule that constrains an operand is matched against the names the line's pattern expanded
@@ -114379,16 +114399,16 @@ fn bodies_of_a_glob_line_under_deny_rules(
 fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none() {
     const REFUSAL: &str = "a deny rule in the settings file covers a `cat` command line";
     // What the planner is told when a line reaches the run prompt and the person (here a double
-    // that approves writes only) does not approve it.
+    // that declines every run) does not approve it.
     const AT_THE_PROMPT: &str = "the user did not approve running this";
 
-    let holding_a_pem = bodies_of_a_glob_line_under_deny_rules(
+    let (holding_a_pem, asked_with_a_pem) = bodies_of_a_glob_line_under_deny_rules(
         "glob-deny-operand-pem",
         &["a.pem"],
         &["Bash(cat *.pem)"],
         "cat incoming/a*",
     );
-    let holding_a_txt = bodies_of_a_glob_line_under_deny_rules(
+    let (holding_a_txt, asked_with_a_txt) = bodies_of_a_glob_line_under_deny_rules(
         "glob-deny-operand-txt",
         &["a.txt"],
         &["Bash(cat *.pem)"],
@@ -114411,7 +114431,15 @@ fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_n
     );
     assert!(
         !refused.contains(AT_THE_PROMPT),
-        "a line the rule refused was also put to the person: {refused}"
+        "a line the rule refused was also told to the planner as declined at the prompt: {refused}"
+    );
+    assert_eq!(
+        asked_with_a_pem, 0,
+        "a line the rule refused was also put to the person"
+    );
+    assert_eq!(
+        asked_with_a_txt, 1,
+        "the line no rule covers was not put to the person, so the zero above proves nothing"
     );
     for bodies in [&holding_a_pem, &holding_a_txt] {
         assert!(
@@ -114445,9 +114473,9 @@ fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_
     let deny = ["Bash(wc *)", "Bash(cat *.pem)"];
     let line = "cat incoming/a* | wc -l";
 
-    let holding_a_pem =
+    let (holding_a_pem, asked_with_a_pem) =
         bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-pem", &["a.pem"], &deny, line);
-    let holding_a_txt =
+    let (holding_a_txt, asked_with_a_txt) =
         bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-txt", &["a.txt"], &deny, line);
 
     let first = holding_a_pem.last().expect("the round after the refusal");
@@ -114459,6 +114487,11 @@ fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_
     assert!(
         second.contains(NAMES_WC) && !second.contains(NAMES_CAT),
         "with no name the first stage's rule covers, the refusal did not name `wc`: {second}"
+    );
+    assert_eq!(
+        (asked_with_a_pem, asked_with_a_txt),
+        (0, 0),
+        "a line a rule refused was put to the person"
     );
     for bodies in [&holding_a_pem, &holding_a_txt] {
         assert!(
