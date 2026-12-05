@@ -1093,12 +1093,13 @@ pub fn reads(program: &str, args: &[String]) -> Option<Reads> {
 }
 
 /// The role of each word of a call, given what [`recognise`] makes of each word read as an
-/// option, or `None` where a word that is read has no reading (CMDLINE-8).
+/// option, or `None` where a word whose recognition decides its role has no reading (CMDLINE-8).
 ///
-/// The word after an option that takes the next word is its value and is not read. Past `--` a
-/// word is an operand however it is spelled, which is what the program itself does: reading `-i`
-/// after one as an option would leave a file the program opens out of the answer. Every other word
-/// has the role `recognise` gives it, which is never [`Argument::Value`].
+/// The word after an option that takes the next word is its value, and what `recognise` made of
+/// it is ignored. Past `--` a word is an operand however it is spelled, which is what the program
+/// itself does: reading `-i` after one as an option would leave a file the program opens out of
+/// the answer, and what `recognise` made of it is ignored too. Every other word has the role
+/// `recognise` gives it, which is never [`Argument::Value`].
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r is Some ==> crate::spec::roles_follow(recognised@, r->Some_0@),
@@ -1384,8 +1385,9 @@ pub(crate) enum Argument {
     InstructionInTheNextWord,
     /// A word that is not an option.
     Operand,
-    /// The word after an option that takes the next word, which is that option's value and is
-    /// never looked up. [`recognise`] never answers this.
+    /// The word after an option that takes the next word, which is that option's value. What
+    /// [`recognise`] made of the word is ignored when its role is given. `recognise` never answers
+    /// this.
     Value,
 }
 
