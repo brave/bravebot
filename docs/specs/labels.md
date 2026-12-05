@@ -1665,13 +1665,15 @@ arrives at all.
   can depend on names in a directory nobody vouched for.** A rule is matched against each stage's
   program word and complete expanded argv after the compile has expanded the line's patterns
   ([PERM-1](permissions.md#PERM-1), [PERM-5](permissions.md#PERM-5),
-  [CMDLINE-4](tools/command-line.md#CMDLINE-4)), so a rule that constrains an argument, such as
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4)), and a `deny` or `ask` rule is also matched against
+  what is left of that argv after each leading wrapper ([PERM-20](permissions.md#PERM-20)), so a rule that constrains an argument, such as
   `Bash(cat *.pem)`, is compared with the stage's argv holding the names `incoming/a*` matched. The
   result of that stage match decides, and the presence of one filename is only one way to make it.
   The refusal is made at compile time, before any prompt, by `Policy::before_command_rules`, and
   `Policy::before_plan_rules` gives the same answer for the compiled plan. A planner that writes
   `cat incoming/a*` is told ``a deny rule in the settings file covers a `cat` command line`` when
-  the stage's complete expanded argv matches the rule, as it does when `incoming/` holds one name
+  the stage's complete expanded argv, or what is left of it under a wrapper, matches the rule, as it
+  does when `incoming/` holds one name
   and that name begins with `a` and ends in `.pem`, and gets a plan that goes on to the run prompt
   when the argv does not match. It learns this
   about the directory with no prompt and no person shown the probe, and finds more by repeating the
@@ -1688,8 +1690,8 @@ arrives at all.
   line would remove the choice among stages. It is not done, because
   [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the refusal name the program.
 
-  An ordinary `ask` match does not refuse the line at compile time. A stage whose expanded argv the
-  rule covers makes the line require approval, so the names decide whether the rule requires
+  An ordinary `ask` match does not refuse the line at compile time. A stage whose expanded argv, or what is
+  left of it under a wrapper, the rule covers makes the line require approval, so the names decide whether the rule requires
   approval. The run then goes to the permission mode and the confirmer. The 8.3 short-name check is
   a separate guard that [PERM-5](permissions.md#PERM-5) describes: while a `deny` or `ask` command
   rule is in force it can refuse a line at compile time, before the permission mode or the
@@ -1709,7 +1711,8 @@ arrives at all.
   per call. That sentence is the same for every automatic decline and carries no name, no count and
   no program.
 
-  A configured `allow` rule is matched against the same expanded argv, so the names also decide
+  A configured `allow` rule is matched against the same expanded argv as written, with no wrapper
+  looked through, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
   ([PERM-6](permissions.md#PERM-6)) and no `deny` or `ask` rule covers a stage. Private input, a
   requested scope, a write, a line that runs outside the workspace root without every stage vouched

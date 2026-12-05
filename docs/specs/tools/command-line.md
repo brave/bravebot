@@ -290,13 +290,16 @@ entries. A deny rule's refusal is also made or not made according to the names, 
 matched against each stage's program word and its complete expanded argv
 ([PERM-1](../permissions.md#PERM-1), [PERM-5](../permissions.md#PERM-5)): a line is refused when a
 stage's expanded argv is one the rule covers, and is not otherwise, so the names a pattern matched
-decide the result of that match. The compile checks the command rules after each stage's operands
+decide the result of that match. A `deny` rule is also matched against what is left of the stage
+after each leading wrapper ([PERM-20](../permissions.md#PERM-20)), so a line is also refused when
+the expanded argv under a wrapper is one the rule covers, and the names decide that match too. The compile checks the command rules after each stage's operands
 are expanded and stops at the first stage a deny rule covers, and the refusal names that stage's
 program, so on a line of several stages the names also decide which of the line's programs the
 refusal names. The planner wrote every program word and the number of stages, so no operand, name
 or count is spelled, and a single-stage line gives one bit. A refusal that names no program for the
 whole line would remove the choice among stages and is not done, because the refusal names the
-program. An `ask` rule that covers a stage's expanded argv makes the line require approval, so the
+program. An `ask` rule that covers a stage's expanded argv, or what is left of it under a wrapper,
+makes the line require approval, so the
 names decide whether the rule requires it. The run then goes to the permission mode and the
 confirmer: where the mode answers the run without asking, the person is not asked and the run is
 approved; otherwise the person is shown the expanded plan and the planner is told what follows their
@@ -309,7 +312,8 @@ call. What the planner observes therefore depends on the permission mode as well
 An ordinary `ask` match does not refuse the line at compile time. The 8.3 short-name check is
 a separate guard that [PERM-5](../permissions.md#PERM-5) describes and can refuse at compile time
 while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
-A configured `allow` rule is matched against the same expanded argv, so the names also decide
+A configured `allow` rule is matched against the same expanded argv as written, with no wrapper
+looked through, so the names also decide
 whether an `allow` rule supplies approval. A line is granted only when every stage is granted
 ([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
 runs outside the workspace root without every stage vouched for, and an assignment come before an
