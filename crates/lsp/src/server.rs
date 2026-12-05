@@ -3332,6 +3332,9 @@ done
     #[cfg(unix)]
     const REJECTS_WITH_PROSE: &str = "bravebot-lsp-rejects-with-prose";
 
+    #[cfg(unix)]
+    const CANNOT_READ_THE_FILE: &str = "bravebot-lsp-cannot-read-the-file";
+
     /// Serialises the tests that write a server and then launch it.
     ///
     /// Linux refuses to execute a file any process holds open for writing. A child forked while a
@@ -3367,6 +3370,11 @@ done
     #[cfg(unix)]
     fn the_server_that_rejects_with_prose(_: &str) -> Option<PathBuf> {
         Some(crate::testutil::scratch_dir(REJECTS_WITH_PROSE).join("server"))
+    }
+
+    #[cfg(unix)]
+    fn the_server_beside_a_file_that_cannot_be_read(_: &str) -> Option<PathBuf> {
+        Some(crate::testutil::scratch_dir(CANNOT_READ_THE_FILE).join("server"))
     }
 
     /// A workspace of one nine-line Rust file, with the script above beside it as its server.
@@ -3659,7 +3667,7 @@ done
     #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_reported_without_its_path() {
-        let (_launching, scratch, file) = a_workspace_a_server_rejects(REJECTS_WITH_PROSE);
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(CANNOT_READ_THE_FILE);
         let valid = std::fs::read(&file).unwrap();
         let not_utf8: &[u8] = &[0xff, 0xfe, 0xfd];
         let question = Question {
@@ -3693,7 +3701,7 @@ done
         let mut servers = Servers::new(
             scratch.to_path_buf(),
             None,
-            the_server_that_rejects_with_prose,
+            the_server_beside_a_file_that_cannot_be_read,
             false,
             Vec::new,
         )
