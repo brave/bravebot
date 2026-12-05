@@ -263,8 +263,9 @@ paragraph.
 
 The same holds for whether a `run` line is refused by a `deny` command rule, or requires approval by
 an `ask` one, according to the names a pattern in the line matched (PERM-1, CMDLINE-4). The rule is
-matched against each stage's program word and complete expanded argv, and matching the words as
-written would let `cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
+matched against each stage's program word and complete expanded argv, and also against what is left
+of it after each leading wrapper (PERM-20), and matching the words as written would let
+`cat incoming/*` pass `Bash(cat *.pem)`. The compile checks the command rules after
 each stage's operands are expanded and stops at the first stage a deny rule covers, and the refusal
 names that stage's program and no operand. On a line of several stages the names therefore decide
 which of the line's programs the refusal names, so the planner learns a choice among the line's
@@ -281,7 +282,7 @@ on the names, and the automatic decline gives one bit. An ordinary `ask` match d
 line at compile time. The 8.3 short-name check is a separate guard (PERM-5) that can refuse at
 compile time while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
 A configured `allow` rule is
-matched against the same expanded argv, so the names also decide whether an `allow` rule supplies
+matched against the same expanded argv as written, with no wrapper looked through, so the names also decide whether an `allow` rule supplies
 approval. A line is granted only when every stage is granted (PERM-6), and private input, a requested
 scope, a write, a line that runs outside the workspace root without every stage vouched for, and an
 assignment come before an `allow` rule in the choice of the approval reason, so they prevent an

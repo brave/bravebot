@@ -88,14 +88,13 @@ call's arguments, never anything else a turn observed. A stage's argv is routing
 words a pattern in the planner's line expanded to: those are names read out of a directory, and a
 directory nobody vouched for may hold names its author chose. A `deny` or `ask` command rule is
 matched against each stage's program word and complete expanded argv, so which names a pattern
-matches can decide whether a line is refused or requires approval. A line a rule asks about goes to
+matches can decide whether a line is refused or requires approval. A `deny` or `ask` rule is also matched against what is left of that argv after each leading wrapper ([PERM-20](#PERM-20)). A line a rule asks about goes to
 the permission mode and then the confirmer: where the mode answers it, no question is put, and
 otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
 nobody can be asked, it is declined automatically with no note and the planner is told so. A person
 who declines instead gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)),
 which changes how the refusal ends. What the planner observes depends
-on the permission mode as well as on the names. A configured `allow` rule is matched against the
-same expanded argv, so the names also decide whether an `allow` rule supplies approval. A line is
+on the permission mode as well as on the names. A configured `allow` rule is matched against the same expanded argv as written, with no wrapper looked through, so the names also decide whether an `allow` rule supplies approval. A line is
 granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
 write, a line that runs outside the workspace root without every stage vouched for, and an
 assignment come before an `allow` rule in the choice of the approval reason, so they prevent an `allow`
@@ -1839,7 +1838,8 @@ against them whole. A wrapper added to the table is a decision about both questi
   constraining arguments is weaker than it looks, and a `deny` list is not a sandbox:
   [sandboxing.md](sandboxing.md) is what confines a process, and the label on a program's output is
   what holds regardless. The arguments are the words after the compile expanded the line's patterns,
-  so a rule that constrains one is matched against a stage's complete expanded argv holding names out
+  so a rule that constrains one is matched against a stage's complete expanded argv, and a deny or ask
+  rule also against what is left of it under a wrapper, holding names out
   of a directory nobody may have vouched for, and which names a pattern matches can decide whether a
   line is refused or requires approval. A line a rule asks about goes to the permission mode and then
   the confirmer: where the mode answers it, no question is put, and otherwise a person is shown the
@@ -1847,7 +1847,7 @@ against them whole. A wrapper added to the table is a decision about both questi
   declined automatically with no note and the planner is told so. A person who declines instead
   gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)), which changes how the
   refusal ends. What the planner observes depends on the permission mode.
-  A configured `allow` rule is matched against the same expanded argv, so the names also decide
+  A configured `allow` rule is matched against the same expanded argv as written, with no wrapper looked through, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
   ([PERM-6](#PERM-6)), and private input, a requested scope, a write, a line that runs outside the
   workspace root without every stage vouched for, and an assignment come before an `allow` rule in the
