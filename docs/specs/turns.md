@@ -1079,10 +1079,9 @@ out says the same of anything the request already told the planner: asking it ba
 reads as though the request went unread.
 
 Both sentences state in the prompt's own paragraphs what
-[ASK-12](tools/ask-user.md#ASK-12) already states in the `ask_user` description's own four
-sentences, so a planner reads it once while deciding whether a question exists at all and once more
-from the tool it would call to put one. Neither names a tool, a mode or a classifier, so both are
-read unchanged by every turn a person watches, and by no delegate, which is never given
-`FOR_A_PERSON`.
+[ASK-12](tools/ask-user.md#ASK-12) already states in the `ask_user` description, so a planner
+reads it once while deciding whether a question exists at all and once more from the tool it
+would call to put one. Neither names a tool, a mode or a classifier, so both are read unchanged
+by every turn a person watches, and by no delegate, which is never given `FOR_A_PERSON`.
 
 `verified-by: bravebot_agent::turn::the_planner_is_told_not_to_ask_what_the_request_already_answered`
