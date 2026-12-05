@@ -74,7 +74,7 @@ therefore holds in every mode, including the mode that asks about nothing.
 ## What a rule is
 
 <a id="PERM-1"></a>
-### PERM-1: a rule names a family of tools, and matches on routing only
+### PERM-1: a rule names a family of tools, and matches on routing and, for a command, the words a pattern expanded to
 
 A rule is `Tool` or `Tool(specifier)`. Six families exist: `Read` covers every tool that reads or
 enumerates a file, `Edit` covers every tool that changes one, `Bash` covers running a program,
@@ -82,12 +82,14 @@ enumerates a file, `Edit` covers every tool that changes one, `Bash` covers runn
 ([mcp-servers.md](mcp-servers.md)). They are categories rather than tool names, and `Bash` names no
 shell: there is none, and a specifier is matched against one stage's program and arguments.
 
-A specifier is matched against a **routing** field and nothing else: a path, a stage's argv, a
-host, or a server's alias and tool name. Never a file's contents, never a program's output, never a
-call's arguments, never anything else a turn observed. A stage's argv is routing except for the
-words a pattern in the planner's line expanded to: those are names read out of a directory, and a
-directory nobody vouched for may hold names its author chose. A `deny` or `ask` command rule is
-matched against each stage's program word and complete expanded argv, so which names a pattern
+A specifier is matched against a **routing** field: a path, a stage's argv, a host, or a server's
+alias and tool name. Never a file's contents, never a program's output, never a call's arguments,
+never anything else a turn observed. The one exception is a command rule, which is also matched
+against the words a pattern in the planner's line expanded to. A stage's argv is routing except for
+those words, which are names read out of a directory, and a directory nobody vouched for may hold
+names its author chose. The exception adds no other input: a rule cannot inspect contents, output or
+arguments. A `deny` or `ask`
+command rule is matched against each stage's program word and complete expanded argv, so which names a pattern
 matches can decide whether a line is refused or requires approval. A `deny` or `ask` rule is also matched against what is left of that argv after each leading wrapper ([PERM-20](#PERM-20)). A line a rule asks about goes to
 the permission mode and then the confirmer: where the mode answers it, no question is put, and
 otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
@@ -1641,7 +1643,8 @@ to ask each person to write it in a file they can edit. A rule that only narrows
 may both have a say in, on the reasoning [PERM-18](#PERM-18) gives for its two keys and
 [BACKEND-38](backends.md#BACKEND-38) gives for the server and model lists. A grant is the person's own
 ([PERM-14](#PERM-14)), so `allow` stays out: an administrator can take capability away and never add
-it. A rule matches routing only ([PERM-1](#PERM-1)), so the rule is kept as written.
+it. A rule matches routing and, for a command rule, the words a pattern expanded to, and nothing
+else ([PERM-1](#PERM-1)), so the rule is kept as written.
 
 `verified-by: bravebot_config::managed::a_pinned_deny_or_ask_rule_is_read_and_named_as_pinned`
 `verified-by: bravebot_config::managed::a_pinned_allow_rule_is_not_read_or_reported`
