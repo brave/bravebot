@@ -3650,12 +3650,43 @@ done
     /// is told to the planner. Only a `diagnostics` question surfaces it, since a position question
     /// puts its question anyway when the file cannot be opened. Driven against a process because the
     /// string under test is the one the client builds when the read fails after the server started.
+    ///
+    /// The client reads the file in two places, each with its own sentence: to open a file the
+    /// server has not seen, and to send a changed one it has. The first question opens the file
+    /// while it is readable, so the second reaches the read that sends it.
     #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_reported_without_its_path() {
         use std::os::unix::fs::PermissionsExt;
 
         let (_launching, scratch, file) = a_workspace_a_server_rejects(REJECTS_WITH_PROSE);
+        let question = Question {
+            operation: Operation::Diagnostics,
+            path: file.to_str().unwrap(),
+            line: 1,
+            character: 1,
+            query: None,
+        };
+        let a_failure_without_the_path = |refused: LspResult<Answer>, sentence: &str| {
+            assert!(
+                refused.is_err(),
+                "a file that cannot be read is a failure: {refused:?}"
+            );
+            let error = refused.unwrap_err();
+            assert!(
+                matches!(error, LspError::Transport { .. }),
+                "a read that failed is a transport failure, got {error:?}"
+            );
+            let said = error.to_string();
+            assert!(said.contains(sentence), "{said}");
+            for landing in [file.to_str().unwrap(), "a.rs"] {
+                assert!(
+                    !said.contains(landing),
+                    "{said} names the file it was given: {landing}"
+                );
+            }
+        };
+
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read_to_string(&file).is_ok() {
             // A process that reads a file with no permission bits (root) cannot reach this path.
@@ -3670,34 +3701,27 @@ done
         )
         .session_indexes_in(Some(a_place_for_session_indexes()));
 
-        let refused = ask_with_the_server_approved(
-            &mut servers,
-            &Question {
-                operation: Operation::Diagnostics,
-                path: file.to_str().unwrap(),
-                line: 1,
-                character: 1,
-                query: None,
-            },
+        // A fresh server has no entry for the file, so this is the read that opens it.
+        a_failure_without_the_path(
+            ask_with_the_server_approved(&mut servers, &question),
+            "could not read the file to open it",
         );
 
+        // Readable once, so the server holds the file as opened. The server publishes nothing, so
+        // this question ends without a report, after the file was sent.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let opened = ask_with_the_server_approved(&mut servers, &question);
         assert!(
-            refused.is_err(),
-            "a file that cannot be read is a failure: {refused:?}"
+            matches!(opened, Err(LspError::NoReport { .. })),
+            "the readable file was sent and the server said nothing: {opened:?}"
         );
-        let error = refused.unwrap_err();
-        assert!(
-            matches!(error, LspError::Transport { .. }),
-            "a read that failed is a transport failure, got {error:?}"
+
+        // Unreadable again, and now already opened: this is the read that sends a changed file.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        a_failure_without_the_path(
+            ask_with_the_server_approved(&mut servers, &question),
+            "could not read the file to send it",
         );
-        let said = error.to_string();
-        assert!(said.contains("could not read the file"), "{said}");
-        for landing in [file.to_str().unwrap(), "a.rs"] {
-            assert!(
-                !said.contains(landing),
-                "{said} names the file it was given: {landing}"
-            );
-        }
     }
 
     /// A language server that records where it was told to keep its index, then answers.
