@@ -3889,12 +3889,10 @@ fn received_by_the_program(name: &str, output: &str) -> Vec<u8> {
     std::fs::read(scratch.path.join("kept")).expect("the program ran and wrote the value")
 }
 
-/// Writes `BRAVEBOT_TEST_TARGET`, which `printing` sets, to `kept`, followed by one newline.
-///
-/// The shell expands the variable and `printf` writes it, so the file holds the bytes that were in
-/// the environment. `printenv` is not used: the uutils one that ships as `/usr/bin/printenv` on
-/// some Linux hosts prints nothing and exits 1 for a value that is not valid UTF-8, which made a
-/// correct delivery look like no bytes.
+/// The shell writes the variable, not `printenv`: the uutils `printenv` that ships as
+/// `/usr/bin/printenv` on some Linux hosts prints nothing and exits 1 for a value that is not valid
+/// UTF-8, which made a correct delivery look like no bytes. Writing the value with `printf` keeps
+/// the bytes that were in the environment, so the tests compare them without decoding.
 #[cfg(unix)]
 const KEEP_VARIABLE: &str = "#!/bin/sh\nprintf '%s\\n' \"$BRAVEBOT_TEST_TARGET\" > kept\n";
 
