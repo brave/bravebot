@@ -10409,6 +10409,8 @@ fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
 /// before the import, so the refusal comes from the check made after it is read back.
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case() {
     let scratch = Scratch::new("cli-running-import-bedrock-no-tier").with_file(
         ".claude/settings.json",
