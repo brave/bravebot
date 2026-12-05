@@ -672,10 +672,13 @@ impl Waits for std::os::unix::net::UnixStream {
 /// A read that fails for another reason ends as [`Heard::Closed`], as [`bounded_line`] ends it. The
 /// timeout the stream is left with is the last one set, so the caller sets the one it wants next.
 ///
+/// A stream that ends before a newline is [`Heard::Closed`], whatever bytes it had sent, so a
+/// line cut short by the close is never taken as a whole answer.
+///
 /// macOS refuses a wait on a socket whose peer has closed. Where a wait is refused the stream is
-/// read once without waiting: a stream that has ended is [`Heard::Closed`], whatever it had sent
-/// is read, and a stream that is open with nothing to read is the error of the refused wait.
-/// Neither reads with no bound.
+/// read once without waiting: a stream that has ended is [`Heard::Closed`] unless a whole line
+/// arrived first, and a stream that is open with nothing to read is the error of the refused
+/// wait. Neither reads with no bound.
 #[cfg(unix)]
 pub(crate) fn line_before<S: Read + Waits>(
     from: &mut std::io::BufReader<S>,
@@ -690,8 +693,7 @@ pub(crate) fn line_before<S: Read + Waits>(
         }
         if let Err(refused) = from.get_ref().limit_wait(Some(left)) {
             match probe(from) {
-                Ok(0) if bytes.is_empty() => return Ok(Heard::Closed),
-                Ok(0) => return Ok(whole_line(bytes)),
+                Ok(0) => return Ok(Heard::Closed),
                 Ok(_) => {}
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(err) if err.kind() == ErrorKind::WouldBlock => return Err(refused),
@@ -700,8 +702,7 @@ pub(crate) fn line_before<S: Read + Waits>(
         }
         let room = LONGEST_LINE_BYTES.saturating_sub(bytes.len());
         let (used, ends) = match from.fill_buf() {
-            Ok([]) if bytes.is_empty() => return Ok(Heard::Closed),
-            Ok([]) => return Ok(whole_line(bytes)),
+            Ok([]) => return Ok(Heard::Closed),
             Ok(buffered) => {
                 let to_the_break = buffered.iter().position(|byte| *byte == b'\n');
                 let used = to_the_break.map_or(buffered.len(), |at| at + 1).min(room);
@@ -716,6 +717,11 @@ pub(crate) fn line_before<S: Read + Waits>(
         };
         from.consume(used);
         if ends {
+            // The wait set above is relative to when it was set, so a read that was delayed can
+            // return a line that arrived after the deadline.
+            if Instant::now() >= deadline {
+                return Ok(Heard::TimedOut);
+            }
             return Ok(whole_line(bytes));
         }
         if bytes.len() >= LONGEST_LINE_BYTES {
@@ -734,8 +740,8 @@ fn probe<S: Read + Waits>(from: &mut std::io::BufReader<S>) -> std::io::Result<u
     held
 }
 
-/// The line in `bytes` without its newline, or [`Heard::Closed`] where it is not text, as
-/// [`bounded_line`] ends a read of bytes that are not.
+/// The line in `bytes`, which ends with a newline, without it, or [`Heard::Closed`] where it is not
+/// text, as [`bounded_line`] ends a read of bytes that are not.
 #[cfg(unix)]
 fn whole_line(bytes: Vec<u8>) -> Heard {
     match String::from_utf8(bytes) {
@@ -1823,6 +1829,84 @@ mod tests {
                 .expect("a closed peer is an end, not an error");
             assert_eq!(heard, expected, "{written:?}");
         }
+    }
+
+    /// BG-9: a session that closes after part of a line, with no newline, has not answered. `stopping`
+    /// or `ok` cut short by the close is `Closed`, so it is told as a session that is not running
+    /// and an unterminated `ok` is never taken as the session accepting the attach.
+    ///
+    /// It rejects returning the bytes read so far as a line when the stream ends.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_line_cut_short_by_the_peer_closing_is_heard_as_closed() {
+        use std::os::unix::net::UnixStream;
+
+        for written in ["stopping", "ok", "attached\r"] {
+            let (client, mut peer) = UnixStream::pair().expect("a pair");
+            std::io::Write::write_all(&mut peer, written.as_bytes()).expect("write");
+            drop(peer);
+            let mut from = std::io::BufReader::new(client);
+            let heard = line_before(&mut from, Instant::now() + Duration::from_secs(20))
+                .expect("a closed peer is an end, not an error");
+            assert_eq!(heard, Heard::Closed, "{written:?}");
+        }
+    }
+
+    /// A stream that returns its bytes after `delay`, as a reader that was not scheduled for a while
+    /// does, and accepts every wait.
+    #[cfg(unix)]
+    struct Delayed {
+        bytes: std::io::Cursor<&'static [u8]>,
+        delay: Duration,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for Delayed {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.delay);
+            self.bytes.read(into)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Waits for Delayed {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// BG-9: a whole line that is returned after the deadline has passed is `TimedOut`, not the
+    /// answer. The wait set before a read is relative, so a read that starts late can return a line
+    /// that arrived after the deadline.
+    ///
+    /// It rejects accepting a completed line without looking at the clock again, which would join
+    /// the session after the deadline.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_line_that_completes_after_the_deadline_is_timed_out() {
+        let late = Delayed {
+            bytes: std::io::Cursor::new(b"ok\n"),
+            delay: Duration::from_millis(400),
+        };
+        let mut from = std::io::BufReader::new(late);
+        let heard = line_before(&mut from, Instant::now() + Duration::from_millis(200))
+            .expect("a wait that was accepted");
+        assert_eq!(heard, Heard::TimedOut);
+
+        let prompt = Delayed {
+            bytes: std::io::Cursor::new(b"ok\n"),
+            delay: Duration::ZERO,
+        };
+        let mut from = std::io::BufReader::new(prompt);
+        let heard = line_before(&mut from, Instant::now() + Duration::from_secs(20))
+            .expect("a wait that was accepted");
+        assert_eq!(heard, Heard::Line("ok".to_string()));
     }
 
     #[cfg(unix)]
