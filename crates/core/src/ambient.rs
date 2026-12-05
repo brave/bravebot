@@ -572,64 +572,9 @@ fn parse_address(host: &str) -> Option<IpAddr> {
 ///
 /// Not the deprecated IPv4-compatible form `::a.b.c.d`, which would read `::1` as `0.0.0.1`.
 ///
-/// `ipv4_form` in `bravebot_sandbox::address` computes the same form; neither crate may depend on
-/// the other, so a change here is made there too.
+/// `ipv4_form` in `bravebot_sandbox::address` calls the same function, in `bravebot-sandbox-rules`.
 fn carried_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
-    carried_octets(address.octets()).map(Ipv4Addr::from)
-}
-
-/// [`carried_ipv4`] over the sixteen bytes of the address: the last four, where the first twelve
-/// are `::ffff:0:0/96` or `64:ff9b::/96`.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    ensures
-        r is Some <==> crate::spec::carries_ipv4(octets@),
-        r is Some ==> r->Some_0@ == octets@.subrange(12, 16),
-))]
-fn carried_octets(octets: [u8; 16]) -> Option<[u8; 4]> {
-    let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
-    let nat64 = [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0];
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(mapped@ =~= crate::spec::ipv4_mapped_prefix());
-        assert(nat64@ =~= crate::spec::nat64_prefix());
-    }
-    if !starts_with(&octets, &mapped) && !starts_with(&octets, &nat64) {
-        return None;
-    }
-    let carried = [octets[12], octets[13], octets[14], octets[15]];
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(carried@ =~= octets@.subrange(12, 16));
-    }
-    Some(carried)
-}
-
-/// Whether the first twelve bytes of an IPv6 address are `prefix`.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    ensures
-        r == (octets@.subrange(0, 12) == prefix@),
-))]
-fn starts_with(octets: &[u8; 16], prefix: &[u8; 12]) -> bool {
-    let mut at = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            at <= 12,
-            forall|before: int| 0 <= before < at ==> octets@[before] == prefix@[before],
-        decreases 12 - at,
-    ))]
-    while at < 12 {
-        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
-        let differs = octets[at] != prefix[at];
-        if differs {
-            return false;
-        }
-        at += 1;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(octets@.subrange(0, 12) =~= prefix@);
-    }
-    true
+    crate::carried_ipv4::carried_octets(address.octets()).map(Ipv4Addr::from)
 }
 
 /// A host in the one form two spellings of the same host share.

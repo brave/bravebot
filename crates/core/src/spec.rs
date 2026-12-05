@@ -413,34 +413,6 @@ pub proof fn a_part_fits_where_nothing_is_left(value: int, k: nat)
     }
 }
 
-/// The first twelve bytes of an IPv4-mapped IPv6 address, `::ffff:0:0/96`.
-pub open spec fn ipv4_mapped_prefix() -> Seq<u8> {
-    seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xffu8, 0xffu8]
-}
-
-/// The first twelve bytes of an address in the NAT64 prefix `64:ff9b::/96`.
-pub open spec fn nat64_prefix() -> Seq<u8> {
-    seq![0u8, 0x64u8, 0xffu8, 0x9bu8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
-}
-
-/// An IPv6 address a connection reaches as the IPv4 address in its last four bytes: an
-/// IPv4-mapped one, or one in the NAT64 prefix. Not the deprecated IPv4-compatible `::a.b.c.d`,
-/// which would read `::1` as `0.0.0.1` (CRED-5).
-pub open spec fn carries_ipv4(octets: Seq<u8>) -> bool {
-    octets.len() == 16 && (octets.subrange(0, 12) == ipv4_mapped_prefix() || octets.subrange(0, 12)
-        == nat64_prefix())
-}
-
-/// `::1`, the IPv6 loopback address, is not read as an IPv4 address.
-pub proof fn loopback_carries_no_ipv4()
-    ensures
-        !carries_ipv4(seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]),
-{
-    let loopback = seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8];
-    assert(loopback.subrange(0, 12)[10] != ipv4_mapped_prefix()[10]);
-    assert(loopback.subrange(0, 12)[1] != nat64_prefix()[1]);
-}
-
 /// Whether two held paths are the same bytes. Uninterpreted, and `compare::same_path_buf` is
 /// assumed to answer it.
 pub uninterp spec fn same_path_buf(held: PathBuf, seen: PathBuf) -> bool;
