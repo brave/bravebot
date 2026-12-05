@@ -517,8 +517,8 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
     let Some(token) = roster.attach_token(&seen.job.id) else {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     };
-    // The wait for the answer starts here, before the secret is sent, so the write and the read
-    // share one deadline. A deadline too far off to represent is no time at all.
+    // The deadline for the answer is counted from here, before the secret is sent. It bounds the
+    // read of the answer and not the write. A deadline too far off to represent is no time at all.
     let now = std::time::Instant::now();
     let deadline = now.checked_add(answer_within).unwrap_or(now);
     if writeln!(stream, "{token}\nattach").is_err() {
