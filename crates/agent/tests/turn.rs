@@ -46403,6 +46403,7 @@ fn roles_and_contents(request: &serde_json::Value) -> Vec<(&str, &serde_json::Va
 /// JSON allows raw and a reader may take as the end of a line, so the message the checker decodes
 /// must hold them as escapes and no line break of its own.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() {
     const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
     const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
@@ -48022,6 +48023,8 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
 /// on the encoder and the composer say what the facts are before they are put in a part, and none
 /// says the part that goes out still holds them that way.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
     let scratch = Scratch::new("vet-file-separators");
     std::fs::write(scratch.path.join("shot.png"), a_png()).unwrap();
