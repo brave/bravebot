@@ -149,10 +149,22 @@ pub open spec fn opens_no_file(route: Route) -> bool {
 /// (CMDLINE-4). A list of marks one for one with the arguments says which; an empty list marks
 /// none; a list of any other length cannot say which argument is which, so it marks every one.
 pub open spec fn from_a_pattern(step: Step, index: int) -> bool {
-    if step.matched@.len() == 0 {
+    // Every field is named, so a field added to `Step` does not compile here until it is put on
+    // one side or the other.
+    let Step {
+        program: _,
+        resolved: _,
+        started_as: _,
+        args,
+        matched,
+        environment: _,
+        expansions: _,
+        routes: _,
+    } = step;
+    if matched@.len() == 0 {
         false
-    } else if step.matched@.len() == step.args@.len() {
-        0 <= index < step.matched@.len() ==> step.matched@[index]
+    } else if matched@.len() == args@.len() {
+        0 <= index < matched@.len() ==> matched@[index]
     } else {
         true
     }
