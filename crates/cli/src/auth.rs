@@ -383,11 +383,7 @@ fn bedrock() -> ExitCode {
                     switch = env_var::USE_BEDROCK
                 ),
                 Switch::Off => t!(auth_bedrock_off, switch = env_var::USE_BEDROCK),
-                _ => t!(
-                    auth_no_aws_account,
-                    region = env_var::AWS_REGION,
-                    tiers = listed(Tier::ALL.into_iter().map(Tier::env_var))
-                ),
+                _ => no_aws_account(),
             },
         );
     }
@@ -1803,11 +1799,7 @@ fn worded(row: accounts::Row) -> Line {
             (Why::BedrockUndecodable | Why::BedrockTimedOut | Why::NotChecked, _) => {
                 t!(auth_status_bedrock_undecodable).into()
             }
-            (Why::NoAwsAccount, _) => t!(
-                auth_no_aws_account,
-                region = env_var::AWS_REGION,
-                tiers = listed(Tier::ALL.into_iter().map(Tier::env_var))
-            ),
+            (Why::NoAwsAccount, _) => no_aws_account(),
             (Why::GatewayNoneConfigured, _) => {
                 t!(auth_gateway_none_configured, path = managed_path())
             }
@@ -1885,6 +1877,20 @@ fn gateway_standings(
 /// Several names on one line, in the order given.
 fn listed<'n>(names: impl Iterator<Item = &'n str>) -> String {
     names.map(printable).collect::<Vec<_>>().join(", ")
+}
+
+/// What is said where the Bedrock switch is on and no tier names a model.
+///
+/// One place for it, since `auth`, a one-shot run and a session start each say it and the three
+/// would otherwise build the arguments three times
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)).
+pub(crate) fn no_aws_account() -> String {
+    t!(
+        auth_no_aws_account,
+        region = env_var::AWS_REGION,
+        tiers = listed(Tier::ALL.into_iter().map(Tier::env_var))
+    )
+    .to_string()
 }
 
 /// `bravebot auth logout <way>`. The Brave key, a gateway, ChatGPT and xAI keep a credential of their

@@ -353,6 +353,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
             &import::looked(a_service_is_configured),
             None,
         )),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            Some(crate::auth::no_aws_account())
+        }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             Some(managed_refusal(model, file.as_deref(), why))
         }
@@ -397,7 +400,8 @@ pub(crate) fn put_processor_model_in_force(
             bravebot_agent::backend::Serving::Refused { file, why } => {
                 return Err(managed_refusal(&model, file.as_deref(), why));
             }
-            bravebot_agent::backend::Serving::NothingConfigured { .. } => {
+            bravebot_agent::backend::Serving::NothingConfigured { .. }
+            | bravebot_agent::backend::Serving::BedrockWithoutAModel => {
                 return Err(bravebot_agent::report::processor_model_refusal(
                     &bravebot_agent::compact::SideModelRefusal::NotServed(model),
                 ));

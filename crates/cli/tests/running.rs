@@ -332,6 +332,142 @@ fn a_first_run_with_no_service_configured_says_how_to_configure_one() {
     }
 }
 
+/// BACKEND-39: the Bedrock switch on with a region and no tier model is told as that, in a one-shot
+/// run and in the terminal start, with the sentence `bravebot auth` says, and a tier model leaves
+/// both alone. Without it the run says no service is configured, naming neither Bedrock nor the
+/// tiers. The run is stopped before any request, so nothing listens anywhere.
+///
+/// Rejects a `serving` that leaves this case as `NothingConfigured`, and a front end that words
+/// the new answer from a copy of the sentence instead of the catalog message.
+const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
+    ("SERVICES_KEY_AICHAT", "a-services-key"),
+    ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+    ("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com"),
+    (
+        "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+        "https://ai-chat-premium.bsg.brave.com",
+    ),
+    ("BRAVEBOT_USE_BEDROCK", "1"),
+    ("AWS_REGION", "us-west-2"),
+    ("AWS_PROFILE", "a-profile-no-machine-has"),
+];
+
+const NO_AWS_ACCOUNT: &str = "no AWS account is configured for Bedrock: set AWS_REGION and a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL";
+
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-one-shot");
+    let output = bravebot(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains(NO_AWS_ACCOUNT), "{stderr}");
+    assert!(
+        !stderr.contains("no model service is configured yet"),
+        "{stderr}"
+    );
+}
+
+/// BACKEND-39, CLI-7: `doctor` with the Bedrock switch on, a region, no tier model and Brave's
+/// endpoint says which setting is missing with the sentence `bravebot auth` says, and fails with
+/// the status of a configuration this build cannot use. With a tier model it is not told that.
+///
+/// Rejects `report_serving` leaving `BedrockWithoutAModel` unreported (no sentence, a passing
+/// status) and one that words it from a copy of the sentence.
+#[test]
+fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-doctor");
+    let output = bravebot(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    for tier in [
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ] {
+        assert!(stdout.contains(tier), "{tier} is not named: {stdout}");
+    }
+
+    let mut with_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
+    with_a_tier.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = bravebot(&scratch.path, &with_a_tier, &["doctor"]);
+    let (stdout, stderr) = said(&output);
+    assert!(!stdout.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-terminal");
+    let output = in_a_terminal(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[]);
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(transcript.contains(NO_AWS_ACCOUNT), "{transcript}");
+    assert!(
+        !transcript.contains("nothing here was configured to send the request"),
+        "{transcript}"
+    );
+}
+
+/// BACKEND-39: the terminal start with a tier model set is not told that no AWS account is
+/// configured, and gets the line for a service configured while the model in force is Brave's own.
+///
+/// Rejects a terminal start that answers the Bedrock sentence for every Bedrock switch, whatever the
+/// tier variables hold.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = in_a_terminal(&scratch.path, &environment, &[]);
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(!transcript.contains(NO_AWS_ACCOUNT), "{transcript}");
+    assert!(
+        transcript.contains("A service is configured, but the model in force is one of Brave's"),
+        "{transcript}"
+    );
+}
+
+/// With a tier model nothing changes. Without a model named the run still says the model in force
+/// is Brave's own, as it did before, and with `--model opus` it is not stopped for the missing
+/// account but goes on to Bedrock, which has no credentials under this home. Rejects a check that
+/// stops every Bedrock configuration, not only one with no model.
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+
+    let unnamed = bravebot(&scratch.path, &environment, &["-p", "say hi"]);
+    let (stdout, stderr) = said(&unnamed);
+    assert_eq!(unnamed.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
+
+    let named = bravebot(
+        &scratch.path,
+        &environment,
+        &["-p", "say hi", "--model", "opus"],
+    );
+    let (stdout, stderr) = said(&named);
+    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(
+        !stderr.contains("no model service is configured"),
+        "{stdout}{stderr}"
+    );
+}
+
 /// The route that signs in with a ChatGPT account is said in the language the interface is in, and
 /// the command in it is the one a person types whatever that is. A catalog that carried the route in
 /// English alone would leave a reader of the French one without it.
