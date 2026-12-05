@@ -4,6 +4,8 @@ title: Credential protection
 status: proposed
 governs:
   - crates/core/src/ambient.rs
+  - crates/core/src/private_values.rs
+  - crates/config/src/private_values.rs
   - crates/config/src/lib.rs
   - crates/config/src/env_var.rs
   - crates/config/src/keys.rs
@@ -1311,9 +1313,72 @@ derived credentials, and nothing for the credentials issued once and held as iss
 credential is yet held in a sender-constrained form, and nothing here requests one: `Binding::SenderConstrained`
 is the value a credential takes when a form is asked for and granted.
 
+<a id="CRED-27"></a>
+### CRED-27: a run line or fetch URL carrying a value the person registered as private is asked about, whatever else would have answered
+
+A person may register values in `privateValues` in their own settings file, such as the address of
+their account. A `run` line whose compiled arguments, environment assignments, program word or
+written line carry one, and a `fetch_url` or `download_url` URL that carries one, is put to the
+person. The question comes before an `allow` rule, a vouched entry, a remembered line,
+the trust of the directory, a host kept for the session and the classifier of auto mode, and no
+mode but bypassing answers it. A `deny` rule still refuses first, before anybody is asked.
+Nothing the person answers keeps it closed: the prompt offers no
+entry, no remembered line and no kept host, and a front end that sends one back is not obeyed. The
+question says that the line or URL carries a registered value, and does not repeat the value.
+
+Only the person's own file registers a value: a project or local file naming `privateValues` is
+not obeyed and is reported. A register with no entries decides nothing, and the state every session
+starts in is that one.
+
+**Why.** Credential protection covers declared credentials. An address the person authorised the
+agent to know is not one, and a host rule or a remembered run answers for the destination and says
+nothing about what is sent to it. The question puts the value in front of the person once per use.
+
+**Why the rule is kept.** The register is the person's own words. The other side of the
+comparison is the planner's own arguments and URL, which reach the matcher only after
+`Policy::read_planner_argument` accepted them from a context that has met nothing untrusted
+([labels.md](labels.md): untrusted bytes never decide anything). A
+context that has met untrusted content is refused there, so the matcher is never handed bytes it
+must not read. An argument a filename pattern produced is a name read out of a directory and is not
+compared. No program output, fetched body or child-process payload is compared. The answer is one
+bit and a yes only adds a question: it grants nothing and removes nothing.
+
+`verified-by: bravebot_core::private_values::a_blank_entry_is_dropped_and_the_rest_are_compared_without_case`
+`verified-by: bravebot_core::private_values::a_value_is_found_inside_a_string_and_through_a_percent_escape`
+`verified-by: bravebot_core::private_values::an_empty_register_finds_nothing`
+`verified-by: bravebot_core::private_values::debug_does_not_print_a_value`
+`verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
+`verified-by: bravebot_core::policy::a_registered_value_is_found_in_an_assignment_and_not_in_a_matched_name`
+`verified-by: bravebot_core::policy::a_url_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
+`verified-by: bravebot_core::policy::with_nothing_registered_a_value_in_a_line_or_url_asks_nothing_extra`
+`verified-by: bravebot_config::private_values::debug_withholds_every_entry`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_register_a_private_value`
+`verified-by: bravebot_config::settings::a_private_value_is_trimmed_and_never_printed`
+`verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
+`verified-by: bravebot_agent::permission_mode::a_line_carrying_a_registered_value_offers_nothing_to_remember`
+`verified-by: bravebot_agent::tools::tests::private_values::a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host`
+`verified-by: bravebot_agent::tools::tests::private_values::keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing`
+`verified-by: bravebot_agent::tools::tests::private_values::a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it`
+`verified-by: bravebot_ui_bridge::wire::a_fetch_carrying_a_registered_value_says_so_on_the_wire`
+`verified-by: bravebot_ui_bridge::wire::a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer`
+
 ## Known costs
 
 We accept these deliberately. Do not "fix" one without changing this spec first.
+
+- **A registered value is found by its spelling.** CRED-27 compares the text a person registered,
+  without regard to case and canonical form, and after one pass of percent decoding. A value the
+  line builds when it runs, writes in hex or base64, splits across two arguments or reads from a
+  file is not found, and a line carrying one is decided as it was before. Nothing is refused on
+  the match, so what a miss costs is a question that was not asked.
+
+- **A value inside a longer string counts.** `x-person@example.test` carries `person@example.test`,
+  so a line or URL naming another address that ends in the registered one is asked about. The
+  direction to be wrong in is asking.
+
+- **Where nobody can be asked, a matching line or URL is refused.** An unattended run answers no
+  to the question, as it does to every question, so a line carrying a registered value does not run
+  there even where an allow rule covers it.
 
 - **The gateway variables are read when a program starts.** The set is built from the provider
   blocks in force at that moment, so a block added mid-session withholds its variable from the next

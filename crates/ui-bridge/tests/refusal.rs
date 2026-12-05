@@ -797,6 +797,7 @@ fn vetted_content_requires_its_own_explicit_approval() {
 
 fn a_fetch() -> bravebot_agent::confirm::FetchRequest {
     bravebot_agent::confirm::FetchRequest {
+        private_value: false,
         url: "https://docs.example.com/api".into(),
         host: "docs.example.com".into(),
         redirected_from: None,

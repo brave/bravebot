@@ -2018,6 +2018,7 @@ mod tests {
         assert!(describe("run", &unknown).is_none());
 
         let fetch = FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest".into(),
             host: "169.254.169.254".into(),
             redirected_from: None,

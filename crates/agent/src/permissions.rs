@@ -223,6 +223,9 @@ pub fn for_an_unattended_run(
     );
     let (mut permissions, mut rejected) =
         Permissions::parse(&lists.deny, &lists.ask, &[], &anchors);
+    permissions = permissions.with_private_values(
+        bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
+    );
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     // Read for its rejects and then dropped, rather than not read at all. A line the person
@@ -466,6 +469,9 @@ pub fn with_granted(
     );
     let (mut permissions, mut rejected) =
         Permissions::parse(&lists.deny, &lists.ask, &allow, &anchors);
+    permissions = permissions.with_private_values(
+        bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
+    );
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     rejected.extend(entries_that_are_not_lines(lists));

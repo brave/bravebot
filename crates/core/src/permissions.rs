@@ -910,12 +910,28 @@ pub struct Permissions {
     case_unknown: bool,
     /// The source of the per-directory case answer, kept from the anchors. Not read yet.
     case: CaseSource,
+    /// Values the person registered as private, which a `run` line or a fetch URL may not carry
+    /// without a question to the person (CRED-27). Empty unless a settings file the person wrote
+    /// registered some.
+    private_values: crate::private_values::PrivateValues,
 }
 
 impl Permissions {
     /// No rules.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// These permissions holding `values` as the register of private values (CRED-27).
+    #[must_use]
+    pub fn with_private_values(mut self, values: crate::private_values::PrivateValues) -> Self {
+        self.private_values = values;
+        self
+    }
+
+    /// The register of private values.
+    pub fn private_values(&self) -> &crate::private_values::PrivateValues {
+        &self.private_values
     }
 
     /// Read three lists of rule text, keeping what parsed and reporting what did not.
@@ -956,6 +972,7 @@ impl Permissions {
             folds_case: anchors.folds_case,
             case_unknown: anchors.case_unknown,
             case: anchors.case.clone(),
+            private_values: crate::private_values::PrivateValues::default(),
         };
         (permissions, rejected)
     }

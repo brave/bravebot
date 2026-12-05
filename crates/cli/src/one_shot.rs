@@ -553,6 +553,7 @@ mod tests {
 
     fn a_fetch() -> FetchRequest {
         FetchRequest {
+            private_value: false,
             url: "https://example.invalid/a".to_string(),
             host: "example.invalid".to_string(),
             redirected_from: None,
