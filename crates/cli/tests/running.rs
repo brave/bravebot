@@ -3955,6 +3955,7 @@ fn doctor_starts_no_aws_from_a_directory_an_earlier_process_granted() {
 #[cfg(unix)]
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it_starts() {
     let scratch = Scratch::new("cli-running-doctor-push-identity-credentials");
     let (home, work, tools, path) = doctor_push_identity_stand_ins(&scratch);
