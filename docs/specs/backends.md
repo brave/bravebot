@@ -3429,7 +3429,8 @@ a tier model set, or a gateway block beside the account, the answer is the one a
 clients, `--plain`, `--bg`, the one-shot run and `doctor` stop in this state before a session opens
 or a request is sent, so a turn is not sent from them and the category that says nothing was
 configured to send the request is not reached there. The desktop window and ACP are not asked about
-this state, and a turn sent there ends as unconfigured.
+this state, and a turn sent there ends as unconfigured; that is accepted in
+[Known costs](#known-costs).
 
 **A start with a stored sign-in asks which of the accounts' models to use before it refuses.** Where the
 start would be refused for the stored sign-in or sign-ins alone, no model was named on the command line, an
@@ -5918,6 +5919,13 @@ cancel kills it rather than asking it to stop.
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/sign-in.test.mjs drives its own sign-in gate with a stand-in bridge and dialog: an AWS sign-in is sent only for a row the bridge lists with its command and names the profile in the dialog, the URL and then the code reach the sign-in window and not the page, the browser is opened only when asked and only at the recorded https URL under the AWS hosts, and closing the window or quitting cancels it; ui/scripts/agent-settings.test.mjs draws Sign in on an AWS row only where the row has its command, asks for the row's own profile, and keeps the rule that coming back to the window reads no AWS row again; make check-ui runs both)`
 
 ## Known costs
+
+- **A turn sent from the desktop window or ACP with the Bedrock switch on and no tier model ends as
+  unconfigured.** BACKEND-39's Bedrock sentence is said where the start check runs, which those
+  clients do not call, so the person there is told that no service is configured and not which
+  setting is missing. The terminal clients, the one-shot run and `doctor` say it. Reversing it means
+  calling `backend::serving` where those clients open a session and wording the answer in their
+  own surfaces.
 
 - **Each change of mode costs a full prefix write.** BACKEND-27 and BACKEND-32 mark a cache prefix
   per request and a cache belongs to one model, so a turn that begins on the plan model after acting
