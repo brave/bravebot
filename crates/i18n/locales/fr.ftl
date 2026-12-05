@@ -4893,6 +4893,7 @@ attach-usage = attach exige l'identifiant d'une session
 attach-needs-a-terminal = attach répond aux questions d'une session avec les lignes tapées, et ceci n'est pas un terminal
 reply-usage = reply exige l'identifiant d'une session et l'invite à envoyer
 attach-not-running = { $name } n'est pas en cours d'exécution.
+attach-not-answered = { $name } n'a pas répondu à temps à la demande d'attachement.
 attach-unreachable = Impossible de joindre { $name } : { $problem }
 attach-taken = Un terminal est déjà attaché à { $name }.
 attach-joined = Attaché à { $name }. /detach ou Ctrl-C la laisse en cours d'exécution.
