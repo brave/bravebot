@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess  # nosemgrep: gitlab.bandit.B404
 import sys
 import tempfile
@@ -484,29 +485,65 @@ def describe(tree, name):
 
 
 def run_commands(tree, commands, log_name):
-    """Run each command in `tree` into a log, printing a line for each and the tail of a failure."""
+    """Run each command in `tree` into a log, printing a line for each and the tail of a failure.
+
+    The log is a new file named from `log_name`, in the directory `BRAVEBOT_SCRATCH_DIR` names when
+    that is an existing directory, where the session's file tools reach it, and in the temp directory
+    otherwise. It is removed when every command passed, since no line names it then, but only while its
+    path still names the file the descriptor holds; otherwise, or if the removal fails, it is left. It is
+    not in the git directory because on macOS the sandbox refuses a write under .git from any program but
+    git, so a `check` that logged there could not run confined. A confined stage may write either
+    directory, so `mkstemp` creates the file with O_EXCL and O_NOFOLLOW, which no link or file planted at
+    a name satisfies, and the tail of a failure is read from the descriptor it opened and not from the path.
+    The path is printed as the full log only while it names that same file and is not a link; otherwise
+    the full log is reported unavailable. A command that cannot be launched raises, and the log is
+    removed first unless an earlier failure has already printed its path.
+    """
     # The worktree's .envrc holds what the build reads, and a subprocess never loads it.
     wrap = ["direnv", "exec", str(tree)] if shutil.which("direnv") and Path(tree, ".envrc").is_file() else []
-    log = Path(git("rev-parse", "--absolute-git-dir", cwd=tree)) / log_name
+    name = Path(log_name)
+    scratch = os.environ.get("BRAVEBOT_SCRATCH_DIR")
+    directory = scratch if scratch and os.path.isdir(scratch) else None
+    descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix, dir=directory)
+    log = Path(made)
     failed = False
-    with open(log, "wb") as out:
-        for command in commands:
-            shown = " ".join(command)
-            out.write(f"$ {shown}\n".encode())
-            out.flush()
-            begin = out.tell()
-            done = subprocess.run([*wrap, *command], cwd=tree, stdout=out, stderr=subprocess.STDOUT)
-            if done.returncode == 0:
-                print(f"passed: {shown}")
-                continue
-            failed = True
-            out.flush()
-            with open(log, "rb") as back:
-                back.seek(begin)
-                lines = back.read().decode(errors="replace").splitlines()
-            print(f"failed: {shown} (full log {log})")
-            print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
+    with os.fdopen(descriptor, "w+b", buffering=0) as out:
+        try:
+            for command in commands:
+                shown = " ".join(command)
+                out.write(f"$ {shown}\n".encode())
+                begin = out.tell()
+                done = subprocess.run([*wrap, *command], cwd=tree, stdout=out, stderr=subprocess.STDOUT)
+                if done.returncode == 0:
+                    print(f"passed: {shown}")
+                    continue
+                failed = True
+                out.seek(begin)
+                lines = out.read().decode(errors="replace").splitlines()
+                if names_the_open_file(log, out):
+                    print(f"failed: {shown} (full log {log})")
+                else:
+                    print(f"failed: {shown} (the full log is unavailable: its path no longer names it)")
+                print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
+        finally:
+            # A cleanup error leaves the log and does not replace the result or the launch error.
+            if not failed:
+                try:
+                    if names_the_open_file(log, out):
+                        log.unlink()
+                except OSError:
+                    pass
     return 1 if failed else 0
+
+
+def names_the_open_file(path, out):
+    """Whether `path` is not a link and names the file `out` holds open, by device and inode."""
+    try:
+        named = os.lstat(path)
+    except OSError:
+        return False
+    held = os.fstat(out.fileno())
+    return not stat.S_ISLNK(named.st_mode) and (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
 
 
 def signed(sha, cwd):
