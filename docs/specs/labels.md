@@ -1699,7 +1699,8 @@ arrives at all.
   a separate guard that [PERM-5](permissions.md#PERM-5) describes: while a `deny` or `ask` command
   rule is in force it can refuse a line at compile time, before the permission mode or the
   confirmer runs. This entry does not widen it. Where the mode answers the run without asking, as
-  bypassing does for every run and auto and accepting runs do for the lines they answer
+  bypassing does for a run that does not ask for `unconfined` and auto and accepting runs do for the
+  lines they answer
   ([permission-modes.md](permission-modes.md)), no question is put and the line is approved. Where
   the mode has not answered, a person is shown the expanded plan and the sentence the planner is told
   follows their answer and not a name. A person can decline the run, and their optional note
