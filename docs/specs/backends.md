@@ -3417,7 +3417,11 @@ model that a configured service serves does not read either file.
 switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
 the start and the one-shot run are refused with the sentence `bravebot auth login bedrock` says for the
 same configuration, from the same catalog message: no AWS account is configured for Bedrock, set the
-region and a model in one of the tier variables, or run `bravebot auth login import`. The line that
+region and a model in one of the tier variables, or run `bravebot auth login import`. A gateway block
+is a `provider` block that is not an AWS account, as `Config::provider_for` takes it, so a named
+`amazon-bedrock` block beside the empty tier account does not stand for one. An endpoint left blank,
+which a build with nothing baked in has beside a Bedrock account, is not somebody's own deployment,
+so it is told this as Brave's endpoint is. The line that
 names the `model` key is not said for it, since that line sends the person to a setting that cannot
 help while no model is configured. `doctor` says it and fails. It is decided from the switch, the region, the tier variables and
 the `provider` blocks, which are the person's own settings, so no content a service sent decides it. With
@@ -3521,6 +3525,7 @@ refusal exists because one does not.
 `verified-by: bravebot_agent::backend::a_model_a_configured_service_serves_has_one`
 `verified-by: bravebot_agent::backend::a_service_configured_while_the_model_is_braves_own_has_none_for_that_model`
 `verified-by: bravebot_agent::backend::bedrock_switched_on_with_no_tier_model_is_the_account_that_holds_none`
+`verified-by: bravebot_agent::backend::bedrock_with_no_tier_model_is_told_beside_a_named_aws_account_and_with_no_endpoint`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
