@@ -21,7 +21,8 @@
                                         failed; `comments` prints it)
     pr-fix.py push <pr>                 push over the head `start` fetched, and nothing newer; refuses to
                                         make a signed pull request unsigned
-    pr-fix.py review <pr>               ask netzenbot-reviewer to review the pull request again
+    pr-fix.py review <pr>               ask each account that has reviewed the pull request, except its
+                                        author, to review it again; netzenbot-reviewer where none has
     pr-fix.py rerun <pr> --job ID       re-run one failing job, the id ending its link in `ci`
     pr-fix.py kind <n or URL> ...       say for each whether it is a pull request or an issue
     pr-fix.py issue <issue>             for an issue with no pull request yet: stop if one is open, else
@@ -76,7 +77,8 @@ try:
 except ImportError:
     fcntl = None
 
-REVIEWER = "netzenbot-reviewer"
+# Asked for a review when no one has reviewed the pull request yet.
+DEFAULT_REVIEWER = "netzenbot-reviewer"
 TREE_STEPS = ("start", "continue", "check", "push")
 ISSUE_STEPS = ("issue", "open")
 BASE_BRANCH = "main"
@@ -298,18 +300,35 @@ def push(pr):
     return pr_worktree.push(pr, SCRIPT)
 
 
+def reviewers_of(number):
+    """The accounts to ask for a new review: each one that has submitted a review of the pull request, in the
+    order they first did, except its author, who cannot be asked. A login that is not plain letters, digits and
+    hyphens, such as a `[bot]` account, is left out. With none left, DEFAULT_REVIEWER."""
+    view = json.loads(run("gh", "pr", "view", str(number), "--repo", BASE_REPO, "--json", "author,reviews").stdout)
+    author = (view.get("author") or {}).get("login")
+    found = []
+    for one in view.get("reviews") or []:
+        login = (one.get("author") or {}).get("login") or ""
+        if one.get("state") != "PENDING" and login != author and LOGIN.fullmatch(login) and login not in found:
+            found.append(login)
+    return found or [DEFAULT_REVIEWER]
+
+
 def review(pr):
-    done = run(
-        "gh", "api", "--method", "POST",
-        f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",
-        "-f", f"reviewers[]={REVIEWER}",
-        check=False,
-    )
-    if done.returncode:
-        print(f"could not request {REVIEWER} on {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
-        return 1
-    print(f"requested {REVIEWER} on {pr.url}")
-    return 0
+    failed = 0
+    for reviewer in reviewers_of(pr.number):
+        done = run(
+            "gh", "api", "--method", "POST",
+            f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",
+            "-f", f"reviewers[]={reviewer}",
+            check=False,
+        )
+        if done.returncode:
+            failed = 1
+            print(f"could not request {reviewer} on {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
+        else:
+            print(f"requested {reviewer} on {pr.url}")
+    return failed
 
 
 def check_key(check):
