@@ -1678,8 +1678,11 @@ arrives at all.
   when the argv does not match. It learns this
   about the directory with no prompt and no person shown the probe, and finds more by repeating the
   call with other prefixes. The compile takes the stages of a line in order and checks the command
-  rules after each stage's operands are expanded, so the first stage a deny rule covers stops the
-  compile, and the refusal names that stage's program. On a line of several stages, names in the
+  rules after each stage's operands are expanded, so the first stage the compiler checks that a deny
+  rule covers stops the compile, and the refusal names that stage's program. The compiler checks a
+  stage before it compiles the substitutions of that stage's assignments, so where both are covered
+  the refusal names the enclosing stage, although the compiled plan lists a substitution's steps
+  before the stage that uses it. On a line of several stages, names in the
   directory therefore decide which of the line's programs the refusal names, as well as whether
   there is a refusal: with `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused
   as a `cat` command line when the `cat` stage's argv matches and as a `wc` command line when it does
