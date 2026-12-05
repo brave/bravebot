@@ -54115,6 +54115,76 @@ fn a_stop_during_the_vouch_check_of_a_respelled_read_keeps_the_respelling_note()
     );
 }
 
+/// The check before a vouch prompt names the file it is about as the origin of its content, and a
+/// path the planner typed can hold U+0085, U+2028 and U+2029, which JSON allows raw and a reader
+/// may take as the end of a line. The message the checker decodes must hold them as escapes, on
+/// the path that reads a file before anything is vouched for, which does not go through a slot.
+///
+/// Faults it rejects: an origin written with the characters in it, and an origin that is dropped
+/// from the message or put on a line of its own.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes() {
+    let scratch = Scratch::new("vouch-check-origin-separators");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(
+        scratch.path.join("odd\u{85}NEL\u{2028}LS\u{2029}PS.md"),
+        "SENTINEL-XYZZY\n",
+    )
+    .unwrap();
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(
+            r#"{"verdict": "safe", "reason": "a note and nothing else"}"#,
+        )],
+        vec![
+            tool_request("read_file", r#"{"path":"odd\u0085NEL\u2028LS\u2029PS.md"}"#),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ShownAfterAVet::new(true);
+    let vouched = confirmer.vouched.clone();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("summarise the note"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new(workspace.root()),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert_eq!(
+        vouched.lock().unwrap().len(),
+        1,
+        "the file was not checked and asked about, so nothing below was exercised"
+    );
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let facts_and_content = words_of(messages[1].1);
+    assert!(
+        facts_and_content.contains(r"odd\u0085NEL\u2028LS\u2029PS.md"),
+        "a separator in the path was not written as an escape: {facts_and_content}"
+    );
+    assert!(
+        !check
+            .to_string()
+            .contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the path reached the check as the character: {check}"
+    );
+}
+
 /// A turn stopped while the check before a vouch prompt is running asks nobody to vouch. The file
 /// stays quarantined and is asked about again by the next turn's read (CHECK-16).
 ///
