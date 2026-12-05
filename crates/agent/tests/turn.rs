@@ -54121,17 +54121,18 @@ fn a_stop_during_the_vouch_check_of_a_respelled_read_keeps_the_respelling_note()
 /// the path that reads a file before anything is vouched for, which does not go through a slot.
 ///
 /// Faults it rejects: an origin written with the characters in it, and an origin that is dropped
-/// from the message or put on a line of its own.
+/// from the message or put on a line of its own. The trusted metadata must be one physical line,
+/// and that line must be a JSON record whose `origin` is the file's name.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes() {
+    const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
+    const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
+    const NAME: &str = "odd\u{85}NEL\u{2028}LS\u{2029}PS.md";
+
     let scratch = Scratch::new("vouch-check-origin-separators");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    std::fs::write(
-        scratch.path.join("odd\u{85}NEL\u{2028}LS\u{2029}PS.md"),
-        "SENTINEL-XYZZY\n",
-    )
-    .unwrap();
+    std::fs::write(scratch.path.join(NAME), "SENTINEL-XYZZY\n").unwrap();
 
     let (endpoint, received) = serve_sequence_answering_checks_with(
         vec![reply_with(
@@ -54176,6 +54177,28 @@ fn a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes() {
     assert!(
         facts_and_content.contains(r"odd\u0085NEL\u2028LS\u2029PS.md"),
         "a separator in the path was not written as an escape: {facts_and_content}"
+    );
+    // The facts are the text between the two markers: one line break after the opening marker,
+    // the record on one physical line, and one line break before the closing marker.
+    let between_the_markers = facts_and_content
+        .strip_prefix(TRUSTED_METADATA_BEGINS)
+        .and_then(|rest| rest.split_once(TRUSTED_METADATA_ENDS))
+        .map(|(facts, _)| facts)
+        .expect("the message opens with the driver's facts and closes them");
+    let record = between_the_markers
+        .strip_prefix('\n')
+        .and_then(|facts| facts.strip_suffix('\n'))
+        .expect("the facts are between the markers, each on lines of its own");
+    assert!(
+        !record.contains('\n'),
+        "the trusted metadata is not one physical line: {between_the_markers:?}"
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(record).expect("the trusted metadata is a JSON record");
+    assert_eq!(
+        record["origin"].as_str(),
+        Some(NAME),
+        "the file's name is not the record's origin: {record}"
     );
     assert!(
         !check
