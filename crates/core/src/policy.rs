@@ -14488,6 +14488,25 @@ five
         assert!(!everything.contains("hunter2"), "{everything}");
     }
 
+    /// Wrong implementation: a comparison that gives up on a URL with a stray `%ff`.
+    #[test]
+    fn a_url_with_a_stray_non_utf8_escape_still_reports_a_listed_value() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_private_values(private_register());
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h/?q=alice%40example.com&x=%ff")
+                .unwrap(),
+            Some(crate::private_values::Category::Email)
+        );
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h/?q=bob%40example.com&x=%ff")
+                .unwrap(),
+            None
+        );
+    }
+
     /// Wrong implementation: a URL gate that compares only the text as written, or one that
     /// names the value in the trail.
     #[test]

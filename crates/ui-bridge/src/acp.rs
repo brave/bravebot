@@ -1411,7 +1411,7 @@ fn run_text(data: &Value) -> Option<String> {
             sentences: strings(&confined["sentences"]),
         }
     });
-    let mut lines = bravebot_approval::run_lines(&bravebot_approval::Run {
+    let lines = bravebot_approval::run_lines(&bravebot_approval::Run {
         summary: text_of(data, "summary"),
         steps: &steps,
         writes: &strings(&data["shownWrites"]),
@@ -1419,24 +1419,12 @@ fn run_text(data: &Value) -> Option<String> {
         confinement: confinement.as_ref(),
         ambient: &ambient_of(data)?,
         releases_private: data["releasesPrivate"].as_bool() == Some(true),
+        private_value: data["privateValue"].as_str(),
         offers_remember: data["canBeRemembered"].as_bool() == Some(true)
             && data.get("privateValue").is_none(),
         unconfined: data["unconfined"].as_bool() == Some(true),
     });
-    say_private_value(data, &mut lines);
     Some(lines.join("\n"))
-}
-
-/// Put the sentence saying a run or a fetch holds a value the person registered as private under
-/// the question's first line, as the terminal's line mode does. The category the bridge sent as
-/// `privateValue` and never the value; nothing is added where the field is absent.
-fn say_private_value(data: &Value, lines: &mut Vec<String>) {
-    if let Some(category) = data["privateValue"].as_str() {
-        lines.insert(
-            1.min(lines.len()),
-            bravebot_i18n::t!(prompt_private_value, category = category),
-        );
-    }
 }
 
 fn vet_text(data: &Value) -> String {
@@ -1555,15 +1543,15 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
         ),
         "run" => (format!("run {}", text("plan")), "execute", run_text(data)?),
         "fetch" => {
-            let mut lines = bravebot_approval::fetch_lines(
+            let lines = bravebot_approval::fetch_lines(
                 text("host"),
                 text("url"),
                 data["ambient"]
                     .as_array()
                     .is_some_and(|ambient| !ambient.is_empty()),
                 data["redirectedFrom"].as_str(),
+                data["privateValue"].as_str(),
             );
-            say_private_value(data, &mut lines);
             (format!("fetch {}", text("url")), "fetch", lines.join("\n"))
         }
         "output" => (
@@ -1951,6 +1939,7 @@ mod tests {
                 confinement: confinement.as_ref(),
                 ambient: &ambient,
                 releases_private: run.releases_private(),
+                private_value: run.private_value.map(|category| category.phrase()),
                 offers_remember: run.can_be_remembered(),
                 unconfined: run.unconfined,
             })
@@ -2045,7 +2034,8 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &fetch));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None).join("\n")
+            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None, None)
+                .join("\n")
         );
 
         let hop = FetchRequest {
@@ -2055,12 +2045,18 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &hop));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, Some("example.com"))
-                .join("\n")
+            bravebot_approval::fetch_lines(
+                &hop.host,
+                &hop.url,
+                metadata,
+                Some("example.com"),
+                None
+            )
+            .join("\n")
         );
         assert_ne!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None).join("\n"),
+            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None, None).join("\n"),
             "the redirect row is missing from the question"
         );
 

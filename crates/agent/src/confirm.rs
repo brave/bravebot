@@ -870,7 +870,7 @@ impl RunRequest {
     /// routes, so it covers that line and not the same program without them. A line that opens a
     /// file by a redirection cannot.
     pub fn can_be_remembered(&self) -> bool {
-        self.plan.can_be_remembered_as(self.asked())
+        self.private_value.is_none() && self.plan.can_be_remembered_as(self.asked())
     }
 
     /// What this request adds to its plan that no entry holds.
@@ -972,7 +972,7 @@ impl RunRequest {
     /// Computed from the plan and the closed table the way the acting layer computes what it writes,
     /// so the drawing cannot name a program the record would not hold.
     pub fn kept_reach_shapes(&self) -> Vec<String> {
-        if self.reach_record.is_none() {
+        if self.reach_record.is_none() || self.private_value.is_some() {
             return Vec::new();
         }
         crate::reach::kept_for(&self.plan.steps(), &self.requested_credential_scopes())
@@ -986,7 +986,7 @@ impl RunRequest {
     /// The answer a digit pressed at the prompt gives, or `None` for a digit it does not offer:
     /// `0` leaves the key to ssh, and `1` up to the number of keys on offer chooses that key.
     pub fn key_answer_for(&self, digit: u32) -> Option<KeyAnswer> {
-        let choice = self.key_choice.as_ref()?;
+        let choice = self.offered_key_choice()?;
         let at = usize::try_from(digit).ok()?;
         match at {
             0 => Some(KeyAnswer::SshDefault),
@@ -995,10 +995,23 @@ impl RunRequest {
         }
     }
 
+    /// The keys the prompt may offer for the owner a push leaves to ssh. `None` for a line holding
+    /// a value the person registered as private, which is asked about every time, so a front end
+    /// that draws or binds the digits reads this and not `key_choice`.
+    pub fn offered_key_choice(&self) -> Option<&KeyChoice> {
+        self.key_choice
+            .as_deref()
+            .filter(|_| self.private_value.is_none())
+    }
+
     /// Whether the prompt may offer to record this answer past the session. Not for a line a stage
     /// of which is lent a kept credential scope (SANDBOX-27): such a line is asked about every time.
+    /// Nor for a line holding a value the person registered as private.
     pub fn may_record(&self) -> bool {
-        self.record.is_some() && !self.unconfined && self.kept_scopes().is_empty()
+        self.record.is_some()
+            && !self.unconfined
+            && self.private_value.is_none()
+            && self.kept_scopes().is_empty()
     }
 
     /// The scope the prompt may also offer to record: it may record at all, and the line is one
@@ -1223,6 +1236,13 @@ pub struct FetchRequest {
 }
 
 impl FetchRequest {
+    /// Whether the prompt may offer to keep the host for the session. False for a URL holding a
+    /// value the person registered as private, whatever `may_keep_host` says, so a front end reads
+    /// this and not the field.
+    pub fn may_keep_the_host(&self) -> bool {
+        self.may_keep_host && self.private_value.is_none()
+    }
+
     /// A short description for a prompt line.
     pub fn summary(&self) -> String {
         format!("fetch from {}", self.host)
@@ -5383,6 +5403,39 @@ mod tests {
         assert!(request.can_be_remembered(), "the control is rememberable");
         request.protected = true;
         assert!(!request.can_be_remembered());
+    }
+
+    /// A request holding a registered value offers nothing that lasts, from the shared accessors
+    /// alone, so no front end repeats the rule. Rejects accessors that ignore `private_value` (the
+    /// rule then lives in each client), and ones that change the answer for a request without it.
+    #[test]
+    fn a_request_holding_a_private_value_offers_nothing_that_lasts() {
+        use bravebot_core::private_values::Category;
+        let mut run = a_run();
+        run.record = Some(std::path::PathBuf::from(
+            "/home/.bravebot/remembered/x.jsonl",
+        ));
+        assert!(run.can_be_remembered(), "the control is rememberable");
+        assert!(run.may_record(), "the control may record");
+        run.private_value = Some(Category::Email);
+        assert!(!run.can_be_remembered());
+        assert!(!run.may_record());
+        assert_eq!(run.offered_scope(), None);
+        assert!(!run.offers_to_keep_reach());
+        assert_eq!(run.offered_key_choice(), None);
+        assert_eq!(run.key_answer_for(0), None);
+
+        let fetch = |may_keep_host, private_value| FetchRequest {
+            url: "https://example.com/a".into(),
+            host: "example.com".into(),
+            redirected_from: None,
+            classified: Classified::NotAsked,
+            may_keep_host,
+            private_value,
+        };
+        assert!(fetch(true, None).may_keep_the_host());
+        assert!(!fetch(false, None).may_keep_the_host());
+        assert!(!fetch(true, Some(Category::Value)).may_keep_the_host());
     }
 
     /// PERM-9, PROMPT-1: the files a run writes are drawn as the name, with where a link leads

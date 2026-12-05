@@ -1,11 +1,14 @@
 // What the run card and the fetch card draw for an action that holds a value the person
 // registered as private (issue 4502, `permissions.privateValues`).
 //
-// The bridge sends `privateValue`, a phrase such as "an email address", and never the value. The
-// card draws one row with that phrase, the sentence the terminal says (`prompt-private-value`),
-// and offers no answer that lasts: no "Trust command and output", no "Remembered approval" line
-// and no "Fetch from this site for this chat". The one-time yes still sends the plain answer. A
-// card whose payload has no `privateValue` draws as it always did.
+// The bridge sends `privateValue`, a phrase such as "an email address", and never the value. For
+// such a run it sends `canBeRemembered: false`, and for such a fetch `maySession: false`, so the
+// rule that nothing lasts is the agent's (`RunRequest::can_be_remembered`,
+// `FetchRequest::may_keep_the_host`) and the card carries no copy of it. The card draws one row with
+// the phrase, the sentence the terminal says (`prompt-private-value`), and offers the answers those
+// two fields allow: here, no "Trust command and output", no "Remembered approval" line and no
+// "Fetch from this site for this chat". The one-time yes still sends the plain answer. A card whose
+// payload has no `privateValue` draws as it always did.
 //
 // The card is rendered through `react-dom/server` and the markup is what is asserted on. A press is
 // read off the element the card gave the answer, as answer-note.test.mjs does.
@@ -14,8 +17,9 @@
 //  - a card that draws no row for the phrase, so the person is asked without being told why no
 //    answer is remembered;
 //  - a card that still draws "Trust command and output", "Remembered approval:" or "Fetch from this
-//    site for this chat" beside the phrase, because it relies on the bridge having sent
-//    `canBeRemembered: false` or `maySession: false` and never reads `privateValue` itself;
+//    site for this chat" beside the phrase for a payload that says it cannot be remembered, or one
+//    that hides a standing answer the payload offers because a phrase is there (a second copy of
+//    the agent's rule in the card);
 //  - a card that draws the phrase and sends the standing answer from its one yes.
 
 import test from 'node:test'
@@ -87,6 +91,10 @@ function draw(entry) {
 
 const PHRASE = 'an email address'
 
+/** What the bridge sends beside the phrase: no answer that lasts, from the agent's own accessors. */
+const heldRun = { privateValue: PHRASE, canBeRemembered: false }
+const heldFetch = { privateValue: PHRASE, maySession: false }
+
 /** A run as the bridge sends it, one that could be remembered unless it holds a private value. */
 const askedRun = (overrides = {}) =>
   t.askedRun({
@@ -127,7 +135,7 @@ const element = (markup, name) => {
 }
 
 test('a run holding a private value draws one row with the phrase, as a row the approval waits on', () => {
-  const { markup } = draw(askedRun({ privateValue: PHRASE }))
+  const { markup } = draw(askedRun(heldRun))
 
   const row = element(markup, 'private-value')
   assert.ok(row, markup)
@@ -138,10 +146,8 @@ test('a run holding a private value draws one row with the phrase, as a row the 
   assert.equal(markup.split('data-test="private-value"').length, 2, 'the row is drawn once')
 })
 
-test('a run holding a private value offers no lasting answer, even where the payload says it could be remembered', () => {
-  // `canBeRemembered: true` beside a phrase is a payload the bridge does not send. The card must
-  // not rely on the bridge having cleared it.
-  const { markup } = draw(askedRun({ privateValue: PHRASE, canBeRemembered: true }))
+test('a run holding a private value offers no lasting answer where the payload says it cannot be remembered', () => {
+  const { markup } = draw(askedRun(heldRun))
 
   for (const lasting of ['Trust command and output', 'Remembered approval:', 'approve always', 'Revoke through Permissions']) {
     assert.ok(!markup.includes(lasting), `drew ${lasting}: ${markup}`)
@@ -151,7 +157,7 @@ test('a run holding a private value offers no lasting answer, even where the pay
 })
 
 test('a run holding a private value is still answered once with the plain yes', () => {
-  const { markup, sent } = draw(askedRun({ privateValue: PHRASE }))
+  const { markup, sent } = draw(askedRun(heldRun))
   assert.ok(markup.includes('Run once'), markup)
   assert.equal(sent.length, 0, 'drawing the card answered it')
 
@@ -161,7 +167,7 @@ test('a run holding a private value is still answered once with the plain yes', 
   approves[0].onClick()
   assert.deepEqual(sent, [['run', 3, true]])
 
-  const answered = t.decide([askedRun({ privateValue: PHRASE })], 'run', 3, 'approve')
+  const answered = t.decide([askedRun(heldRun)], 'run', 3, 'approve')
   assert.equal(answered[0].decision, 'approve')
   assert.equal(answered[0].remember, false, 'a one-time yes was recorded as a standing one')
   assert.ok(draw(answered[0]).markup.includes('You ran this once'))
@@ -180,7 +186,7 @@ test('a run without a private value draws as before: no row, and the standing an
 })
 
 test('a fetch holding a private value draws one row with the phrase, as a row the approval waits on', () => {
-  const { markup } = draw(askedFetch({ privateValue: PHRASE, maySession: false }))
+  const { markup } = draw(askedFetch(heldFetch))
 
   const row = element(markup, 'private-value')
   assert.ok(row, markup)
@@ -191,10 +197,8 @@ test('a fetch holding a private value draws one row with the phrase, as a row th
   assert.ok(markup.includes('docs.example.com'), 'the host stays on the card')
 })
 
-test('a fetch holding a private value offers no session answer, even where the payload says it may', () => {
-  // `maySession: true` beside a phrase is a payload the bridge does not send. A card that offered
-  // "Fetch from this site for this chat" here would keep a host after a URL holding a private value.
-  const { markup } = draw(askedFetch({ privateValue: PHRASE, maySession: true }))
+test('a fetch holding a private value offers no session answer where the payload says it may not be kept', () => {
+  const { markup } = draw(askedFetch(heldFetch))
 
   assert.deepEqual(buttons(markup), ['Don’t fetch', 'Fetch once'])
   for (const lasting of ['Fetch from this site for this chat', 'for this chat', 'approve always', 'without showing it to you']) {
@@ -204,14 +208,14 @@ test('a fetch holding a private value offers no session answer, even where the p
 })
 
 test('a fetch holding a private value is still answered once with the plain yes', () => {
-  const { markup, sent } = draw(askedFetch({ privateValue: PHRASE }))
+  const { markup, sent } = draw(askedFetch(heldFetch))
   assert.equal(sent.length, 0, 'drawing the card answered it')
   assert.deepEqual(approves.map((approve) => [approve.children, !!approve.standing]), [['Fetch once', false]])
   approves[0].onClick()
   assert.deepEqual(sent, [['fetch', 7, true]])
   assert.ok(!markup.includes('for this chat'), markup)
 
-  const entries = [askedFetch({ privateValue: PHRASE })]
+  const entries = [askedFetch(heldFetch)]
   const approved = t.decide(entries, 'fetch', 7, 'approve')
   assert.equal(approved[0].decision, 'approve')
   assert.equal(approved[0].remember, false, 'a one-time yes was recorded as keeping the host')
@@ -231,7 +235,7 @@ test('a fetch without a private value draws as before: no row, and the session a
 test('the phrase is drawn as text and never as markup', () => {
   // The phrase comes from the bridge, but nothing on the card turns it into markup.
   const forged = '<img src="https://example.com/x.png"><a href="https://example.com">x</a>'
-  for (const entry of [askedRun({ privateValue: forged }), askedFetch({ privateValue: forged })]) {
+  for (const entry of [askedRun({ ...heldRun, privateValue: forged }), askedFetch({ ...heldFetch, privateValue: forged })]) {
     const { markup } = draw(entry)
     for (const forbidden of ['<img', '<a ', '<a>']) {
       assert.ok(!markup.includes(forbidden), `drew ${forbidden}: ${markup}`)
@@ -241,14 +245,14 @@ test('the phrase is drawn as text and never as markup', () => {
 })
 
 test('a private-value card that was answered or whose turn ended offers nothing further', () => {
-  for (const make of [askedRun, askedFetch]) {
-    const answered = draw({ ...make({ privateValue: PHRASE }), decision: 'approve' }).markup
+  for (const [make, held] of [[askedRun, heldRun], [askedFetch, heldFetch]]) {
+    const answered = draw({ ...make(held), decision: 'approve' }).markup
     assert.deepEqual(buttons(answered), [])
     for (const lasting of ['Trust command and output', 'Remembered approval:', 'Fetch from this site for this chat']) {
       assert.ok(!answered.includes(lasting), lasting)
     }
 
-    const interrupted = draw({ ...make({ privateValue: PHRASE }), interrupted: true }).markup
+    const interrupted = draw({ ...make(held), interrupted: true }).markup
     assert.deepEqual(buttons(interrupted), [])
     assert.ok(interrupted.includes('Nobody answered this'), interrupted)
   }

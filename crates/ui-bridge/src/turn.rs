@@ -1201,7 +1201,7 @@ impl Confirmer for BridgeConfirmer {
         // A redirect's address is a remote server's choice, which a device is not shown, so the
         // question waits only on a connection that is not one.
         let mut asked = None;
-        let may_keep = request.may_keep_host && request.private_value.is_none();
+        let may_keep = request.may_keep_the_host();
         let answered = self
             .ask_where(
                 Kind::Fetch,

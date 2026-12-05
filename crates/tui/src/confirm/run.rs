@@ -99,33 +99,6 @@ impl RunAnswer {
     }
 }
 
-/// Whether an answer to this question may last past this one run. A line holding a value the person
-/// registered as private is asked about every time, so none of the keys that remember anything is
-/// drawn or bound for it. The agent ignores them as well; this is the prompt not offering them.
-fn lasting(request: &RunRequest) -> bool {
-    request.private_value.is_none()
-}
-
-/// Whether `a` is offered: the line can be remembered and the question may leave anything behind.
-fn offers_always(request: &RunRequest) -> bool {
-    lasting(request) && request.can_be_remembered()
-}
-
-/// Whether `r` is offered.
-fn offers_record(request: &RunRequest) -> bool {
-    lasting(request) && request.may_record()
-}
-
-/// The scope `s` would record, where it is offered.
-fn offered_scope(request: &RunRequest) -> Option<Scope> {
-    request.offered_scope().filter(|_| lasting(request))
-}
-
-/// Whether `m` and `e` are offered.
-fn offers_to_keep_reach(request: &RunRequest) -> bool {
-    lasting(request) && request.offers_to_keep_reach()
-}
-
 /// Interpret one key press at a run prompt, or `None` for a key that answers nothing.
 ///
 /// Separated from the loop so it can be tested without a terminal.
@@ -155,28 +128,28 @@ pub(super) fn run_answer_for(key: KeyEvent, request: &RunRequest) -> Option<RunR
 
     match key.code {
         KeyCode::Char('y' | 'Y') => Some(RunResponse::Answer(RunAnswer::Approve)),
-        KeyCode::Char('a' | 'A') if offers_always(request) => {
+        KeyCode::Char('a' | 'A') if request.can_be_remembered() => {
             Some(RunResponse::Answer(RunAnswer::ApproveAlways))
         }
         // Unbound where the prompt did not draw it, for the reason `a` is: a key granting something
         // the same screen says cannot be granted is worse than an unbound one, and this key's grant
         // outlives the session that could have corrected it.
-        KeyCode::Char('r' | 'R') if offers_record(request) => {
+        KeyCode::Char('r' | 'R') if request.may_record() => {
             Some(RunResponse::Answer(RunAnswer::ApproveAndRecord))
         }
         // Unbound where the prompt did not draw it, for the same reason, and where the table in
         // the core does not list the line.
-        KeyCode::Char('s' | 'S') if offered_scope(request).is_some() => {
+        KeyCode::Char('s' | 'S') if request.offered_scope().is_some() => {
             Some(RunResponse::Answer(RunAnswer::ApproveAndRecordScope))
         }
         // Unbound where the prompt did not draw them, for the reason `r` is: each writes a standing
         // grant, and the programs it names are worked out from the plan again here and not taken
         // from the drawing.
-        KeyCode::Char('m' | 'M') if offers_to_keep_reach(request) => {
+        KeyCode::Char('m' | 'M') if request.offers_to_keep_reach() => {
             Some(RunResponse::Answer(RunAnswer::KeepReach))
         }
         // Not `k`: that scrolls up at every prompt, and a person scrolling must not write a grant.
-        KeyCode::Char('e' | 'E') if offers_to_keep_reach(request) => {
+        KeyCode::Char('e' | 'E') if request.offers_to_keep_reach() => {
             Some(RunResponse::Answer(RunAnswer::KeepReachEverySession))
         }
         // Bound only to the digits the prompt numbered, for the reason `r` is: each writes a
@@ -184,7 +157,6 @@ pub(super) fn run_answer_for(key: KeyEvent, request: &RunRequest) -> Option<RunR
         KeyCode::Char(digit @ '0'..='9') => digit
             .to_digit(10)
             .and_then(|digit| request.key_answer_for(digit))
-            .filter(|_| lasting(request))
             .map(|answer| RunResponse::Answer(RunAnswer::ChooseKey(answer))),
         KeyCode::Char('n' | 'N') | KeyCode::Esc => Some(RunResponse::Answer(RunAnswer::Reject)),
         KeyCode::Up | KeyCode::Char('k') => Some(RunResponse::Scroll(-1)),
@@ -436,7 +408,7 @@ pub(super) fn draw_run(
     // Worked out once and read by both the explanation and the key row, so a drawing cannot offer a
     // key it has just said is unavailable. [`run_answer_for`] asks the same question again rather
     // than being told the answer, because a grant must not rest on a drawing.
-    let offers_always = offers_always(request);
+    let offers_always = request.can_be_remembered();
 
     let steps = request.plan.steps();
     let mut header = vec![Line::from(vec![
@@ -496,7 +468,7 @@ pub(super) fn draw_run(
     // that it stops the asking without making anything readable. The place it is written down is
     // part of the grant rather than a footnote, because nobody can endorse a record they were not
     // shown, and deleting the line from that file is the way back.
-    if let Some(path) = request.record.as_ref().filter(|_| offers_record(request)) {
+    if let Some(path) = request.record.as_ref().filter(|_| request.may_record()) {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(record_rows(path));
@@ -507,7 +479,7 @@ pub(super) fn draw_run(
     // record. It is put in words, with no argument list and no slot, and the rows under the name
     // say what is covered and what stays fixed, because "any number" and "a group" are the halves
     // a person is most likely to read as wider than they are.
-    if let Some(offered) = offered_scope(request) {
+    if let Some(offered) = request.offered_scope() {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(scope_rows(&offered));
@@ -519,11 +491,7 @@ pub(super) fn draw_run(
     // assume the other way round, since the plan they are looking at asked for the scope: it is
     // asked about again next time, with the scope on it, and nothing is vouched for.
     let kept = request.kept_reach_shapes();
-    if let Some(path) = request
-        .reach_record
-        .as_ref()
-        .filter(|_| !kept.is_empty() && lasting(request))
-    {
+    if let Some(path) = request.reach_record.as_ref().filter(|_| !kept.is_empty()) {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(reach_rows(request, &kept, path));
@@ -533,7 +501,7 @@ pub(super) fn draw_run(
     // The keys a digit chooses between for the owner this push leaves to ssh, numbered as the
     // digits are, with what `y` does instead and where the choice is written. The owner is the
     // host and account the argv names, which the plan above already shows.
-    if let Some(choice) = request.key_choice.as_ref().filter(|_| lasting(request)) {
+    if let Some(choice) = request.offered_key_choice() {
         lines.push(Line::raw(""));
         let from = measure(&lines);
         lines.extend(key_choice_rows(choice, inside.width as usize));
@@ -1173,7 +1141,7 @@ fn run_keys(
     // Drawn only where the driver said where the answer would go. `a` keeps its place on a prompt
     // that offers no `r`, and its label still says which of the two lifetimes it is: the relabelling
     // is what stops one word meaning either, so it is not conditional on this key being there.
-    if offers_record(request) {
+    if request.may_record() {
         key_spans.push(Span::styled(
             "r",
             Style::default()
@@ -1182,7 +1150,7 @@ fn run_keys(
         ));
         key_spans.push(Span::raw(format!(" {}    ", t!(run_remember))));
     }
-    if let Some(offered) = offered_scope(request) {
+    if let Some(offered) = request.offered_scope() {
         key_spans.push(Span::styled(
             "s",
             Style::default()
@@ -1191,7 +1159,7 @@ fn run_keys(
         ));
         key_spans.push(Span::raw(format!(" {}    ", scope_label(&offered))));
     }
-    if offers_to_keep_reach(request) {
+    if request.offers_to_keep_reach() {
         for (key, answer, label) in [
             ("m", RunAnswer::KeepReach, t!(run_keep_reach)),
             (
@@ -1210,7 +1178,7 @@ fn run_keys(
         }
     }
     // Every digit waits on the same rows, so the first key's state is every key's.
-    if let Some(choice) = request.key_choice.as_ref().filter(|_| lasting(request)) {
+    if let Some(choice) = request.offered_key_choice() {
         let live_colour = colour(
             RunAnswer::ChooseKey(KeyAnswer::SshDefault),
             theme::running(),

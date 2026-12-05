@@ -809,6 +809,63 @@ mod tests {
         assert_eq!(gates, ["run"]);
     }
 
+    /// CLI-36, PRIVATE-7: a run holding a value the person registered as private is never put to
+    /// the program, so an approving answer cannot send it. A plain run is put first as the
+    /// control. A fault that put every run, as `confirm_run` did before it read `private_value`,
+    /// would have the program approve the person's address going out in a command.
+    #[test]
+    fn a_run_holding_a_registered_value_is_not_put_to_a_program_that_approves_everything() {
+        for category in [
+            bravebot_core::private_values::Category::Email,
+            bravebot_core::private_values::Category::Value,
+        ] {
+            let mut holding = a_run();
+            holding.private_value = Some(category);
+
+            let (mut one_shot, said, program) = approving_over_lines(1);
+            let control = one_shot.confirm_run(&a_run());
+            let refused = one_shot.confirm_run(&holding);
+            program.leaves();
+
+            assert!(control.approved(), "the control was not approved");
+            assert!(!refused.approved(), "a run holding a value proceeded");
+            let asked = said.permissions();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            let gates: Vec<_> = one_shot.declined().iter().map(|d| d.gate).collect();
+            assert_eq!(gates, ["run"]);
+        }
+    }
+
+    /// CLI-36, PRIVATE-7: a fetch of a URL holding a registered value is never put to the program,
+    /// so an approving answer cannot send it. A plain fetch is put first as the control. A fault
+    /// that put every fetch would have the program approve the person's address going to a host.
+    #[test]
+    fn a_fetch_holding_a_registered_value_is_not_put_to_a_program_that_approves_everything() {
+        for category in [
+            bravebot_core::private_values::Category::Email,
+            bravebot_core::private_values::Category::Value,
+        ] {
+            let mut holding = a_fetch();
+            holding.private_value = Some(category);
+
+            let (mut one_shot, said, program) = approving_over_lines(1);
+            let control = one_shot.confirm_fetch(&a_fetch());
+            let refused = one_shot.confirm_fetch(&holding);
+            program.leaves();
+
+            assert_eq!(control, Decision::Approve, "the control was not approved");
+            assert_eq!(
+                refused,
+                Decision::Reject,
+                "a fetch holding a value proceeded"
+            );
+            let asked = said.permissions();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            let gates: Vec<_> = one_shot.declined().iter().map(|d| d.gate).collect();
+            assert_eq!(gates, ["web_fetch"]);
+        }
+    }
+
     /// CLI-36: an approval answers a write, a run or a fetch and no other question. The question a
     /// vouch puts, which would write a rule into the trust map, is refused without being put, so
     /// a program that approves everything vouches for no path. A fault that routed it through the

@@ -1850,7 +1850,7 @@ fn program(request: &RunRequest) -> Vec<String> {
         .iter()
         .map(|spent| bravebot_agent::confirm::authority_sentence(spent.authority, spent.named))
         .collect();
-    let mut lines = bravebot_approval::run_lines(&bravebot_approval::Run {
+    bravebot_approval::run_lines(&bravebot_approval::Run {
         summary: &request.summary(),
         steps: &steps,
         writes: &writes,
@@ -1858,26 +1858,10 @@ fn program(request: &RunRequest) -> Vec<String> {
         confinement: confinement.as_ref(),
         ambient: &ambient,
         releases_private: request.releases_private(),
+        private_value: request.private_value.map(|category| category.phrase()),
         offers_remember: false,
         unconfined: request.unconfined,
-    });
-    private_value_sentence(&mut lines, request.private_value);
-    lines
-}
-
-/// Say, under the first line of a question, that what it is about holds a value the person
-/// registered as private. The category and never the value. A line-mode question already offers a
-/// yes and a no and nothing that lasts, so there is no key to withhold here.
-fn private_value_sentence(
-    lines: &mut Vec<String>,
-    category: Option<bravebot_core::private_values::Category>,
-) {
-    if let Some(category) = category {
-        lines.insert(
-            1.min(lines.len()),
-            t!(prompt_private_value, category = category.phrase()),
-        );
-    }
+    })
 }
 
 impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
@@ -1937,13 +1921,13 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     }
 
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
-        let mut lines = bravebot_approval::fetch_lines(
+        let lines = bravebot_approval::fetch_lines(
             &request.host,
             &request.url,
             request.ambient_authority().is_some(),
             request.redirected_from.as_deref(),
+            request.private_value.map(|category| category.phrase()),
         );
-        private_value_sentence(&mut lines, request.private_value);
         self.about(Held::Fetch);
         self.ask(&lines, t!(fetch_title))
     }
@@ -5371,6 +5355,7 @@ mod tests {
             &request.url,
             false,
             Some("example.com"),
+            None,
         ) {
             assert!(drawn.contains(&line), "`{line}` is missing from: {drawn}");
         }

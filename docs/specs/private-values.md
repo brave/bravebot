@@ -94,7 +94,8 @@ program, the target of every redirection, and the directory the plan runs in. A 
 the planner wrote it. Each of these words is compared twice, as written and with every `%` and two
 hexadecimal digits replaced by the byte they name, so `alice%40example.com` holds `alice@example.com`.
 A `%` that is not followed by two hexadecimal digits is left as written and the rest of the word is
-still compared.
+still compared. A byte that is not UTF-8 in the decoded form is compared as U+FFFD, so an escape such
+as `%ff` elsewhere in the word does not hide an entry that is spelled with valid characters.
 
 An entry matches where it is a substring of the word, ignoring ASCII case. A different local part, a
 different domain, and an entry with a space where the address has a dot do not match. The match is
@@ -115,6 +116,10 @@ value inside `mail=alice@example.com&x=1` and inside a path.
 `verified-by: bravebot_core::private_values::matching_ignores_ascii_case`
 `verified-by: bravebot_core::private_values::a_percent_encoded_entry_matches`
 `verified-by: bravebot_core::private_values::a_bad_escape_is_left_as_written_and_the_rest_is_still_compared`
+`verified-by: bravebot_core::private_values::an_escape_that_is_not_utf8_does_not_hide_an_entry_beside_it`
+`verified-by: bravebot_core::private_values::an_escape_that_is_not_utf8_does_not_make_other_text_match`
+`verified-by: bravebot_core::private_values::an_escape_that_is_not_utf8_does_not_join_the_text_around_it`
+`verified-by: bravebot_core::policy::a_url_with_a_stray_non_utf8_escape_still_reports_a_listed_value`
 `verified-by: bravebot_core::private_values::near_misses_and_unrelated_text_do_not_match`
 `verified-by: bravebot_core::private_values::an_empty_register_matches_nothing`
 `verified-by: bravebot_core::private_values::an_email_is_preferred_where_several_entries_match`
@@ -260,6 +265,8 @@ question could not be asked would be the register failing in the one case where 
 watching.
 
 `verified-by: bravebot_agent::turn::an_unattended_run_holding_a_registered_value_is_refused_and_runs_nothing`
+`verified-by: bravebot_cli::one_shot::a_run_holding_a_registered_value_is_not_put_to_a_program_that_approves_everything`
+`verified-by: bravebot_cli::one_shot::a_fetch_holding_a_registered_value_is_not_put_to_a_program_that_approves_everything`
 
 <a id="PRIVATE-8"></a>
 ### PRIVATE-8: every front end that asks the question says the category sentence
@@ -275,6 +282,7 @@ terminal does and offers no lasting answer ([PRIVATE-6](#PRIVATE-6)).
 person has learned to answer with the key that remembers. The sentence is what tells them this one
 is different, and a front end that left it out would give the same words to a different question.
 
+`verified-by: bravebot_approval::lib::a_question_holding_a_private_value_says_so_on_its_second_line_and_only_then`
 `verified-by: bravebot_tui::confirm::run::a_run_holding_a_registered_value_draws_its_category_row`
 `verified-by: bravebot_tui::confirm::run::a_run_holding_a_registered_value_takes_no_yes_from_a_draw_that_cuts_off_its_category_row`
 `verified-by: bravebot_tui::confirm::run::a_run_holding_no_registered_value_draws_no_category_row_and_offers_every_key`
@@ -315,9 +323,10 @@ is different, and a front end that left it out would give the same words to a di
 - **A substring match asks more than a whole-value match would.** An entry that is a short word is
   held by every line that has the word inside another. The person lists the strings they want asked
   about and can write the value in a longer form.
-- **A value behind a percent escape that is not text is not matched once decoded.** A word whose
-  escapes decode to bytes that are not valid UTF-8 is compared as written and not as decoded, so a
-  value spelled that way in a URL is missed.
+- **A value spelled with a percent escape that is not text is matched only by its replacement
+  form.** An escape that decodes to a byte that is not valid UTF-8 is compared as U+FFFD, so an
+  unrelated escape of that kind does not hide a value elsewhere in the word. An entry that itself
+  holds such bytes is found in a URL only where the entry holds the same U+FFFD characters.
 - **The register holds only what the person typed.** Nothing is read from a sign-in, a git
   identity or the environment. An address a person never listed is not asked about.
 - **Bypassing asks.** A person who started a session that bypasses every check is still asked about

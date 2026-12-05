@@ -56,7 +56,7 @@ impl Approves for FetchAnswer {
 fn offers_the_session(request: &FetchRequest, keeps: bool) -> bool {
     // Never for a URL holding a value the person registered as private: that question is asked
     // every time, and the agent keeps no host for it whatever is pressed.
-    keeps && request.may_keep_host && request.private_value.is_none()
+    keeps && request.may_keep_the_host()
 }
 
 /// Interpret one key press at a fetch question. `s` is bound only where the question offers it,

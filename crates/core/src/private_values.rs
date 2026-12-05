@@ -79,14 +79,17 @@ impl PrivateValues {
     /// The category of an entry that `text` holds, [`Category::Email`] first where several do.
     ///
     /// An entry is held where it is a substring of `text` ignoring ASCII case, or of `text` with
-    /// each `%` and two hex digits replaced by the byte they name. A near miss such as a
-    /// different local part or domain does not match.
+    /// each `%` and two hex digits replaced by the byte they name. Bytes that are not UTF-8 become
+    /// U+FFFD in that second form, so an escape that decodes to one does not hide an entry
+    /// elsewhere in the text. A near miss such as a different local part or domain does not
+    /// match.
     pub fn find(&self, text: &str) -> Option<Category> {
         if self.entries.is_empty() {
             return None;
         }
         let plain = text.to_ascii_lowercase();
-        let decoded = crate::credentials::percent_decoded(text).map(|d| d.to_ascii_lowercase());
+        let (bytes, changed) = crate::credentials::percent_bytes(text.as_bytes());
+        let decoded = changed.then(|| String::from_utf8_lossy(&bytes).to_ascii_lowercase());
         let mut found = None;
         for (entry, category) in &self.entries {
             let held = plain.contains(entry.as_str())
@@ -245,6 +248,44 @@ mod tests {
             Some(Category::Email)
         );
         assert_eq!(register().find("100%zz %4 %"), None);
+    }
+
+    /// Wrong implementation: a decode that gives up on the whole text when one escape names a
+    /// byte that is not UTF-8, so a stray `%ff` next to the address hides it.
+    #[test]
+    fn an_escape_that_is_not_utf8_does_not_hide_an_entry_beside_it() {
+        assert_eq!(
+            register().find("https://h/?q=alice%40example.com&x=%ff"),
+            Some(Category::Email)
+        );
+        assert_eq!(
+            register().find("https://h/?x=%C3&q=hunter2-%74oken&y=%FE%ff"),
+            Some(Category::Value)
+        );
+    }
+
+    /// Wrong implementation: a lossy decode that turns a text with an invalid escape into a match,
+    /// by comparing an empty or replaced form against the entries.
+    #[test]
+    fn an_escape_that_is_not_utf8_does_not_make_other_text_match() {
+        let register = register();
+        assert_eq!(register.find("https://h/?x=%ff"), None);
+        assert_eq!(
+            register.find("https://h/?q=bob%40example.com&x=%ff%fe"),
+            None
+        );
+        assert_eq!(
+            register.find("https://h/?q=alice%40example.org&x=%ff"),
+            None
+        );
+    }
+
+    /// Wrong implementation: a decode that drops the bytes it cannot read, which joins the text
+    /// either side of the escape into a match.
+    #[test]
+    fn an_escape_that_is_not_utf8_does_not_join_the_text_around_it() {
+        assert_eq!(register().find("alice%ff@example.com"), None);
+        assert_eq!(register().find("hunter2-%ffoken"), None);
     }
 
     /// Wrong implementation: a fuzzy or prefix match, which would ask about every address on the

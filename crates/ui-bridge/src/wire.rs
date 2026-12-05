@@ -805,7 +805,7 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         // end offers `Trust` and describes the remembered approval from this answer instead of
         // re-deriving the reasons a line is always asked about. A line holding a value the person
         // registered as private is asked about every time, so it has none.
-        "canBeRemembered": request.can_be_remembered() && request.private_value.is_none(),
+        "canBeRemembered": request.can_be_remembered(),
         // What the line reaches that nothing here holds: a container daemon, a tool already
         // logged in, the ssh agent, a machine's metadata service. Nothing is handed over when one
         // is used and nobody can refuse it, so the only thing available is that whoever grants it
@@ -953,7 +953,7 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "redirectedFrom": request.redirected_from,
         // Whether the card may offer to keep the host for the session (FETCH-3). Never for a URL
         // holding a value the person registered as private.
-        "maySession": request.may_keep_host && request.private_value.is_none(),
+        "maySession": request.may_keep_the_host(),
         "ambient": request
             .ambient_authority()
             .iter()

@@ -2709,7 +2709,7 @@ function Card({
           }}
           head={<CardHead icon="window-console" intent={commands === 1 ? 'Run a command' : `Run ${commands} commands`} deciding
             subject={<code className="path" data-tooltip={request.shownDirectory}>{request.shownDirectory}</code>} />}
-          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered && !request.privateValue, refuse: (note) => onDecide('run', request.request, false, false, note) }}
+          noting={{ refusal: 'Don’t run', standing: request.canBeRemembered, refuse: (note) => onDecide('run', request.request, false, false, note) }}
           actions={<>
             <NotedReject kind="run" request={request.request} onDecide={onDecide}>
               Don’t run
@@ -2717,7 +2717,7 @@ function Card({
             {/* Separate from "Run once" rather than a checkbox beside it: remembering
                 answers every later question about these programs, so it should take its
                 own deliberate press. The tooltip says exactly what it would cover. */}
-            {request.canBeRemembered && !request.privateValue && (
+            {request.canBeRemembered && (
               <Approve
                 kind="outline" className="approve always" standing
                 tooltip={`Stop asking about: ${request.vouches.map((v) => v.display).join(', ')}. Revoke through Permissions.`}
@@ -2815,7 +2815,7 @@ function Card({
           )}
           {/* Outside the fold: "Trust command and output" is a standing grant, and what it covers
               has to be readable at the moment it can be pressed, not only on hover or after a click. */}
-          {answerable && decision === null && request.canBeRemembered && !request.privateValue && <p className="permission-scope" data-deciding="standing"><strong>Remembered approval:</strong> {request.vouches.map((v) => v.display).join('; ')}. Covers these exact commands and their output in this conversation.</p>}
+          {answerable && decision === null && request.canBeRemembered && <p className="permission-scope" data-deciding="standing"><strong>Remembered approval:</strong> {request.vouches.map((v) => v.display).join('; ')}. Covers these exact commands and their output in this conversation.</p>}
         </DecisionCard>
       )
     }
@@ -2915,7 +2915,7 @@ function Card({
           decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? allowed : 'You refused this fetch' }}
           head={<CardHead icon="globe" intent="Fetch"
             subject={<code className="path" data-deciding="first">{request.url}</code>} />}
-          actions={request.maySession && !request.privateValue
+          actions={request.maySession
             ? <FetchAnswers request={request.request} host={request.host} onDecide={onDecide} />
             : <YesOrNo kind="fetch" request={request.request} onDecide={onDecide} reject="Don’t fetch" approve="Fetch once" />}
         >
@@ -2926,7 +2926,8 @@ function Card({
             <strong>Talking to:</strong> <code>{request.host}</code>
           </p>
 
-          {/* The category the bridge sent, never the value; a row the approval waits on. */}
+          {/* The category the bridge sent, never the value; a row the approval waits on. The bridge
+              sends `maySession` false for such a fetch, so the answers above follow that field. */}
           {!!request.privateValue && <PrivateValueRow category={request.privateValue} />}
 
           {/* Where a server sent a fetch that was approved for another host: the hop is a
@@ -2944,7 +2945,7 @@ function Card({
             What comes back stays confined however you answer: the model can pass it to a
             processor or write it to a file, and cannot read it or be told what it says.
             “Fetch once” covers this address only, and the next fetch asks again.
-            {request.maySession && !request.privateValue && (
+            {request.maySession && (
               <>
                 {' '}
                 “Fetch from this site for this chat” fetches any later page of{' '}
