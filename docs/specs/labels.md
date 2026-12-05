@@ -53,7 +53,7 @@ guards:
       - crates/agent/src/mcp.rs: 4
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/servers.rs: 1
-      - crates/agent/src/tools.rs: 31
+      - crates/agent/src/tools.rs: 30
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
       - crates/agent/src/tools/tests/delegate_offers.rs: 1
@@ -174,7 +174,7 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/skills.rs: 2
-      - crates/agent/src/tools.rs: 44
+      - crates/agent/src/tools.rs: 43
       - crates/agent/src/tools/recall.rs: 4
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/turn.rs: 1

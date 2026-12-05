@@ -14144,25 +14144,27 @@ fn fetch_url<S: Sink, C: Confirmer>(
     }
 }
 
-/// Put a host a fetch was redirected to to the person, and on a yes send the request again with
-/// that host allowed for it alone (FETCH-4). `None` for a no, which leaves the refusal the gate gave.
+/// Put a host a redirect led to, to the person, as the host it reached and the host that was
+/// approved (FETCH-4, DOWNLOAD-2), and on a yes return the one-use authorization for the retry
+/// that host is allowed for alone. `None` for a no, which leaves the refusal the gate gave.
 ///
 /// The host is a server's own bytes, so it is drawn and decides nothing until the person says the
-/// fetch may go there: the answer is bound to the host as it was drawn, spent once, and gone when
-/// the request reports back. Nothing about the answer reaches the planner, whose sentence is the
-/// same on both (FETCH-6).
-fn fetch_followed_to<S: Sink, C: Confirmer>(
+/// request may go there: the answer is bound to the host as it was drawn, spent once, and gone
+/// when the request reports back. Shared by `fetch_url` and `download_url`, since asking and
+/// authorising are the same for both; each calls the egress crate itself, because one reads the
+/// whole body and the other streams it to a file.
+fn redirect_approved<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
-    tools: &mut Tools<'_>,
     confirmer: &mut C,
+    tool: &'static str,
+    display_release_reason: &str,
     url: &str,
     approved: &str,
     hop: &Labelled<String>,
-    request: bravebot_net::Request,
-) -> Option<Result<bravebot_net::Response, bravebot_net::EgressError>> {
-    let shown = policy.render_in_place("fetch_url", hop, |host| host);
+) -> Option<Label> {
+    let shown = policy.render_in_place(tool, hop, |host| host);
     let host = {
-        let proof = policy.authorise_display_release("where a fetch was redirected to");
+        let proof = policy.authorise_display_release(display_release_reason);
         shown.declassify(&proof)
     };
     let question = crate::confirm::FetchRequest {
@@ -14173,7 +14175,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         may_keep_host: false,
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
-        policy.refuse_unapproved_fetch("fetch_url");
+        policy.refuse_unapproved_fetch(tool);
         return None;
     }
 
@@ -14183,6 +14185,31 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
     if let Some(spent) = bravebot_core::ambient::at_host(&host) {
         policy.record_ambient(&[spent]);
     }
+    Some(label)
+}
+
+/// Put a host a fetch was redirected to to the person, and on a yes send the request again with
+/// that host allowed for it alone (FETCH-4). `None` for a no, which leaves the refusal the gate gave.
+///
+/// Nothing about the answer reaches the planner, whose sentence is the same on both (FETCH-6).
+fn fetch_followed_to<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    confirmer: &mut C,
+    url: &str,
+    approved: &str,
+    hop: &Labelled<String>,
+    request: bravebot_net::Request,
+) -> Option<Result<bravebot_net::Response, bravebot_net::EgressError>> {
+    let label = redirect_approved(
+        policy,
+        confirmer,
+        "fetch_url",
+        "where a fetch was redirected to",
+        url,
+        approved,
+        hop,
+    )?;
     let followed = tools
         .chat
         .egress
@@ -14226,11 +14253,9 @@ fn shown_content_type(raw: Option<&str>) -> String {
 /// from the origin with that host allowed for it alone (FETCH-4, DOWNLOAD-2). `None` for a no,
 /// which leaves the refusal the gate gave.
 ///
-/// The host is a server's own bytes, so it is drawn and decides nothing until the person says the
-/// download may go there: the answer is bound to the host as it was drawn, spent once, and gone
-/// when the request reports back. The gate refuses a redirect hop before any byte of the body
-/// arrives, so nothing has been written to the destination yet, and the retry is a fresh request
-/// rather than a resumption of one.
+/// The gate refuses a redirect hop before any byte of the body arrives, so nothing has been
+/// written to the destination yet, and the retry is a fresh request rather than a resumption of
+/// one.
 fn download_followed_to<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -14240,29 +14265,15 @@ fn download_followed_to<S: Sink, C: Confirmer>(
     hop: &Labelled<String>,
     request: bravebot_net::Request,
 ) -> Option<Result<bravebot_net::Streamed<'static>, bravebot_net::EgressError>> {
-    let shown = policy.render_in_place("download_url", hop, |host| host);
-    let host = {
-        let proof = policy.authorise_display_release("where a download was redirected to");
-        shown.declassify(&proof)
-    };
-    let question = crate::confirm::FetchRequest {
-        url: url.to_string(),
-        host: host.clone(),
-        redirected_from: Some(approved.to_string()),
-        classified: crate::confirm::Classified::NotAsked,
-        may_keep_host: false,
-    };
-    if confirmer.confirm_fetch(&question) == Decision::Reject {
-        policy.refuse_unapproved_fetch("download_url");
-        return None;
-    }
-
-    policy.endorse_fetch(url);
-    policy.endorse_fetch_hop(&host);
-    let label = policy.before_fetch_via(url, &host).ok()?;
-    if let Some(spent) = bravebot_core::ambient::at_host(&host) {
-        policy.record_ambient(&[spent]);
-    }
+    let label = redirect_approved(
+        policy,
+        confirmer,
+        "download_url",
+        "where a download was redirected to",
+        url,
+        approved,
+        hop,
+    )?;
     let followed = tools
         .chat
         .egress

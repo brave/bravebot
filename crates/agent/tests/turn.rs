@@ -77655,6 +77655,35 @@ fn serve_a_page_on_the_second_loopback(reply: String) -> Option<(String, mpsc::R
     Some((format!("http://127.0.0.2:{port}"), receiver))
 }
 
+/// As [`serve_a_page_on_the_second_loopback`], serving one reply from `replies` per connection, in
+/// order, rather than the same reply every time.
+fn serve_a_page_on_the_second_loopback_multi(
+    replies: Vec<String>,
+) -> Option<(String, mpsc::Receiver<String>)> {
+    let listener = TcpListener::bind("127.0.0.2:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut replies = replies.into_iter();
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut head = String::new();
+            let _ = reader.read_line(&mut head);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
+            let _ = sender.send(head);
+            let reply = replies.next().unwrap_or_else(out_of_script);
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    Some((format!("http://127.0.0.2:{port}"), receiver))
+}
+
 /// FETCH-4: a redirect off the approved host is put to the person, as the host it led to and the
 /// host they approved, and a yes sends the one request again with that host allowed. What the
 /// planner is told is the same sentence it is told of any fetch (FETCH-6): the host it names is the
@@ -112779,7 +112808,14 @@ fn a_download_redirected_to_another_host_saves_nothing() {
 /// FETCH-4, DOWNLOAD-2, #2984: a download redirected off the approved host is put to the person as
 /// the same question `fetch_url` asks, and a yes downloads the file from where the redirect led.
 /// What the planner is told names the host it approved and never the one the server chose
-/// (DOWNLOAD-3), exactly as a fetch's result does (FETCH-6).
+/// (DOWNLOAD-3), exactly as a fetch's result does (FETCH-6). A name rather than an address would
+/// not do for the landing page: `localhost` resolves to a loopback address, which FETCH-8 refuses
+/// to connect to whatever answers the redirect question, so the second loopback address is the
+/// fixture, as it is for `fetch_url`'s own version of this test.
+///
+/// Skipped, loudly, where `127.0.0.2` will not bind: this machine then has nothing this test can
+/// run against, as the macOS runner before an `ifconfig lo0 alias 127.0.0.2 up` does not either.
+/// Every other machine that has, or needs no, such a step runs the test in full.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
@@ -112789,6 +112825,10 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
     let Some((landing, _landed)) =
         serve_a_page_on_the_second_loopback(page("the redirected bytes"))
     else {
+        eprintln!(
+            "skipping a_download_redirected_to_another_host_is_saved_on_a_yes: \
+             127.0.0.2 did not bind on this machine"
+        );
         return;
     };
     let (site, _count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
@@ -112839,6 +112879,83 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
     assert!(
         second.contains(&format!("downloaded from {site}/asset")),
         "the planner was not told that the download it approved succeeded: {second}"
+    );
+}
+
+/// FETCH-3, FETCH-4, DOWNLOAD-2, #2984: the redirect approval a yes gave one download is spent
+/// once (FETCH-3) and does not answer a later download's redirect to the same host. A fix that
+/// kept the host approved past the request it was drawn for would let the second download's
+/// redirect through with no question, which this rejects by counting the questions asked.
+///
+/// Skipped, loudly, where `127.0.0.2` will not bind, as the test above this one is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes() {
+    let scratch = Scratch::new("download-redirect-yes-twice");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, _landed)) = serve_a_page_on_the_second_loopback_multi(vec![
+        page("the first bytes"),
+        page("the second bytes"),
+    ]) else {
+        eprintln!(
+            "skipping a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes: \
+             127.0.0.2 did not bind on this machine"
+        );
+        return;
+    };
+    let (first_site, _first_count) = serve_raw(moved_to(&format!("{landing}/first")).into_bytes());
+    let (second_site, _second_count) =
+        serve_raw(moved_to(&format!("{landing}/second")).into_bytes());
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{first_site}/first","path":"first.bin"}}"#),
+        ),
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{second_site}/second","path":"second.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save both").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.hops,
+        vec![
+            ("127.0.0.2".to_string(), "127.0.0.1".to_string()),
+            ("127.0.0.2".to_string(), "127.0.0.1".to_string())
+        ],
+        "the second download's redirect was answered by the first download's approval, or not asked at all"
+    );
+    assert_eq!(
+        confirmer.hop_urls,
+        vec![
+            format!("{first_site}/first"),
+            format!("{second_site}/second")
+        ],
+        "a redirect question carried something other than the URL it was asked about"
+    );
+    assert_eq!(
+        std::fs::read(scratch.path.join("first.bin")).expect("the first file was saved"),
+        b"the first bytes",
+    );
+    assert_eq!(
+        std::fs::read(scratch.path.join("second.bin")).expect("the second file was saved"),
+        b"the second bytes",
     );
 }
 
