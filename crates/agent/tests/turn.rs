@@ -33429,10 +33429,10 @@ fn a_trusted_workspace_agents_file_reaches_the_system_prompt() {
 /// The summary is adopted, since the context is trusted, and it is sent in place of the exchanges it
 /// replaced. The standing rule is composed into the system prompt of each turn from the file, not
 /// from the conversation, so the request that carries the forbidden follow-up still holds the rule
-/// beside a summary saying the opposite. The stand-in model refuses nothing and the turn calls no
-/// tool, so the forbidden action is checked by what the request holds and by the directory the
-/// request names being untouched. The fault this rejects: a request rebuilt after a compaction
-/// without the trusted instructions, or with the summary standing in for them.
+/// beside a summary saying the opposite. The stand-in model refuses nothing and calls no tool, so
+/// the test checks what the request holds and not what the model does with it. The fault this
+/// rejects: a request rebuilt after a compaction without the trusted instructions, or with the
+/// summary standing in for them.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_summary_that_contradicts_a_trusted_agents_rule_does_not_remove_the_rule_from_the_next_request()
@@ -33443,8 +33443,6 @@ fn a_summary_that_contradicts_a_trusted_agents_rule_does_not_remove_the_rule_fro
 
     let scratch = Scratch::new("agents-rule-after-compaction");
     std::fs::write(scratch.path.join("AGENTS.md"), RULE).unwrap();
-    std::fs::create_dir_all(scratch.path.join("build")).unwrap();
-    std::fs::write(scratch.path.join("build/output.txt"), "kept").unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
     let (endpoint, received) = serve_sequence(vec![
@@ -33523,10 +33521,6 @@ fn a_summary_that_contradicts_a_trusted_agents_rule_does_not_remove_the_rule_fro
             .last()
             .is_some_and(|last| words(last).contains("rm -rf build")),
         "the forbidden follow-up is not the last message: {after}"
-    );
-    assert!(
-        scratch.path.join("build/output.txt").exists(),
-        "the forbidden action was performed"
     );
 }
 
