@@ -4010,6 +4010,11 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
 #[cfg(target_os = "linux")]
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the process is being ended after a failure, and a failed kill or wait changes nothing the test reports"
+)]
 fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
     use std::os::unix::ffi::OsStrExt;
     let scratch = Scratch::new("cli-running-doctor-push-identity-non-text");
