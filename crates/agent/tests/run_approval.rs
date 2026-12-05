@@ -596,9 +596,10 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 }
 
 /// RUN-2 through a turn: the person's yes is for the plan they were shown. A line that differs in
-/// one stage, its argument, the order of its stages, the directory it runs in or the file it
-/// writes is a different plan, so it is put to the person again, and a refusal leaves it
-/// unrun and unendorsed.
+/// one stage, its argument, the order of its stages or the file it writes is a different plan, so
+/// it is put to the person again, and a refusal leaves it unrun and unendorsed. The directory it
+/// runs in is the subject of the next test, which holds the line fixed, because a line that
+/// redirects to a relative file also changes the path it writes when the directory changes.
 ///
 /// Each variant is the line `echo alpha | tr a-z A-Z > upper.txt` with one thing changed, and each
 /// pair is checked to differ in the plan's canonical form, which is what an endorsement is bound
@@ -614,10 +615,10 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
     let scratch = Scratch::new("run-approval-changed");
     let work = scratch.path.join("work");
-    std::fs::create_dir_all(work.join("sub")).expect("work");
+    std::fs::create_dir_all(&work).expect("work");
     let original = "echo alpha | tr a-z A-Z > upper.txt";
     // (what changed, the second call, the file the second plan would write if it ran)
-    let variants: [(&str, serde_json::Value, &str); 5] = [
+    let variants: [(&str, serde_json::Value, &str); 4] = [
         (
             "a stage",
             run_of("echo alpha | cat > upper.txt"),
@@ -634,11 +635,6 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
             "upper.txt",
         ),
         (
-            "the directory",
-            serde_json::json!({ "command": original, "directory": "sub" }),
-            "sub/upper.txt",
-        ),
-        (
             "the destination",
             run_of("echo alpha | tr a-z A-Z > lower.txt"),
             "lower.txt",
@@ -648,7 +644,6 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
     for (changed, second, lands) in variants {
         let _ = std::fs::remove_file(work.join("upper.txt"));
         let _ = std::fs::remove_file(work.join("lower.txt"));
-        let _ = std::fs::remove_file(work.join("sub/upper.txt"));
         let calls = [run_of(original), second];
 
         let mut person = Scripted::new([RunDecision::approve()], RunDecision::reject());
@@ -663,7 +658,7 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
         );
         // The first plan writes `ALPHA\n`. The stage, argument and order variants write `alpha\n`
         // to the same file if they run, so the file holding the first plan's bytes is what shows
-        // the refused plan did not run; the other two write to a file of their own.
+        // the refused plan did not run; the destination variant writes to a file of its own.
         assert_eq!(
             std::fs::read_to_string(work.join("upper.txt")).expect("the approved plan did not run"),
             "ALPHA\n",
@@ -712,6 +707,84 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
             "{changed}"
         );
     }
+}
+
+/// RUN-2 through a turn: the same line run in another directory is another plan. The line
+/// `echo alpha | tr a-z A-Z` has no redirection, so no path in the plan is built from the
+/// directory, and the two plans are asserted to have the same stages, arguments, resolved programs
+/// and routes. What differs is `Plan::directory`, which is what the canonical forms are then
+/// asserted to differ by.
+///
+/// The control is a yes to both, which runs both: the refusal of the second is the person's and
+/// not a failure of the line in that directory. It rejects an approval keyed to the line and its
+/// stages and not to where they run.
+#[test]
+fn a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory() {
+    let scratch = Scratch::new("run-approval-directory");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(work.join("sub")).expect("work");
+    let line = "echo alpha | tr a-z A-Z";
+    let calls = [
+        run_of(line),
+        serde_json::json!({ "command": line, "directory": "sub" }),
+    ];
+
+    let mut person = Scripted::new([RunDecision::approve()], RunDecision::reject());
+    let turned = turn_making(&work, &calls, &mut person, Settings::none());
+    let [first, next] = turned.asked.as_slice() else {
+        panic!("{} questions, not two", turned.asked.len());
+    };
+    assert_eq!(the_stages(first), the_stages(next));
+    let resolved = |request: &RunRequest| -> Vec<std::path::PathBuf> {
+        request
+            .plan
+            .steps()
+            .iter()
+            .map(|step| step.resolved.clone())
+            .collect()
+    };
+    assert_eq!(resolved(first), resolved(next));
+    let routes = |request: &RunRequest| -> Vec<Vec<_>> {
+        request
+            .plan
+            .steps()
+            .iter()
+            .map(|step| step.routes.clone())
+            .collect()
+    };
+    assert_eq!(routes(first), routes(next));
+    assert!(first.plan.writes.is_empty() && next.plan.writes.is_empty());
+    assert_ne!(
+        first.plan.directory, next.plan.directory,
+        "the second call did not run in another directory"
+    );
+    assert_ne!(
+        first.plan.canonical(),
+        next.plan.canonical(),
+        "the plans differ only in their directory and have one canonical form, so an approval \
+         does not say where the line runs"
+    );
+    assert!(
+        turned
+            .result_of(1)
+            .contains("refused: the user did not approve running this"),
+        "the line in another directory was not refused: {}",
+        turned.result_of(1)
+    );
+    assert_eq!(turned.endorsements(), (1, 1));
+    assert_eq!(turned.labels(), [untrusted_private()]);
+
+    // The control: a yes to both runs both.
+    let mut person = Scripted::new([], RunDecision::approve());
+    let turned = turn_making(&work, &calls, &mut person, Settings::none());
+    assert_eq!(turned.asked.len(), 2);
+    assert!(
+        turned.result_of(1).contains("It exited 0."),
+        "the line did not run in the other directory, so the refusal above is not the person's: {}",
+        turned.result_of(1)
+    );
+    assert_eq!(turned.endorsements(), (2, 2));
+    assert_eq!(turned.labels(), [untrusted_private(), untrusted_private()]);
 }
 
 /// Held shared by every turn and exclusively while a script is written. A program another test's
@@ -813,11 +886,16 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file() {
 /// `tool-\xff` for one turn and to `tool-\u{FFFD}` for the next. The resolver keeps each name's
 /// bytes, and the plans differ, which a lossy rendering of the resolved path would not.
 ///
-/// Linux only: the file system of macOS cannot hold the first name.
+/// Linux only: the file system of macOS cannot hold the first name. A Linux directory that refuses
+/// the name too (a strict casefold directory answers `EINVAL`, and some file systems `EILSEQ`) skips
+/// the test with a line saying so. Any other failure to create the name fails the test.
 #[cfg(target_os = "linux")]
 #[test]
 fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() {
     use std::os::unix::ffi::OsStrExt;
+
+    /// `EILSEQ` on Linux: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
+    const EILSEQ: i32 = 84;
 
     let scratch = Scratch::new("run-approval-not-text");
     let work = scratch.path.join("work");
@@ -826,6 +904,25 @@ fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() 
     let lookalike = std::ffi::OsStr::new("tool-\u{FFFD}");
     assert_ne!(invalid, lookalike);
     assert_eq!(invalid.to_string_lossy(), lookalike.to_string_lossy());
+    // The probe is made in `work`, the directory the test uses, since whether it accepts the name
+    // is a property of that directory's file system and not of the operating system.
+    match std::fs::write(work.join(invalid), "") {
+        Ok(()) => std::fs::remove_file(work.join(invalid)).expect("the probe is removed"),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::InvalidInput
+                || error.kind() == std::io::ErrorKind::InvalidFilename
+                || error.raw_os_error() == Some(EILSEQ) =>
+        {
+            eprintln!(
+                "skipped: {} does not accept a name that is not UTF-8: {error}",
+                work.display()
+            );
+            return;
+        }
+        Err(error) => {
+            panic!("the name could not be created for a reason other than its bytes: {error}")
+        }
+    }
     a_script(&work.join(invalid), "echo one > ran-invalid");
     a_script(&work.join(lookalike), "echo two > ran-lookalike");
 
