@@ -46399,7 +46399,9 @@ fn roles_and_contents(request: &serde_json::Value) -> Vec<(&str, &serde_json::Va
 /// no tool list and nothing of the planner's conversation, and the driver's words last. The
 /// tests on the constants cannot see which order `vet::run` sends them in, or that nothing else
 /// was added, so a check that was given tools or the task, or whose closing words moved ahead of
-/// the content, would pass every one of them.
+/// the content, would pass every one of them. The content carries U+0085, U+2028 and U+2029, which
+/// JSON allows raw and a reader may take as the end of a line, so the message the checker decodes
+/// must hold them as escapes and no line break of its own.
 #[test]
 fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() {
     const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
@@ -46411,7 +46413,7 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     std::fs::write(
         scratch.path.join("where.txt"),
-        "SENTINEL-XYZZY\nSECOND-LINE-UVWXY\n",
+        "SENTINEL-XYZZY\u{85}NEL-PART\u{2028}LS-PART\u{2029}PS-PART\nSECOND-LINE-UVWXY\n",
     )
     .unwrap();
 
@@ -46496,6 +46498,16 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     assert!(
         matches!(lines_with_the_second_line.as_slice(), [line] if line.contains("SENTINEL-XYZZY")),
         "a newline in the content started a line of its own: {facts_and_content}"
+    );
+    assert!(
+        facts_and_content.contains(
+            r"SENTINEL-XYZZY\u0085NEL-PART\u2028LS-PART\u2029PS-PART\nSECOND-LINE-UVWXY\n"
+        ),
+        "a separator in the content was not written as an escape: {facts_and_content}"
+    );
+    assert!(
+        !facts_and_content.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the content reached the check as the character: {facts_and_content}"
     );
 
     assert!(
@@ -48001,6 +48013,69 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
             "{name}: a check over a file was told the content is a string in a block: {rules}"
         );
     }
+}
+
+/// CHECK-2 at the request a check over a file goes out in. The file is a part of its own, so the
+/// text part holds only the driver's facts, and the planner's `expects` and the origin in them are
+/// the strings that can carry U+0085, U+2028 and U+2029. JSON allows them raw and a reader may take
+/// each as the end of a line, so the text the checker decodes must hold them as escapes. The tests
+/// on the encoder and the composer say what the facts are before they are put in a part, and none
+/// says the part that goes out still holds them that way.
+#[test]
+fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
+    let scratch = Scratch::new("vet-file-separators");
+    std::fs::write(scratch.path.join("shot.png"), a_png()).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(A_SAFE_VERDICT)],
+        vec![
+            tool_request("read_file", r#"{"path":"shot.png"}"#),
+            tool_request(
+                "vet_content",
+                r#"{"ref":"ref:1","expects":"a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the screenshot"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ShownAfterAVet::new(false),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let parts = messages[1]
+        .1
+        .as_array()
+        .unwrap_or_else(|| panic!("the file and the facts are not a message of parts: {check}"));
+    let facts = parts[0]["text"].as_str().expect("the facts are text");
+
+    assert!(
+        facts.contains(r#""expects": "a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART""#),
+        "a separator in what the planner expects was not written as an escape: {facts}"
+    );
+    assert!(
+        !facts.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator reached the check's facts as the character: {facts}"
+    );
 }
 
 /// VET-2: a delegate is sent `vet_content` in its parent's list, and a call it makes by name is
