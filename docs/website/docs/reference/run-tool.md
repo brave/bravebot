@@ -378,7 +378,10 @@ A line runs unasked only where all of these hold:
   is checked under every name it matched. A line the audited table proves read-only, such as
   `cat /etc/hosts`, is not asked about under this condition, and its output keeps the label it had.
   A path inside a `sh -c` or `python3 -c` string, or a file `make` opens by itself, is not a word of the
-  arguments, so a line that copies an untrusted file that way is not asked about. A line that fails this
+  arguments, so a line that copies an untrusted file that way is not asked about. The same holds for a
+  word a program decodes into a path by its own rule, such as `@fetched.tar` for `tar -cf`,
+  `file:///root/fetched.xml` for `xmllint` and `@fetched.rsp` for `cc`: the word is looked up as written, so
+  the line is not asked about, and it can write the file's content into `AGENTS.md`. A line that fails this
   condition is asked about as the file tools are, and a refusal leaves the file and the map as they were.
 
 Its output is untrusted and private, as for any line nobody vouched for. Such a line runs with the network
