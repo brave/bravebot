@@ -3413,6 +3413,20 @@ first, with the remedy of [CHATGPT-11](chatgpt-sign-in.md#CHATGPT-11) or of
 [XAI-8](xai-sign-in.md#XAI-8), above the routes. `doctor` says it once, in its own line for the sign-in. A
 model that a configured service serves does not read either file.
 
+**A Bedrock account with no model is told apart too, and says which setting is missing.** Where the
+switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
+the start and the one-shot run are refused with the sentence `bravebot auth login bedrock` says for the
+same configuration, from the same catalog message: no AWS account is configured for Bedrock, set the
+region and a model in one of the tier variables, or run `bravebot auth login import`. The line that
+names the `model` key is not said for it, since that line sends the person to a setting that cannot
+help while no model is configured. `doctor` says it and fails. It is decided from the switch, the region, the tier variables and
+the `provider` blocks, which are the person's own settings, so no content a service sent decides it. With
+a tier model set, or a gateway block beside the account, the answer is the one above. The terminal
+clients, `--plain`, `--bg`, the one-shot run and `doctor` stop in this state before a session opens
+or a request is sent, so a turn is not sent from them and the category that says nothing was
+configured to send the request is not reached there. The desktop window and ACP are not asked about
+this state, and a turn sent there ends as unconfigured.
+
 **A start with a stored sign-in asks which of the accounts' models to use before it refuses.** Where the
 start would be refused for the stored sign-in or sign-ins alone, no model was named on the command line, an
 account lists at least one model, stdin, stdout and stderr are all terminals and the session is not
@@ -3506,6 +3520,16 @@ refusal exists because one does not.
 `verified-by: bravebot_agent::backend::braves_endpoint_with_nothing_beside_it_has_no_service_configured`
 `verified-by: bravebot_agent::backend::a_model_a_configured_service_serves_has_one`
 `verified-by: bravebot_agent::backend::a_service_configured_while_the_model_is_braves_own_has_none_for_that_model`
+`verified-by: bravebot_agent::backend::bedrock_switched_on_with_no_tier_model_is_the_account_that_holds_none`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_cli::running::doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_agent::advisor::an_advisor_call_with_bedrock_on_and_no_tier_model_is_answered_as_not_served`
+`verified-by: bravebot_agent::compact::a_summary_model_with_bedrock_on_and_no_tier_model_is_refused_as_not_served`
+`verified-by: bravebot_cli::main::a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_with_bedrock_on_and_no_tier_model_is_refused_and_the_held_one_stays`
 `verified-by: bravebot_agent::backend::an_endpoint_that_is_not_braves_is_a_service_that_was_chosen`
 `verified-by: bravebot_agent::backend::a_premium_key_with_a_braves_premium_host_is_a_service_configured`
 `verified-by: bravebot_agent::subscription::braves_own_deployments_are_told_from_a_host_somebody_chose`
@@ -4002,6 +4026,7 @@ as an `.envrc` that exports the tier variables in one checkout only.
 `verified-by: bravebot_config::lib::a_tier_model_is_recorded_as_its_word_and_read_back_through_the_variable`
 `verified-by: bravebot_agent::backend::a_recorded_tier_word_names_the_model_its_variable_names`
 `verified-by: bravebot_agent::backend::a_pick_is_set_aside_only_for_a_default_that_is_served`
+`verified-by: bravebot_agent::backend::a_pick_refused_for_a_bedrock_account_with_no_model_gives_way_to_a_served_default`
 `verified-by: bravebot_tui::persist::a_picked_tier_is_recorded_as_its_word_and_follows_the_variable`
 `verified-by: bravebot_tui::persist::a_pick_nothing_serves_is_set_aside_and_named`
 `verified-by: bravebot_cli::running::a_recorded_pick_nothing_serves_is_set_aside_for_the_configured_model`
