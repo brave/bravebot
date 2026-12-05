@@ -211,12 +211,33 @@ impl Turned {
             .collect()
     }
 
-    /// The result the planner was sent for its `n`th call (from 0), which is the request after it.
-    fn result_of(&self, call: usize) -> &str {
-        self.bodies
-            .get(call + 1)
-            .map(String::as_str)
-            .unwrap_or_else(|| panic!("no request after call {call}: {} bodies", self.bodies.len()))
+    /// The result the planner was sent for its `n`th call (from 0): the content of the last tool
+    /// message in the request after it.
+    ///
+    /// A request holds the system prompt and every earlier result as well, so searching the whole
+    /// body finds words that the prompt or an earlier call put there. Every call is answered in
+    /// its own round, so the newest tool message answers the call named, whether the answer is
+    /// text, a reference or a refusal.
+    fn result_of(&self, call: usize) -> String {
+        let body = self.bodies.get(call + 1).unwrap_or_else(|| {
+            panic!("no request after call {call}: {} bodies", self.bodies.len())
+        });
+        let request: serde_json::Value = serde_json::from_str(body).expect("a request");
+        let newest = request["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .rfind(|message| message["role"] == "tool")
+            .unwrap_or_else(|| panic!("no tool message in the request after call {call}: {body}"));
+        match &newest["content"] {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Array(parts) => parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            other => panic!("a tool message with content {other}"),
+        }
     }
 }
 
@@ -417,13 +438,18 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
         "the planner was not told the line succeeded: {told}"
     );
     assert!(
-        told.contains("ref:"),
-        "the planner was not handed a reference to the output: {told}"
+        told.contains("It printed nothing.") && !told.contains("ref:"),
+        "the line that redirects its output was handed a reference to nothing: {told}"
     );
     let told = turned.result_of(1);
     assert!(
-        told.contains("It exited 0.") && told.contains("ref:"),
-        "the line that prints was not run, or not handed back as a reference: {told}"
+        told.contains("It exited 0."),
+        "the line that prints was not run: {told}"
+    );
+    assert!(
+        told.contains("[ref:") && told.contains("1 lines, 6 bytes, (U,priv)). Quarantined"),
+        "what the line printed (`bmqib`, 6 bytes) was not handed back as a quarantined \
+         (U,priv) reference: {told}"
     );
     assert!(
         !told.contains("bmqib") && !told.contains("BMQIB"),
@@ -448,7 +474,7 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
     let told = turned.result_of(0);
     assert!(told.contains("It exited 0."));
     assert!(
-        told.contains("ALPHA"),
+        told.contains("ALPHA") && !told.contains("ref:"),
         "what the vouched line printed was not handed to the planner as text: {told}"
     );
 }
@@ -541,25 +567,16 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             turned.result_of(call)
         );
     }
-    // The request carries every earlier result as well, so only the newest result of a call is
-    // searched. The vouched lines' output is the planner's to read, and the line with an unvouched
-    // stage is the only one whose output is behind a reference.
-    let newest = |call: usize| {
-        turned
-            .result_of(call)
-            .rsplit("Result of run")
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    };
+    // The vouched lines' output is the planner's to read, and the line with an unvouched stage is
+    // the only one whose output is behind a reference.
     // Only the uppercased text is searched for: the lowercase `alpha` is also in the line the
     // result names, so it would not show that the output itself was handed over.
     assert!(
-        newest(2).contains("ALPHA"),
+        turned.result_of(2).contains("ALPHA"),
         "what the vouched line printed was not handed to the planner as text: {}",
-        newest(2)
+        turned.result_of(2)
     );
-    let newest = newest(4);
+    let newest = turned.result_of(4);
     assert!(
         newest.contains("It exited 0.") && newest.contains("ref:"),
         "the newest result was not found: {newest}"
