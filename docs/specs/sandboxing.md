@@ -8574,7 +8574,9 @@ reported as what it is.
   `FSCTL_SET_REPARSE_POINT` and prints `junction-probe junction made` or `junction-probe junction not
   made: <error>`. A stage cannot make a junction by either route: the probe reports `Access is
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
-  returns before the observation. Neither `junction grant crossed` nor `junction grant did not
+  returns before the observation. A stage cannot make a junction on Windows build 10.0.26300
+  either, so the refusal is not particular to the runner image.
+  Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
   is claimed from it. The probe's output does not say which of its calls is refused. The case is
   recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction
