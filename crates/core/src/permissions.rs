@@ -2526,6 +2526,109 @@ pub fn is_wrapper(name: &str, question: WrapperQuestion) -> bool {
     })
 }
 
+/// Where the program `env` runs starts in the words after `env`.
+///
+/// `env` runs any word with an `=` as an assignment, whatever the name. Before `--`, a word
+/// starting with `-` is an option. `-i`, `--ignore-environment`, `--unset=NAME` and `-u NAME` are
+/// read and any other leaves `env` whole, so the answer is `None` and a rule is matched against
+/// `env` itself. After an assignment, an option is still read the same way. That reads more than
+/// `env` does and stays in the safe direction. After an assignment, a word starting with `-` that
+/// has an `=` is an assignment. After `--`, no word is an option. A word with an `=` is an
+/// assignment and one without is the program, even when it starts with `-` (PERM-20).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::env_reading(words@, 0, true, false) is Some,
+        r matches Some(program) ==> crate::spec::env_reading(words@, 0, true, false) == Some(
+            program as int,
+        ),
+))]
+fn env_program(words: &[&str]) -> Option<usize> {
+    let mut options = true;
+    let mut assigned = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= words.len(),
+            crate::spec::env_reading(words@, at as int, options, assigned)
+                == crate::spec::env_reading(words@, 0, true, false),
+        decreases words.len() - at,
+    ))]
+    while at < words.len() {
+        let word = words[at];
+        if options && env_ends_options(word) {
+            // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+            let after_the_options = false;
+            options = after_the_options;
+            at += 1;
+        } else if options && env_flag(word) {
+            at += 1;
+        } else if options && env_takes_a_value(word) {
+            if words.len() - at < 2 {
+                return None;
+            }
+            at += 2;
+        } else if options && env_option(word) && !(assigned && env_assigns(word)) {
+            return None;
+        } else if env_assigns(word) {
+            assigned = true;
+            at += 1;
+        } else {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// Whether `word` is `--`, which ends `env`'s options.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_ends_options(word@),
+))]
+fn env_ends_options(word: &str) -> bool {
+    word == "--"
+}
+
+/// Whether `word` is an option of `env`'s that takes nothing after it.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_is_a_flag(word@),
+))]
+fn env_flag(word: &str) -> bool {
+    matches!(word, "-i" | "--ignore-environment") || word.starts_with("--unset=")
+}
+
+/// Whether `word` is an option of `env`'s that takes the next word as its value.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_takes_a_value(word@),
+))]
+fn env_takes_a_value(word: &str) -> bool {
+    matches!(word, "-u" | "--unset")
+}
+
+/// Whether `word` starts with `-`, which before `--` makes it an option.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_is_an_option(word@),
+))]
+fn env_option(word: &str) -> bool {
+    word.starts_with('-')
+}
+
+/// Whether `word` holds an `=`, which `env` runs as an assignment.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::env_word_assigns(word@),
+))]
+fn env_assigns(word: &str) -> bool {
+    word.contains('=')
+}
+
 /// How the table reads the options of the program called `name`, if it does.
 fn wrapper(name: &str) -> Option<&'static Wrapper> {
     WRAPPERS
@@ -2549,39 +2652,8 @@ fn without_wrapper<'a>(argv: &[&'a str]) -> Option<Vec<&'a str>> {
                 positional,
             } => (flags, valued, long_valued, numeric, positional),
             Wrapper::Environment => {
-                // `env` runs any word with an `=` as an assignment, whatever the name.
-                // Before `--`, a word starting with `-` is an option. `-i` and `-u NAME` are read
-                // and any other leaves `env` whole.
-                // After an assignment, an option is still read the same way. That reads more than
-                // `env` does and stays in the safe direction.
-                // After an assignment, a word starting with `-` that has an `=` is an assignment.
-                // After `--`, no word is an option. A word with an `=` is an assignment and one
-                // without is the program, even when it starts with `-`.
-                let mut options = true;
-                let mut assigned = false;
-                while let Some((word, tail)) = rest.split_first() {
-                    match *word {
-                        "--" if options => {
-                            options = false;
-                            rest = tail;
-                        }
-                        "-i" | "--ignore-environment" if options => rest = tail,
-                        "-u" | "--unset" if options => rest = tail.get(1..)?,
-                        _ if options && word.starts_with("--unset=") => rest = tail,
-                        _ if options
-                            && word.starts_with('-')
-                            && !(assigned && word.contains('=')) =>
-                        {
-                            return None;
-                        }
-                        _ if word.contains('=') => {
-                            assigned = true;
-                            rest = tail;
-                        }
-                        _ => break,
-                    }
-                }
-                return (!rest.is_empty()).then(|| rest.to_vec());
+                let program = env_program(rest)?;
+                return Some(rest[program..].to_vec());
             }
         };
     let mut options = true;
