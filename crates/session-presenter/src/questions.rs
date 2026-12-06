@@ -353,6 +353,8 @@ pub struct Run {
     #[serde(deserialize_with = "crate::questions::sent")]
     pub stdin: Option<String>,
     pub releases_private: bool,
+    /// Whether the line carries a value the person registered as private (CRED-27).
+    pub private_value: bool,
     pub requested_scopes: Vec<String>,
     pub can_be_remembered: bool,
     pub ambient: Vec<Ambient>,
@@ -389,6 +391,8 @@ pub struct Fetch {
     pub redirected_from: Option<String>,
     /// Whether the card may offer to keep the host for the rest of the session.
     pub may_session: bool,
+    /// Whether the URL carries a value the person registered as private (CRED-27).
+    pub private_value: bool,
     pub ambient: Vec<Ambient>,
     pub summary: String,
 }

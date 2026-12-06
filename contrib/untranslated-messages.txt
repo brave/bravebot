@@ -97,6 +97,7 @@ fr:doctor-retrieval
 fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from
 fr:doctor-retrieval-on
+fr:doctor-settings-private-values-ignored
 fr:doctor-settings-repeated
 fr:doctor-settings-repeated-key
 fr:doctor-settings-shared-skill-directories-ignored

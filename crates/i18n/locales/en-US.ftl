@@ -860,6 +860,8 @@ doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-private-values-ignored =
+    privateValues in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot register a private value
 # Which sessions open in auto decides who answers a command and a fetch, so a checkout's file or the
 # managed file cannot choose it. The managed file is named here as well, since an administrator who
 # wrote it there believes it binds.
