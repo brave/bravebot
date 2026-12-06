@@ -46500,8 +46500,11 @@ fn roles_and_contents(request: &serde_json::Value) -> Vec<(&str, &serde_json::Va
 /// no tool list and nothing of the planner's conversation, and the driver's words last. The
 /// tests on the constants cannot see which order `vet::run` sends them in, or that nothing else
 /// was added, so a check that was given tools or the task, or whose closing words moved ahead of
-/// the content, would pass every one of them.
+/// the content, would pass every one of them. The content carries U+0085, U+2028 and U+2029, which
+/// JSON allows raw and a reader may take as the end of a line, so the message the checker decodes
+/// must hold them as escapes and no line break of its own.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() {
     const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
     const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
@@ -46512,7 +46515,7 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     std::fs::write(
         scratch.path.join("where.txt"),
-        "SENTINEL-XYZZY\nSECOND-LINE-UVWXY\n",
+        "SENTINEL-XYZZY\u{85}NEL-PART\u{2028}LS-PART\u{2029}PS-PART\nSECOND-LINE-UVWXY\n",
     )
     .unwrap();
 
@@ -46597,6 +46600,16 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     assert!(
         matches!(lines_with_the_second_line.as_slice(), [line] if line.contains("SENTINEL-XYZZY")),
         "a newline in the content started a line of its own: {facts_and_content}"
+    );
+    assert!(
+        facts_and_content.contains(
+            r"SENTINEL-XYZZY\u0085NEL-PART\u2028LS-PART\u2029PS-PART\nSECOND-LINE-UVWXY\n"
+        ),
+        "a separator in the content was not written as an escape: {facts_and_content}"
+    );
+    assert!(
+        !facts_and_content.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the content reached the check as the character: {facts_and_content}"
     );
 
     assert!(
@@ -48102,6 +48115,71 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
             "{name}: a check over a file was told the content is a string in a block: {rules}"
         );
     }
+}
+
+/// CHECK-2 at the request a check over a file goes out in. The file is a part of its own, so the
+/// text part holds only the driver's facts, and the planner's `expects` and the origin in them are
+/// the strings that can carry U+0085, U+2028 and U+2029. JSON allows them raw and a reader may take
+/// each as the end of a line, so the text the checker decodes must hold them as escapes. The tests
+/// on the encoder and the composer say what the facts are before they are put in a part, and none
+/// says the part that goes out still holds them that way.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
+    let scratch = Scratch::new("vet-file-separators");
+    std::fs::write(scratch.path.join("shot.png"), a_png()).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(A_SAFE_VERDICT)],
+        vec![
+            tool_request("read_file", r#"{"path":"shot.png"}"#),
+            tool_request(
+                "vet_content",
+                r#"{"ref":"ref:1","expects":"a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the screenshot"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ShownAfterAVet::new(false),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let parts = messages[1]
+        .1
+        .as_array()
+        .unwrap_or_else(|| panic!("the file and the facts are not a message of parts: {check}"));
+    let facts = parts[0]["text"].as_str().expect("the facts are text");
+
+    assert!(
+        facts.contains(r#""expects": "a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART""#),
+        "a separator in what the planner expects was not written as an escape: {facts}"
+    );
+    assert!(
+        !facts.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator reached the check's facts as the character: {facts}"
+    );
 }
 
 /// VET-2: a delegate is sent `vet_content` in its parent's list, and a call it makes by name is
@@ -53995,6 +54073,99 @@ fn a_stop_during_the_vouch_check_of_a_respelled_read_keeps_the_respelling_note()
     assert!(
         request.contains("differs only in the kind of space"),
         "the stopped read lost the note that another spelling was read: {request}"
+    );
+}
+
+/// The check before a vouch prompt names the file it is about as the origin of its content, and a
+/// path the planner typed can hold U+0085, U+2028 and U+2029, which JSON allows raw and a reader
+/// may take as the end of a line. The message the checker decodes must hold them as escapes, on
+/// the path that reads a file before anything is vouched for, which does not go through a slot.
+///
+/// Faults it rejects: an origin written with the characters in it, and an origin that is dropped
+/// from the message or put on a line of its own. The trusted metadata must be one physical line,
+/// and that line must be a JSON record whose `origin` is the file's name.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes() {
+    const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
+    const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
+    const NAME: &str = "odd\u{85}NEL\u{2028}LS\u{2029}PS.md";
+
+    let scratch = Scratch::new("vouch-check-origin-separators");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join(NAME), "SENTINEL-XYZZY\n").unwrap();
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(
+            r#"{"verdict": "safe", "reason": "a note and nothing else"}"#,
+        )],
+        vec![
+            tool_request("read_file", r#"{"path":"odd\u0085NEL\u2028LS\u2029PS.md"}"#),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ShownAfterAVet::new(true);
+    let vouched = confirmer.vouched.clone();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("summarise the note"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new(workspace.root()),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert_eq!(
+        vouched.lock().unwrap().len(),
+        1,
+        "the file was not checked and asked about, so nothing below was exercised"
+    );
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let facts_and_content = words_of(messages[1].1);
+    assert!(
+        facts_and_content.contains(r"odd\u0085NEL\u2028LS\u2029PS.md"),
+        "a separator in the path was not written as an escape: {facts_and_content}"
+    );
+    // The facts are the text between the two markers: one line break after the opening marker,
+    // the record on one physical line, and one line break before the closing marker.
+    let between_the_markers = facts_and_content
+        .strip_prefix(TRUSTED_METADATA_BEGINS)
+        .and_then(|rest| rest.split_once(TRUSTED_METADATA_ENDS))
+        .map(|(facts, _)| facts)
+        .expect("the message opens with the driver's facts and closes them");
+    let record = between_the_markers
+        .strip_prefix('\n')
+        .and_then(|facts| facts.strip_suffix('\n'))
+        .expect("the facts are between the markers, each on lines of its own");
+    assert!(
+        !record.contains('\n'),
+        "the trusted metadata is not one physical line: {between_the_markers:?}"
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(record).expect("the trusted metadata is a JSON record");
+    assert_eq!(
+        record["origin"].as_str(),
+        Some(NAME),
+        "the file's name is not the record's origin: {record}"
+    );
+    assert!(
+        !check
+            .to_string()
+            .contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the path reached the check as the character: {check}"
     );
 }
 
@@ -114153,6 +114324,167 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
         !bodies.iter().any(|body| body.contains(HOSTILE_NAME)),
         "a deny rule's refusal spelled a name a glob matched: {bodies:?}"
     );
+}
+
+/// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
+/// `names`, where the planner writes `command` (a line whose patterns name files in `incoming/`)
+/// under the `deny` command rules, and how many runs the person was asked about. The person
+/// declines each one, so a line that reaches the prompt is told so and nothing runs.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bodies_of_a_glob_line_under_deny_rules(
+    tag: &str,
+    names: &[&str],
+    deny: &[&str],
+    command: &str,
+) -> (Vec<String>, usize) {
+    let scratch = Scratch::new(tag);
+    std::fs::create_dir(scratch.path.join("incoming")).unwrap();
+    for name in names {
+        std::fs::write(scratch.path.join("incoming").join(name), "one\n").unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", &json!({ "command": command }).to_string()),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut person = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = person.seen.clone();
+
+    let task = Task::new("work with the files")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(deny, &[], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut person,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+    )
+    .expect("turn runs");
+    let asked = seen.lock().expect("the confirmer's record").len();
+    (received.try_iter().collect(), asked)
+}
+
+/// A deny rule that constrains an operand is matched against the names the line's pattern expanded
+/// to, so whether the line is refused depends on names in a directory nobody vouched for. The
+/// refusal spells no name (CMDLINE-4, PERM-1, the known cost in labels.md). Matching the words as
+/// the planner wrote them would pass `cat incoming/a*` under `Bash(cat *.pem)` whatever the
+/// directory holds.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none() {
+    const REFUSAL: &str = "a deny rule in the settings file covers a `cat` command line";
+    // What the planner is told when a line reaches the run prompt and the person (here a double
+    // that declines every run) does not approve it.
+    const AT_THE_PROMPT: &str = "the user did not approve running this";
+
+    let (holding_a_pem, asked_with_a_pem) = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-pem",
+        &["a.pem"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+    let (holding_a_txt, asked_with_a_txt) = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-txt",
+        &["a.txt"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+
+    let refused = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        refused.contains(REFUSAL),
+        "a name the pattern matched did not make the rule refuse the line: {refused}"
+    );
+    let not_refused = holding_a_txt.last().expect("the round after the call");
+    assert!(
+        !not_refused.contains(REFUSAL),
+        "a rule about `*.pem` refused a line whose pattern matched no such name: {not_refused}"
+    );
+    assert!(
+        not_refused.contains(AT_THE_PROMPT),
+        "a line whose pattern matched no name the rule covers did not reach the run prompt: {not_refused}"
+    );
+    assert!(
+        !refused.contains(AT_THE_PROMPT),
+        "a line the rule refused was also told to the planner as declined at the prompt: {refused}"
+    );
+    assert_eq!(
+        asked_with_a_pem, 0,
+        "a line the rule refused was also put to the person"
+    );
+    assert_eq!(
+        asked_with_a_txt, 1,
+        "the line no rule covers was not put to the person, so the zero above proves nothing"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
+/// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
+/// directory nobody vouched for decide which of the line's programs the refusal names, and the
+/// information per call is bounded by the number of stages plus the outcome with no refusal
+/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(wc *)` listed before
+/// `Bash(cat *.pem)` on `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal
+/// that names `cat`, and one holding only `a.txt` gets the refusal that names `wc`. The order of the
+/// stages in the line decides, and the order of the rules in the settings does not. No body spells
+/// either name.
+///
+/// Faults it rejects: a refusal that names the first stage of the line whatever the directory
+/// holds (it would name `cat` for `a.txt`), a refusal that names the last stage whatever the
+/// directory holds (it would name `wc` for `a.pem`), and a refusal or any other body that spells a
+/// name the pattern matched.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover() {
+    const NAMES_CAT: &str = "a deny rule in the settings file covers a `cat` command line";
+    const NAMES_WC: &str = "a deny rule in the settings file covers a `wc` command line";
+    let deny = ["Bash(wc *)", "Bash(cat *.pem)"];
+    let line = "cat incoming/a* | wc -l";
+
+    let (holding_a_pem, asked_with_a_pem) =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-pem", &["a.pem"], &deny, line);
+    let (holding_a_txt, asked_with_a_txt) =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-txt", &["a.txt"], &deny, line);
+
+    let first = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        first.contains(NAMES_CAT) && !first.contains(NAMES_WC),
+        "a name the first stage's pattern matched did not make the refusal name `cat`: {first}"
+    );
+    let second = holding_a_txt.last().expect("the round after the refusal");
+    assert!(
+        second.contains(NAMES_WC) && !second.contains(NAMES_CAT),
+        "with no name the first stage's rule covers, the refusal did not name `wc`: {second}"
+    );
+    assert_eq!(
+        (asked_with_a_pem, asked_with_a_txt),
+        (0, 0),
+        "a line a rule refused was put to the person"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
 }
 
 /// A job started from a line with a pattern is accounted for in the planner's words when it ends.
