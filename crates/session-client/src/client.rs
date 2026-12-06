@@ -1847,6 +1847,12 @@ impl Session {
             .map(|(_, question)| question.clone())
     }
 
+    /// Whether an answer to `request` is still being sent: it went and neither its reply nor its
+    /// deadline has come. A second answer to it is refused until then.
+    pub fn replying(&self, request: u64) -> bool {
+        lock(&self.cell).replying.contains(&request)
+    }
+
     /// The paired devices watching the session, as the host last said. A yes to a question that
     /// asks about devices may name them.
     pub fn devices(&self) -> Vec<String> {
