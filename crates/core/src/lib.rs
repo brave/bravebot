@@ -33,6 +33,8 @@ pub mod ask;
 pub mod cancel;
 mod canonical;
 pub mod capability;
+#[path = "../../sandbox-rules/src/carried_ipv4.rs"]
+mod carried_ipv4;
 pub mod colour_codes;
 pub mod command;
 mod compare;
