@@ -583,12 +583,17 @@ def test_all_lists_the_open_pull_requests_of_the_configured_user():
         assert gh[gh.index("--author") + 1] == "netzenbot" and gh[gh.index("--repo") + 1] == "brave/bravebot", gh
 
 
+LOOKUP = ("gh", "pr", "view", "12", "--repo", "brave/bravebot", "--json", "author,reviews")
+
+
 def review_runner(view, calls, refuse=()):
-    """A stand-in for `run` that answers `gh pr view` with `view` and records each requested_reviewers call.
-    A reviewer named in `refuse` is refused with HTTP 422."""
+    """A stand-in for `run` that answers the lookup of pull request 12 with `view` and records each
+    requested_reviewers call. Any other `gh pr view` fails the test, and a reviewer named in `refuse` is
+    refused with HTTP 422."""
 
     def fake(*args, **kwargs):
         if args[:3] == ("gh", "pr", "view"):
+            assert args == LOOKUP, args
             return SimpleNamespace(stdout=json.dumps(view), stderr="", returncode=0)
         calls.append(args)
         refused = args[-1].removeprefix("reviewers[]=") in refuse
@@ -782,6 +787,7 @@ def test_a_refused_review_request_prints_the_reason_gh_api_writes_to_stdout_and_
     def refused(stderr, stdout):
         def fake(*args, **kwargs):
             if args[:3] == ("gh", "pr", "view"):
+                assert args == LOOKUP, args
                 return SimpleNamespace(stdout=json.dumps({"author": {"login": "ann"}, "reviews": []}), stderr="", returncode=0)
             return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1)
 
