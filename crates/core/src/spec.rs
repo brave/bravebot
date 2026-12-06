@@ -399,9 +399,36 @@ pub open spec fn env_reading(words: Seq<&str>, at: int, options: bool, assigned:
     }
 }
 
+/// Whether some word from `at` up to `program` is a `--` that ends `env`'s options, read as
+/// `env_reading` reads them: a `--` while the options are open, or a `-u` or `--unset` taking the
+/// word after it as its value, so that value is never a `--`.
+pub open spec fn env_options_end_before(
+    words: Seq<&str>,
+    at: int,
+    program: int,
+    options: bool,
+) -> bool
+    decreases words.len() - at,
+{
+    if at >= program || at < 0 || at >= words.len() || !options {
+        false
+    } else {
+        let word = words[at]@;
+        if env_word_ends_options(word) {
+            true
+        } else if env_word_is_a_flag(word) {
+            env_options_end_before(words, at + 1, program, true)
+        } else if env_word_takes_a_value(word) {
+            at + 2 <= words.len() && env_options_end_before(words, at + 2, program, true)
+        } else {
+            env_options_end_before(words, at + 1, program, true)
+        }
+    }
+}
+
 /// The program `env` runs holds no `=`, since `env` runs such a word as an assignment, so
-/// `env A-B=1 git push` runs `git` (PERM-20). Where `--` has not ended the options it does not
-/// start with `-` either.
+/// `env A-B=1 git push` runs `git` (PERM-20). Where no `--` before it ended the options it does
+/// not start with `-` either, so `env -X git push` is matched as `env` and never as `-X`.
 pub proof fn the_program_env_runs_assigns_nothing(
     words: Seq<&str>,
     at: int,
@@ -410,7 +437,10 @@ pub proof fn the_program_env_runs_assigns_nothing(
 )
     ensures
         env_reading(words, at, options, assigned) matches Some(program) ==> at <= program
-            < words.len() && !env_word_assigns(words[program]@),
+            < words.len() && !env_word_assigns(words[program]@) && (options
+            && !env_options_end_before(words, at, program, options) ==> !env_word_is_an_option(
+            words[program]@,
+        )),
     decreases words.len() - at,
 {
     if 0 <= at < words.len() {
