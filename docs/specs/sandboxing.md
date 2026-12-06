@@ -1019,7 +1019,7 @@ to it, rename another file over it or move it away. Reading it is allowed. The p
 ([PERM-9](permissions.md#PERM-9)). A stage does not start while the file has a second hard link,
 since a profile rule is by path and cannot name the inode, and the sentence refusing it names the
 file. On Linux and Windows nothing holds one file back from a stage that may write the directory it
-sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599)): the file
+sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599), the entry below): the file
 is read as a checkout's file there while it lies inside such a directory, which is
 [PERM-14](permissions.md#PERM-14)'s rule and is what the person is told.
 
@@ -1067,6 +1067,39 @@ earlier process recorded ([SANDBOX-30](#SANDBOX-30)). The temporary,
 scratch, state and cache directories a policy writes are not counted as directories a stage may
 write for this, so a named file inside one of them is not withheld on Linux and Windows although a
 stage can write it there.
+
+**Known cost: Linux and Windows hold no protected name back ([#2599](https://github.com/brave/bravebot/issues/2599)).**
+A stage on either platform may write a repository's hooks and configuration, and the other names above,
+beneath any write row, and the hold-back is not built there because neither platform can make it
+cover a name a stage creates.
+
+- *Linux.* Landlock grants rights on a directory with everything beneath it, by a path that exists
+  when the ruleset is made, and has no rule that denies a name wherever it appears. A refusal of an
+  existing `.git` would be made by listing the directory above it entry by entry, which leaves that
+  directory without the right to make an entry directly in it
+  (`SandboxPolicy::writable_by_enumeration`). That would cover the `.git` that exists and nothing else:
+  a stage still makes a `.git` beneath any other writable directory, a `below/.git/hooks/pre-commit`
+  among them, which git runs the next time anybody works in `below`, and the listed directory pays
+  for it, since no new file can be made at the top of the project, the lockfile `npm install` renames
+  into place or git's `index.lock` among them. Spreading every writable directory around the name
+  would remove creation from all of them. A read-only bind of each existing `.git` in a mount
+  namespace covers the `.git` that exists when the stage starts and no name made later.
+- *Windows.* A container is granted entries written onto objects, and the backend reports that
+  nothing can be taken from a grant (`subtracts_from_a_grant` is false, and `refusal_for` refuses a
+  policy that carries a refusal of writes). A deny entry written onto an existing `.git` with
+  inheritance refuses writes beneath that directory and no other: a `.git` made later beneath a
+  writable directory inherits that directory's entries and none of the deny, and the denied
+  directory can be renamed away by a process that may delete entries of its parent, leaving a fresh
+  `.git` at the same name with no deny on it.
+
+What would end this cost on a platform is a hold that covers a protected name made after the stage
+starts as well as one that exists: on Linux, a mount namespace that binds each existing protected
+path read-only (`netns.rs` already makes a user namespace for the network) together with a means of
+refusing the creation of the name, which is for a Linux host to build and test; on Windows, a
+means of refusing a name at any depth, which an access list does not express. Until a platform has
+one, the rule stays off there, and no per-name refusal is made in its place. The clauses that
+depend on it, [RUN-5](tools/run.md#RUN-5)'s trusted-directory road and
+[AUTO-3](auto-mode.md#AUTO-3)'s classifier, read it as off there.
 
 A person's trust of a directory lets a plain line run there without asking only where every stage of it
 is held back from a protected name by this clause, so on macOS and for a stage that is not git ([RUN-5](tools/run.md#RUN-5)).
@@ -2012,7 +2045,7 @@ shim that resolves to that manager. The planner is told to run git as a step of 
 stage, so `> .git/config` written on the line itself is not refused, except under `read-only`, where
 any redirection into a file is ([SANDBOX-22](#SANDBOX-22)). A `core.hooksPath` that points into the work tree makes files every stage writes into hooks,
 and a bare repository in a toolchain cache, cargo's under `~/.cargo/git/db` and Go's under its module
-cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back, so every stage there may
+cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back (the known cost in [SANDBOX-14](#SANDBOX-14)), so every stage there may
 write a repository's hooks and configuration, and the confirmation of a line with a stage whose
 program is not git says so wherever that stage writes more than the temporary directory
 ([PROMPT-2](prompting.md#PROMPT-2)). Landlock holds
@@ -4897,7 +4930,7 @@ file. A new spawn that looks a name up through
   `doctor --push-identity` list `BROWSER`, the four `XDG_` directories, `XDG_RUNTIME_DIR` and
   `DBUS_SESSION_BUS_ADDRESS`, the last two as the opener judges them
   (`selectors::XDG_RUNTIME_DIR` and `selectors::DBUS_SESSION_BUS_ADDRESS` in
-  `crates/sandbox/src/programs.rs`: 18 names for the AWS CLI, 18 for gcloud and 13 for
+  `crates/sandbox/src/programs.rs`: 18 names for the AWS CLI, 20 for gcloud and 13 for
   `doctor --push-identity`),
   since `aws sso login` and `gcloud auth application-default login` open the sign-in page through
   Python's `webbrowser`, which runs each entry of `BROWSER` and then `xdg-open`, and a credential
@@ -5264,6 +5297,26 @@ file. A new spawn that looks a name up through
   | `CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH`, `CLOUDSDK_CONTEXT_AWARE_AUTO_DISCOVERY_FILE_PATH` | a file | name a binary or a certificate provider command the CLI runs when client certificates are in use |
   | `BROWSER` | a program | the command `gcloud auth login` opens the sign-in page with |
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
+  | `APPDATA` | a directory | on Windows, where the CLI reads its configuration directory (`%APPDATA%\gcloud`) when `CLOUDSDK_CONFIG` is not set, and an `external_account` credential file there names an executable the CLI runs |
+  | `COMSPEC` | a file | on Windows, the shell the CLI starts, which a planted executable replaces |
+
+  The Windows names were run with the real Google Cloud CLI 594.0.1 (`bin\gcloud.cmd`, bundled
+  Python) on Windows 10.0.26300. `gcloud info` reported the configuration directory as
+  `%APPDATA%\gcloud` for a planted value of `APPDATA` and for an empty one, `CLOUDSDK_CONFIG`
+  overrode it, and moving only `USERPROFILE` and `HOME` did not move it. An `external_account`
+  credential file whose executable was a marker program ran that program under a planted
+  `CLOUDSDK_CONFIG` and under a planted `APPDATA` with `auth application-default
+  print-access-token`, the token start's own arguments, and not under `HOME` or `USERPROFILE`
+  alone. `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` was set for that run and the run without it
+  was not made. gcloud then failed with a type error because the marker printed no token. A planted
+  `COMSPEC` naming an executable ran it in `gcloud info` and in `print-access-token`. A marker
+  named `python.exe` or `where.exe` in the current directory or first on `PATH` did not run, and
+  `PATHEXT=.CMD;.BAT` changed nothing. A stand-in `gcloud.cmd` that calls a bare `helper` ran a
+  planted `helper.cmd` from the current directory, from `PATH` instead when
+  `NoDefaultCurrentDirectoryInExePath=1` was set, and the first `PATH` match in `PATHEXT` order
+  decided which file ran; `APPDATA` changed nothing for the stand-in. Not run on Windows:
+  `CLOUDSDK_PYTHON` and `PYTHONPATH`. `APPDATA` and `COMSPEC` are judged as the browser opener
+  judges them, as a directory and as a file.
 
   The `gcloud` start is made the same way for three fixed argument lists, each a constant in
   `crates/agent/src/gcloud.rs`: `auth application-default print-access-token`, `auth application-default login`
@@ -5468,15 +5521,52 @@ file. A new spawn that looks a name up through
   | `COR_PROFILER_PATH`, `COR_PROFILER_PATH_32`, `COR_PROFILER_PATH_64` | a file | the library the .NET Framework runtime loads as the profiler, for any process or one of that width |
   | `CORECLR_PROFILER_PATH`, `CORECLR_PROFILER_PATH_32`, `CORECLR_PROFILER_PATH_64` | a file | the same for the .NET runtime |
 
-  This list was read from PowerShell's `about_PSModulePath` topic and from the .NET documentation
-  of the profiling environment variables. It was not shown by running `powershell` on Windows that
-  any of these variables changes what runs, and it cannot show that no other variable does
+  Run on Windows 10.0.26300 with Windows PowerShell 5.1.26100.9818 (64-bit), with the arguments of
+  both starts (the clipboard's `-NoProfile -Command` and `/caffeinate`'s `-NoProfile
+  -NonInteractive -EncodedCommand`, four argument sets in all), a marker that writes a file as the
+  planted code, and a control that is not the checked start, which has to run the marker before a
+  result counts:
+
+  - `PSModulePath`: a planted `.psm1` module ran in two controls, through `Import-Module` and
+    through the autoload of a command only that module exports. It did not run for either start's
+    arguments with the planted directory first, alone, last or the variable unset, because the
+    script of neither start calls a command that is not built in. The name stays listed for a
+    script that does, and `a_module_under_a_planted_module_path_does_not_run_through_the_checked_start`
+    runs the control and the checked start.
+  - `COR_ENABLE_PROFILING`, `COR_PROFILER` and `COR_PROFILER_PATH` (or `COR_PROFILER_PATH_64`) set
+    together made `powershell.exe` load a planted 64-bit library in all four argument sets, and
+    dropping any one of the three stopped it. `COR_PROFILER_PATH_32` did not load in a 64-bit
+    process. A 32-bit `powershell.exe` was not run.
+  - `CORECLR_ENABLE_PROFILING`, `CORECLR_PROFILER`, `CORECLR_PROFILER_PATH` and
+    `CORECLR_PROFILER_PATH_64` loaded nothing in any argument set. Both starts run a program named
+    `powershell`, which is Windows PowerShell 5.1 here, and PowerShell 7 is the executable `pwsh`
+    (`AssemblyName` in
+    <https://raw.githubusercontent.com/PowerShell/PowerShell/master/src/powershell-win-core/powershell-win-core.csproj>),
+    so neither start reaches a CoreCLR host. The .NET runtime reads `CORECLR_ENABLE_PROFILING`,
+    `CORECLR_PROFILER` and then `CORECLR_PROFILER_PATH_64`, `_32` or `CORECLR_PROFILER_PATH`
+    (lines 631 to 661 of `src/coreclr/vm/profilinghelper.cpp` in
+    <https://raw.githubusercontent.com/dotnet/runtime/main/src/coreclr/vm/profilinghelper.cpp>).
+    The six `CORECLR_` names stay listed as a precaution from that source. No `pwsh` and no CoreCLR
+    host was run, and `CORECLR_PROFILER_PATH_32` was not run on any host.
+  - `APPDATA`, `USERPROFILE`, `HOME` and `LOCALAPPDATA`: none moved `$env:PSModulePath` or the
+    Documents folder; a planted `USERPROFILE` moved the application data folder and emptied the
+    local one. No module planted under `APPDATA`, the Documents folder or `AppData\Roaming` ran by
+    autoload or in any of the four argument sets. None is listed in the PowerShell list.
+  - The working directory, `PATH`, `COMSPEC` and `PATHEXT`: marker executables named `csc`, `cmd`,
+    `powershell`, `conhost`, `where`, `cscript` and `regsvr32` in the current directory or first on
+    `PATH`, and a planted `COMSPEC` with `PATHEXT=.EXE;.CMD`, ran nothing in the four argument sets.
+
+  `gcloud.cmd` is not started by `powershell::start`. The `gcloud` start is `command_for` in
+  `crates/agent/src/gcloud.rs`, which is not selected by `cfg(windows)`, takes the PowerShell
+  list no part of, and whose list is in the table above with `APPDATA` and `COMSPEC` from the run
+  against the real CLI. The list cannot show that no other variable selects code
   ([PATH-008](../best-practices/paths.md#PATH-008)). Both starts pass `-NoProfile`, so no variable
-  that names a profile script is listed. `gcloud.cmd` and `APPDATA` are not listed, since nothing
-  read shows that either selects code for these starts. Windows matches the names without regard to
+  that names a profile script is listed. Windows matches the names without regard to
   case. The tests in `crates/tui/src/powershell.rs` hand the start an
   environment and read the one it gives the program, so they run on every platform and start no real
-  `powershell`. One of them reads `clipboard.rs` and `caffeinate.rs` as text and fails when either
+  `powershell`, apart from one `cfg(windows)` test that starts the real `powershell` with a
+  planted module path and prints `skipped` and passes where `powershell` is absent, and fails under
+  `CI` there. One of them reads `clipboard.rs` and `caffeinate.rs` as text and fails when either
   starts a program other than through `powershell::start`, because no test on a host without
   Windows runs those starts.
 
@@ -5586,17 +5676,21 @@ caller lists, and a name nobody listed reaches the program. Each bullet says wha
 program's documentation or launcher, what was read from source and what was run. These were not
 shown by running the program, or not entirely:
 
-- The starts classified here and not run are, by program: the Windows `powershell` starts of the
-  clipboard tool and of the inhibitor (below, #3808); `make`, `cargo`, `npm`, `go` and `python3` on
+- The starts classified here and not run are, by program: `make`, `cargo`, `npm`, `go` and `python3` on
   Windows, which the sandbox check does not start ([#3811](https://github.com/brave/bravebot/issues/3811));
   and `systemctl --user enable --now` as the scheduler runs it, which was not traced (below).
 
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
-  `crates/tui/src/powershell.rs`. That list was written from documentation. It has not been shown by
-  running `powershell` on Windows that any variable in it changes what runs, or that no other
-  variable does. `gcloud.cmd` and `APPDATA` are not in it, and have not been checked on Windows. It
-  is tracked by #3808.
+  `crates/tui/src/powershell.rs`. Each name was run on Windows PowerShell 5.1.26100.9818 with both
+  starts' arguments (the paragraph above lists the result per variable). Not covered: no `pwsh`
+  and no CoreCLR host was run, so the `CORECLR_` names rest on the runtime's source; a 32-bit
+  `powershell.exe` was not run; no start's own script calls a command that is not built in, so the
+  planted module ran only for the controls and for a command run through the real-run test; and
+  the run cannot show that no other variable selects code. The `gcloud.cmd` start was run against
+  the real Google Cloud CLI 594.0.1 and its list holds `APPDATA` and `COMSPEC` (the gcloud table
+  above); `CLOUDSDK_PYTHON` and `PYTHONPATH` were not run on Windows, and the `external_account`
+  run set `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` and did not run without it.
 - The dynamic-loader names (`LD_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `MUSL_LOCPATH`) have three
   tests in `crates/sandbox/tests/linux_loader.rs`, which is compiled only on Linux. All three pass on
   Ubuntu 25.10 (x86_64, kernel 6.17, glibc 2.42), and the file was also compiled and linted for
@@ -7132,7 +7226,8 @@ shown by running the program, or not entirely:
   - `cargo`: the same names as on macOS, and `COMPILER_PATH` when cargo linked. `cargo doc --open`
     ran `xdg-open` first on every run, with a stub for each of `open` and `xdg-open` first on `PATH`
     (cargo 1.101.0-nightly), so `a_setup_cargo_doc_open_is_not_handed_a_browser` requires the
-    stub to have run on Linux as on macOS.
+    stub to have run on macOS, and on Linux wherever `CI` is set. Elsewhere a Linux run where the
+    stub did not run prints `skipped`, since the opener cargo used there is unknown.
   - `npm`: `npm_config_script_shell`, `NPM_CONFIG_SCRIPT_SHELL`, `npm_config_init_module`,
     `npm_config_userconfig` and `npm_config_globalconfig` (each naming a file with `script-shell` or
     `node-options`), `npm_config_node_options` and `NODE_OPTIONS`.
@@ -7869,6 +7964,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_tui::powershell::a_program_other_than_powershell_is_not_given_the_powershell_names`
 `verified-by: bravebot_tui::powershell::powershell_is_known_by_its_name_whatever_extension_or_case_the_lookup_found`
 `verified-by: bravebot_tui::powershell::the_clipboard_tool_and_the_inhibitor_start_powershell_through_the_checked_start`
+`verified-by: bravebot_tui::powershell::a_module_under_a_planted_module_path_does_not_run_through_the_checked_start`
+`verified-by: bravebot_agent::gcloud::a_windows_configuration_directory_or_shell_a_stage_may_write_is_not_the_one_gcloud_uses`
 `verified-by: bravebot_tui::powershell::a_unixexec_system_bus_address_runs_a_helper_through_systemd_inhibit_unless_the_start_removes_it`
 `verified-by: bravebot_tui::powershell::a_unixexec_session_bus_address_runs_a_helper_through_the_xdg_mime_wl_copy_starts_unless_the_start_removes_it`
 `verified-by: bravebot_tui::powershell::the_directories_xdg_mime_would_load_code_from_are_removed_from_wl_copy_when_a_stage_may_write_them`

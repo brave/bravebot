@@ -323,8 +323,9 @@ nothing about what the person wanted.
   line does to the machine. On Linux and Windows nothing holds a `.git` back from a stage that is not
   git ([SANDBOX-14](sandboxing.md#SANDBOX-14)), so there the classifier can answer a line whose
   stage writes a repository's hooks or configuration. It is not kept from every line there, because
-  that would remove the mode on those platforms. The hold-back is tracked in
-  [#2599](https://github.com/brave/bravebot/issues/2599), and the cost ends when it is built.
+  that would remove the mode on those platforms. The hold-back is not built there, which is the known
+  cost in [SANDBOX-14](sandboxing.md#SANDBOX-14) ([#2599](https://github.com/brave/bravebot/issues/2599)),
+  and it stands until a platform can hold a name back from a stage including one the stage creates.
 
 ## Not built
 
