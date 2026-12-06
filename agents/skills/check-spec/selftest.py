@@ -2314,6 +2314,42 @@ def record_checks():
     return checks
 
 
+def field_preparation_checks():
+    """What a review is told about a guarded field: the count of its uses, in the prompt a reviewer
+    reads, as `guards_of` renders it for a run. Enforcement counts them on its own path, so a count
+    of zero here would leave every other case passing."""
+    root = Path.cwd()
+    checks = []
+
+    def told(plan):
+        return [text for text in plan.texts.values() if "`Holder::hop`" in text]
+
+    guard_a_field()(root)
+    first = told(plan_of({}))
+    checks.append(
+        (
+            "a prompt names a guarded field with the number of its uses",
+            bool(first) and all("- `Holder::hop`: 2 uses" in text for text in first),
+        )
+    )
+    checks.append(
+        (
+            "a prompt lists the lines where a guarded field is used",
+            bool(first) and all("    - crates/demo/src/lib.rs:" in text for text in first),
+        )
+    )
+    write_the_inferred_receiver_read(root)
+    again = told(plan_of({}))
+    checks.append(
+        (
+            "a prompt counts a use of a guarded field in a file that never names its struct",
+            bool(again)
+            and all("- `Holder::hop`: 3 uses" in text and "crates/demo/src/extra.rs:" in text for text in again),
+        )
+    )
+    return checks
+
+
 def exit_status_checks():
     """What the script itself exits with when a by-construction bracket names a file, run through
     the scripts as a person runs them, since the status is what `make check-spec` reads."""
@@ -2513,6 +2549,171 @@ CASES += [
 ]
 
 CASES += CASES_OF_PROOFS
+
+
+# A struct holding a field the spec guards, with one write and one read of it. The struct literal
+# and the declaration are not accesses, so the count is 2.
+HOLDER = """
+pub struct Holder {
+    hop: Option<String>,
+}
+
+impl Holder {
+    pub fn set(&mut self, host: &str) {
+        self.hop = Some(host.to_string());
+    }
+
+    pub fn take(&mut self) -> Option<String> {
+        self.hop.take()
+    }
+}
+"""
+
+
+def guard_a_field(extra="", pinned=2, entry="    field: yes\n", symbol="Holder::hop"):
+    """The demo with a `Holder` whose `hop` field is a pinned guard, then `extra` appended to the
+    library, so a case says what it adds to a tree that was clean."""
+
+    def write(root):
+        path = root / "crates" / "demo" / "src" / "lib.rs"
+        path.write_text(
+            path.read_text(encoding="utf-8") + HOLDER + extra, encoding="utf-8"
+        )
+        edit_spec(
+            root,
+            "  - symbol: Gate::new\n",
+            f"  - symbol: {symbol}\n{entry}    sites:\n      - crates/demo/src/lib.rs: {pinned}\n"
+            "  - symbol: Gate::new\n",
+        )
+
+    return write
+
+
+def read_the_field_elsewhere(root):
+    guard_a_field()(root)
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "use crate::Holder;\n\nfn peek(holder: &Holder) -> Option<&str> {\n    holder.hop.as_deref()\n}\n",
+        encoding="utf-8",
+    )
+
+
+def write_the_inferred_receiver_read(root):
+    """A file that never spells `Holder`, as a child module reading its parent's private field does."""
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "fn peek(held: &impl Sized) -> usize {\n    let all = collect();\n    all[0].hop.as_deref().map_or(0, str::len)\n}\n",
+        encoding="utf-8",
+    )
+
+
+def read_the_field_through_an_inferred_receiver(root):
+    guard_a_field()(root)
+    write_the_inferred_receiver_read(root)
+
+
+def bind_the_field_elsewhere(root):
+    guard_a_field()(root)
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "use crate::Holder;\n\nfn peek(holder: Holder) -> Option<String> {\n    let Holder { hop, .. } = holder;\n    hop\n}\n",
+        encoding="utf-8",
+    )
+
+
+CASES += [
+    ("a guarded field read and written as pinned", guard_a_field(), None),
+    (
+        "a function added that reads a guarded field",
+        guard_a_field(
+            "\nimpl Holder {\n    pub fn word(&self) -> Option<&str> {\n        self.hop.as_deref()\n    }\n}\n"
+        ),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field read in a file the entry does not name",
+        read_the_field_elsewhere,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field read through a receiver whose type is inferred, in a file that never names the type",
+        read_the_field_through_an_inferred_receiver,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field bound by a struct pattern in a file the entry does not name",
+        bind_the_field_elsewhere,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field bound by a let pattern is an access of it",
+        guard_a_field("\nfn bound(holder: Holder) {\n    let Holder { hop, .. } = holder;\n    drop(hop);\n}\n"),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field bound by a match arm with its own pattern is an access of it",
+        guard_a_field(
+            "\nfn arm(holder: Holder) -> bool {\n    match holder {\n        Holder { hop: Some(_), .. } => true,\n        Holder { hop: None } => false,\n    }\n}\n"
+        ),
+        "guard-site-count",
+    ),
+    (
+        "a struct literal that names the guarded field is not an access of it",
+        guard_a_field(
+            "\nfn make(hop: Option<String>) -> Holder {\n    let first = Holder { hop: None };\n    drop(first);\n    Holder { hop }\n}\n"
+        ),
+        None,
+    ),
+    (
+        "a struct literal spread over lines that names the guarded field is not an access of it",
+        guard_a_field(
+            "\nfn make(hop: Option<String>) -> Holder {\n    Holder {\n        hop,\n    }\n}\n"
+        ),
+        None,
+    ),
+    (
+        "a guarded field pinned above its accesses",
+        guard_a_field(pinned=3),
+        "guard-site-count",
+    ),
+    (
+        "a method named like the guarded field is not an access of it",
+        guard_a_field("\nfn call(holder: &Holder) {\n    holder.hop();\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a line comment is not an access of it",
+        guard_a_field("\nfn note() {\n    // self.hop.take() is how the host is read\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a block comment is not an access of it",
+        guard_a_field("\nfn note() {\n    /* self.hop.take()\n       self.hop.clear() */\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a string literal is counted, as a method named in one is",
+        guard_a_field('\nfn note() -> &\'static str {\n    "self.hop.take()"\n}\n'),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field that no struct declares",
+        guard_a_field(symbol="Holder::gone"),
+        "guard-missing",
+    ),
+    (
+        "a guarded field named without field: yes, which reads it as a method",
+        guard_a_field(entry=""),
+        "guard-missing",
+    ),
+    (
+        "a field entry whose field key is not yes",
+        guard_a_field(entry="    field: true\n"),
+        "guard-field-malformed",
+    ),
+    (
+        "a field entry that also asks for every-spelling",
+        guard_a_field(entry="    field: yes\n    every-spelling: yes\n"),
+        "guard-field-malformed",
+    ),
+]
 
 
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
@@ -2832,6 +3033,7 @@ def main():
         + [(c, "a hash moved, or did not") for c in in_fixture(build_incremental, hash_checks)]
         + [(c, "the plan was not the one the record calls for") for c in in_fixture(build_incremental, incremental_checks)]
         + [(c, "the scripts did not do what a run needs") for c in in_fixture(build_incremental, record_checks)]
+        + [(c, "a prompt did not carry the uses of a guarded field") for c in in_fixture(build_incremental, field_preparation_checks)]
         + [(c, "the run did not exit as a bracket naming a file requires") for c in exit_status_checks()]
     )
     for (name, held), why in repeated:
