@@ -536,26 +536,29 @@ left.
 `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,author,reviews,reviewRequests`
 (`scopes: ["remote"]`). A review counts when it was submitted at `headRefOid` by an account that is
 not the pull request's `author` and is not a bot (a login ending in `[bot]`); `pr-fix review` asks
-the same accounts. A push makes every earlier review a review of different code, so the verdict after
-a push is pending until a counted review exists. Reviews in the `PENDING` (never submitted) or
-`DISMISSED` state say nothing about the code and are ignored. Take each counted account's latest
-review. The verdict is the first row below that matches, so a request for changes from one account
-decides it whatever another account approved.
+the same accounts. A push makes every earlier review a review of different code. Reviews in the
+`PENDING` (never submitted) or `DISMISSED` state say nothing about the code and are ignored.
+
+The reviewers are the accounts, other than the author and bots, that have submitted a review of any
+head; `pr-fix review` asks each of them again after a push. A reviewer has answered when it has a
+counted review at `headRefOid` and is not a user in `reviewRequests`. Take each answered reviewer's
+latest review. The verdict is the first row below that matches, so a request for changes from one
+account decides it whatever another account approved, and an approval waits for every reviewer.
 
 | Verdict | Meaning | What to do |
 | --- | --- | --- |
 | closed | the state is not `OPEN` | stop and report (step 7) |
 | draft | a draft nobody asked a reviewer to review | the review wait is over; say so in the report |
-| changes | any counted account's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>` | a fix round |
-| pending | no counted review at the head | request the review if the accounts are not in `reviewRequests` (once), then poll |
-| approved | every counted account's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
+| changes | an answered reviewer's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>` | a fix round |
+| pending | some reviewer has not answered, or no account has reviewed yet | request the review from any account that is not in `reviewRequests` (once), then poll |
+| approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
-Bash call that reads the verdict fields and runs `sleep 10` inside a loop until a counted review
-exists or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
-dozen turns and not one a minute. The reviewer answers on its own schedule and this skill does not
-run the review. When 120 minutes pass with no review of the head,
-stop waiting, leave the items `done`, and report that the review is still pending at that head.
+Bash call that reads the verdict fields and runs `sleep 10` inside a loop until every reviewer has
+answered or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
+dozen turns and not one a minute. The reviewers answer on their own schedule and this skill does not
+run the review. When 120 minutes pass with a reviewer that has not answered,
+stop waiting, leave the items `done`, and report which reviewer is still pending at that head.
 
 **A fix round.** When the verdict is changes, work the pull request as
 [After review comments](#after-review-comments) says, in the integration worktree, with a new worker
