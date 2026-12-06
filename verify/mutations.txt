@@ -101,6 +101,22 @@ mutation: Plan::can_be_remembered lets a line fed a reference be remembered
 file: crates/core/src/command.rs
 replace: && self.stdin.is_none() => && true
 
+mutation: Step::from_a_pattern reads a mark list of the wrong length as marking no argument, so a name a pattern matched reaches the planner as trusted output of basename
+file: crates/core/src/command.rs
+replace: let unknown_order_marks_every_one = true; => let unknown_order_marks_every_one = false;
+
+mutation: Step::from_a_pattern reads an index past a list of marks as unmarked
+file: crates/core/src/command.rs
+replace: let unmatched_index_is_marked = true; => let unmatched_index_is_marked = false;
+
+mutation: Step::patterns_are_read lets the first argument a pattern produced through where the program does not read it as a path
+file: crates/core/src/command.rs
+replace: if self.from_a_pattern(index) && !holds(positions, index) { => if self.from_a_pattern(index) && !holds(positions, index) && index > 0 {
+
+mutation: holds finds every index in the positions
+file: crates/core/src/command.rs
+replace: if positions[at] == index { => if true {
+
 mutation: Step::is_its_entry lets a step carrying a literal assignment be remembered
 file: crates/core/src/command.rs
 replace: environment.is_empty() && expansions.is_empty() && every_route_opens_no_file(routes) => expansions.is_empty() && every_route_opens_no_file(routes)
@@ -360,6 +376,30 @@ replace: all_allowed = all_allowed && stage == Decision::Ruled(Ruling::Allow); =
 mutation: pipeline_decision allows an empty pipeline
 file: crates/core/src/permissions.rs
 replace: if each.is_empty() { => if false {
+
+mutation: starts_under copies a grant beneath a place spelled in another Unicode form, which grants a place nobody approved
+file: crates/core/src/permissions.rs
+replace: let equivalent = restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = same_form(&segments[at], &from[at], folds_case);
+
+mutation: starts_under compares a deny or ask rule's segments byte for byte, so a rule written under one Unicode form of a directory is not copied for a checkout of the other
+file: crates/core/src/permissions.rs
+replace: let equivalent = restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = false;
+
+mutation: starts_under reads the first segment of a place as matching whatever it is
+file: crates/core/src/permissions.rs
+replace: let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str()); => let same = at == 0 || crate::compare::same_text(segments[at].as_str(), from[at].as_str());
+
+mutation: names_it_or_above starts the search for a covered ancestor below the root, so a deny rule naming the root covers nothing under it
+file: crates/core/src/permissions.rs
+replace: let mut end = 0; => let mut end = 1;
+
+mutation: names_it_or_above lets a restricting pattern cover only what it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = true;
+
+mutation: names_it_or_above lets a granting pattern cover what is below the place it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = false;
 
 mutation: pipeline_decision reads a denied stage as an ask
 file: crates/core/src/permissions.rs
@@ -1097,3 +1137,31 @@ replace: crate::compare::is_name(seen) => true
 mutation: Remembered::covers_while reads a private context as public for a scope
 file: crates/core/src/remembered.rs
 replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)
+
+mutation: port_from reads 65536 as a port, which wraps to 0 in the u16 the transport is handed
+file: crates/core/src/url.rs
+replace: let past_the_largest = value > 65535; => let past_the_largest = value > 65536;
+
+mutation: port_from reads a byte below `0`, such as a sign or a space, as a digit
+file: crates/core/src/url.rs
+replace: if byte < b'0' || byte > b'9' { => if byte > b'9' {
+
+mutation: port_from reads an empty port after a `:` as port 0, so http://h:/ and https://h:/ name one socket
+file: crates/core/src/url.rs
+replace: if from == text.len() { => if false {
+
+mutation: split_at_port ends an IPv6 literal's host at its first colon
+file: crates/core/src/url.rs
+replace: let bracketed = len > 0 && authority[0] == b'['; => let bracketed = false;
+
+mutation: split_at_port reads a port after a closing bracket with no `:` between them
+file: crates/core/src/url.rs
+replace: if authority[host_end] != b':' { => if false {
+
+mutation: split_at_port refuses an authority with no written port, so every server url without one names no socket
+file: crates/core/src/url.rs
+replace: return Some((host_end, None)); => return None;
+
+mutation: split_at_port refuses an authority with a valid written port
+file: crates/core/src/url.rs
+replace: Some((host_end, Some(port))) => None

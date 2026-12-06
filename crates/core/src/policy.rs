@@ -9555,9 +9555,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             // bytes, and here for every audited program at once.
             //
             // [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
-            if (0..step.args.len())
-                .any(|index| step.from_a_pattern(index) && !positions.contains(&index))
-            {
+            if !step.patterns_are_read(&positions) {
                 return None;
             }
             paths.extend(positions.into_iter().map(|at| step.args[at].clone()));

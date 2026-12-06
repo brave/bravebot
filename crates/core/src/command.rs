@@ -530,12 +530,52 @@ impl Step {
     ///
     /// `true` for every argument where [`Step::matched`] is neither empty nor one entry per
     /// argument, since such a list says nothing about which argument is which.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::from_a_pattern(*self, index as int),
+    ))]
     pub fn from_a_pattern(&self, index: usize) -> bool {
+        // Lines of their own, so the mutations in verify/mutations.txt can rewrite them.
+        let unmatched_index_is_marked = true;
+        let unknown_order_marks_every_one = true;
         match self.matched.len() {
             0 => false,
-            n if n == self.args.len() => self.matched.get(index).copied().unwrap_or(true),
-            _ => true,
+            n if n == self.args.len() => self
+                .matched
+                .get(index)
+                .copied()
+                .unwrap_or(unmatched_index_is_marked),
+            _ => unknown_order_marks_every_one,
         }
+    }
+
+    /// Whether every argument a filename pattern produced is at one of `positions`, the arguments
+    /// the program reads as paths ([CMDLINE-4]).
+    ///
+    /// Decided from where the compiler put each word, never from its bytes.
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::patterns_are_read(*self, positions@),
+    ))]
+    pub fn patterns_are_read(&self, positions: &[usize]) -> bool {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= self.args.len(),
+                forall|before: int|
+                    0 <= before < index && #[trigger] crate::spec::from_a_pattern(*self, before)
+                        ==> positions@.contains(before as usize),
+            decreases self.args.len() - index,
+        ))]
+        while index < self.args.len() {
+            if self.from_a_pattern(index) && !holds(positions, index) {
+                return false;
+            }
+            index += 1;
+        }
+        true
     }
 
     /// Whether an entry holds everything about this step that decides what it does.
@@ -943,6 +983,28 @@ impl Steps {
             }
         })
     }
+}
+
+/// Whether `positions` lists `index`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == positions@.contains(index),
+))]
+fn holds(positions: &[usize], index: usize) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= positions.len(),
+            forall|before: int| 0 <= before < at ==> positions@[before] != index,
+        decreases positions.len() - at,
+    ))]
+    while at < positions.len() {
+        if positions[at] == index {
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

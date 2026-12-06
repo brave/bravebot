@@ -13,6 +13,9 @@
 //! The same holds for a socket: where the port cannot be read as the transport reads it, there is
 //! none to report.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// `text`, trimmed, where it is one `http` or `https` URL with a host written in printable ASCII,
 /// or `None` where it is not.
 ///
@@ -78,20 +81,134 @@ pub fn socket_of(url: &str) -> Option<String> {
 /// the same number. A sign is left out although the transport accepts one: a port nobody writes
 /// that way is refused rather than read.
 fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
-    let host_end = match authority.strip_prefix('[') {
-        // A bracketed IPv6 literal, whose colons are part of the address, so a port can only
-        // follow its closing bracket.
-        Some(rest) => rest.find(']')? + 2,
-        None => authority.find(':').unwrap_or(authority.len()),
-    };
-    let (host, after) = authority.split_at(host_end);
-    let Some(digits) = after.strip_prefix(':') else {
-        return after.is_empty().then_some((host, None));
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    // The host ends at the end of the authority or at a `:`, which is one byte, so it ends on a
+    // character boundary.
+    let (host_end, port) = split_at_port(authority.as_bytes())?;
+    Some((authority.split_at(host_end).0, port))
+}
+
+/// [`split_port`] over the authority's bytes: where the host ends, and the port after it.
+///
+/// The host is a bracketed IPv6 literal up to its closing bracket, whose colons are part of the
+/// address, or else everything before the first `:`. What follows it is nothing, or a `:` and a
+/// port, or the authority names no socket.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::authority_split(authority@),
+))]
+fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
+    let len = authority.len();
+    let bracketed = len > 0 && authority[0] == b'[';
+    let ends = if bracketed { b']' } else { b':' };
+    let mut host_end = if bracketed { 1 } else { 0 };
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == authority.len(),
+            host_end <= len,
+            bracketed == (len > 0 && authority@[0] == b'['),
+            ends == if bracketed { b']' } else { b':' },
+            bracketed ==> host_end >= 1,
+            bracketed ==> forall|i: int| 1 <= i < host_end ==> authority@[i] != b']',
+            !bracketed ==> forall|i: int| 0 <= i < host_end ==> authority@[i] != b':',
+        decreases len - host_end,
+    ))]
+    while host_end < len && authority[host_end] != ends {
+        host_end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let start: int = if bracketed { 1 } else { 0 };
+        crate::spec::first_from_skips_what_it_passed(authority@, start, host_end as int, ends);
+        crate::spec::first_from_stops_at_the_byte(authority@, host_end as int, ends);
+    }
+    if bracketed {
+        // An unclosed bracket names no host.
+        if host_end == len {
+            return None;
+        }
+        host_end += 1;
+    }
+    if host_end == len {
+        return Some((host_end, None));
+    }
+    if authority[host_end] != b':' {
         return None;
     }
-    Some((host, Some(digits.parse().ok()?)))
+    let port = port_from(authority, host_end + 1)?;
+    Some((host_end, Some(port)))
+}
+
+/// The port spelled by `text` from `from` to its end, as [`crate::spec::port_of`] reads one for the
+/// socket comparison (SERVERS-11).
+///
+/// The number is built in a `u32` and refused once it is past `u16::MAX`, so it never wraps
+/// however many digits are written.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        from <= text.len(),
+    ensures
+        r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
+))]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the loop refuses a value past u16::MAX, and Verus proves the cast keeps the value"
+)]
+fn port_from(text: &[u8], from: usize) -> Option<u16> {
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost digits = text@.subrange(from as int, text.len() as int);
+    }
+    if from == text.len() {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= text.len(),
+            digits == text@.subrange(from as int, text.len() as int),
+            crate::spec::all_digits(digits.take(at - from)),
+            value as int == crate::spec::decimal(digits.take(at - from)),
+            value <= 65535,
+        decreases text.len() - at,
+    ))]
+    while at < text.len() {
+        let byte = text[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(digits.take(at - from + 1).drop_last() =~= digits.take(at - from));
+            assert(digits.take(at - from + 1).last() == byte);
+        }
+        if byte < b'0' || byte > b'9' {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!(b'0' <= digits[at - from] <= b'9'));
+            }
+            return None;
+        }
+        value = value * 10 + (byte - b'0') as u32;
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let past_the_largest = value > 65535;
+        if past_the_largest {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if crate::spec::all_digits(digits) {
+                    crate::spec::a_prefix_of_digits_spells_no_more(digits, at - from + 1);
+                }
+            }
+            return None;
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(digits.take(at - from) =~= digits);
+    }
+    Some(value as u16)
 }
 
 /// The host in `url`, lowercased, or `None` where it names none.
