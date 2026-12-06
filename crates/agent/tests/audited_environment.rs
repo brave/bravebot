@@ -23,8 +23,10 @@ use mock_model::{
 
 const SCENARIO: &str = "BRAVEBOT_TEST_AUDITED_ENVIRONMENT";
 const LINE: &str = "grep -rl planted .";
-/// What the case sets `GREP_OPTIONS` to: `-S` makes BSD grep follow every link it meets.
-const GREP_OPTIONS: &str = "-S";
+/// What the case sets `GREP_OPTIONS` to. The policy reads only that the variable is set, so the
+/// value is one every grep that reads the variable accepts and that leaves the line's answer as it
+/// was: `-S` is not a GNU option, and a GNU grep from 2.21 to 3.5 reads the variable and exits 2.
+const GREP_OPTIONS: &str = "-i";
 
 /// Whether a turn that asks for `line` once and then lists files for longer than
 /// [`ROUNDS_BEFORE_WRITING`] rounds is told that nothing is written yet (TURN-3).
@@ -86,7 +88,7 @@ fn the_line_is_proven() {
     );
 }
 
-/// The case, run in a child started with `GREP_OPTIONS=-S`: the line is asked about, refused it
+/// The case, run in a child started with `GREP_OPTIONS` set: the line is asked about, refused it
 /// shows the planner nothing, approved its output reaches the planner as a reference, and the turn
 /// counts it as a write tried.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
