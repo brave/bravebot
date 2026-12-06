@@ -2027,7 +2027,13 @@ above it, or a write grant under it, lets a stage write the account's configurat
 refuses the credential locations and the persistence locations, and keeps its checked starts from
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
-(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
+(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause.
+The list is a fixed set of paths and is not every place under the home directory that is read as
+code or configuration later. The other places systemd's user manager reads, the unit directories
+`~/.local/share/systemd/user`, `~/.config/systemd/user.control` and
+`~/.config/systemd/user.attached`, and `~/.config/systemd/user.conf` and
+`~/.config/systemd/user.conf.d` (which can set `DefaultEnvironment=`), are not refused. A person who
+wants one of them held back names it in `denyWrite`. A
 session started in a persistence location itself, such as `~/.local/share/applications`, is not
 refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
 on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
