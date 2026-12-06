@@ -474,3 +474,48 @@ fn the_run_tool_quotes_the_deadlines_in_force() {
         "a turn under the built-in figures was told something else: {argument}"
     );
 }
+
+/// CMDLINE-8 and PATH-003: the names of the variables a stage inherits keep a real `GREP_OPTIONS`
+/// and leave out a name that is not text, so neither `GREP_OPTIONS` followed by a byte that is not
+/// UTF-8 nor the name its lossy rendering spells, `GREP_OPTIONS\u{FFFD}`, is read as
+/// `GREP_OPTIONS`. A withheld name is left out too. Rejects a lossy rendering, which would turn the
+/// first into the second, and a filter that dropped the real name with the odd one.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_is_not_read_as_the_variable_it_resembles() {
+    use std::os::unix::ffi::OsStringExt;
+    let not_text = std::ffi::OsString::from_vec(b"GREP_OPTIONS\xff".to_vec());
+    let lookalike = std::ffi::OsString::from("GREP_OPTIONS\u{FFFD}");
+    let names = super::names_inherited(
+        [
+            not_text.clone(),
+            std::ffi::OsString::from("SECRET_TOKEN"),
+            std::ffi::OsString::from("PATH"),
+        ],
+        &["SECRET_TOKEN".to_string()],
+    );
+    assert_eq!(
+        names,
+        ["PATH"],
+        "a name that is not text was kept, or withheld was not"
+    );
+
+    let names = super::names_inherited(
+        [
+            not_text,
+            lookalike,
+            std::ffi::OsString::from("GREP_OPTIONS"),
+        ],
+        &[],
+    );
+    assert_eq!(
+        names,
+        ["GREP_OPTIONS\u{FFFD}", "GREP_OPTIONS"],
+        "the real name was dropped, or the name that is not text was rendered"
+    );
+    assert_eq!(
+        names.iter().filter(|name| *name == "GREP_OPTIONS").count(),
+        1,
+        "a name that is not text was read as GREP_OPTIONS"
+    );
+}

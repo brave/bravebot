@@ -363,6 +363,29 @@ pub uninterp spec fn spec_capabilities<'sink, S: Sink>(policy: Policy<'sink, S>)
     -> crate::capability::CapabilitySet;
 }
 
+// The names of the variables a started program inherits, where the caller said, and the variables
+// the audited table names for a program, where it has an entry. `Policy` is opaque to Verus and
+// the table is a search Verus does not read, so both are uninterpreted:
+// `Policy::inherited_names` is assumed to return the first and `environment_of` the second. How
+// the two are compared is proved (CMDLINE-8).
+#[cfg(verus_keep_ghost)]
+verus! {
+pub uninterp spec fn spec_inherited<'sink, S: Sink>(policy: Policy<'sink, S>)
+    -> Option<Seq<String>>;
+pub uninterp spec fn spec_environment_of(program: Seq<char>) -> Option<Seq<&'static str>>;
+}
+
+/// The variables the audited table names for `program`, for a contract to read.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> spec_environment_of(program@) is Some,
+        r is Some ==> r->Some_0@ == spec_environment_of(program@)->Some_0,
+))]
+fn environment_of(program: &str) -> Option<&'static [&'static str]> {
+    crate::pure::environment_of(program)
+}
+
 // A refusal's message is a `String` built by `format!`, which Verus does not read, so a contract
 // says only whether a gate refused. Opaque to Verus, and unchanged in a build.
 #[cfg(verus_keep_ghost)]
@@ -1503,6 +1526,10 @@ pub struct Policy<'sink, S: Sink> {
     /// Worked out by the caller, which can look at the file system, from directories the person
     /// opened. [`Policy::resolves_inside_the_project`] only compares paths against it.
     unproven_directories: Vec<std::path::PathBuf>,
+    /// The names of the variables a started program inherits, without their values. `None` until
+    /// [`Policy::set_inherited_variables`] is called, and then no audited step is proven, since an
+    /// entry's [`crate::pure::Filter::environment`] cannot be checked against what nobody said.
+    inherited_variables: Option<Vec<String>>,
     /// The session's own directory outside the project, where it has one.
     ///
     /// Reachable with no rule written about it, so a path under it that no rule covers answers as
@@ -1735,6 +1762,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             trust: crate::file_authority::FileAuthority::new(TrustStore::new("/")),
             root: None,
             unproven_directories: Vec::new(),
+            inherited_variables: None,
             scratch: None,
             skill_reach: Vec::new(),
             backslash_separates: false,
@@ -2925,6 +2953,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             trust: self.trust.clone(),
             root: self.root.clone(),
             unproven_directories: self.unproven_directories.clone(),
+            inherited_variables: self.inherited_variables.clone(),
             scratch: self.scratch.clone(),
             skill_reach: self.skill_reach.clone(),
             backslash_separates: self.backslash_separates,
@@ -2996,6 +3025,66 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// middle of a turn is not known when the policy is built.
     pub fn set_unproven_directories(&mut self, directories: &[std::path::PathBuf]) {
         self.unproven_directories = directories.to_vec();
+    }
+
+    /// Say which variables a started program inherits, by name, replacing what was said before.
+    ///
+    /// An audited entry is a claim about a program's options, and a few programs read options or
+    /// a reading of their arguments from a variable as well: BSD grep puts `GREP_OPTIONS` in front
+    /// of its arguments. A step whose program inherits a variable its entry names is not
+    /// proven ([`crate::pure::Filter::environment`]). The caller passes the names of what a step
+    /// is started with, after what is withheld from it, and never a value: whether a variable is
+    /// set decides, and what it holds is not read. Until this is called no audited step is proven.
+    pub fn set_inherited_variables<I, N>(&mut self, names: I)
+    where
+        I: IntoIterator<Item = N>,
+        N: Into<String>,
+    {
+        self.inherited_variables = Some(names.into_iter().map(Into::into).collect());
+    }
+
+    /// [`Policy::set_inherited_variables`] as a builder.
+    pub fn with_inherited_variables<I, N>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = N>,
+        N: Into<String>,
+    {
+        self.set_inherited_variables(names);
+        self
+    }
+
+    /// Whether the environment a step's program is started with leaves the step proven: the table
+    /// has an entry for the program, the inherited names are known, and none of them is a variable
+    /// the entry names. False where nobody said what is inherited.
+    ///
+    /// Compared without regard to ASCII case on Windows, which gives a program `grep_options` as
+    /// `GREP_OPTIONS`, and as written on a host that tells the two apart.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::spec::environment_admits(
+                spec_environment_of(program@),
+                spec_inherited(*self),
+            ),
+    ))]
+    fn environment_admits(&self, program: &str) -> bool {
+        let Some(names) = environment_of(program) else {
+            return false;
+        };
+        let Some(held) = self.inherited_names() else {
+            return false;
+        };
+        crate::compare::inherits_none(held, names, crate::compare::FOLD_CASE)
+    }
+
+    /// The names [`Policy::set_inherited_variables`] was given, for a contract to read.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Some <==> spec_inherited(*self) is Some,
+            r is Some ==> r->Some_0@ == spec_inherited(*self)->Some_0,
+    ))]
+    fn inherited_names(&self) -> Option<&[String]> {
+        self.inherited_variables.as_deref()
     }
 
     /// Say where the session's own directory outside the project is, where it has one.
@@ -9542,8 +9631,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             {
                 return None;
             }
-            let reads = crate::pure::reads(&step.resolved.to_string_lossy(), &step.args)?;
+            let program = audited_name(&step.resolved)?;
+            let reads = crate::pure::reads(program, &step.args)?;
             let positions = reads.positions;
+            // An option the line does not show is an option the audit did not check.
+            if !self.environment_admits(program) {
+                return None;
+            }
             // A name a filename pattern matched is text out of a directory listing, which the
             // person reads and the planner does not ([CMDLINE-4]). Where the program reads it as a
             // path, the trust map's answer for that path is the label, as for any other operand.
@@ -11381,6 +11475,21 @@ fn named_in_a_refusal(program: &str) -> String {
 /// the line points at, including a file in the directory the line runs in.
 fn names_a_path(program: &str) -> bool {
     program.contains('/') || (cfg!(windows) && program.contains('\\'))
+}
+
+/// The name the audited table is asked about for a program resolved to `resolved`, or `None` where
+/// it is not text.
+///
+/// Taken from the path before it is text, so a parent directory whose name is not text does not
+/// cost a program its entry, and a file name that is not text has none rather than the entry its
+/// rendering might spell. Off Unix it is the whole path, which the table refuses because it
+/// matches the name after the last `/` (CMDLINE-8).
+fn audited_name(resolved: &std::path::Path) -> Option<&str> {
+    if cfg!(windows) {
+        resolved.to_str()
+    } else {
+        resolved.file_name()?.to_str()
+    }
 }
 
 /// Every name the trust map may hold a rule about an operand under.
@@ -14368,6 +14477,7 @@ five
         open_policy(sink)
             .with_trust(trusting("/work", &["."], distrusting))
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
     }
 
     /// The point of the proof road. Nothing about `wc -l Cargo.toml` can write, and the file it
@@ -14877,7 +14987,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/repo/sub", &["."], &[]))
-            .with_root(std::path::Path::new("/work/repo/sub"));
+            .with_root(std::path::Path::new("/work/repo/sub"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.set_unproven_directories(&[std::path::PathBuf::from("/work/repo")]);
         let started_as = |resolved: &str, started_as: &str| {
             let mut step = step_named("pwd", &[]);
@@ -14963,7 +15074,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/repo/sub", &["."], &[]))
-            .with_root(std::path::Path::new("/work/repo/sub"));
+            .with_root(std::path::Path::new("/work/repo/sub"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.set_unproven_directories(&[std::path::PathBuf::from("/work/repo")]);
 
         let started = |resolved: &str, started_as: &str| {
@@ -15025,7 +15137,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/state/checkouts/c1", &["."], &[]))
-            .with_root(std::path::Path::new("/state/checkouts/c1"));
+            .with_root(std::path::Path::new("/state/checkouts/c1"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.set_unproven_directories(&[
             std::path::PathBuf::from("/work/repo/sub"),
             std::path::PathBuf::from("/work/repo"),
@@ -15080,7 +15193,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/new", &["."], &[]))
-            .with_root(std::path::Path::new("/work/new"));
+            .with_root(std::path::Path::new("/work/new"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let started = |resolved: &str| {
             let mut step = step_named("pwd", &[]);
@@ -15133,7 +15247,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work", &["."], &[]))
-            .with_root(std::path::Path::new("/work"));
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         let started = |resolved: &str| {
             let mut step = step_named("wc", &["-l"]);
             step.resolved = std::path::PathBuf::from(resolved);
@@ -15192,7 +15307,8 @@ five
             let mut sink = RecordingSink::new();
             let mut policy = open_policy(&mut sink)
                 .with_trust(trusting("/work/repo/sub", &["."], &[]))
-                .with_root(std::path::Path::new("/work/repo/sub"));
+                .with_root(std::path::Path::new("/work/repo/sub"))
+                .with_inherited_variables(Vec::<String>::new());
             policy.set_unproven_directories(&set);
             let system = started("/work/repo/sub", "/usr/bin/pwd");
             assert!(!policy.plan_needs_approval(&system), "{set:?}");
@@ -15206,7 +15322,8 @@ five
             let mut sink = RecordingSink::new();
             let mut policy = open_policy(&mut sink)
                 .with_trust(trusting("/work/repo", &["."], &[]))
-                .with_root(std::path::Path::new("/work/repo"));
+                .with_root(std::path::Path::new("/work/repo"))
+                .with_inherited_variables(Vec::<String>::new());
             policy.set_unproven_directories(&set);
             let planted = started("/work/repo", "/work/repo/bin/pwd");
             assert!(policy.plan_needs_approval(&planted), "{set:?}");
@@ -15302,6 +15419,121 @@ five
                 .expect("an endorsed plan runs")
                 .is_trusted(),
             "the audited table proved a call whose program loads what an assignment chose"
+        );
+    }
+
+    /// CMDLINE-8: an audited program that inherits a variable its entry names is not proven, since
+    /// the variable adds options the line does not show: BSD grep puts `GREP_OPTIONS` in front of
+    /// its arguments, so `GREP_OPTIONS=-S` makes `grep -r X src` follow a link out of `src`.
+    /// Rejects a proof read off the line alone. The variable is matched without regard to case on
+    /// Windows, which gives grep `grep_options` as `GREP_OPTIONS`, and as written elsewhere, where
+    /// `grep_options` is another variable. A variable no entry names, or one named for another
+    /// program, leaves the proof alone. A policy told nothing about what is inherited proves
+    /// nothing, even for a program whose entry names no variable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_audited_program_inheriting_a_variable_its_entry_names_is_not_proven() {
+        let line = plan_of(vec![step_named("grep", &["-r", "TODO", "src"])]);
+        let judged = |inherited: Option<&[&str]>| {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink)
+                .with_trust(trusting("/work", &["."], &[]))
+                .with_root(std::path::Path::new("/work"));
+            if let Some(names) = inherited {
+                policy.set_inherited_variables(names.iter().copied());
+            }
+            policy.plan_needs_approval(&line)
+        };
+        assert!(!judged(Some(&[])), "the control, nothing inherited, asked");
+        assert!(
+            !judged(Some(&["HOME", "PATH", "LANG"])),
+            "a variable no entry names cost the line its proof"
+        );
+        assert!(
+            judged(Some(&["GREP_OPTIONS"])),
+            "grep inheriting GREP_OPTIONS ran unasked"
+        );
+        assert_eq!(
+            judged(Some(&["grep_options"])),
+            cfg!(windows),
+            "grep_options is GREP_OPTIONS exactly where the host folds case"
+        );
+        assert!(
+            !judged(Some(&["POSIXLY_CORRECT"])),
+            "POSIXLY_CORRECT, which changes no reading the table proves, cost grep its proof"
+        );
+        assert!(
+            judged(None),
+            "a policy told nothing about the environment proved a line"
+        );
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_trust(trusting("/work", &["."], &[]))
+            .with_root(std::path::Path::new("/work"));
+        assert!(
+            policy.plan_needs_approval(&plan_of(vec![step_named("wc", &["-l", "a.md"])])),
+            "a policy told nothing about the environment proved wc, whose entry names no variable"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+        policy.set_inherited_variables(["GREP_OPTIONS"]);
+        assert!(
+            !policy.plan_needs_approval(&plan_of(vec![step_named("wc", &["-l", "a.md"])])),
+            "a variable only grep reads cost wc its proof"
+        );
+        let piped = plan_of(vec![
+            step_named("cat", &["a.md"]),
+            step_named("grep", &["TODO"]),
+        ]);
+        assert!(
+            policy.plan_needs_approval(&piped),
+            "a pipeline with a grep stage inheriting GREP_OPTIONS ran unasked"
+        );
+        policy.endorse_plan(&piped);
+        assert!(
+            !policy.before_plan(&piped).expect("runs").is_trusted(),
+            "a grep stage inheriting GREP_OPTIONS was labelled from what it read"
+        );
+    }
+
+    /// CMDLINE-8 and PATH-001: the table is asked about the name of the file a program resolved
+    /// to, taken from the path before it is text. A system directory whose name is not text leaves
+    /// `wc` its entry, and a file whose own name is not text gives no name to look up, while
+    /// `wc\u{FFFD}`, which is text and is the name its lossy rendering spells, is looked up as
+    /// written. No entry has either name today, so only the name, and not the answer, tells a
+    /// lossy lookup apart.
+    #[cfg(unix)]
+    #[test]
+    fn an_audited_name_is_taken_from_the_path_before_it_is_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let resolved_to = |bytes: &[u8]| {
+            let mut step = step_named("wc", &["-l", "a.md"]);
+            step.resolved = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+            step.started_as = step.resolved.clone();
+            plan_of(vec![step])
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+        assert!(
+            !policy.plan_needs_approval(&resolved_to(b"/usr/bin/wc")),
+            "the control, wc under a directory whose name is text, asked"
+        );
+        assert!(
+            !policy.plan_needs_approval(&resolved_to(b"/opt/\xff/bin/wc")),
+            "wc under a directory whose name is not text lost its entry"
+        );
+        assert_eq!(
+            audited_name(std::path::Path::new(std::ffi::OsStr::from_bytes(
+                b"/usr/bin/wc\xff"
+            ))),
+            None,
+            "a file name that is not text was given a name to look up"
+        );
+        assert_eq!(
+            audited_name(std::path::Path::new("/usr/bin/wc\u{FFFD}")),
+            Some("wc\u{FFFD}"),
+            "the name a lossy rendering of wc\\xff spells was not looked up as written"
         );
     }
 
@@ -15481,7 +15713,8 @@ five
                 &[".", "/work"],
                 &["vendor", "/work/project/shared/fetched.json"],
             ))
-            .with_root(std::path::Path::new("/work/project"));
+            .with_root(std::path::Path::new("/work/project"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let through_the_directory_above =
             reading_in("/work/project", "/work/project/vendor/lib.js");
@@ -15527,7 +15760,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/project", &[".", "/work"], &["vendor"]))
-            .with_root(std::path::Path::new("/work/project"));
+            .with_root(std::path::Path::new("/work/project"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let the_root_itself = reading_in("/work/project", "/work/project");
         assert!(
@@ -15560,7 +15794,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/project", &["."], &[]))
-            .with_root(std::path::Path::new("/work/project"));
+            .with_root(std::path::Path::new("/work/project"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let the_directory_above = reading_in("/work/project", "/work");
         assert!(
@@ -15591,7 +15826,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/project", &[".", "/work"], &[]))
-            .with_root(std::path::Path::new("/work/project"));
+            .with_root(std::path::Path::new("/work/project"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let the_directory_above = reading_in("/work/project", "/work");
         assert!(
@@ -15612,7 +15848,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trusting("/work/../work/project", &["."], &[]))
-            .with_root(std::path::Path::new("/work/../work/project"));
+            .with_root(std::path::Path::new("/work/../work/project"))
+            .with_inherited_variables(Vec::<String>::new());
 
         let climbing = reading_in("/work/../work/project", "/work/../work/project/src/main.rs");
         assert!(
@@ -15934,7 +16171,9 @@ five
     #[test]
     fn a_line_that_writes_is_asked_about_even_when_its_steps_are_vouched_for() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/echo", &["x"]));
 
         let plain = plan_of(vec![step_named("echo", &["x"])]);
@@ -15967,6 +16206,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(echo *)"]));
         policy.remember_command(vouched("/usr/bin/echo", &["x"]));
         policy.recall(recalling(&hook));
@@ -16003,7 +16243,9 @@ five
     #[test]
     fn private_input_asks_even_for_a_vouched_line() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/cat", &[]));
 
         let plain = plan_of(vec![step_named("cat", &[])]);
@@ -16037,6 +16279,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(cat *)"]));
 
         let mut reading = step_named("cat", &[]);
@@ -16062,6 +16305,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(mail *)"]));
         let line = || {
             plan_of(vec![step_named(
@@ -16671,6 +16915,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git log)"]));
 
         assert!(
@@ -16693,6 +16938,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git log)"]));
 
         assert!(
@@ -16729,7 +16975,9 @@ five
     #[test]
     fn one_unvouched_step_makes_the_whole_lines_output_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let line = plan_of(vec![step_named("git", &["log"]), step_named("wc", &["-l"])]);
@@ -16749,7 +16997,9 @@ five
     #[test]
     fn output_of_a_line_whose_every_step_was_vouched_for_is_trusted_and_still_private() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         policy.remember_command(vouched("/usr/bin/wc", &["-l"]));
 
@@ -16837,7 +17087,9 @@ five
     #[test]
     fn a_vouched_line_fed_content_nobody_vouched_for_prints_untrusted_output() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/sed", &["-n", "2p"]));
 
         let bare = plan_of(vec![step_named("sed", &["-n", "2p"])]);
@@ -16865,7 +17117,9 @@ five
     #[test]
     fn a_vouched_line_fed_content_the_user_vouched_for_still_prints_trusted_output() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/sed", &["-n", "2p"]));
 
         let mut fed = plan_of(vec![step_named("sed", &["-n", "2p"])]);
@@ -16884,7 +17138,9 @@ five
     #[test]
     fn a_reference_fed_to_a_vouched_line_is_put_to_a_person() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/sed", &["-n", "2p"]));
 
         let mut page = plan_of(vec![step_named("sed", &["-n", "2p"])]);
@@ -16909,7 +17165,9 @@ five
     #[test]
     fn a_vouched_line_is_asked_about_when_it_runs_outside_the_root() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         assert!(
@@ -16934,7 +17192,9 @@ five
     #[test]
     fn output_of_a_vouched_line_run_outside_the_root_is_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let elsewhere = crate::command::Plan {
@@ -16957,7 +17217,9 @@ five
     #[test]
     fn an_entry_given_outside_the_root_does_not_cover_the_same_line_at_the_root() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched_in("/usr/bin/sh", &["check.sh"], "/work/sub"));
 
         let in_sub = crate::command::Plan {
@@ -16983,7 +17245,9 @@ five
     #[test]
     fn output_at_the_root_of_a_line_vouched_for_outside_it_is_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched_in("/usr/bin/sh", &["check.sh"], "/work/sub"));
 
         let at_the_root = plan_of(vec![step_named("sh", &["check.sh"])]);
@@ -17003,7 +17267,9 @@ five
     #[test]
     fn an_entry_given_outside_the_root_grants_both_things_in_that_tree() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched_in("/usr/bin/make", &["check"], "/work/sub"));
 
         let in_sub = crate::command::Plan {
@@ -17029,7 +17295,9 @@ five
     #[test]
     fn an_entry_does_not_cover_a_directory_below_the_one_it_names() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched_in("/usr/bin/sh", &["check.sh"], "/work/sub"));
 
         let deeper = crate::command::Plan {
@@ -17053,7 +17321,9 @@ five
     #[test]
     fn a_remembered_line_is_still_asked_about_outside_the_root_when_nothing_is_vouched_for() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         assert!(
             !policy.plan_needs_approval(&a_plan()),
@@ -17077,7 +17347,9 @@ five
     #[test]
     fn a_vouched_line_carrying_an_environment_assignment_is_asked_about() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         assert!(
@@ -17099,7 +17371,9 @@ five
     #[test]
     fn output_of_a_vouched_line_carrying_an_environment_assignment_is_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let tampered = with_an_assignment();
@@ -17137,7 +17411,9 @@ five
     #[test]
     fn a_vouched_line_carrying_an_expansion_is_asked_about() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         assert!(
@@ -17157,7 +17433,9 @@ five
     #[test]
     fn output_of_a_vouched_line_carrying_an_expansion_is_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let bare = a_plan();
@@ -17188,6 +17466,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git log)"]));
 
         assert!(
@@ -17206,7 +17485,9 @@ five
     #[test]
     fn a_remembered_line_carrying_an_expansion_is_asked_about_and_offered_no_key() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         assert!(
             !policy.plan_needs_approval(&a_plan()),
@@ -17218,7 +17499,9 @@ five
         );
 
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&with_an_expansion()));
         assert!(policy.plan_needs_approval(&with_an_expansion()));
 
@@ -17319,7 +17602,9 @@ five
     #[test]
     fn a_vouch_does_not_cover_a_binary_that_only_renders_the_same_way() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(crate::programs::Command::new(
             unrenderable_binary(0xff),
             Vec::new(),
@@ -17343,7 +17628,9 @@ five
     #[test]
     fn an_endorsement_is_not_redeemable_by_a_binary_that_only_renders_the_same_way() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.endorse_plan(&running_the_binary(0xff));
         assert!(
             policy.before_plan(&running_the_binary(0xfe)).is_err(),
@@ -17380,7 +17667,9 @@ five
     #[test]
     fn a_line_remembered_past_the_session_is_not_asked_about() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(
             policy.plan_needs_approval(&a_plan()),
             "a fresh session had something remembered before it was handed a record"
@@ -17418,7 +17707,9 @@ five
         ]);
 
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(record.clone());
         assert!(
             !policy.plan_needs_approval(&labelled),
@@ -17429,6 +17720,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .holding(Confidentiality::Private);
         policy.recall(record);
         assert!(
@@ -17458,7 +17750,9 @@ five
         record.record_scope(scope, "an-earlier-session");
 
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(record);
         for words in [
             ["pr", "view"],
@@ -17492,7 +17786,9 @@ five
     #[test]
     fn output_of_a_line_remembered_past_the_session_is_still_untrusted_and_private() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         let label = label_of(&mut policy, &a_plan());
         assert_eq!(label.integrity, Integrity::Untrusted);
@@ -17509,7 +17805,9 @@ five
     #[test]
     fn a_binary_asked_about_under_two_argument_lists_is_one_whose_arguments_have_varied() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         let first = plan_of(vec![step_named("git", &["commit", "-m", "first"])]);
         let second = plan_of(vec![step_named("git", &["commit", "-m", "second"])]);
         assert!(
@@ -17525,7 +17823,9 @@ five
     #[test]
     fn a_line_asked_about_again_unchanged_has_not_varied() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.asked_about(&a_plan());
         assert!(!policy.arguments_have_varied(&a_plan()));
     }
@@ -17538,7 +17838,9 @@ five
     #[test]
     fn a_line_the_rules_are_never_read_for_is_one_no_pattern_would_answer() {
         let mut sink = RecordingSink::new();
-        let policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(policy.a_rule_could_answer(&a_plan()));
 
         let mut writing = a_plan();
@@ -17563,7 +17865,9 @@ five
     #[test]
     fn a_line_asked_about_is_not_thereby_vouched_for_or_remembered() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.asked_about(&a_plan());
         assert!(
             policy.plan_needs_approval(&a_plan()),
@@ -17578,7 +17882,9 @@ five
     #[test]
     fn a_line_remembered_past_the_session_vouches_for_nothing() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         assert!(!policy.plan_needs_approval(&a_plan()));
         assert!(
@@ -17593,7 +17899,9 @@ five
     #[test]
     fn a_remembered_line_fed_private_input_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         let mut fed = a_plan();
         fed.stdin = Some(Label::new(
@@ -17617,6 +17925,7 @@ five
             let mut sink = RecordingSink::new();
             let mut policy = open_policy(&mut sink)
                 .with_root(std::path::Path::new("/work"))
+                .with_inherited_variables(Vec::<String>::new())
                 .with_programs(crate::programs::TrustedPrograms::from_iter([vouched(
                     "/usr/bin/git",
                     &["apply"],
@@ -17640,7 +17949,9 @@ five
     #[test]
     fn a_remembered_line_fed_a_reference_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         let mut fed = a_plan();
         assert!(
@@ -17657,7 +17968,9 @@ five
     #[test]
     fn no_standing_answer_is_offered_for_a_line_fed_a_reference() {
         let mut sink = RecordingSink::new();
-        let policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(policy.may_remember(&a_plan()));
         let mut fed = a_plan();
         fed.stdin = Some(Label::untrusted_public());
@@ -17674,6 +17987,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_programs(crate::programs::TrustedPrograms::from_iter([vouched(
                 "/usr/bin/git",
                 &["apply"],
@@ -17701,6 +18015,7 @@ five
         open_policy(sink)
             .with_trust(trust)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
     }
 
     fn a_plain_line() -> crate::command::Plan {
@@ -18075,6 +18390,38 @@ five
         assert!(!held("notes.md"), "the control: a relative word asked");
     }
 
+    /// RUN-5 and CMDLINE-8: a held `grep -r` over a distrusted file runs on the directory's
+    /// answer only on its read proof, since the line names a distrusted path. Where grep inherits
+    /// `GREP_OPTIONS` the proof is gone, so the named-path check decides and the line is asked
+    /// about, though nothing else about it changed. A variable no entry names is the control that
+    /// keeps the proof and the answer. Rejects a held road that reads the proof off the line
+    /// without the environment.
+    #[test]
+    fn a_held_read_of_a_distrusted_path_is_asked_about_where_it_inherits_a_listed_variable() {
+        let judged = |inherited: &[&str]| {
+            let mut sink = RecordingSink::new();
+            let mut policy = held_line_policy(
+                &mut sink,
+                trusting_and_allowing_confined_lines(&["fetched.md"]),
+            );
+            policy.set_inherited_variables(inherited.iter().copied());
+            let line = plan_of(vec![step_named("grep", &["-r", "TODO", "fetched.md"])]);
+            let asked = policy.plan_needs_approval_held(&line, &[], Containment::Held);
+            (asked, policy.answered_by_directory_trust())
+        };
+        assert_eq!(
+            judged(&["HOME", "PATH"]),
+            (false, true),
+            "the control: a held proven read of a distrusted path asked"
+        );
+        assert_eq!(
+            judged(&["GREP_OPTIONS"]),
+            (true, false),
+            "a held grep over a distrusted path that inherits GREP_OPTIONS ran on the directory's \
+             answer"
+        );
+    }
+
     /// RUN-5, TRUST-4: a held line the audited table proves read-only is not asked about the paths
     /// it names, because it copies nothing: `cat /etc/hosts` and `ls /usr/lib` name paths outside
     /// the root with no rule and run unasked, and what they print keeps the label of the paths they
@@ -18297,7 +18644,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(trust.clone())
-            .with_root(&working_in);
+            .with_root(&working_in)
+            .with_inherited_variables(Vec::<String>::new());
         assert!(
             policy.plan_needs_approval_held(&line(), &[], Containment::Held),
             "the answer given for /work-\\xff let a line run unasked in /work-\\xfe"
@@ -18309,7 +18657,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(text_trust)
-            .with_root(std::path::Path::new("/work-text"));
+            .with_root(std::path::Path::new("/work-text"))
+            .with_inherited_variables(Vec::<String>::new());
         let mut control = a_plain_line();
         control.directory = std::path::PathBuf::from("/work-text");
         assert!(
@@ -18347,7 +18696,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_trust(moved)
-            .with_root(std::path::Path::new("/other"));
+            .with_root(std::path::Path::new("/other"))
+            .with_inherited_variables(Vec::<String>::new());
         let mut line = a_plain_line();
         line.directory = std::path::PathBuf::from("/other");
         assert!(
@@ -18380,7 +18730,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_file_authority(authority.rooted_at("/state/c1"))
-            .with_root(std::path::Path::new("/state/c1"));
+            .with_root(std::path::Path::new("/state/c1"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(
             policy.plan_needs_approval_held(&line, &[], Containment::Held),
             "an answer about /work covered the checkout /state/c1"
@@ -18389,7 +18740,8 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_file_authority(authority)
-            .with_root(std::path::Path::new("/work"));
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(
             !policy.plan_needs_approval_held(&a_plain_line(), &[], Containment::Held),
             "the answer stopped covering the working directory it was given for"
@@ -18410,7 +18762,9 @@ five
     #[test]
     fn a_remembered_line_that_asks_for_a_scope_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         assert!(
             !policy.plan_needs_approval_requesting(&a_plan(), &[]),
@@ -18425,7 +18779,9 @@ five
     #[test]
     fn a_host_answer_leaves_a_trail_that_tells_a_yes_from_a_no() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.record_host_answer(&["a.example".to_string(), "b.example".to_string()], true);
         policy.record_host_answer(&["c.example".to_string()], false);
         drop(policy);
@@ -18453,7 +18809,9 @@ five
     #[test]
     fn a_requested_scope_leaves_a_trail() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(policy.plan_needs_approval_requesting(&a_plan(), &["docker"]));
         policy.record_requested_scopes("the planner asked for docker".to_string());
         drop(policy);
@@ -18491,6 +18849,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_programs(crate::programs::TrustedPrograms::from_iter([vouched(
                 "/usr/bin/git",
                 &["apply"],
@@ -18505,7 +18864,9 @@ five
         );
 
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&plan));
         assert!(
             !policy.plan_needs_approval_lent(&plan, &[], &[], held),
@@ -18519,6 +18880,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git *)"]));
         assert!(
             !policy.plan_needs_approval_lent(&plan, &[], &[], held),
@@ -18539,7 +18901,9 @@ five
             let mut plan = plan_of(vec![step_named("git", &["apply"])]);
             plan.line = "git apply MARKER-FROM-THE-PLAN".to_string();
             let mut sink = RecordingSink::new();
-            let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+            let mut policy = open_policy(&mut sink)
+                .with_root(std::path::Path::new("/work"))
+                .with_inherited_variables(Vec::<String>::new());
             assert!(policy.plan_needs_approval_lent(
                 &plan,
                 requested,
@@ -18585,7 +18949,9 @@ five
     #[test]
     fn a_kept_scope_leaves_a_trail_apart_from_a_requested_one() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.record_kept_scopes("a person kept aws at an earlier prompt".to_string());
         drop(policy);
         let events = sink.events();
@@ -18646,7 +19012,9 @@ five
     #[test]
     fn a_remembered_line_that_writes_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         let mut writing = a_plan();
         writing.writes = vec![std::path::PathBuf::from("/work/out.txt")];
         policy.recall(recalling(&writing));
@@ -18662,7 +19030,9 @@ five
     #[test]
     fn a_remembered_line_run_outside_the_root_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         let mut elsewhere = a_plan();
         elsewhere.directory = std::path::PathBuf::from("/work/vendor");
         policy.recall(recalling(&elsewhere));
@@ -18680,6 +19050,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &["Bash(git log)"], &[]));
         policy.recall(recalling(&a_plan()));
         assert!(policy.plan_needs_approval(&a_plan()));
@@ -18695,7 +19066,9 @@ five
     #[test]
     fn a_remembered_line_carrying_an_environment_assignment_is_asked_about_anyway() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&with_an_assignment()));
         assert!(policy.plan_needs_approval(&with_an_assignment()));
         assert!(
@@ -18709,7 +19082,9 @@ five
     #[test]
     fn the_key_is_offered_for_a_line_nothing_refuses_it_for() {
         let mut sink = RecordingSink::new();
-        let policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(policy.may_remember(&a_plan()));
     }
 
@@ -18718,7 +19093,9 @@ five
     #[test]
     fn a_record_handed_over_again_replaces_what_it_held() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.recall(recalling(&a_plan()));
         assert!(!policy.plan_needs_approval(&a_plan()));
         policy.recall(crate::remembered::Remembered::new());
@@ -18747,7 +19124,9 @@ five
     #[test]
     fn a_command_nobody_vouched_for_is_put_to_a_person() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         assert!(policy.plan_needs_approval(&a_plan()));
     }
 
@@ -18756,7 +19135,9 @@ five
     #[test]
     fn a_vouched_command_is_not_asked_about_again() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         assert!(!policy.plan_needs_approval(&a_plan()));
         assert!(
@@ -18770,7 +19151,9 @@ five
     #[test]
     fn vouching_for_one_command_does_not_cover_another_of_the_same_program() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let push = plan_of(vec![step_named("git", &["push"])]);
@@ -18784,7 +19167,9 @@ five
     #[test]
     fn one_unvouched_step_puts_the_whole_line_to_a_person() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let line = plan_of(vec![
@@ -18803,7 +19188,9 @@ five
     #[test]
     fn steps_vouched_for_one_at_a_time_are_covered_when_recombined() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         policy.remember_command(vouched("/usr/bin/head", &["-20"]));
 
@@ -18841,7 +19228,9 @@ five
     #[test]
     fn an_unvouched_step_in_a_recombined_line_is_still_asked_about() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         policy.remember_command(vouched("/usr/bin/head", &["-20"]));
 
@@ -18879,7 +19268,9 @@ five
     #[test]
     fn vouching_does_not_follow_a_name_onto_a_different_binary() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let mut elsewhere = step_named("git", &["log"]);
@@ -18894,7 +19285,9 @@ five
     #[test]
     fn vouching_does_not_follow_a_binary_onto_another_path_it_is_started_by() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         assert!(
             !policy.plan_needs_approval(&a_plan()),
@@ -18916,6 +19309,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(git log *)"]));
         assert!(!policy.plan_needs_approval(&a_plan()));
     }
@@ -18928,6 +19322,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(ls *)"]));
         let mut script = step_named("ls /x", &[]);
         script.resolved = std::path::PathBuf::from("/work/ls /x");
@@ -19121,6 +19516,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &[], &["Bash(curl *)"]));
         let line = plan_of(vec![step_named("curl", &["https://example.com"])]);
 
@@ -20067,6 +20463,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink)
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_permissions(permissions(&[], &["Bash(git *)"], &[]));
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
         assert!(
@@ -20112,7 +20509,9 @@ five
     #[test]
     fn output_of_a_different_command_of_the_same_program_is_untrusted() {
         let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink).with_root(std::path::Path::new("/work"));
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new());
         policy.remember_command(vouched("/usr/bin/git", &["log"]));
 
         let push = plan_of(vec![step_named("git", &["push"])]);
@@ -22456,6 +22855,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = policy_trusting(&mut sink, &["."])
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_scratch(Some(std::path::Path::new("/tmp/bravebot-scratch-1")));
 
         let own = "/tmp/bravebot-scratch-1/workings.txt";
@@ -22492,6 +22892,7 @@ five
         .expect("policy")
         .with_trust(store)
         .with_root(std::path::Path::new("/work"))
+        .with_inherited_variables(Vec::<String>::new())
         .with_scratch(Some(std::path::Path::new("/tmp/bravebot-scratch-1")));
 
         assert!(
@@ -22508,6 +22909,7 @@ five
         let mut sink = RecordingSink::new();
         let mut policy = policy_trusting(&mut sink, &["."])
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_scratch(Some(std::path::Path::new("/tmp/bravebot-scratch-1")));
 
         let fetched = "/tmp/bravebot-scratch-1/fetched.json";
@@ -22543,6 +22945,7 @@ five
         let mut sink = RecordingSink::new();
         let policy = policy_trusting(&mut sink, &["."])
             .with_root(std::path::Path::new("/work"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_scratch(Some(std::path::Path::new("/tmp/bravebot-scratch-1")));
 
         assert!(
@@ -22603,6 +23006,7 @@ five
         .expect("policy")
         .with_trust(store)
         .with_root(std::path::Path::new("/work"))
+        .with_inherited_variables(Vec::<String>::new())
         .with_scratch(Some(std::path::Path::new("/tmp/bravebot-scratch-1")));
 
         assert!(
@@ -22625,6 +23029,7 @@ five
         open_policy(sink)
             .with_trust(store)
             .with_root(std::path::Path::new(r"\\?\C:\work\project"))
+            .with_inherited_variables(Vec::<String>::new())
             .with_scratch(Some(std::path::Path::new(r"\\?\C:\Users\someone\scratch")))
             .with_backslash_separates(true)
     }
@@ -22779,7 +23184,8 @@ five
             let mut sink = RecordingSink::new();
             let mut policy = open_policy(&mut sink)
                 .with_trust(trusting(root, &["."], &["vendor"]))
-                .with_root(std::path::Path::new(root));
+                .with_root(std::path::Path::new(root))
+                .with_inherited_variables(Vec::<String>::new());
             let reading = |operand: &str| reading_in(root, operand);
             assert!(
                 !label_of(

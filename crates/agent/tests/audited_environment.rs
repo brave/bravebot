@@ -1,0 +1,336 @@
+//! CMDLINE-8 through a turn: an audited program that inherits a variable its entry names is put to
+//! the person, and what it printed is not shown to the planner as text.
+//!
+//! # Why each scenario runs in a child
+//!
+//! The policy reads the variables a stage inherits from this process's environment, so the
+//! environment is the input under test. Changing it with `set_var` while the mock model's listener
+//! threads run is not safe, and the environment a runner exports would decide the control. Each
+//! scenario therefore runs in a child of this test binary, started with the environment it needs
+//! and with `GREP_OPTIONS` removed or set before the child starts, and the parent checks the
+//! child's verdict.
+#![cfg(unix)]
+#![allow(clippy::disallowed_methods, reason = "the test starts its own binary")]
+
+use bravebot_agent::RunDecision;
+use bravebot_agent::turn::ROUNDS_BEFORE_WRITING;
+
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+use mock_model::{
+    Scratch, a_scripted_turn, a_turn_with_result_of, reply_with, tool_request, trust_of,
+};
+
+const SCENARIO: &str = "BRAVEBOT_TEST_AUDITED_ENVIRONMENT";
+const LINE: &str = "grep -rl planted .";
+/// What the case sets `GREP_OPTIONS` to. The policy reads only that the variable is set, so the
+/// value is one every grep that reads the variable accepts and that leaves the line's answer as it
+/// was: `-S` is not a GNU option, and a GNU grep from 2.21 to 3.5 reads the variable and exits 2.
+const GREP_OPTIONS: &str = "-i";
+
+/// Whether a turn that asks for `line` once and then lists files for longer than
+/// [`ROUNDS_BEFORE_WRITING`] rounds is told that nothing is written yet (TURN-3).
+fn told_nothing_is_written(work: &std::path::Path, line: &str) -> bool {
+    let mut replies = vec![tool_request(
+        "run",
+        &serde_json::json!({ "command": line }).to_string(),
+    )];
+    replies.extend(
+        (0..ROUNDS_BEFORE_WRITING + 1).map(|_| tool_request("list_files", r#"{"directory":"."}"#)),
+    );
+    replies.push(reply_with("done"));
+    a_scripted_turn(work, replies, RunDecision::reject(), |w| trust_of(w, false))
+        .bodies
+        .iter()
+        .any(|body| body.contains("nothing written yet"))
+}
+
+/// Every `ref:N` a request body names in a `[ref:N]` marker, in order.
+fn references_in(body: &str) -> Vec<String> {
+    body.split("[ref:")
+        .skip(1)
+        .filter_map(|after| {
+            let (number, _) = after.split_once(']')?;
+            (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+                .then(|| format!("ref:{number}"))
+        })
+        .collect()
+}
+
+/// A workspace holding a file the line finds, in a directory of this process's own so that two
+/// runs of the test at once never share or remove each other's files.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
+    let scratch = Scratch::new(&format!("{name}-{}", std::process::id()));
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    std::fs::write(work.join("notes.txt"), "planted\n").expect("notes");
+    (scratch, work)
+}
+
+/// The control, run in a child started without `GREP_OPTIONS`: the line is proven, runs unasked,
+/// the planner reads what it printed, and the turn is told that nothing is written yet.
+fn the_line_is_proven() {
+    let (_scratch, work) = workspace("agent-audited-line-environment-control");
+    let (asked, result) =
+        a_turn_with_result_of(&work, LINE, RunDecision::reject(), |w| trust_of(w, false));
+    assert!(
+        asked.is_empty(),
+        "the control: a line inheriting a variable no entry names was asked about"
+    );
+    assert!(
+        result.contains("notes.txt"),
+        "the control: the planner was not shown what the line printed: {result}"
+    );
+    assert!(
+        told_nothing_is_written(&work, LINE),
+        "the control: a turn that only read through a proven line was not told to write"
+    );
+}
+
+/// The case, run in a child started with `GREP_OPTIONS` set: the line is asked about, refused it
+/// shows the planner nothing, approved its output reaches the planner as a reference, and the turn
+/// counts it as a write tried.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_line_is_not_proven() {
+    let (_scratch, work) = workspace("agent-audited-line-environment-case");
+    let refused = a_scripted_turn(
+        &work,
+        vec![
+            tool_request("run", &serde_json::json!({ "command": LINE }).to_string()),
+            reply_with("done"),
+        ],
+        RunDecision::reject(),
+        |w| trust_of(w, false),
+    );
+    let result = refused.bodies.get(1).cloned().unwrap_or_default();
+    assert_eq!(
+        refused.asked.len(),
+        1,
+        "a line whose grep inherits GREP_OPTIONS ran unasked"
+    );
+    assert_eq!(
+        refused.work.commands, 0,
+        "a line the person refused ran anyway"
+    );
+    assert!(
+        !result.contains("notes.txt"),
+        "a refused line's output reached the planner: {result}"
+    );
+
+    // Approved, the line runs, and what it printed reaches the planner as a reference to a
+    // quarantined slot rather than as text: the proof that would have labelled it from `.` is gone.
+    // The test reads the slot itself, so a line that failed and left only a diagnostic behind a
+    // reference is not taken for one that found the file.
+    let mut turned = a_scripted_turn(
+        &work,
+        vec![
+            tool_request("run", &serde_json::json!({ "command": LINE }).to_string()),
+            reply_with("done"),
+        ],
+        RunDecision::approve(),
+        |w| trust_of(w, false),
+    );
+    let approved = turned.bodies.get(1).cloned().unwrap_or_default();
+    assert_eq!(
+        turned.asked.len(),
+        1,
+        "the approved line was not asked about"
+    );
+    assert_eq!(turned.work.commands, 1, "the approved line did not run");
+    assert!(
+        !turned.work.last_command_failed,
+        "the approved line failed, so its reference holds no answer to test"
+    );
+    let mut sink = bravebot_core::event::RecordingSink::new();
+    let mut policy = bravebot_core::policy::Policy::begin(
+        {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "read what the line printed");
+            routing
+        },
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::none(),
+        &mut sink,
+    )
+    .expect("policy");
+    // The run result names the slot it hands the planner, and that slot, not merely some slot in
+    // the store, has to hold what grep printed.
+    let named = references_in(&approved);
+    assert_eq!(
+        named.len(),
+        1,
+        "the approved line's result did not name exactly one reference: {approved}"
+    );
+    let slot = bravebot_core::slot::SlotId::new(named[0].clone());
+    let quarantine = turned.conversation.quarantine();
+    assert!(
+        quarantine.is_from_command(&slot),
+        "{slot:?}, which the result names, does not hold what a program printed"
+    );
+    let held = quarantine
+        .take_for_reading(&slot)
+        .expect("the slot the result names holds text")
+        .declassify(&policy.authorise_content_release("test", "output"));
+    assert!(
+        held.contains("notes.txt"),
+        "{slot:?}, which the result names, does not hold what grep found: {held:?}"
+    );
+    assert!(
+        approved.contains("[ref:"),
+        "an approved line whose grep inherits GREP_OPTIONS was not quarantined: {approved}"
+    );
+    assert!(
+        !approved.contains("notes.txt"),
+        "an approved line whose grep inherits GREP_OPTIONS showed the planner its output: {approved}"
+    );
+    assert!(
+        !told_nothing_is_written(&work, LINE),
+        "a turn that tried a line whose grep inherits GREP_OPTIONS was told nothing is written"
+    );
+}
+
+/// How long a scenario's child may run before it is stopped and the scenario fails. A scenario runs
+/// three or four turns against a local mock, which take well under a second each.
+const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Runs the child-only test `test` in a child with `GREP_OPTIONS` as `grep_options` says, and fails
+/// with the child's report unless it passed within [`CHILD_DEADLINE`] and said it ran `scenario`.
+/// A child still running at the deadline is killed and reaped, and the failure names the scenario.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
+    // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
+    // is not reading, and reading the report after it ends cannot wait on anything.
+    let scratch = Scratch::new(&format!(
+        "agent-audited-line-environment-{scenario}-report-{}",
+        std::process::id()
+    ));
+    let stdout = scratch.path.join("stdout");
+    let stderr = scratch.path.join("stderr");
+    // A state directory of the test's own and empty, so a `run.scrubEnv` in the person's settings
+    // cannot withhold `GREP_OPTIONS` from the stage and make the case look like the control.
+    let state = scratch.path.join("state");
+    std::fs::create_dir_all(&state).expect("state directory");
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([
+            "--exact",
+            test,
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(SCENARIO, scenario)
+        .env("BRAVEBOT_HOME", &state)
+        .env("BRAVEBOT_UNRELATED_SETTING", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&stdout).expect("stdout file"))
+        .stderr(std::fs::File::create(&stderr).expect("stderr file"));
+    match grep_options {
+        Some(value) => command.env("GREP_OPTIONS", value),
+        None => command.env_remove("GREP_OPTIONS"),
+    };
+    let mut child = command.spawn().expect("child starts");
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("child is waited on") {
+            break Some(status);
+        }
+        if started.elapsed() >= CHILD_DEADLINE {
+            // A child that ended between the poll and the kill is reaped by the wait either way.
+            child.kill().ok();
+            child.wait().ok();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let report = format!(
+        "{}{}",
+        std::fs::read_to_string(&stdout).unwrap_or_default(),
+        std::fs::read_to_string(&stderr).unwrap_or_default()
+    );
+    assert!(
+        status.is_some(),
+        "{scenario}: the child ran past {CHILD_DEADLINE:?} and was stopped: {report}"
+    );
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "{scenario}: {report}"
+    );
+    assert!(
+        report.contains("1 passed"),
+        "{scenario}: the child did not run the test: {report}"
+    );
+    assert!(
+        report.contains(&ran(scenario)),
+        "{scenario}: the child passed without running the scenario: {report}"
+    );
+}
+
+/// The line a child prints once its scenario's assertions have all held.
+fn ran(scenario: &str) -> String {
+    format!("audited-environment scenario {scenario} ran")
+}
+
+/// Whether this process is the child started to run `scenario` with `grep_options`, as
+/// [`in_a_child`] starts it. The scenario tests are ignored, so only a run that asks for them
+/// starts them, and one whose marker or `GREP_OPTIONS` is not the one the driver sets returns
+/// without asserting anything, which the driver test below does not take as the scenario passing.
+fn is_the_child_for(scenario: &str, grep_options: Option<&str>) -> bool {
+    std::env::var(SCENARIO).as_deref() == Ok(scenario)
+        && std::env::var_os("GREP_OPTIONS").as_deref() == grep_options.map(std::ffi::OsStr::new)
+}
+
+/// The control, in the child the driver starts for it. See the driver.
+#[test]
+#[ignore = "run as a child process by the test that prepares its environment"]
+fn child_where_no_listed_variable_is_inherited() {
+    if !is_the_child_for("proven", None) {
+        return;
+    }
+    the_line_is_proven();
+    println!("{}", ran("proven"));
+}
+
+/// The case, in the child the driver starts for it. See the driver.
+#[test]
+#[ignore = "run as a child process by the test that prepares its environment"]
+fn child_where_grep_inherits_grep_options() {
+    if !is_the_child_for("unproven", Some(GREP_OPTIONS)) {
+        return;
+    }
+    the_line_is_not_proven();
+    println!("{}", ran("unproven"));
+}
+
+/// `grep -rl planted .` over a workspace vouched for whole runs unasked and its answer reaches the
+/// planner. With `GREP_OPTIONS` in the environment the same line is asked about, because BSD grep
+/// puts the variable in front of its arguments and the audit is of the arguments alone: under
+/// `GREP_OPTIONS=-S` the walk follows a link out of the tree the line names. A variable no entry
+/// names is the control that keeps the proof. Approved, the line's output reaches the planner as a
+/// reference to a quarantined slot and not as text. Rejects a proof read off the line without the
+/// environment the program is started with, and a run that drops the proof from the prompt but
+/// still labels the output trusted.
+///
+/// TURN-3 asks the same proof whether a `run` line is a write tried, so the line that reads only
+/// leaves the turn told that nothing is written yet, and the same line under `GREP_OPTIONS` counts
+/// as a write tried, declined or not, and the turn is not told. Rejects a classification that
+/// reads the line without the environment, which would tell a turn that tried a line nothing
+/// proves leaves every file alone.
+///
+/// This test always starts both children and checks that each printed that its scenario ran, so
+/// no variable it inherits can make it pass without them.
+#[test]
+fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
+    in_a_child(
+        "child_where_no_listed_variable_is_inherited",
+        "proven",
+        None,
+    );
+    in_a_child(
+        "child_where_grep_inherits_grep_options",
+        "unproven",
+        Some(GREP_OPTIONS),
+    );
+}
