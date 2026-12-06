@@ -1669,6 +1669,7 @@ against them whole. A wrapper added to the table is a decision about both questi
 
 `verified-by: bravebot_core::permissions::the_wrapper_table_answers_each_question_for_exactly_the_programs_it_lists`
 `verified-by: bravebot_core::permissions::a_restricting_rule_covers_the_program_under_a_wrapper`
+`verified-by: bravebot_core::spec::the_program_env_runs_assigns_nothing`
 `verified-by: bravebot_core::permissions::a_restricting_rule_covers_a_program_spelled_with_a_letter_a_volume_folds_to_an_ascii_one`
 `verified-by: bravebot_core::permissions::a_restricting_rule_covers_the_program_however_it_is_cased_or_suffixed`
 `verified-by: bravebot_core::permissions::a_restricting_rule_covers_the_program_under_the_names_windows_ignores`

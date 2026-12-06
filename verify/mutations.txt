@@ -1097,3 +1097,19 @@ replace: crate::compare::is_name(seen) => true
 mutation: Remembered::covers_while reads a private context as public for a scope
 file: crates/core/src/remembered.rs
 replace: some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, public) => some_entry_covers(entries, plan, public) || some_scope_covers(scopes, plan, true)
+
+mutation: env_program runs the second of two assignments as the program, so a deny rule for git does not match env A=1 B-2=3 git push
+file: crates/core/src/permissions.rs
+replace: } else if env_assigns(word) { => } else if env_assigns(word) && at == 0 {
+
+mutation: env_program runs an option it does not read as the program, so a deny rule is matched against what follows env -X
+file: crates/core/src/permissions.rs
+replace: } else if options && env_option(word) && !(assigned && env_assigns(word)) { => } else if false {
+
+mutation: env_program reads options after --, so env -- -u HOME git push is matched as git push
+file: crates/core/src/permissions.rs
+replace: let after_the_options = false; => let after_the_options = true;
+
+mutation: env_program takes -u without the name it unsets, so env -u HOME git push is matched as HOME git push
+file: crates/core/src/permissions.rs
+replace: at += 2; => at += 1;
