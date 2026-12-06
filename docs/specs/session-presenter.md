@@ -100,6 +100,7 @@ The app's own state for a session holds what the view does not: whether a send, 
 `verified-by: bravebot_session_presenter::screen_tests::a_given_up_answer_is_not_rejected_by_a_cancel`
 `verified-by: bravebot_session_presenter::screen_tests::a_cancel_does_not_meet_an_answer_begun_before_it_was_sent`
 `verified-by: bravebot_session_presenter::screen_tests::an_answer_given_up_after_its_question_resolved_reads_as_tapped`
+`verified-by: bravebot_session_bindings::tests::an_approval_given_up_after_its_question_resolved_reads_as_approved`
 `verified-by: bravebot_session_presenter::screen_tests::a_send_clears_the_last_problem_and_a_refused_one_says_why`
 
 <a id="PRESENT-6"></a>
@@ -120,6 +121,8 @@ The card above the composer is the trust question's while the view awaits trust 
 `verified-by: bravebot_session_presenter::screen_tests::the_trust_card_follows_the_status_and_one_that_does_not_read_says_start_a_new_session`
 `verified-by: bravebot_session_presenter::screen_tests::a_yes_waits_until_its_card_is_read_to_the_end_and_a_no_never_waits`
 `verified-by: bravebot_session_presenter::screen_tests::an_answer_is_checked_against_the_card_when_it_is_made`
+`verified-by: bravebot_session_bindings::tests::an_answer_goes_to_the_request_the_card_showed_and_none_works_in_the_background`
+`verified-by: bravebot_session_bindings::tests::each_answer_is_checked_against_the_card_when_the_platform_asks_for_it`
 
 <a id="PRESENT-8"></a>
 ### PRESENT-8: a connection that may answer nothing is offered no control
@@ -131,7 +134,7 @@ A connection whose answers are empty, which is a paired device's with a `read` g
 <a id="PRESENT-9"></a>
 ### PRESENT-9: each row is a display model that keeps what it was released under
 
-Each row of the transcript is a display model by its stable id. Released content keeps its label, with both axes, its origin and its reach, in fields of their own that content cannot write into, and its preview is drawn line by line with the count of lines. A question's row is a summary and never answers: it waits while unresolved, and once resolved says the answer this device recorded, the agent's questions as answered and anything else as resolved where none was recorded. A call is done or failed once it finishes; a call that started runs only while a turn runs and it is in the last row's turn, and otherwise it never finished, so nothing reads as running once the view has ended. The calls made are the rows of a tool's start or finish whose payload reads, in order. A session with no row and none left out is empty, and only an empty idle session with nothing being sent offers suggestions. An empty session that has not ended and does not await its trust answer is fresh, so a new session asked for on it only goes back to it; the count of rows the view left out is said above the first row kept. The title is the session's first prompt on one line, from the sessions list where it has one and otherwise from the first prompt row. The sessions list is asked again only when a fact it shows of the session changes: its status, the request waiting, whether the view ended and whether it holds a prompt.
+Each row of the transcript is a display model by its stable id. Released content keeps its label, with both axes, its origin and its reach, in fields of their own that content cannot write into, and its preview is drawn line by line with the count of lines. A question's row is a summary and never answers: it waits while unresolved, and once resolved says the answer this device recorded, the agent's questions as answered and anything else as resolved where none was recorded. A call is done or failed once it finishes; a call that started runs only while a turn runs and it is in the last row's turn, and otherwise it never finished, so nothing reads as running once the view has ended. The calls made are the rows of a tool's start or finish whose payload reads, in order. A session with no row and none left out is empty, and only an empty idle session with nothing being sent offers suggestions. An empty session that has not ended and does not await its trust answer is fresh, so a new session asked for on it only goes back to it; the count of rows the view left out is said above the first row kept. The title is the session's first prompt on one line, from the sessions list where it has one and otherwise from the first prompt row. A session's row in the sessions list is worked out again, and the drawer told, only when a fact it shows of the session changes: its status, the request waiting, whether the view ended and whether it holds a prompt. Asking the host for the list again is the platform's to do.
 
 `verified-by: bravebot_session_presenter::screen_tests::released_content_keeps_its_label_origin_and_reach`
 `verified-by: bravebot_session_presenter::screen_tests::a_question_row_says_the_answer_this_device_recorded`
@@ -185,6 +188,7 @@ The app's own state holds the person's answer so far to each of the agent's ques
 
 `verified-by: bravebot_session_presenter::screen_tests::what_a_question_card_shows_is_what_is_sent`
 `verified-by: bravebot_session_presenter::screen_tests::a_question_card_takes_only_its_own_choices_and_a_new_request_starts_fresh`
+`verified-by: bravebot_session_bindings::tests::the_answers_sent_are_the_ones_the_card_shows`
 
 <a id="PRESENT-15"></a>
 ### PRESENT-15: the drawer shows the newest list and puts the newest pick on screen
@@ -196,6 +200,7 @@ Each request for the list of sessions, and each pick of a session to open or a n
 `verified-by: bravebot_session_presenter::screen_tests::a_failed_open_is_said_until_the_drawer_opens_and_a_fresh_session_is_not_made_twice`
 `verified-by: bravebot_session_presenter::screen_tests::a_held_session_is_listed_as_its_view_says`
 `verified-by: bravebot_session_presenter::screen_tests::an_ended_session_is_not_listed_as_waiting_for_an_answer`
+`verified-by: bravebot_session_bindings::tests::the_drawer_lists_opens_and_says_what_failed`
 
 ## Known costs
 

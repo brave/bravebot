@@ -6,7 +6,10 @@ governs:
   - crates/session-bindings/Cargo.toml
   - crates/session-bindings/src/lib.rs
   - crates/session-bindings/src/ffi.rs
+  - crates/session-bindings/src/ffi/screens.rs
   - crates/session-bindings/src/objects.rs
+  - crates/session-bindings/src/objects/drawer.rs
+  - crates/session-bindings/src/objects/presenter.rs
   - crates/session-bindings/src/bridge.rs
   - crates/session-bindings/src/tests.rs
   - contrib/check-bindings.py
@@ -15,7 +18,7 @@ documented-by: none (internal: no phone app calls the bindings yet, and nothing 
 
 ## Scope
 
-`bravebot-session-bindings` is the phone's session client as the Kotlin and Swift apps call it, through UniFFI: the client and the link of [session-client.md](session-client.md), the values the platform sees, and the interfaces the platform implements, which are its connection, its storage, its connector, its read queue, its signer and its listeners. Each rule of the client and the link is the core's; this spec covers what the bindings add to cross to the platform.
+`bravebot-session-bindings` is the phone's session client as the Kotlin and Swift apps call it, through UniFFI: the client and the link of [session-client.md](session-client.md), the values the platform sees, the screens of [session-presenter.md](session-presenter.md) and the chat presenter that tells the platform each of them, and the interfaces the platform implements, which are its connection, its storage, its connector, its read queue, its signer and its listeners. Each rule of the client and the link is the core's; this spec covers what the bindings add to cross to the platform.
 
 Not here: the Swift bindings, which are generated from the same library with the iOS app, and compiling the Kotlin, which needs the Android app's Gradle build. The release build compiles this crate with the rest of the workspace and ships none of it; building it beside the shipped binaries turns on no feature of a crate they link, which was measured when it was added, comparing the features a whole-workspace build resolves with and without it.
 
@@ -34,7 +37,7 @@ Each exported object wraps the core's own and passes each call through: a `Link`
 <a id="BIND-2"></a>
 ### BIND-2: a payload crosses as the JSON value the bridge sent, whole
 
-A row's payload and a question's payload reach the platform as the JSON value the bridge sent, written out again in `data_json`, whole, though its keys may be in another order, and nothing in the bindings reads them or branches on them. The answers to a question cross the other way as a JSON array, which the core reads with its own reader of answers; text that is not a JSON array is refused as unsupported, and nothing is sent. A send through the link is kept through the platform's storage before its line is written, as the link keeps every send.
+A row's payload and a question's payload reach the platform as the JSON value the bridge sent, written out again in `data_json`, whole, though its keys may be in another order, and the bindings' own code does not read them or branch on them: a payload is read only through the presenter crate, for the screens it works out. The answers to a question cross the other way as a JSON array, which the core reads with its own reader of answers; text that is not a JSON array is refused as unsupported, and nothing is sent. A send through the link is kept through the platform's storage before its line is written, as the link keeps every send.
 
 `verified-by: bravebot_session_bindings::tests::a_view_carries_its_payloads_whole_and_a_send_is_kept_before_it_is_written`
 `verified-by: bravebot_session_bindings::tests::answers_that_are_not_a_json_array_are_refused_without_sending`
@@ -66,7 +69,7 @@ The core runs a request's deadline, its keepalive and the link's waits on the th
 <a id="BIND-5"></a>
 ### BIND-5: UniFFI's unsafe code stays in three modules of this crate
 
-The crate root denies unsafe code, so the compiler refuses it in any module that does not allow it. UniFFI's scaffolding, its derives and its exports write extern functions and unsafe impls, and the modules that hold them, `setup`, `ffi` and `objects`, are the ones that allow unsafe code, each by name with the reason.
+The crate root denies unsafe code, so the compiler refuses it in any module that does not allow it. UniFFI's scaffolding, its derives and its exports write extern functions and unsafe impls, and the modules that hold them, `setup`, `ffi` and `objects`, are the ones that allow unsafe code, each by name with the reason. The screens' values are a module within `ffi`, and the chat presenter and the drawer object are modules within `objects`, so each is under its parent's allowance and no other module has one.
 
 `verified-by: bravebot_cli::unsafe_code::every_crate_root_says_what_it_does_about_unsafe`
 `verified-by: bravebot_cli::unsafe_code::a_crate_that_exempts_nothing_forbids_rather_than_denies`
@@ -78,8 +81,31 @@ The bindings depend on UniFFI with only `macro-scaffolding`, pinned exactly, and
 
 `verified-by: by-construction (contrib/check-bindings.py, which make check-mobile runs after its own selftest of the comparison, the library's path and the declarations)`
 
+<a id="BIND-7"></a>
+### BIND-7: the presenter tells the platform each chat screen in order, and acts on the view's request
+
+The bindings export the presenter's screens as the platform sees them, each value converted from the presenter's with nothing added or decided: the chat screen, the sessions list and the connection screen, and the chat screen in each state its card and its composer can be in, for the apps' screenshot tests. A chat presenter holds the app's own state for one open session. It tells the platform the chat screen at once and each time the session's view or that state changes, with the rows as changes to the rows it told the platform last, one screen at a time and in the order the screens were made. It tells the platform outside every lock it holds, so the platform's listener may call back into it: a screen that call makes is told after the one being told, on the thread telling it. A screen the platform's listener throws on is lost, and the next is told as changes to the rows it would have held. The rows it gives a platform that draws the screen again are those of the last screen it told, never of one still queued. It is made knowing whether the app is in the foreground. An action whose call the platform gives up before it returns, as when a coroutine is cancelled, ends as one of unknown outcome, so the control it held back works again. The client may still hold an answer to a numbered question given up so, until its reply or its deadline, and refuses another to it until then: a tap on that question's card sends nothing and says nothing, and a tap made once the client has let the first go is sent. A send, a cancel, a close on the host, a new session and a pick are not checked against the screen: the platform offers each only where the screen says it is offered, and the client and the host refuse one the connection may not make. A cancel names no turn of its own: the client names the turn on screen, or none while a send is unanswered or the view is not current. A send goes through the link, which keeps it before its line is written, and the presenter returns whether the host accepted it, so the platform takes the sent text off its field. An answer goes to the request the card showed, and how each action ended is held as the app's own state, so the next screen says it. The platform reports what only it can measure or hold: that a card has been read to its end, each choice taken and each change of the text typed for one of the agent's questions. The presenter builds the answers it sends from what the card shows, so the platform builds no answer of its own. A sessions presenter asks the host for its sessions and opens or makes the one the person picks, holding the drawer's order of those requests, and tells the platform the drawer each time it changes, in order: the session on screen when it is made, and each session it opens, it watches, and it tells the drawer again when a fact the list shows of one of them changes. It returns a session only where it goes on screen, so the platform never decides which of two picks wins. Once the app leaves the session, the presenter tells it nothing more, not even the screen of an action that ends after it left.
+
+`verified-by: bravebot_session_bindings::tests::the_presenter_tells_the_screen_with_its_rows_as_changes_and_sends_through_the_link`
+`verified-by: bravebot_session_bindings::tests::an_answer_goes_to_the_request_the_card_showed_and_none_works_in_the_background`
+`verified-by: bravebot_session_bindings::tests::an_answer_the_client_will_not_send_says_why_and_sends_nothing`
+`verified-by: bravebot_session_bindings::tests::an_answer_begun_for_a_card_that_went_says_so`
+`verified-by: bravebot_session_bindings::tests::the_fixtures_are_exported_whole`
+`verified-by: bravebot_session_bindings::tests::the_answers_sent_are_the_ones_the_card_shows`
+`verified-by: bravebot_session_bindings::tests::the_drawer_lists_opens_and_says_what_failed`
+`verified-by: bravebot_session_bindings::tests::a_listener_may_call_back_into_the_presenter`
+`verified-by: bravebot_session_bindings::tests::an_action_given_up_before_it_returns_leaves_its_control_working`
+`verified-by: bravebot_session_bindings::tests::the_rows_drawn_again_are_those_of_the_last_screen_told`
+`verified-by: bravebot_session_bindings::tests::each_answer_is_checked_against_the_card_when_the_platform_asks_for_it`
+`verified-by: bravebot_session_bindings::tests::starting_an_answer_makes_the_cards_check_itself`
+`verified-by: bravebot_session_bindings::tests::a_cancel_goes_as_the_client_names_it_and_says_what_it_did`
+`verified-by: bravebot_session_bindings::tests::a_presenter_left_tells_nothing_more`
+`verified-by: bravebot_session_bindings::tests::a_presenter_left_mid_call_or_mid_telling_tells_nothing_more`
+`verified-by: bravebot_session_bindings::tests::the_drawer_follows_the_session_on_screen_from_the_start`
+
 ## Known costs
 
+- **A trust answer given up is not held.** The client keeps no record of a trust reply in flight, so a second tap on the trust card sends a second reply. The host takes the first answer to a question and refuses a later one, so the second is refused and said, and decides nothing.
 - **The Kotlin is generated, not compiled.** `make check-mobile` rejects the patterns known not to compile, and compiling it waits for the Android app's Gradle build, so another pattern UniFFI writes that Kotlin refuses is found then.
 - **A release build aborts on a panic.** The workspace's release profile sets `panic = "abort"`, so in a library built with it, a throw in one of the platform's interfaces that returns no error, which UniFFI makes a panic, ends the app where a test build catches it. The app's own build of the library decides its profile, with the Android app's Gradle build.
 - **Each timer starts a thread.** The core keeps no timer of its own, so the bindings keep one thread per timer, the link's and each pairing's, which waits for the next wait to fall due and stops when the timer is dropped.
