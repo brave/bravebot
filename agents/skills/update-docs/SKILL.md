@@ -119,15 +119,15 @@ A change to this skill is a separate pull request from its own worktree, never p
 
 ### Waiting for the checks and the review
 
-The pull request is not finished when it is opened. It is finished when its checks have passed and netzenbot-reviewer has reviewed the current head and asks for nothing, or one of the limits below ends the wait. Use [pr-fix](../pr-fix/SKILL.md) for each step, from the worktree. Below, `...` stands for `python3 <clone>/agents/skills/pr-fix/pr-fix.py`, where `<clone>` is the main clone, as pr-fix says. The `run` arguments are the ones pr-fix gives for each step.
+The pull request is not finished when it is opened. It is finished when its checks have passed and a reviewer has reviewed the current head and asks for nothing, or one of the limits below ends the wait. Use [pr-fix](../pr-fix/SKILL.md) for each step, from the worktree. Below, `...` stands for `python3 <clone>/agents/skills/pr-fix/pr-fix.py`, where `<clone>` is the main clone, as pr-fix says. The `run` arguments are the ones pr-fix gives for each step.
 
-1. `... review <pr>` asks netzenbot-reviewer for a review of the head.
+1. `... review <pr>` asks each account that has reviewed the pull request, else netzenbot-reviewer, for a review of the head.
 2. `... ci <pr> --wait` with `deadline_seconds: 600`. Repeat it until no check is pending. Exit 3 means a reviewer wrote feedback while it waited: run `... comments <pr>` and do a fix round before waiting again.
-3. Read the verdict with `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,reviews,reviewRequests`. Only a review by netzenbot-reviewer made at `headRefOid` counts, since a push makes every earlier review a review of different code. A `PENDING` or `DISMISSED` review is ignored. The verdict is:
-   - approved: `APPROVED`, or `COMMENTED` with none of the reviewer's threads open in `... comments <pr>`. The wait is over.
-   - changes: `CHANGES_REQUESTED`, or `COMMENTED` with a thread of the reviewer's open. Do a fix round.
-   - pending: no counted review at the head. Poll in one `run` call that reads the verdict and sleeps 10 seconds in a loop until a counted review exists or 590 seconds have passed, then read it and call again.
+3. Read the verdict with `gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,author,reviews,reviewRequests`. A review counts when it was submitted at `headRefOid` by an account that is not the pull request's `author` and is not a bot (a login ending in `[bot]`). A push makes every earlier review a review of different code. A `PENDING` or `DISMISSED` review is ignored. The reviewers are the accounts, other than the author and bots, that have submitted a review of any head; `... review <pr>` asks each of them again after a push. A reviewer has answered when it has a counted review at `headRefOid` and is not a user in `reviewRequests`. Take each answered reviewer's latest review. The verdict is the first of these that matches, so a request for changes from one account decides it whatever another account approved, and an approval waits for every reviewer:
    - closed: the state is not `OPEN`. Stop and report.
+   - changes: an answered reviewer's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>`. Do a fix round.
+   - pending: some reviewer has not answered, or no account has reviewed yet. Poll in one `run` call that reads the verdict and sleeps 10 seconds in a loop until every reviewer has answered or 590 seconds have passed, then read it and call again.
+   - approved: every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open. The wait is over.
 4. A fix round follows pr-fix steps 3 to 7 with `... start <pr>`: fix each failing check and make the change each open comment asks for and nothing beside it, commit the fixes as one new commit and never amend, `... push <pr>`, post a reply under each thread with `... reply`, and never resolve a thread. A comment that is mistaken, or that asks for something outside the pull request's changes, gets a reply and no change. Then go back to step 1.
 
 Stop and report what is left when:

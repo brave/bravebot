@@ -583,25 +583,81 @@ def test_all_lists_the_open_pull_requests_of_the_configured_user():
         assert gh[gh.index("--author") + 1] == "netzenbot" and gh[gh.index("--repo") + 1] == "brave/bravebot", gh
 
 
-def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api():
-    calls = []
-    real = pr_fix.run
+LOOKUP = ("gh", "pr", "view", "12", "--repo", "brave/bravebot", "--json", "author,reviews")
+
+
+def review_runner(view, calls, refuse=()):
+    """A stand-in for `run` that answers the lookup of pull request 12 with `view` and records each
+    requested_reviewers call. Any other `gh pr view` fails the test, and a reviewer named in `refuse` is
+    refused with HTTP 422."""
 
     def fake(*args, **kwargs):
+        if args[:3] == ("gh", "pr", "view"):
+            assert args == LOOKUP, args
+            return SimpleNamespace(stdout=json.dumps(view), stderr="", returncode=0)
         calls.append(args)
-        return SimpleNamespace(stdout="", stderr="", returncode=0)
+        refused = args[-1].removeprefix("reviewers[]=") in refuse
+        return SimpleNamespace(stdout="", stderr="HTTP 422" if refused else "", returncode=1 if refused else 0)
 
-    pr_fix.run = fake
+    return fake
+
+
+def review_with(view, refuse=()):
+    calls = []
+    real = pr_fix.run
+    pr_fix.run = review_runner(view, calls, refuse)
     try:
         code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="https://github.com/brave/bravebot/pull/12"))
     finally:
         pr_fix.run = real
-    assert code == 0 and calls == [
+    return code, out, [one[-1] for one in calls], calls
+
+
+def submitted(login, state="COMMENTED"):
+    return {"author": {"login": login}, "state": state}
+
+
+def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api_when_no_one_has_reviewed():
+    code, out, asked, calls = review_with({"author": {"login": "netzenbot"}, "reviews": []})
+    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer"], (asked, out)
+    assert calls == [
         (
             "gh", "api", "--method", "POST", "repos/brave/bravebot/pulls/12/requested_reviewers",
             "-f", "reviewers[]=netzenbot-reviewer",
         )
     ], (calls, out)
+
+
+def test_review_asks_each_account_that_has_reviewed_once_in_the_order_they_first_did():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [
+            submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED"), submitted("netzenbot-reviewer"),
+            submitted("netzenbot-reviewer-2", "APPROVED"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer-2", "reviewers[]=netzenbot-reviewer"], (asked, out)
+    assert "requested netzenbot-reviewer-2 on" in out and "requested netzenbot-reviewer on" in out, out
+
+
+def test_review_does_not_ask_the_author_a_bot_a_deleted_account_or_a_pending_review():
+    view = {
+        "author": {"login": "ann"},
+        "reviews": [
+            submitted("ann"), submitted("github-actions[bot]"), {"author": None, "state": "APPROVED"},
+            submitted("bob", "PENDING"), submitted("netzenbot-reviewer-2"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer-2"], (asked, out)
+
+
+def test_a_reviewer_github_refuses_does_not_stop_the_others_and_fails_the_step():
+    view = {"author": {"login": "ann"}, "reviews": [submitted("bob"), submitted("netzenbot-reviewer-2")]}
+    code, out, asked, _ = review_with(view, refuse={"bob"})
+    assert code == 1 and asked == ["reviewers[]=bob", "reviewers[]=netzenbot-reviewer-2"], (asked, out)
+    assert "could not request bob on" in out and "requested netzenbot-reviewer-2 on" in out, out
 
 
 def reply_with(text, thread, runner):
@@ -719,13 +775,8 @@ def test_rerun_takes_one_job_of_one_pull_request_and_only_it_takes_a_job():
 
 
 def test_a_refused_review_request_fails_the_step():
-    real = pr_fix.run
-    pr_fix.run = lambda *args, **kwargs: SimpleNamespace(stdout="", stderr="HTTP 403", returncode=1)
-    try:
-        code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="u"))
-    finally:
-        pr_fix.run = real
-    assert code == 1 and "HTTP 403" in out, out
+    code, out, _, _ = review_with({"author": {"login": "ann"}, "reviews": []}, refuse={"netzenbot-reviewer"})
+    assert code == 1 and "HTTP 422" in out, out
 
 
 def test_a_refused_review_request_prints_the_reason_gh_api_writes_to_stdout_and_its_status_line():
@@ -734,7 +785,13 @@ def test_a_refused_review_request_prints_the_reason_gh_api_writes_to_stdout_and_
     reason = {"message": "Validation Failed", "errors": ["Review cannot be requested from pull request author."]}
 
     def refused(stderr, stdout):
-        return lambda *args, **kwargs: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1)
+        def fake(*args, **kwargs):
+            if args[:3] == ("gh", "pr", "view"):
+                assert args == LOOKUP, args
+                return SimpleNamespace(stdout=json.dumps({"author": {"login": "ann"}, "reviews": []}), stderr="", returncode=0)
+            return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1)
+
+        return fake
 
     real = pr_fix.run
     try:
