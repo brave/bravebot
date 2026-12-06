@@ -3027,6 +3027,9 @@ run-authority-logged-in = { $named }: already logged in, so it acts as you witho
 run-authority-agent = { $named }: your ssh agent, which signs with keys it never hands over
 run-authority-metadata = { $named }: this machine's metadata service, which hands out the credentials of the role it runs as
 run-releases-private = it is also being fed your own data, which leaves here with it
+# Said where the line carries a value registered under privateValues in the settings file. The
+# value is not repeated: the line above is what is being run.
+run-private-value = this line contains a value you registered as private, so you are asked each time, whatever you answered before
 run-always-explained = a: trust this exact command for the rest of this session
 run-always-means-both = which means both:
 run-always-runs-again = it runs again unasked, side effects and all
@@ -3218,6 +3221,10 @@ fetch-authority-metadata =
 fetch-explained =
     what comes back stays quarantined however you answer: the model can pass it to a
     processor or write it to a file, and cannot read it or be told what it says.
+# Said where the URL contains a value registered under privateValues in the settings file.
+fetch-private-value =
+    this URL contains a value you registered as private, so you are asked each time, whatever
+    you answered before.
 fetch-yes = fetch it
 fetch-no = don't
 # The key at a fetch question that also keeps its host for the rest of the session.

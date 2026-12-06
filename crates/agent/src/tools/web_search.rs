@@ -90,6 +90,7 @@ pub(super) fn web_search<S: Sink, C: Confirmer>(
     }
     if policy.search_needs_approval() {
         let request = crate::confirm::FetchRequest {
+            private_value: false,
             url: url.clone(),
             host: host.clone(),
             redirected_from: None,

@@ -1,0 +1,274 @@
+//! CRED-27: a `run` line or a fetch URL carrying a value the person registered as private is put
+//! to the person whatever a rule, a kept host or a vouched entry would have answered, and nothing
+//! the person answers keeps the question closed.
+
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
+use super::arguments::{Scratch, with_tools};
+use super::*;
+use bravebot_core::capability::{Capability, CapabilitySet};
+use bravebot_core::event::RecordingSink;
+use bravebot_core::policy::{ReleasePlan, Routing};
+
+fn policy_registering<'a>(
+    sink: &'a mut RecordingSink,
+    root: &std::path::Path,
+    allow: &[&str],
+    registered: &[&str],
+) -> Policy<'a, RecordingSink> {
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "ask a tool for something");
+    let owned: Vec<String> = allow.iter().map(|rule| (*rule).to_string()).collect();
+    let (permissions, rejected) = bravebot_core::permissions::Permissions::parse(
+        &[],
+        &[],
+        &owned,
+        &bravebot_core::permissions::Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "a rule in this test did not parse");
+    Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::ShellExec,
+            Capability::WebFetch,
+            Capability::FileWrite,
+        ]),
+        sink,
+    )
+    .expect("policy")
+    .with_root(root)
+    .with_permissions(permissions.with_private_values(
+        bravebot_core::private_values::PrivateValues::new(registered),
+    ))
+}
+
+/// What a front end was shown, for a run or a fetch, and how it is to answer.
+#[derive(Default)]
+struct Watching {
+    runs: Vec<(bool, bool)>,
+    fetches: Vec<(bool, bool)>,
+    approve_and_keep_the_host: bool,
+}
+
+impl Confirmer for Watching {
+    fn confirm_run(&mut self, request: &crate::confirm::RunRequest) -> crate::confirm::RunDecision {
+        self.runs
+            .push((request.private_value, request.can_be_remembered()));
+        crate::confirm::RunDecision::reject()
+    }
+    fn confirm_fetch(&mut self, request: &crate::confirm::FetchRequest) -> Decision {
+        self.fetches
+            .push((request.private_value, request.may_keep_host));
+        match self.approve_and_keep_the_host {
+            true => Decision::Approve,
+            false => Decision::Reject,
+        }
+    }
+    fn confirm_fetch_for_the_session(
+        &mut self,
+        request: &crate::confirm::FetchRequest,
+    ) -> crate::confirm::FetchDecision {
+        let decision = self.confirm_fetch(request);
+        crate::confirm::FetchDecision {
+            decision,
+            keep_host: self.approve_and_keep_the_host,
+        }
+    }
+    fn confirm_write(
+        &mut self,
+        request: &crate::confirm::WriteRequest,
+    ) -> crate::confirm::WriteDecision {
+        crate::confirm::Unattended.confirm_write(request)
+    }
+    fn confirm_read_output(&mut self, request: &crate::confirm::OutputRequest) -> Decision {
+        crate::confirm::Unattended.confirm_read_output(request)
+    }
+    fn confirm_vetted_read(&mut self, request: &crate::confirm::VetRequest) -> Decision {
+        crate::confirm::Unattended.confirm_vetted_read(request)
+    }
+    fn confirm_server(&mut self, request: &crate::confirm::ServerRequest) -> Decision {
+        crate::confirm::Unattended.confirm_server(request)
+    }
+    fn confirm_manifest(&mut self, request: &crate::confirm::ManifestRequest) -> Decision {
+        crate::confirm::Unattended.confirm_manifest(request)
+    }
+    fn confirm_vouch(&mut self, request: &crate::confirm::VouchRequest) -> Decision {
+        crate::confirm::Unattended.confirm_vouch(request)
+    }
+    fn confirm_exposing_read(&mut self, request: &crate::confirm::ExposureRequest) -> Decision {
+        crate::confirm::Unattended.confirm_exposing_read(request)
+    }
+    fn confirm_tool_list(&mut self, request: &crate::confirm::ToolListRequest) -> Decision {
+        crate::confirm::Unattended.confirm_tool_list(request)
+    }
+    fn confirm_mcp_call(
+        &mut self,
+        request: &crate::confirm::McpCallRequest,
+    ) -> crate::confirm::CallDecision {
+        crate::confirm::Unattended.confirm_mcp_call(request)
+    }
+    fn confirm_move(&mut self, request: &crate::confirm::MoveRequest) -> Decision {
+        crate::confirm::Unattended.confirm_move(request)
+    }
+    fn confirm_path(&mut self, request: &crate::confirm::PathRequest) -> Decision {
+        crate::confirm::Unattended.confirm_path(request)
+    }
+    fn confirm_host(&mut self, request: &crate::confirm::HostRequest) -> Decision {
+        crate::confirm::Unattended.confirm_host(request)
+    }
+    fn confirm_message(
+        &mut self,
+        request: &crate::confirm::MessageRequest,
+    ) -> crate::confirm::MessageDecision {
+        crate::confirm::Unattended.confirm_message(request)
+    }
+    fn ask_user(&mut self, asking: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
+        crate::confirm::Unattended.ask_user(asking)
+    }
+    fn interjection(&mut self) -> Option<String> {
+        crate::confirm::Unattended.interjection()
+    }
+}
+
+/// A fetch of a URL carrying a registered value reaches the front end although an allow rule
+/// covers its host, and the question says so and offers no kept host. The regression it rejects is
+/// the fetch path asking the policy after the allow rule has answered, which sends the URL out
+/// with the person never shown it. The paired URL carries no value, so the allow rule answers it
+/// and the front end is not asked.
+#[test]
+fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host() {
+    let scratch = Scratch::new("private-value-fetch");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let allow = ["WebFetch(domain:docs.example.invalid)"];
+    let registered = ["person@example.test"];
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+    let mut watching = Watching::default();
+    let produced = with_tools(&workspace, |tools| {
+        fetch_url(
+            &mut policy,
+            tools,
+            &mut watching,
+            &json!({"url": "https://docs.example.invalid/find?e=person%40example.test"}),
+        )
+    });
+    assert_eq!(
+        watching.fetches,
+        [(true, false)],
+        "the person was not asked about the URL carrying the value, or was offered a kept host"
+    );
+    assert!(
+        super::arguments::told(&mut policy, &produced.text).starts_with("refused:"),
+        "a no did not refuse the fetch"
+    );
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+    let mut watching = Watching::default();
+    with_tools(&workspace, |tools| {
+        fetch_url(
+            &mut policy,
+            tools,
+            &mut watching,
+            &json!({"url": "https://docs.example.invalid/find?e=nobody"}),
+        )
+    });
+    assert!(
+        watching.fetches.is_empty(),
+        "the allow rule does not answer the URL this test contrasts with"
+    );
+}
+
+/// A yes with the host kept for the session, given to a question about a URL carrying a registered
+/// value, keeps no host. The regression it rejects is the keep being taken because the front end
+/// sent it back, which would let the next URL carrying the value go out unasked. The paired
+/// question carries no value and keeps the host, so the fixture can keep one.
+#[test]
+fn keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing() {
+    let host = "docs.example.invalid";
+
+    for (case, (url, registered, kept)) in [
+        (
+            "https://docs.example.invalid/find?e=nobody",
+            &["person@example.test"][..],
+            true,
+        ),
+        (
+            "https://docs.example.invalid/find?e=person@example.test",
+            &["person@example.test"][..],
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // A workspace of its own for each case: a host kept by the first would otherwise be there
+        // for the second.
+        let scratch = Scratch::new(&format!("private-value-keep-{case}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_registering(&mut sink, workspace.root(), &[], registered);
+        let mut watching = Watching {
+            approve_and_keep_the_host: true,
+            ..Watching::default()
+        };
+        with_tools(&workspace, |tools| {
+            fetch_url(&mut policy, tools, &mut watching, &json!({ "url": url }))
+        });
+        assert_eq!(watching.fetches.len(), 1, "{url}");
+        assert_eq!(
+            workspace.fetch_host_kept(host),
+            kept,
+            "{url}: the host was kept or not kept against what the question carried"
+        );
+    }
+}
+
+/// A line carrying a registered value reaches the front end although an allow rule covers it, the
+/// request says so, and no entry or remembered line is offered. The paired line carries no value
+/// and the allow rule answers it.
+#[test]
+fn a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it() {
+    let scratch = Scratch::new("private-value-run");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let allow = ["Bash(echo *)"];
+    let registered = ["person@example.test"];
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+    let mut watching = Watching::default();
+    with_tools(&workspace, |tools| {
+        run(
+            &mut policy,
+            tools,
+            &mut watching,
+            &mut crate::report::IgnoreReports,
+            &json!({"command": "echo person@example.test"}),
+        )
+    });
+    assert_eq!(
+        watching.runs,
+        [(true, false)],
+        "the person was not asked about the line carrying the value, or was offered a key that \
+         records it"
+    );
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+    let mut watching = Watching::default();
+    with_tools(&workspace, |tools| {
+        run(
+            &mut policy,
+            tools,
+            &mut watching,
+            &mut crate::report::IgnoreReports,
+            &json!({"command": "echo nobody"}),
+        )
+    });
+    assert!(
+        watching.runs.is_empty(),
+        "the allow rule does not answer the line this test contrasts with"
+    );
+}

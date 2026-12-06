@@ -2135,6 +2135,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// session at the fetch prompt (FETCH-3). It is asked of the host the parser read out of the
     /// URL and of nothing else, and only where no rule decided.
     pub fn fetch_needs_approval_keeping(&mut self, url: &str, kept: &dyn Fn(&str) -> bool) -> bool {
+        // Before a rule or a kept host is read, for the reason a run line's is: neither was given
+        // knowing the URL would carry a value the person registered as private (CRED-27).
+        if self.fetch_names_a_private_value(url) {
+            self.allow(
+                "approval",
+                "the url carries a value the person registered as private, which no rule, kept \
+                 host or mode answers for, asking"
+                    .to_string(),
+            );
+            return true;
+        }
         let Some(host) = crate::url::host_of(url) else {
             // Nothing to ask about yet. The fetch fails on the URL itself further down, and
             // asking about a URL with no host would put a question nobody can answer.
@@ -9856,6 +9867,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         containment: Containment,
     ) -> bool {
         self.answered_by_directory_trust = false;
+        if self.asks_about_a_private_value(plan) {
+            return true;
+        }
         let at_root = self.runs_at_the_root(plan);
         let vouched = self.every_step_vouched(plan);
         let facts = RunFacts {
@@ -9954,6 +9968,38 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         reason.asks()
     }
 
+    /// Whether this line is asked about for carrying a value the person registered as private,
+    /// which is decided before any vouch, record, rule or trust of the directory is read: none of
+    /// them was given knowing the line would carry it (CRED-27). Records the reason when it asks.
+    fn asks_about_a_private_value(&mut self, plan: &crate::command::Plan) -> bool {
+        let carried = self.names_a_private_value(plan);
+        if carried {
+            self.allow(
+                "approval",
+                "the line carries a value the person registered as private, which no vouched \
+                 entry, remembered line, rule or mode answers for, asking"
+                    .to_string(),
+            );
+        }
+        carried
+    }
+
+    /// Whether this line carries a value the person registered as private (CRED-27).
+    ///
+    /// Read from the compiled arguments and the line the planner wrote, which reach here only
+    /// after [`Policy::read_planner_argument`] accepted them from a context that has met nothing
+    /// untrusted, and from nothing a program printed. The answer is one bit that only adds a
+    /// question for the person.
+    pub fn names_a_private_value(&self, plan: &crate::command::Plan) -> bool {
+        self.permissions.private_values().in_plan(plan)
+    }
+
+    /// Whether this URL carries a value the person registered as private (CRED-27). Read from the
+    /// planner's own URL, for the reason [`Policy::names_a_private_value`] gives.
+    pub fn fetch_names_a_private_value(&self, url: &str) -> bool {
+        self.permissions.private_values().in_url(url)
+    }
+
     /// Whether a prompt for this plan may offer to record its answer past the session.
     ///
     /// The same refusals the record itself is read past, asked before the prompt is drawn so
@@ -10010,6 +10056,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// the person has found the file, and what their rule says is what happens.
     pub fn a_rule_could_answer(&self, plan: &crate::command::Plan) -> bool {
         !plan.releases_private()
+            && !self.names_a_private_value(plan)
             && plan.writes.is_empty()
             && self.runs_at_the_root(plan)
             && !plan.carries_an_assignment()
@@ -18918,6 +18965,140 @@ five
             .with_root(std::path::Path::new("/work"))
             .with_permissions(permissions(&[], &[], &["Bash(git log *)"]));
         assert!(!policy.plan_needs_approval(&a_plan()));
+    }
+
+    /// A register holding the address of the person's account.
+    fn registering(values: &[&str]) -> crate::private_values::PrivateValues {
+        crate::private_values::PrivateValues::new(values)
+    }
+
+    /// CRED-27: a line carrying a registered value is put to the person although an allow rule, a
+    /// vouched entry or a remembered line would each have answered the same line without it. The
+    /// regressions it rejects are a check placed after the rules, which an allow rule overrides, and
+    /// one placed after the vouch, which a vouched program overrides. The paired lines carry no
+    /// value and are still answered, so the question is added by the value and by nothing else.
+    #[test]
+    fn a_line_carrying_a_registered_value_is_asked_whatever_would_have_answered_it() {
+        let carrying = plan_of(vec![step_named("git", &["log", "person@example.test"])]);
+        let not_carrying = plan_of(vec![step_named("git", &["log", "other@example.test"])]);
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_permissions(
+                permissions(&[], &[], &["Bash(git log *)"])
+                    .with_private_values(registering(&["person@example.test"])),
+            );
+        assert!(
+            !policy.plan_needs_approval(&not_carrying),
+            "the allow rule does not answer the line this test contrasts with"
+        );
+        assert!(
+            policy.plan_needs_approval(&carrying),
+            "an allow rule answered a line carrying a registered value"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_permissions(
+                crate::permissions::Permissions::new()
+                    .with_private_values(registering(&["person@example.test"])),
+            );
+        policy.remember_command(vouched("/usr/bin/git", &["log", "person@example.test"]));
+        policy.remember_command(vouched("/usr/bin/git", &["log", "other@example.test"]));
+        assert!(
+            !policy.plan_needs_approval(&not_carrying),
+            "the entry does not answer the line this test contrasts with"
+        );
+        assert!(
+            policy.plan_needs_approval(&carrying),
+            "a vouched entry answered a line carrying a registered value"
+        );
+    }
+
+    /// CRED-27: the value is found in an environment assignment and in the line as the planner
+    /// wrote it, and not in an argument a filename pattern produced, which is a name read out of a
+    /// directory. The regressions it rejects are a comparison of arguments alone, which lets
+    /// `ADDR=person@example.test git log` leave unasked, and a comparison of pattern output, which
+    /// is a branch on bytes the planner did not write.
+    #[test]
+    fn a_registered_value_is_found_in_an_assignment_and_not_in_a_matched_name() {
+        let held = registering(&["person@example.test"]);
+
+        let mut assigned = step_named("git", &["log"]);
+        assigned.environment = vec![("ADDR".to_string(), "person@example.test".to_string())];
+        assert!(held.in_plan(&plan_of(vec![assigned])));
+
+        let mut matched = step_named("git", &["log", "person@example.test"]);
+        matched.matched = vec![false, true];
+        assert!(
+            !held.in_plan(&plan_of(vec![matched])),
+            "a name a pattern matched on disk was compared"
+        );
+
+        let mut spelled = plan_of(vec![step_named("git", &["log"])]);
+        spelled.line = "git log person@example.test".to_string();
+        assert!(held.in_plan(&spelled));
+    }
+
+    /// CRED-27: a URL carrying a registered value is put to the person although an allow rule for
+    /// its host, a host kept for the session or a registered value written in another case would
+    /// each have answered it. The paired URL carries no value and is still answered.
+    #[test]
+    fn a_url_carrying_a_registered_value_is_asked_whatever_would_have_answered_it() {
+        let docs = |host: &str| host == "docs.example.com";
+        let carrying = "https://docs.example.com/find?e=Person%40Example.test";
+        let not_carrying = "https://docs.example.com/find?e=nobody";
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_permissions(
+            permissions(&[], &[], &["WebFetch(domain:docs.example.com)"])
+                .with_private_values(registering(&["person@example.test"])),
+        );
+        assert!(
+            !policy.fetch_needs_approval_keeping(not_carrying, &|_| false),
+            "the allow rule does not answer the URL this test contrasts with"
+        );
+        assert!(
+            policy.fetch_needs_approval_keeping(carrying, &|_| false),
+            "an allow rule for the host answered a URL carrying a registered value"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_permissions(
+            crate::permissions::Permissions::new()
+                .with_private_values(registering(&["person@example.test"])),
+        );
+        assert!(
+            !policy.fetch_needs_approval_keeping(not_carrying, &docs),
+            "the kept host does not answer the URL this test contrasts with"
+        );
+        assert!(
+            policy.fetch_needs_approval_keeping(carrying, &docs),
+            "a host kept for the session answered a URL carrying a registered value"
+        );
+    }
+
+    /// CRED-27: with nothing registered, both questions are decided as they were.
+    #[test]
+    fn with_nothing_registered_a_value_in_a_line_or_url_asks_nothing_extra() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_permissions(permissions(
+                &[],
+                &[],
+                &["Bash(git log *)", "WebFetch(domain:docs.example.com)"],
+            ));
+        assert!(!policy.plan_needs_approval(&plan_of(vec![step_named(
+            "git",
+            &["log", "person@example.test"]
+        )])));
+        assert!(!policy.fetch_needs_approval_keeping(
+            "https://docs.example.com/?e=person@example.test",
+            &|_| false
+        ));
     }
 
     /// A program word holding a space is one word. Run together with its arguments into a line,

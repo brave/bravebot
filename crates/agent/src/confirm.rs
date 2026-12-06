@@ -318,6 +318,12 @@ pub struct RunRequest {
     /// Derived by the driver from the destinations and the file system where the request is
     /// built, never from a byte of any file. A write with no entry here is drawn as its name.
     pub destinations: Vec<RunDestination>,
+    /// Whether the line carries a value the person registered as private (CRED-27).
+    ///
+    /// Set by the driver from the policy's answer. No mode answers such a request unasked, the
+    /// classifier is not consulted about it, and a front end offers no key that would stop it
+    /// being asked again.
+    pub private_value: bool,
 }
 
 /// One file a `run` line redirects into, as the driver found it when the line was checked.
@@ -737,6 +743,7 @@ impl RunRequest {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: false,
             plan: bravebot_core::command::Plan {
                 line: String::new(),
                 directory: std::path::PathBuf::from(directory),
@@ -860,7 +867,7 @@ impl RunRequest {
     /// routes, so it covers that line and not the same program without them. A line that opens a
     /// file by a redirection cannot.
     pub fn can_be_remembered(&self) -> bool {
-        self.plan.can_be_remembered_as(self.asked())
+        !self.private_value && self.plan.can_be_remembered_as(self.asked())
     }
 
     /// What this request adds to its plan that no entry holds.
@@ -1025,7 +1032,9 @@ impl RunRequest {
     /// [`RunRequest::carries_an_assignment`] is asked separately rather than answered from this
     /// list.
     pub fn would_vouch_for(&self) -> Vec<bravebot_core::programs::Command> {
-        if self.asks_for_scopes() || self.unconfined {
+        // A line carrying a value the person registered as private is asked about every time, so
+        // no entry is offered for it (CRED-27).
+        if self.asks_for_scopes() || self.unconfined || self.private_value {
             return Vec::new();
         }
         self.plan.entries()
@@ -1203,6 +1212,11 @@ pub struct FetchRequest {
     /// host and a redirect hop leave it false, so no front end offers an answer nothing keeps.
     /// Each front end reads this and nothing else to decide whether to offer the answer.
     pub may_keep_host: bool,
+    /// Whether the URL carries a value the person registered as private (CRED-27).
+    ///
+    /// Set by the driver from the policy's answer. No mode answers such a request unasked, the
+    /// classifier is not consulted about it, and no host is kept for the session by answering it.
+    pub private_value: bool,
 }
 
 impl FetchRequest {
@@ -4674,6 +4688,7 @@ mod tests {
     #[test]
     fn the_prompt_offers_the_scope_key_for_a_listed_line_it_may_record() {
         let request = |plan, record: Option<&str>| RunRequest {
+            private_value: false,
             plan,
             record: record.map(std::path::PathBuf::from),
             pattern: None,
@@ -4731,6 +4746,7 @@ mod tests {
             writes_git_directories: false,
         };
         let request = |confined| RunRequest {
+            private_value: false,
             plan: a_listed_line(),
             record: Some(std::path::PathBuf::from(
                 "/home/.bravebot/remembered/work.jsonl",
