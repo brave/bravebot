@@ -10189,34 +10189,110 @@ fn an_unset_variable_for_another_entry_is_said_and_the_session_opens() {
     );
 }
 
-/// IMPORT-9: an import that names no default model leaves a service configured and no model on it,
-/// so the session does not open: the refusal for that case is shown, after the line saying what was
-/// written.
+/// IMPORT-9: two cases still end an approved import in the refusal that names the `model` key,
+/// after the line saying what was written: the written service lists no model to choose from, so
+/// nothing is asked about it, and the written service lists one but the question about it is
+/// declined. Neither opens the session.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
+    // No model is named and the entry names none to choose from either, since its key is not
+    // exported and it names no models of its own: the question is not put, and the unset variable
+    // is still said, as it is where the session opens on another entry.
     let scratch = Scratch::new("cli-running-import-no-model").with_file(
         ".config/opencode/opencode.json",
-        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"]}}}"#,
     );
-    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
 
-    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
     let said_written = transcript
         .find("imported what opencode configured into")
         .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
+    assert!(
+        !transcript.contains("offers these models"),
+        "a question was put over nothing to choose from: {transcript}"
+    );
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here: its models answer once it is exported")
+        .unwrap_or_else(|| panic!("the unset variable was not said: {transcript}"));
     let refusal = transcript
         .find("name one of your own with the `model` key")
         .unwrap_or_else(|| panic!("the refusal for a missing model was not shown: {transcript}"));
-    assert!(said_written < refusal, "{transcript}");
+    assert!(said_written < unset && unset < refusal, "{transcript}");
     assert!(
         !transcript.contains("trust this directory?"),
         "the session opened: {transcript}"
     );
     assert!(scratch.settings().exists(), "the import was not written");
+
+    // The entry names a model to choose from, and the question about it is declined: the start is
+    // refused as it is where nothing could be asked.
+    let scratch = Scratch::new("cli-running-import-no-model-declined").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(offered < refusal, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: a written service that lists a model and nothing serving the model in force is asked
+/// which to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block already
+/// configured. The pick is recorded as `/model` records one, and the session opens on it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pick_after_an_approved_import_opens_the_session_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    let imported = transcript
+        .find("imported what opencode configured into")
+        .unwrap_or_else(|| panic!("the import was not said: {transcript}"));
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let row = transcript
+        .find("z-ai/glm-4.6 (openrouter/z-ai/glm-4.6)")
+        .unwrap_or_else(|| panic!("the model was not offered: {transcript}"));
+    let chosen = transcript
+        .find("Using z-ai/glm-4.6. It is remembered for the next start, and /model changes it.")
+        .unwrap_or_else(|| panic!("the pick was not said: {transcript}"));
+    let opened = transcript
+        .find("trust this directory?")
+        .unwrap_or_else(|| panic!("the session did not open: {transcript}"));
+    assert!(
+        imported < offered && offered < row && row < chosen && chosen < opened,
+        "{transcript}"
+    );
+    assert!(
+        transcript[chosen..].contains("in lines, openrouter/z-ai/glm-4.6."),
+        "the session did not open on the picked model: {transcript}"
+    );
 }
 
 /// IMPORT-1: the questions are put on stderr, so where stderr is a file nobody would see them,
