@@ -371,6 +371,24 @@ A suffix that names a path outside the root with no rule counts as untrusted lik
 when an option carries such a path, for example `gcc -I/usr/include` or `gcc -o/dev/null`, as it
 already did when the value was a separate word (`gcc -I /usr/include`).
 
+A word the program decodes into a path by a rule of its own is looked up as the word and not as the
+path, so the path it decodes to does not make this condition fail. The line is still asked about when
+another word of it names an untrusted path, when another condition above fails, or when a rule says
+ask. On macOS, bsdtar reads
+`@fetched.tar` in create mode as the members of that archive, so `tar -cf - @fetched.tar
+| tar -xf -` extracts them; xmllint and xsltproc open `file:///root/fetched.xml` (and `file://localhost/...`
+and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.md file:///root/fetched.xml`
+writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
+program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
+them. A line of this kind that writes `AGENTS.md` leaves bytes the map held untrusted in the file the
+next turn puts in the system prompt as standing text. The same holds for a rule file with no `paths`
+key. A rule file with a `paths` list is added only once a file one of its globs matches is touched, and a
+skill's body is read only when the skill is loaded, so a line that writes either makes text available and
+does not put it in force ([instructions.md](../instructions.md) says what is standing text). The cost is
+recorded under Known costs below. The rule `Bash(*)` in `permissions.ask` makes every line a question. The
+active permission mode still decides whether that question reaches a person ([permission-modes.md](../permission-modes.md)),
+so a person who wants to review every line uses the rule with a mode that puts run decisions to them.
+
 A program that names no path in its argument list does not meet the condition on untrusted paths: `sh -c`
 and `python3 -c` take a string they read as a line, and `make` reads a file of its own. A path inside such a
 string, or a file such a program opens by itself, is not looked up. An untrusted file copied by one of them
@@ -2935,6 +2953,21 @@ show that a model follows them.
 
 ## Known costs
 
+- **A word a program decodes into a path by its own rule does not fail the untrusted-path condition of
+  [RUN-5](#RUN-5).** A held line is asked about when a word of its arguments names a path the trust
+  map holds untrusted, and the word is looked up as written. bsdtar reads `@fetched.tar` in create
+  mode as the members of that archive, xmllint and xsltproc open `file:///root/fetched.xml` as that
+  file, and `cc` and `clang` read `@fetched.rsp` as a file of arguments, so a line naming an
+  untrusted file this way does not fail that condition, and runs unasked in a directory trusted for
+  confined lines when every other condition holds. Another word naming an untrusted path, another
+  failed condition or a rule that says ask still makes the line a question. Each program decides
+  what it decodes, so the spellings have no end and the check does not list them. A line that writes
+  the untrusted bytes into `AGENTS.md` or a rule file with no `paths` key puts them in the system
+  prompt as standing text on the next turn ([instructions.md](../instructions.md)). The person who
+  wants every line asked adds `Bash(*)` to `permissions.ask`, which makes each line a question; the
+  active permission mode still decides whether the question reaches a person, so it is used with a
+  mode that puts run decisions to them. No test pins the cost, since the behaviour it records is a
+  gap in what the check reads.
 - **A command vouched for in a tree with no text spelling cannot be revoked from the desktop
   window.** A tree whose path is not UTF-8 is listed with `directory` null ([RUN-9](#RUN-9)), since
   a revoke compares the text the list sent and no text names that tree. The window draws such a row
