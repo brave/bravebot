@@ -109,7 +109,7 @@ const CODE_SELECTORS: [(&str, Names); 18] = [
     ("AWS_SHARED_CREDENTIALS_FILE", Names::File),
     selectors::BROWSER,
     selectors::OPENSSL_CONF,
-    ("OPENSSL_CONF_INCLUDE", Names::Directory),
+    selectors::OPENSSL_CONF_INCLUDE,
     selectors::OPENSSL_ENGINES,
     selectors::OPENSSL_MODULES,
     ("XDG_DATA_HOME", Names::Directory),
