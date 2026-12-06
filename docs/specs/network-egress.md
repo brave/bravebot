@@ -443,9 +443,18 @@ because its body is read to the end and a stop pressed meanwhile is not acted on
 `BRAVEBOT_CLIENT_CERT` names a file holding a certificate (with its chain, where there is one) and
 `BRAVEBOT_CLIENT_KEY` a file holding its private key, unencrypted or encrypted as PKCS#8
 (`BEGIN ENCRYPTED PRIVATE KEY`), both in the environment and read with the other transport settings.
-An encrypted key is opened with the passphrase in `BRAVEBOT_CLIENT_KEY_PASSPHRASE`. That variable is
-read from the environment only: a settings file does not state it, nor the two paths. The passphrase
-is in no setting, no `Debug` text, no `doctor` line, no trace and no error.
+An encrypted key is opened with the passphrase in `BRAVEBOT_CLIENT_KEY_PASSPHRASE`.
+
+Where the environment names neither path, a settings file may: all three names in the `env` block of
+the person's own layers ([BACKEND-33](backends.md#BACKEND-33)), the user's settings file and the file
+the command line named, wherever it sits. A project or local file states none of the three. The pair
+comes whole from one place, as the roots and the proxy do ([NET-7](#NET-7), [NET-8](#NET-8)): an
+exported `BRAVEBOT_CLIENT_CERT` or `BRAVEBOT_CLIENT_KEY` means the file's three names are not
+consulted at all, so a file's key is never paired with an environment-named certificate, or the
+reverse. This is read once, when settings are applied to the process, ahead of the first connection,
+the same moment the roots and the proxy are (NET-7, NET-8); the other trigger that reads the pair
+again is a connection-level failure on the request's first hop, below. The passphrase is in no
+setting, no `Debug` text, no `doctor` line, no trace and no error.
 
 The pair is presented only on a request marked `Request::with_client_certificate`, which the requests
 to a model provider or its gateway are, and only to the socket (scheme, host and port) of that
@@ -467,14 +476,17 @@ server that would have been given the certificate without it. The pair is checke
 when it is read, by asking the TLS library whether the key signs for the certificate, so a pair that
 disagree is refused by the key's path and does not panic. `doctor` ([CLI-7](cli.md#CLI-7)) names the
 two paths and says they loaded, says whether a passphrase was given (never its value), or names each
-path that did not load and why, and ends on a configuration error. It never prints the key.
+path that did not load and why, and ends on a configuration error. It never prints the key. Where
+the environment named neither path and a settings file named both, `doctor` also names that file, on
+the same terms it names the file a root or a proxy came from (NET-7, NET-8).
 
 After a connection-level failure on the first hop of a request that presents the certificate
 ([NET-6](#NET-6)), the egress reads both files again together and loads them as one pair. It sends
 the request once more only when that pair differs from the one in use, so a certificate rotated under
 a running process is picked up without a restart. A reading that cannot be used keeps the pair in
 use, and the diagnostic log says which of the two files, by role (`certificate` or `key`) and never by
-path or contents, could not be used.
+path or contents, could not be used. This is the second of the two moments the pair is read: the
+first is when settings are applied, above, and this one does not wait for that to happen again.
 
 **Why.** A gateway or proxy that requires mutual TLS fails at the handshake with nothing to say
 which end refused, and a program that had no way to name a certificate cannot be used behind one.
@@ -513,6 +525,14 @@ whether a passphrase was given.
 `verified-by: bravebot_cli::doctor::the_network_section_names_each_client_file_that_cannot_be_used`
 `verified-by: bravebot_cli::doctor::the_network_section_says_whether_a_passphrase_was_given_and_never_its_value`
 `verified-by: bravebot_cli::doctor::the_network_section_tells_the_reasons_a_client_key_cannot_be_used_apart`
+`verified-by: bravebot_net::transport::a_settings_file_cannot_state_the_client_pair_or_its_passphrase`
+`verified-by: bravebot_net::transport::a_settings_file_states_the_client_pair_and_its_passphrase`
+`verified-by: bravebot_net::transport::the_client_channel_hands_over_the_three_names_and_nothing_else`
+`verified-by: bravebot_config::settings::the_client_certificate_names_are_person_only`
+`verified-by: bravebot_config::settings::a_checkouts_file_never_wins_a_client_certificate_name`
+`verified-by: bravebot_agent::transport::the_settings_and_the_transport_name_the_same_client_certificate_variables`
+`verified-by: bravebot_agent::transport::a_client_certificate_in_the_persons_file_reaches_the_transport_and_a_checkouts_does_not`
+`verified-by: bravebot_cli::running::doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts`
 
 <a id="NET-12"></a>
 ### NET-12: a request may ask for the whole body of a refusal, and nothing here reads it

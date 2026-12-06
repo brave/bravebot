@@ -1566,7 +1566,7 @@ read as the table says.
 | What | How layers combine |
 |---|---|
 | `env`, `keybindings`, `search`, `tui` | per name, one level down; the value under a name is replaced whole |
-| the twenty `env` names: those of the network, Google, Bedrock, Bedrock patience and endpoint sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
+| the twenty-three `env` names: those of the network, Google, Bedrock, Bedrock patience, endpoint and client certificate sets, and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)) | home layer, and the file `--settings` names, wherever it sits ([PERM-14](permissions.md#PERM-14)); a project or local layer naming one is ignored and reported by `doctor` |
 | `run.scrubEnv` | home layer, and the file `--settings` names, whose entries are kept together; a project or local layer's list is ignored and reported by `doctor`, and the rest of that layer's `run` block is read as before |
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
@@ -2568,7 +2568,7 @@ sent.
 `verified-by: bravebot_agent::turn::a_turn_without_attachments_sends_the_prompt_and_nothing_beside_it`
 
 <a id="BACKEND-33"></a>
-### BACKEND-33: an `env` block names these twenty-four variables
+### BACKEND-33: an `env` block names these twenty-seven variables
 
 The `env` block of a settings file sets variables under their own names, and these are the names
 something reads:
@@ -2593,6 +2593,9 @@ something reads:
 | `GOOGLE_API_KEY` | the key a request to Google Vertex AI is sent with |
 | `GOOGLE_CLOUD_PROJECT` | the Google Cloud project that request is made under, where there is one |
 | `VERTEX_LOCATION` | the location it is made in, where that is not `global`, and not read with no project |
+| `BRAVEBOT_CLIENT_CERT` | the file holding the certificate this process presents to a server that asks for one in a TLS handshake ([NET-11](network-egress.md#NET-11)) |
+| `BRAVEBOT_CLIENT_KEY` | the file holding that certificate's private key |
+| `BRAVEBOT_CLIENT_KEY_PASSPHRASE` | the passphrase that opens an encrypted key, in no setting, no `Debug` text, no `doctor` line, no trace and no error |
 | `SSL_CERT_FILE` | a bundle of certificate authorities to trust in place of the built-in set |
 | `SSL_CERT_DIR` | a directory of them |
 | `ALL_PROXY` | the proxy every request is routed through, ahead of the two below |
@@ -2610,7 +2613,12 @@ value that is not a whole number states nothing, a count above 7 is 7, a gap abo
 600000, and a gap of `0` states nothing, while a count of `0` is a statement. The endpoint rows,
 `BRAVE_AI_CHAT_ENDPOINT` and
 `BRAVE_AI_CHAT_PREMIUM_ENDPOINT`, are a further set, and `BRAVEBOT_DEFAULT_MODEL` is a set of one
-name. All six come from the person's own layers
+name. Three more rows, naming the certificate this process presents to a server that asks for one
+in a TLS handshake, the key that answers for it and the passphrase that opens an encrypted key, are
+the client certificate names ([NET-11](network-egress.md#NET-11)): a checkout that named them would
+choose which certificate identifies this machine to a host it talks to, and the passphrase is held
+to further rules than a layer restriction, being in no setting, no `Debug` text, no `doctor` line,
+no trace and no error. All seven come from the person's own layers
 alone, the user's settings file and the file the command line named, wherever it sits
 ([PERM-14](permissions.md#PERM-14)).
 The project and local files arrive with a clone, and a proxy or an authority they chose would decide
@@ -2619,8 +2627,9 @@ region, profile or tier model, they chose would decide which account receives it
 idle gap they chose would raise the requests billed to the person's account or hold their turn on a
 dead connection, an endpoint
 they chose would decide which host receives the conversation and which host the premium key is
-presented to, and a default model they chose would decide which of the person's configured services
-receives it, a `provider` entry's gateway or Brave's. So one of these twenty names in either file is reported by `doctor` with the file
+presented to, a certificate they chose would decide which host this machine identifies itself to,
+and a default model they chose would decide which of the person's configured services
+receives it, a `provider` entry's gateway or Brave's. So one of these twenty-three names in either file is reported by `doctor` with the file
 that wrote it and decides nothing, and it does not displace what a layer entitled to state it said.
 That holds for the `model` key too ([BACKEND-11](#BACKEND-11)), so a checkout names a model by no
 spelling. `doctor` reports the default model's ignored file with the model, and the network names
@@ -2658,7 +2667,7 @@ choice rather than a variable, and BACKEND-11 is what ranks it.
 reading the source. Anything written *about* this system (the site somebody installs it from, a
 message telling a person what to set) is written from what is stated here, so a backend whose
 variables are named nowhere is a backend that reaches people undocumented however completely its
-behaviour is specified. Naming them is also what makes the set reviewable: a twenty-fifth variable is
+behaviour is specified. Naming them is also what makes the set reviewable: a twenty-eighth variable is
 a change to this table, which a person reads, rather than a constant added to a file nobody is
 asked to look at.
 
@@ -2702,6 +2711,11 @@ check gives a host under `amazonaws.com`.
 `verified-by: bravebot_config::settings::the_persons_own_files_decide_every_pinnable_name`
 `verified-by: bravebot_config::settings::the_network_and_google_names_are_person_only`
 `verified-by: bravebot_config::settings::a_checkouts_file_never_wins_a_network_or_google_name`
+`verified-by: bravebot_config::settings::the_client_certificate_names_are_person_only`
+`verified-by: bravebot_config::settings::a_checkouts_file_never_wins_a_client_certificate_name`
+`verified-by: bravebot_agent::transport::the_settings_and_the_transport_name_the_same_client_certificate_variables`
+`verified-by: bravebot_agent::transport::a_client_certificate_in_the_persons_file_reaches_the_transport_and_a_checkouts_does_not`
+`verified-by: bravebot_cli::running::doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts`
 
 <a id="BACKEND-34"></a>
 ### BACKEND-34: a settings value is a string, and anything else is not a value
@@ -6074,7 +6088,8 @@ cancel kills it rather than asking it to stop.
   because the credential value comes from the person's own environment under names the layer would
   choose, and a file nobody read must not pick either. The `env` names that choose the account a
   request goes to are refused from them too: the six network names, the three Google names, the
-  six Bedrock names, the two endpoints and `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)). A team that shares a
+  six Bedrock names, the two endpoints, the three client certificate names and
+  `BRAVEBOT_DEFAULT_MODEL` ([BACKEND-33](#BACKEND-33)). A team that shares a
   development endpoint states it in each person's own file, the environment or the build, and not in
   `.bravebot/settings.json`. For the remaining fields, what limits the
   damage is the same rule that limits it anywhere: a file names a destination and grants no
@@ -6093,7 +6108,7 @@ cancel kills it rather than asking it to stop.
 
 - **A project or local layer naming the key id or the signing key on a source build is accepted,
   and still reaches no host but the person's own.** `SERVICES_KEY_AICHAT` and
-  `BRAVE_SERVICES_KEY_ID` are not in any of the four sets [BACKEND-33](#BACKEND-33) keeps to the
+  `BRAVE_SERVICES_KEY_ID` are not in any of the five sets [BACKEND-33](#BACKEND-33) keeps to the
   person's own layers, so BACKEND-35's rule applies to them like any other name: on a source build,
   which carries neither, a checkout's `.bravebot/settings.json` may set both. What that costs is a
   request to Brave's endpoint signed with a credential the checkout chose rather than the person
