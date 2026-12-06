@@ -584,6 +584,20 @@ fn a_command_confined_and_said_not_to_be_or_neither_is_unanswerable() {
     assert!(card("run", &both).is_none());
 }
 
+/// A command the planner asked to run with no sandbox comes with the sentence saying so, or it does
+/// not read.
+#[test]
+fn an_unconfined_command_without_its_sentence_is_unanswerable() {
+    let unconfined = with(&run_tests(), "unconfined", json!(true));
+    assert!(card("run", &unconfined).is_none());
+    let said = with(
+        &unconfined,
+        "unconfinedNote",
+        json!("This command runs with no sandbox."),
+    );
+    assert!(card("run", &said).is_some());
+}
+
 /// The view's request decides where an answer goes. A payload that names another request is
 /// unanswerable, and so is a kind this client does not know.
 #[test]
