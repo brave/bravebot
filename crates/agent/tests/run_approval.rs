@@ -373,7 +373,7 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
     let workspace = Workspace::new(&work).expect("workspace");
-    let line = "echo alpha | tr a-z A-Z > upper.txt";
+    let line = "echo alpha | tr alph ALPH > upper.txt";
 
     let mut person = Scripted::new(
         [RunDecision::approve(), RunDecision::approve()],
@@ -404,7 +404,10 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
         the_stages(request),
         [
             ("echo".to_string(), vec!["alpha".to_string()]),
-            ("tr".to_string(), vec!["a-z".to_string(), "A-Z".to_string()]),
+            (
+                "tr".to_string(),
+                vec!["alph".to_string(), "ALPH".to_string()]
+            ),
         ],
         "the prompt did not show the two stages the line compiled to, in order"
     );
@@ -462,10 +465,10 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
 
     // The control: the same two stages, each vouched for, with no redirection to ask about. What
     // they print is the planner's to read, which is what makes the absence above mean something.
-    let line = "echo alpha | tr a-z A-Z";
+    let line = "echo alpha | tr alph ALPH";
     let vouched = Settings::vouching(vec![
         vouched_in("echo", &["alpha"], &work),
-        vouched_in("tr", &["a-z", "A-Z"], &work),
+        vouched_in("tr", &["alph", "ALPH"], &work),
     ]);
     let mut person = Scripted::new([], RunDecision::reject());
     let turned = turn_making(&work, &[run_of(line)], &mut person, vouched);
@@ -521,9 +524,9 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         &work,
         &[
             run_of("echo alpha"),
-            run_of("tr a-z A-Z"),
-            run_of("echo alpha | tr a-z A-Z"),
-            run_of("tr a-z A-Z | echo alpha"),
+            run_of("tr alph ALPH"),
+            run_of("echo alpha | tr alph ALPH"),
+            run_of("tr alph ALPH | echo alpha"),
             run_of("echo alpha | tr alph bmqi"),
         ],
         &mut person,
@@ -601,7 +604,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 /// runs in is the subject of the next test, which holds the line fixed, because a line that
 /// redirects to a relative file also changes the path it writes when the directory changes.
 ///
-/// Each variant is the line `echo alpha | tr a-z A-Z > upper.txt` with one thing changed, and each
+/// Each variant is the line `echo alpha | tr alph ALPH > upper.txt` with one thing changed, and each
 /// pair is checked to differ in the plan's canonical form, which is what an endorsement is bound
 /// to, so a variant that compiled to the same plan could not pass. The first answer is a yes and
 /// every later one a refusal. The control is the same pairs under a yes for both, which run:
@@ -616,7 +619,7 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
     let scratch = Scratch::new("run-approval-changed");
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
-    let original = "echo alpha | tr a-z A-Z > upper.txt";
+    let original = "echo alpha | tr alph ALPH > upper.txt";
     // (what changed, the second call, the file the second plan would write if it ran)
     let variants: [(&str, serde_json::Value, &str); 4] = [
         (
@@ -626,17 +629,17 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
         ),
         (
             "an argument",
-            run_of("echo alpha | tr a-z a-z > upper.txt"),
+            run_of("echo alpha | tr alph alph > upper.txt"),
             "upper.txt",
         ),
         (
             "the order of the stages",
-            run_of("tr a-z A-Z | echo alpha > upper.txt"),
+            run_of("tr alph ALPH | echo alpha > upper.txt"),
             "upper.txt",
         ),
         (
             "the destination",
-            run_of("echo alpha | tr a-z A-Z > lower.txt"),
+            run_of("echo alpha | tr alph ALPH > lower.txt"),
             "lower.txt",
         ),
     ];
@@ -710,7 +713,7 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
 }
 
 /// RUN-2 through a turn: the same line run in another directory is another plan. The line
-/// `sed -n p fixture.txt | tr a-z A-Z` has no redirection, so no path in the plan is built from the
+/// `sed -n p fixture.txt | tr abcdefg ABCDEFG` has no redirection, so no path in the plan is built from the
 /// directory, and the two plans are asserted to have the same stages, arguments, resolved programs
 /// and routes. What differs is `Plan::directory`, which is what the canonical forms are then
 /// asserted to differ by. `sed` is used because `cat` of a workspace file is a read the policy
@@ -728,7 +731,7 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory() {
     std::fs::create_dir_all(work.join("sub")).expect("work");
     std::fs::write(work.join("fixture.txt"), "abc\n").expect("fixture");
     std::fs::write(work.join("sub/fixture.txt"), "abcdefg\n").expect("fixture");
-    let line = "sed -n p fixture.txt | tr a-z A-Z";
+    let line = "sed -n p fixture.txt | tr abcdefg ABCDEFG";
     let calls = [
         run_of(line),
         serde_json::json!({ "command": line, "directory": "sub" }),
@@ -984,7 +987,7 @@ fn an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_un
     for directory in [&work, &home] {
         std::fs::create_dir_all(directory).expect("directory");
     }
-    let line = "echo alpha | tr a-z A-Z";
+    let line = "echo alpha | tr alph ALPH";
 
     let mut person = Scripted::new([], RunDecision::reject());
     let ruled = Settings {
@@ -1093,7 +1096,7 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
     }
     let feed = run_of("printf '%s%s\\n' FIXTURE- BYTES");
     let fed = serde_json::json!({
-        "command": "tr A-Z a-z | cat > fed.txt",
+        "command": "tr FIXTUREBYS fixturebys | cat > fed.txt",
         "stdin_ref": "ref:1",
     });
 
@@ -1165,7 +1168,7 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
 
         // The same feed with no redirection, so nothing but the reference bars a standing answer,
         // and the output is the call's own result.
-        let plain = serde_json::json!({ "command": "tr A-Z a-z | cat", "stdin_ref": "ref:1" });
+        let plain = serde_json::json!({ "command": "tr FIXTUREBYS fixturebys | cat", "stdin_ref": "ref:1" });
         let mut person = Scripted::new(
             [RunDecision::approve(), pressed.clone()],
             RunDecision::reject(),
@@ -1219,7 +1222,7 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
     // the input.
     let vouched = || {
         Settings::vouching(vec![
-            vouched_in("tr", &["A-Z", "a-z"], &work),
+            vouched_in("tr", &["FIXTUREBYS", "fixturebys"], &work),
             vouched_in("cat", &[], &work),
         ])
     };
@@ -1231,8 +1234,8 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
         &work,
         &[
             feed,
-            run_of("tr A-Z a-z | cat"),
-            serde_json::json!({ "command": "tr A-Z a-z | cat", "stdin_ref": "ref:1" }),
+            run_of("tr FIXTUREBYS fixturebys | cat"),
+            serde_json::json!({ "command": "tr FIXTUREBYS fixturebys | cat", "stdin_ref": "ref:1" }),
         ],
         &mut person,
         vouched(),
