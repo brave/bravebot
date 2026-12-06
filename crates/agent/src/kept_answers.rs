@@ -12,11 +12,17 @@
 use crate::granted;
 use crate::workspace::Workspace;
 use bravebot_config::mcp::{Approvals, Declaration, Standing};
+use bravebot_core::ask::{Answer, AnswerMemo, Choice, Question, canonical};
+use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::command::{Plan, Route, Step, Steps};
 use bravebot_core::credentials::Exposed;
+use bravebot_core::event::RecordingSink;
+use bravebot_core::label::Label;
+use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::programs::{Command, TrustedPrograms};
 use bravebot_core::remembered::{Remembered, RememberedLine};
 use bravebot_core::trust::TrustStore;
+use bravebot_core::value::Labelled;
 use std::path::{Path, PathBuf};
 
 /// One answer, one change to the world, and what happens to the answer afterwards.
@@ -499,6 +505,177 @@ fn a_host_the_question_did_not_name_after_others_were_allowed() -> bool {
     asked
 }
 
+/// A question answered once, and the same question asked again with a choice the person was
+/// never shown. The key holds every choice the prompt drew, so an answer kept for the shorter
+/// list does not recall one for the longer.
+fn an_extra_choice_the_question_did_not_show_after_a_standing_answer() -> bool {
+    let mut memo = AnswerMemo::default();
+    let asked = Question::new(
+        "Deploy",
+        "Which region?",
+        vec![Choice::new("us-east", None)],
+        false,
+    );
+    memo.remember(canonical(&asked), Answer::Chosen(vec![0]));
+    assert!(
+        memo.recall(&canonical(&asked)).is_some(),
+        "the answer did not hold before the change"
+    );
+
+    let more_choices = Question::new(
+        "Deploy",
+        "Which region?",
+        vec![Choice::new("us-east", None), Choice::new("us-west", None)],
+        false,
+    );
+    memo.recall(&canonical(&more_choices)).is_none()
+}
+
+/// Routing for a policy that endorses a single edit or run, for a fixture that needs nothing else
+/// about the turn.
+fn single_effect_routing(task: &str) -> Routing {
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", task);
+    routing
+}
+
+/// A policy that may read and write `a.txt` in `workspace`, trusting nothing else.
+fn edit_policy<'sink>(
+    sink: &'sink mut RecordingSink,
+    workspace: &Workspace,
+) -> Policy<'sink, RecordingSink> {
+    Policy::begin(
+        single_effect_routing("edit a file"),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        sink,
+    )
+    .expect("a policy")
+    .with_trust({
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust("a.txt");
+        trust
+    })
+}
+
+/// Endorse `a.txt` for one write and try it against `expected`, the text the write was prepared
+/// against, and `read_at`, the stamp taken when it was read.
+fn try_edit(
+    workspace: &Workspace,
+    policy: &mut Policy<'_, RecordingSink>,
+    expected: &str,
+    read_at: bravebot_core::file_authority::Stamp,
+) -> Result<PathBuf, crate::workspace::WorkspaceError> {
+    policy.issue_grant("file_write", "path", "a.txt".to_string());
+    workspace.write_endorsed_if_unchanged(
+        policy,
+        &Labelled::new("a.txt".to_string(), Label::untrusted_public()),
+        &Labelled::new("edited\n".to_string(), Label::untrusted_public()),
+        expected,
+        read_at,
+    )
+}
+
+/// An edit endorsed against text read a moment earlier, and the file then rewritten by hand
+/// before the write lands. The endorsement is bound to the exact bytes read (PROMPT-5), so the
+/// write is refused as stale rather than applied over text nobody reviewed.
+fn an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale() -> bool {
+    let holds = {
+        let root = scratch("kept-answers-stale-edit-fresh");
+        std::fs::write(root.join("a.txt"), "as read\n").expect("a.txt");
+        let workspace = Workspace::new(&root).expect("a workspace");
+        let mut sink = RecordingSink::new();
+        let mut policy = edit_policy(&mut sink, &workspace);
+        let read_at = policy.file_authority().stamp_of("a.txt");
+        let ok = try_edit(&workspace, &mut policy, "as read\n", read_at).is_ok();
+        std::fs::remove_dir_all(&root).ok();
+        ok
+    };
+    assert!(holds, "the answer did not hold before the change");
+
+    let root = scratch("kept-answers-stale-edit-hand");
+    std::fs::write(root.join("a.txt"), "as read\n").expect("a.txt");
+    let workspace = Workspace::new(&root).expect("a workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = edit_policy(&mut sink, &workspace);
+    let read_at = policy.file_authority().stamp_of("a.txt");
+
+    std::fs::write(root.join("a.txt"), "replaced by hand\n").expect("the hand edit");
+
+    let asked = matches!(
+        try_edit(&workspace, &mut policy, "as read\n", read_at),
+        Err(crate::workspace::WorkspaceError::Stale { .. })
+    );
+    std::fs::remove_dir_all(&root).ok();
+    asked
+}
+
+/// [`an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale`] for a file a
+/// branch switch rewrites instead of a hand edit.
+#[cfg(unix)]
+fn an_edit_endorsed_against_text_a_branch_switch_rewrote_is_refused_as_stale() -> bool {
+    let root = scratch("kept-answers-stale-edit-branch");
+    std::fs::write(root.join("a.txt"), "as read\n").expect("a.txt on main");
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    git_in(&root, &["add", "a.txt"]);
+    git_in(&root, &["commit", "-q", "-m", "as read"]);
+    git_in(&root, &["switch", "-q", "-c", "other"]);
+    std::fs::write(root.join("a.txt"), "changed on other\n").expect("a.txt on other");
+    git_in(&root, &["commit", "-q", "-a", "-m", "changed"]);
+    git_in(&root, &["switch", "-q", "main"]);
+
+    let workspace = Workspace::new(&root).expect("a workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = edit_policy(&mut sink, &workspace);
+    let read_at = policy.file_authority().stamp_of("a.txt");
+
+    git_in(&root, &["switch", "-q", "other"]);
+
+    let asked = matches!(
+        try_edit(&workspace, &mut policy, "as read\n", read_at),
+        Err(crate::workspace::WorkspaceError::Stale { .. })
+    );
+    std::fs::remove_dir_all(&root).ok();
+    asked
+}
+
+/// A plan endorsed once, and the same steps run under an added environment assignment or with a
+/// stream redirected. The endorsement is bound to the plan's canonical form (PROMPT-5), so
+/// neither invocation matches the single-use grant and the person is asked again.
+fn an_environment_assignment_or_a_redirection_added_to_an_endorsed_plan() -> bool {
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        single_effect_routing("run a command"),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::ShellExec]),
+        &mut sink,
+    )
+    .expect("a policy");
+
+    let endorsed = plan_of(make_step(&["check"]));
+    policy.endorse_plan(&endorsed);
+    assert!(
+        policy.gate_a_run(&plan_of(make_step(&["check"]))).is_ok(),
+        "the answer did not hold before the change"
+    );
+
+    policy.endorse_plan(&endorsed);
+    let assigned = plan_of(Step {
+        environment: vec![("LD_PRELOAD".to_string(), "/tmp/x.so".to_string())],
+        ..make_step(&["check"])
+    });
+    let asked_for_the_assignment = policy.gate_a_run(&assigned).is_err();
+
+    policy.endorse_plan(&endorsed);
+    let redirected = plan_of(Step {
+        routes: vec![Route::StderrToStdout],
+        ..make_step(&["check"])
+    });
+    let asked_for_the_redirection = policy.gate_a_run(&redirected).is_err();
+
+    asked_for_the_assignment && asked_for_the_redirection
+}
+
 /// For each answer the register cites this test for, the change it names is applied and the same
 /// effect is tried again. A case that holds is a yes covering something the person was never shown.
 #[test]
@@ -565,9 +742,29 @@ fn changing_the_world_under_a_yes_asks_again() {
             change: "Other directory",
             asked_again: a_subdomain_of_a_host_that_was_allowed,
         },
+        Case {
+            row: "answers to the planner's questions",
+            change: "More than shown",
+            asked_again: an_extra_choice_the_question_did_not_show_after_a_standing_answer,
+        },
+        Case {
+            row: "one effect",
+            change: "Subject replaced",
+            asked_again: an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale,
+        },
+        Case {
+            row: "one effect",
+            change: "Invocation changed",
+            asked_again: an_environment_assignment_or_a_redirection_added_to_an_endorsed_plan,
+        },
     ];
     #[cfg(unix)]
     cases.extend([
+        Case {
+            row: "one effect",
+            change: "Subject replaced",
+            asked_again: an_edit_endorsed_against_text_a_branch_switch_rewrote_is_refused_as_stale,
+        },
         Case {
             row: "credential writes agreed to for the session",
             change: "Subject replaced",
