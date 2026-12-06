@@ -140,9 +140,8 @@ pub fn named_model_or_session<'a>(
         crate::backend::Serving::Unconfigured { id } => {
             Err(SideModelRefusal::Unconfigured { model: named, id })
         }
-        crate::backend::Serving::NothingConfigured { .. } => {
-            Err(SideModelRefusal::NotServed(named))
-        }
+        crate::backend::Serving::NothingConfigured { .. }
+        | crate::backend::Serving::BedrockWithoutAModel => Err(SideModelRefusal::NotServed(named)),
         crate::backend::Serving::Configured => {
             match crate::backend::Backend::needs_sign_in(config, &named) {
                 true => Err(SideModelRefusal::NeedsSignIn(named)),
@@ -575,6 +574,53 @@ mod tests {
             )
             .expect("a deployment of the person's own answers for any name"),
             "a-model-nobody-has"
+        );
+    }
+
+    /// BACKEND-39, COMPACT-15: with the Bedrock switch on, a region and no tier model, a summary
+    /// model that is named is refused as one no configured service answers for, and one that is not
+    /// named leaves the session's own model.
+    ///
+    /// Rejects leaving `Serving::BedrockWithoutAModel` out of the answers `named_model_or_session`
+    /// refuses on, which hands the name back and sends the summary to Brave's endpoint.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_summary_model_with_bedrock_on_and_no_tier_model_is_refused_as_not_served() {
+        let mut config = bravebot_config::Config::from_lookup(|key| match key {
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            // A profile no machine has, so no session exists whoever runs this.
+            bravebot_config::env_var::AWS_PROFILE => Some("a-profile-no-machine-has".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com".into()),
+            other => aichat_only(other),
+        })
+        .expect("configured");
+        config.summary_model = Some("a-model-nobody-has".to_string());
+        assert_eq!(
+            crate::backend::serving(&config, &bravebot_net::Egress::new(), "a-model-nobody-has"),
+            crate::backend::Serving::BedrockWithoutAModel,
+            "this test needs the account that holds no model"
+        );
+
+        assert_eq!(
+            side_request_model(
+                &config,
+                &bravebot_net::Egress::new(),
+                Some("a-session-model")
+            )
+            .expect_err("a model nothing answers for must be refused"),
+            SideModelRefusal::NotServed("a-model-nobody-has".to_string()),
+        );
+
+        config.summary_model = None;
+        assert_eq!(
+            side_request_model(
+                &config,
+                &bravebot_net::Egress::new(),
+                Some("a-session-model")
+            )
+            .expect("no summary model named leaves the session's own"),
+            "a-session-model"
         );
     }
 
