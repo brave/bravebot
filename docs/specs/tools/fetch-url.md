@@ -23,7 +23,9 @@ Fetching an http or https URL. `url` is routing; the only content argument is th
 ([TOOL-5](tool-surface.md#TOOL-5)), and the `read` that asks for the result in the same result
 ([FETCH-9](#FETCH-9)). The result is a
 reference, unless that release is asked for and made. Where a rule about a host is written and how one is matched is
-[permissions.md](../permissions.md); what a label means is [labels.md](../labels.md).
+[permissions.md](../permissions.md); what a label means is [labels.md](../labels.md). A URL that holds a value the person listed as
+private is put to them whatever a rule or a kept host would answer, and a yes keeps no host:
+[private-values.md](../private-values.md).
 
 `web_search` ([web-search.md](web-search.md)) is a separate tool with its own capability and its own
 rule family. Where it is held to [FETCH-8](#FETCH-8) and [FETCH-9](#FETCH-9), and where it differs

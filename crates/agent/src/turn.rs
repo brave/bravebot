@@ -2843,6 +2843,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         .with_programs(programs)
         .with_asked(task.asked_about.clone())
         .with_exposed(task.exposed.clone())
+        .with_private_values(task.private_values.clone())
         .with_permissions(task.permissions.clone())
         .resuming(conversation.context())
         .holding(conversation.holds());

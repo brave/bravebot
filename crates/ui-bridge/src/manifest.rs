@@ -183,6 +183,7 @@ pub(crate) fn walk(walk: Walk) {
         // runner reads the ones about a server's tool and no others (MANIFEST-15). A front end
         // names the rest on the plan it puts to the person.
         .with_permissions(state.answers.rules.permissions.clone())
+        .with_private_values(state.answers.rules.private_values.clone())
         .with_permission_mode(permission_mode.clone())
         .with_mcp(mcp);
     let task = attachments.into_iter().fold(task, |task, dropped| {

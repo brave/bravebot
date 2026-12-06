@@ -33,6 +33,11 @@ pub struct SettingsRules {
     /// What a turn and a run are given. Empty where no file wrote a rule, which changes nothing
     /// about what a session asks (PERM-12).
     pub permissions: Permissions,
+    /// The values the person listed as private in their own settings (`permissions.privateValues`),
+    /// which a turn and a run are given beside the rules. Read from the same layered settings as
+    /// the rules, which take the list from the person's own files and no checkout file. It is not
+    /// reported to a front end: [`SettingsRules::json`] names no entry and no count.
+    pub private_values: bravebot_core::private_values::PrivateValues,
     /// The file that wrote each rule in `permissions`, and the reason given for it, as the
     /// settings said when the session opened (PERM-12).
     pub sources: RuleSources,
@@ -181,6 +186,9 @@ impl SettingsRules {
         let proposed = bravebot_agent::permissions::proposed(settings, profile.as_deref());
         Self {
             permissions,
+            private_values: bravebot_core::private_values::PrivateValues::new(
+                settings.private_values().to_vec(),
+            ),
             sources: settings.rule_sources(),
             deny: readable(&lists.deny),
             ask: readable(&lists.ask),

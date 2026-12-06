@@ -802,6 +802,7 @@ fn a_fetch() -> bravebot_agent::confirm::FetchRequest {
         redirected_from: None,
         classified: Default::default(),
         may_keep_host: false,
+        private_value: None,
     }
 }
 

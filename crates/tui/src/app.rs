@@ -1966,6 +1966,10 @@ struct RunSettings {
     download_cap: Option<usize>,
     /// How long a command may run, resolved where the settings were read (RUN-23).
     deadlines: bravebot_agent::exec::Deadlines,
+    /// The values the person listed as private in their own settings (`permissions.privateValues`).
+    /// Read from the layered settings, which take it from the person's own files and no checkout
+    /// file, so every turn and manifest run is given the same register.
+    private_values: bravebot_core::private_values::PrivateValues,
 }
 
 impl RunSettings {
@@ -1975,6 +1979,9 @@ impl RunSettings {
             output_cap: settings.run_output_cap(),
             download_cap: settings.download_max_bytes(),
             deadlines: bravebot_agent::exec::Deadlines::from_settings(settings),
+            private_values: bravebot_core::private_values::PrivateValues::new(
+                settings.private_values().to_vec(),
+            ),
         }
     }
 
@@ -1989,6 +1996,7 @@ impl RunSettings {
             .with_variant(session.variant().map(str::to_string))
             .in_account_session(session.account_session().clone())
             .with_permissions(permissions.clone())
+            .with_private_values(self.private_values.clone())
             .with_permission_mode(session.live_permission_mode())
             .with_attribution(self.attribution.clone())
             .with_output_cap(self.output_cap)

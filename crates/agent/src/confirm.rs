@@ -318,6 +318,15 @@ pub struct RunRequest {
     /// Derived by the driver from the destinations and the file system where the request is
     /// built, never from a byte of any file. A write with no entry here is drawn as its name.
     pub destinations: Vec<RunDestination>,
+    /// The kind of value the person listed as private that the compiled plan holds, where it holds
+    /// one (`permissions.privateValues`).
+    ///
+    /// Set from the plan, which includes what a glob expanded to, and never from the line the
+    /// planner wrote. The prompt names the category and never the value. No mode and no classifier
+    /// answers such a question and no earlier answer stands for it, so `record`, `pattern`,
+    /// `reach_record` and `key_choice` are `None` and nothing is remembered. The person's answer
+    /// covers this plan only.
+    pub private_value: Option<bravebot_core::private_values::Category>,
 }
 
 /// One file a `run` line redirects into, as the driver found it when the line was checked.
@@ -737,6 +746,7 @@ impl RunRequest {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
             plan: bravebot_core::command::Plan {
                 line: String::new(),
                 directory: std::path::PathBuf::from(directory),
@@ -860,7 +870,7 @@ impl RunRequest {
     /// routes, so it covers that line and not the same program without them. A line that opens a
     /// file by a redirection cannot.
     pub fn can_be_remembered(&self) -> bool {
-        self.plan.can_be_remembered_as(self.asked())
+        self.private_value.is_none() && self.plan.can_be_remembered_as(self.asked())
     }
 
     /// What this request adds to its plan that no entry holds.
@@ -962,7 +972,7 @@ impl RunRequest {
     /// Computed from the plan and the closed table the way the acting layer computes what it writes,
     /// so the drawing cannot name a program the record would not hold.
     pub fn kept_reach_shapes(&self) -> Vec<String> {
-        if self.reach_record.is_none() {
+        if self.reach_record.is_none() || self.private_value.is_some() {
             return Vec::new();
         }
         crate::reach::kept_for(&self.plan.steps(), &self.requested_credential_scopes())
@@ -976,7 +986,7 @@ impl RunRequest {
     /// The answer a digit pressed at the prompt gives, or `None` for a digit it does not offer:
     /// `0` leaves the key to ssh, and `1` up to the number of keys on offer chooses that key.
     pub fn key_answer_for(&self, digit: u32) -> Option<KeyAnswer> {
-        let choice = self.key_choice.as_ref()?;
+        let choice = self.offered_key_choice()?;
         let at = usize::try_from(digit).ok()?;
         match at {
             0 => Some(KeyAnswer::SshDefault),
@@ -985,10 +995,23 @@ impl RunRequest {
         }
     }
 
+    /// The keys the prompt may offer for the owner a push leaves to ssh. `None` for a line holding
+    /// a value the person registered as private, which is asked about every time, so a front end
+    /// that draws or binds the digits reads this and not `key_choice`.
+    pub fn offered_key_choice(&self) -> Option<&KeyChoice> {
+        self.key_choice
+            .as_deref()
+            .filter(|_| self.private_value.is_none())
+    }
+
     /// Whether the prompt may offer to record this answer past the session. Not for a line a stage
     /// of which is lent a kept credential scope (SANDBOX-27): such a line is asked about every time.
+    /// Nor for a line holding a value the person registered as private.
     pub fn may_record(&self) -> bool {
-        self.record.is_some() && !self.unconfined && self.kept_scopes().is_empty()
+        self.record.is_some()
+            && !self.unconfined
+            && self.private_value.is_none()
+            && self.kept_scopes().is_empty()
     }
 
     /// The scope the prompt may also offer to record: it may record at all, and the line is one
@@ -1203,9 +1226,23 @@ pub struct FetchRequest {
     /// host and a redirect hop leave it false, so no front end offers an answer nothing keeps.
     /// Each front end reads this and nothing else to decide whether to offer the answer.
     pub may_keep_host: bool,
+    /// The kind of value the person listed as private that the URL holds, where it holds one
+    /// (`permissions.privateValues`).
+    ///
+    /// The prompt names the category and never the value. No mode, no classifier, no allow rule
+    /// and no host kept for the session answers such a question, and a keep answer to it keeps
+    /// nothing: `may_keep_host` is false for it.
+    pub private_value: Option<bravebot_core::private_values::Category>,
 }
 
 impl FetchRequest {
+    /// Whether the prompt may offer to keep the host for the session. False for a URL holding a
+    /// value the person registered as private, whatever `may_keep_host` says, so a front end reads
+    /// this and not the field.
+    pub fn may_keep_the_host(&self) -> bool {
+        self.may_keep_host && self.private_value.is_none()
+    }
+
     /// A short description for a prompt line.
     pub fn summary(&self) -> String {
         format!("fetch from {}", self.host)
@@ -4685,6 +4722,7 @@ mod tests {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         };
         let offered = request(
             a_listed_line(),
@@ -4744,6 +4782,7 @@ mod tests {
             classified: Classified::NotAsked,
             protected: false,
             destinations: Vec::new(),
+            private_value: None,
         };
         let kept = request(Some(confined(crate::reach::Reached::Scope(
             bravebot_sandbox::scope::Scope::Aws,
@@ -5364,6 +5403,76 @@ mod tests {
         assert!(request.can_be_remembered(), "the control is rememberable");
         request.protected = true;
         assert!(!request.can_be_remembered());
+    }
+
+    /// A request holding a registered value offers nothing that lasts, from the shared accessors
+    /// alone, so no front end repeats the rule. The fixture offers the reach shapes, the key choice
+    /// and both digit answers before the value is set (control), so each of those accessors
+    /// has an answer to withhold. Rejects an accessor that ignores `private_value` for the reach
+    /// shapes, for the key choice or for the digit answers (the rule then lives in each client),
+    /// and one that changes the answer for a request without it.
+    #[test]
+    fn a_request_holding_a_private_value_offers_nothing_that_lasts() {
+        use bravebot_core::private_values::Category;
+        let mut run = a_run();
+        run.record = Some(std::path::PathBuf::from(
+            "/home/.bravebot/remembered/x.jsonl",
+        ));
+        assert!(run.can_be_remembered(), "the control is rememberable");
+        assert!(run.may_record(), "the control may record");
+        run.private_value = Some(Category::Email);
+        assert!(!run.can_be_remembered());
+        assert!(!run.may_record());
+        assert_eq!(run.offered_scope(), None);
+
+        // A line that asks for a credential scope, in a session that records reaches and offers
+        // a key choice, offers both until the value is set.
+        let mut kept = a_run();
+        kept.reach_record = Some(std::path::PathBuf::from("/home/.bravebot/reach.jsonl"));
+        kept.confined = Some(Confined {
+            reads_the_machine: false,
+            directories: Vec::new(),
+            network: bravebot_sandbox::network::Network::Open,
+            filesystem: Default::default(),
+            requested: vec![(
+                "git".to_string(),
+                Asked::Scope(bravebot_sandbox::scope::Scope::Remote),
+            )],
+            requested_reaches: Vec::new(),
+            carried: Vec::new(),
+            writes_git_directories: false,
+        });
+        let choice = KeyChoice {
+            address: bravebot_sandbox::scope::Address::spelled("github.com", "acme")
+                .unwrap_or_else(|| unreachable!("github.com/acme is an address")),
+            candidates: vec!["/home/someone/.ssh/id_ed25519.pub".into()],
+            record: std::path::PathBuf::from("/home/.bravebot/reach.jsonl"),
+        };
+        kept.key_choice = Some(Box::new(choice.clone()));
+        assert_eq!(kept.kept_reach_shapes(), vec!["git log".to_string()]);
+        assert!(kept.offers_to_keep_reach(), "the control offers the reach");
+        assert_eq!(kept.offered_key_choice(), Some(&choice));
+        assert_eq!(kept.key_answer_for(0), Some(KeyAnswer::SshDefault));
+        assert_eq!(kept.key_answer_for(1), Some(KeyAnswer::Candidate(0)));
+        assert_eq!(kept.key_answer_for(2), None);
+        kept.private_value = Some(Category::Email);
+        assert!(kept.kept_reach_shapes().is_empty());
+        assert!(!kept.offers_to_keep_reach());
+        assert_eq!(kept.offered_key_choice(), None);
+        assert_eq!(kept.key_answer_for(0), None);
+        assert_eq!(kept.key_answer_for(1), None);
+
+        let fetch = |may_keep_host, private_value| FetchRequest {
+            url: "https://example.com/a".into(),
+            host: "example.com".into(),
+            redirected_from: None,
+            classified: Classified::NotAsked,
+            may_keep_host,
+            private_value,
+        };
+        assert!(fetch(true, None).may_keep_the_host());
+        assert!(!fetch(false, None).may_keep_the_host());
+        assert!(!fetch(true, Some(Category::Value)).may_keep_the_host());
     }
 
     /// PERM-9, PROMPT-1: the files a run writes are drawn as the name, with where a link leads

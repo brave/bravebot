@@ -765,7 +765,7 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         })
         .collect();
 
-    json!({
+    let mut data = json!({
         "request": id,
         "stages": stages,
         "directory": request.directory(),
@@ -803,7 +803,8 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         "requestedScopes": request.requested_scopes(),
         // Whether a standing answer exists for this line at all. Decided here, once, so a front
         // end offers `Trust` and describes the remembered approval from this answer instead of
-        // re-deriving the reasons a line is always asked about.
+        // re-deriving the reasons a line is always asked about. A line holding a value the person
+        // registered as private is asked about every time, so it has none.
         "canBeRemembered": request.can_be_remembered(),
         // What the line reaches that nothing here holds: a container daemon, a tool already
         // logged in, the ssh agent, a machine's metadata service. Nothing is handed over when one
@@ -851,7 +852,24 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         "unconfinedNote": request.unconfined.then(bravebot_approval::unconfined),
         "notRememberedNote": request.unconfined.then(bravebot_approval::unconfined_not_remembered),
         "summary": request.summary(),
-    })
+    });
+    with_private_value(&mut data, request.private_value);
+    data
+}
+
+/// Put `privateValue` on a run or a fetch question that holds a value the person registered as
+/// private (`permissions.privateValues`): the category's phrase (`an email address`), never the
+/// value. The field is left out, and not sent as null, for a question that holds none, so a front
+/// end that draws the field draws it only when it is there. Such a question has no answer that
+/// lasts: its `canBeRemembered` and `maySession` are false, and
+/// [`crate::turn::BridgeConfirmer`] reads a keep answer to it as the one-time yes.
+fn with_private_value(
+    data: &mut Value,
+    private_value: Option<bravebot_core::private_values::Category>,
+) {
+    if let Some(category) = private_value {
+        data["privateValue"] = json!(category.phrase());
+    }
 }
 
 /// A command's output the planner has asked to read.
@@ -928,20 +946,23 @@ pub fn vouch_request(id: u64, request: &VouchRequest) -> Value {
 /// service, which hands the credentials of the role this machine runs as to whatever opens the
 /// socket, so a request to one is a grant of that and an address alone does not say so.
 pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
-    json!({
+    let mut data = json!({
         "request": id,
         "url": request.url,
         "host": request.host,
         "redirectedFrom": request.redirected_from,
-        // Whether the card may offer to keep the host for the session (FETCH-3).
-        "maySession": request.may_keep_host,
+        // Whether the card may offer to keep the host for the session (FETCH-3). Never for a URL
+        // holding a value the person registered as private.
+        "maySession": request.may_keep_the_host(),
         "ambient": request
             .ambient_authority()
             .iter()
             .map(|spent| json!({ "authority": spent.authority.name(), "named": spent.named }))
             .collect::<Vec<_>>(),
         "summary": request.summary(),
-    })
+    });
+    with_private_value(&mut data, request.private_value);
+    data
 }
 
 /// A language server the planner would like started.

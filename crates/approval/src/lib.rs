@@ -240,6 +240,10 @@ pub struct Run<'a> {
     pub ambient: &'a [String],
     /// Bytes going into a program are released somewhere this policy stops governing.
     pub releases_private: bool,
+    /// The kind of value the person registered as private that the line holds, as the phrase the
+    /// catalog's sentence names it ("an email address"), and never the value. `run_lines` says it
+    /// under the first line; `None` adds nothing.
+    pub private_value: Option<&'a str>,
     /// Whether a front end is offering a standing "allow and remember" answer beside this
     /// question, so `run_lines` can say what it would grant. `false` where a front end has no
     /// such answer to offer (the plain CLI's run question is only ever approve or reject) or
@@ -275,6 +279,7 @@ pub fn unconfined_not_remembered() -> String {
 /// The same things the panel shows, in the same order.
 pub fn run_lines(run: &Run<'_>) -> Vec<String> {
     let mut lines = vec![printable(run.summary)];
+    lines.extend(private_value_sentence(run.private_value));
     for step in run.steps {
         lines.push(printable(&step.written));
         lines.push(format!("  {}", step.binary));
@@ -329,6 +334,12 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
     lines
 }
 
+/// The sentence saying a question's command or URL holds a value the person registered as private,
+/// in the catalog's words, or none where it holds none. It names the category and never the value.
+fn private_value_sentence(category: Option<&str>) -> Option<String> {
+    category.map(|category| t!(prompt_private_value, category = category).to_string())
+}
+
 /// The lines a fetch is read before approving: the host on its own row, then the URL.
 ///
 /// The host is its own row because that is what the answer is about: a URL is easy to misread, and
@@ -336,13 +347,18 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
 ///
 /// `redirected_from` is the host the person approved, where `host` is the one a redirect led to: the
 /// row after the host says so, so the question is read as a hop and not as a fresh fetch (FETCH-4).
+///
+/// `private_value` is the kind of registered private value the URL holds, as the phrase the
+/// catalog's sentence names it, and is said on the row after the host; `None` adds nothing.
 pub fn fetch_lines(
     host: &str,
     url: &str,
     metadata_service: bool,
     redirected_from: Option<&str>,
+    private_value: Option<&str>,
 ) -> Vec<String> {
     let mut lines = vec![t!(fetch_host, host = printable(host))];
+    lines.extend(private_value_sentence(private_value));
     if let Some(from) = redirected_from {
         lines.push(t!(fetch_redirected, from = printable(from)));
     }
@@ -1071,6 +1087,7 @@ mod tests {
             "https://docs.example.com/x",
             false,
             Some("docs.example.com"),
+            None,
         );
         assert!(hop[0].contains("cdn.example.net"), "{hop:?}");
         assert!(
@@ -1082,12 +1099,66 @@ mod tests {
             "https://docs.example.com/x",
             false,
             None,
+            None,
         );
         assert!(
             plain.iter().all(|line| !line.contains("redirected")),
             "{plain:?}"
         );
         assert_eq!(hop.len(), plain.len() + 1);
+    }
+
+    /// PRIVATE-8, SHARE-001: a run or fetch holding a registered private value says so on the row
+    /// after its first line (the summary, or the host), in the catalog's words, and one holding none
+    /// draws no such row. The regressions it rejects are a builder that puts the sentence anywhere
+    /// else, so a client reading the first lines finds another row there, and one that draws the
+    /// sentence for a question that holds no private value.
+    #[test]
+    fn a_question_holding_a_private_value_says_so_on_its_second_line_and_only_then() {
+        let sentence = t!(prompt_private_value, category = "an email address").to_string();
+        let steps = [RunStep {
+            written: "curl https://example.com/a@b.test".to_string(),
+            binary: "/usr/bin/curl".to_string(),
+        }];
+        let run = |private_value| {
+            run_lines(&Run {
+                summary: "fetch it",
+                steps: &steps,
+                writes: &[],
+                stdin: None,
+                confinement: None,
+                ambient: &[],
+                releases_private: false,
+                private_value,
+                offers_remember: false,
+                unconfined: false,
+            })
+        };
+        let fetch = |private_value| {
+            fetch_lines(
+                "example.com",
+                "https://example.com/a@b.test",
+                false,
+                Some("docs.example.com"),
+                private_value,
+            )
+        };
+        let held = run(Some("an email address"));
+        assert_eq!(held[0], "fetch it", "{held:?}");
+        assert_eq!(held[1], sentence, "{held:?}");
+        let held_fetch = fetch(Some("an email address"));
+        assert!(held_fetch[0].contains("example.com"), "{held_fetch:?}");
+        assert_eq!(held_fetch[1], sentence, "{held_fetch:?}");
+        for (what, lines, without) in [
+            ("run", &held, run(None)),
+            ("fetch", &held_fetch, fetch(None)),
+        ] {
+            assert!(!without.contains(&sentence), "{what}: {without:?}");
+            assert_eq!(lines.len(), without.len() + 1, "{what}: {lines:?}");
+            let mut taken_out = lines.clone();
+            taken_out.remove(1);
+            assert_eq!(taken_out, without, "{what}");
+        }
     }
 
     /// PROMPT-1, PROMPT-2: the plain prompt names the file so a blank name is visible, and says
@@ -1316,6 +1387,7 @@ mod tests {
             confinement: Some(&confinement),
             ambient: &["it reaches the container daemon".to_string()],
             releases_private: false,
+            private_value: None,
             offers_remember: false,
             unconfined: false,
         })
@@ -1354,6 +1426,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: None,
                 offers_remember: false,
                 unconfined: false,
             })
@@ -1392,6 +1465,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: None,
                 offers_remember,
                 unconfined: false,
             })
@@ -1428,6 +1502,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: None,
                 offers_remember: false,
                 unconfined,
             })
@@ -1638,6 +1713,7 @@ mod tests {
                 confinement: Some(&confinement),
                 ambient: &[],
                 releases_private: false,
+                private_value: None,
                 offers_remember: false,
                 unconfined: false,
             })

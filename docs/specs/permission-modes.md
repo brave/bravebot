@@ -523,6 +523,10 @@ stops the asking; it does not discard what somebody wrote down.
 undid a `deny` rule would take protection away at the moment somebody was relying on a mode to save
 them keystrokes, and the file they wrote it in is the place they would go to check.
 
+A run, a fetch or a download that holds a value the person listed in `permissions.privateValues` is
+put to them in every mode, bypassing included, and no mode answers it
+([private-values.md](private-values.md)). A `deny` rule still refuses it first.
+
 `verified-by: bravebot_agent::turn::a_deny_rule_holds_where_every_permission_check_is_bypassed`
 
 <a id="MODE-7"></a>

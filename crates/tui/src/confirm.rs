@@ -610,6 +610,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: true,
+            private_value: None,
         }
     }
 

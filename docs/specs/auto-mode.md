@@ -29,6 +29,10 @@ place a model's word answers a prompt is auto-vetting, [vetting.md](vetting.md#C
 that untrusted content never reaches the driver or the planner is
 [AGENTS.md](../../agents/AGENTS.md).
 
+A run, a fetch or a download that holds a value the person listed in `permissions.privateValues` is
+not put to the classifier and is not answered by the mode: it is put to the person
+([private-values.md](private-values.md)).
+
 ## Clauses
 
 <a id="AUTO-1"></a>

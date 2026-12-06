@@ -54,7 +54,9 @@ impl Approves for FetchAnswer {
 /// (FETCH-3), and the caller here reads the answer that keeps it, which the plugin installer's
 /// question about a source does not.
 fn offers_the_session(request: &FetchRequest, keeps: bool) -> bool {
-    keeps && request.may_keep_host
+    // Never for a URL holding a value the person registered as private: that question is asked
+    // every time, and the agent keeps no host for it whatever is pressed.
+    keeps && request.may_keep_the_host()
 }
 
 /// Interpret one key press at a fetch question. `s` is bound only where the question offers it,
@@ -177,6 +179,18 @@ pub(super) fn draw_fetch_keeping(
         header.extend(indented(
             t!(fetch_authority_metadata),
             Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
+    // What the URL holds that the person registered as private: the category and never the
+    // value. In the rows above the URL, which it cannot push off the screen, and a draw that cuts
+    // them off cuts the keys off too and takes no yes.
+    if let Some(category) = request.private_value {
+        header.extend(indented(
+            t!(prompt_private_value, category = category.phrase()),
+            Style::default()
+                .fg(theme::fail())
+                .add_modifier(Modifier::BOLD),
             width,
         ));
     }
@@ -844,6 +858,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         assert!(drawn.contains("metadata service"), "{drawn}");
         assert!(drawn.contains("credentials of the role"), "{drawn}");
@@ -862,6 +877,7 @@ mod tests {
                 redirected_from: redirected_from.clone(),
                 classified: Default::default(),
                 may_keep_host: false,
+                private_value: None,
             });
             assert!(drawn.contains("metadata service"), "{drawn}");
             assert!(drawn.contains("credentials of the role"), "{drawn}");
@@ -878,6 +894,7 @@ mod tests {
             redirected_from: Some("docs.example.com".to_string()),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         assert!(drawn.contains("talking to cdn.example.net"), "{drawn}");
         assert!(
@@ -891,6 +908,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         assert!(!plain.contains("redirected"), "{plain}");
     }
@@ -904,6 +922,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         assert!(!drawn.contains("metadata service"), "{drawn}");
     }
@@ -919,6 +938,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: true,
+            private_value: None,
         };
         for width in [56, 64, 80] {
             let (rows, drawn) = fetch_screen(&request, (width, 24), 0);
@@ -1065,6 +1085,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: true,
+            private_value: None,
         };
         let (rows, drawn) = fetch_screen(&request, (100, 24), 0);
         let shown = box_words(&rows);
@@ -1130,6 +1151,7 @@ mod tests {
             redirected_from: Some("docs.example.com".to_string()),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         };
         // A search's question, or a download's host: no redirect, and no keep.
         let unkept = FetchRequest {
@@ -1167,6 +1189,108 @@ mod tests {
                 "{keeps}"
             );
         }
+    }
+
+    /// A fetch of a URL holding a value the person registered as private, from a caller that keeps
+    /// hosts and a request that may keep one.
+    fn a_private_fetch() -> FetchRequest {
+        FetchRequest {
+            url: "https://docs.example.com/api".to_string(),
+            host: "docs.example.com".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: true,
+            private_value: Some(bravebot_core::private_values::Category::Email),
+        }
+    }
+
+    fn the_private_value_sentence() -> String {
+        t!(prompt_private_value, category = "an email address").to_string()
+    }
+
+    /// A fetch whose URL holds a registered value says so, naming the category. The wrong
+    /// implementation draws the host and URL alone.
+    #[test]
+    fn a_fetch_holding_a_registered_value_draws_its_category_row() {
+        let (rows, drawn) = fetch_screen(&a_private_fetch(), (100, 24), 0);
+        assert!(
+            box_words(&rows).contains(&words(&the_private_value_sentence())),
+            "{rows:#?}"
+        );
+        assert!(drawn.answerable(), "{rows:#?}");
+    }
+
+    /// Such a fetch draws no `s` and ignores it, and answering it keeps no host. The wrong
+    /// implementation keeps the host for the session at a question that says it is asked every time.
+    #[test]
+    fn a_fetch_holding_a_registered_value_offers_no_keep_host_key_and_ignores_it() {
+        let request = a_private_fetch();
+        let (rows, drawn) = fetch_screen(&request, (100, 24), 0);
+        let shown = box_words(&rows);
+        assert!(
+            shown.contains(&keys_words(t!(fetch_yes), t!(fetch_no))),
+            "{rows:#?}"
+        );
+        assert!(!shown.contains(&words(t!(fetch_session_key))), "{rows:#?}");
+        assert!(
+            !shown.contains(&words(t!(fetch_session_unseen))),
+            "{rows:#?}"
+        );
+        for key in ['s', 'S'] {
+            assert_eq!(
+                fetch_answer_for(
+                    KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+                    &request,
+                    true,
+                    &drawn
+                ),
+                None,
+                "`{key}`"
+            );
+        }
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
+        let (next, _) = scripted(&[lone(KeyCode::Char('s')), lone(KeyCode::Char('y'))]);
+        let answer = ask_fetch_reading(&mut terminal, &request, true, next);
+        assert_eq!(answer, FetchAnswer::Plain(Answer::Approve));
+        assert!(!answer.decision().keep_host);
+    }
+
+    /// A yes is not taken at a draw that cuts off the category row. The wrong implementation puts
+    /// the sentence where a short box drops it while the keys stay.
+    #[test]
+    fn a_fetch_holding_a_registered_value_takes_no_yes_from_a_draw_that_cuts_off_its_category_row()
+    {
+        let request = a_private_fetch();
+        let sentence = words(&the_private_value_sentence());
+        for width in [1, 2, 24, 40, 56, 60, 64, 80, 160] {
+            for height in 1..=30 {
+                let (rows, drawn) = fetch_screen(&request, (width, height), 0);
+                if drawn.answerable() {
+                    assert!(
+                        box_words(&rows).contains(&sentence),
+                        "{width}x{height}: {rows:#?}"
+                    );
+                }
+            }
+        }
+        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let (_, cut_off) = fetch_screen(&request, (80, 4), 0);
+        assert!(!cut_off.answerable());
+        assert_eq!(answer_for(y, &cut_off), None);
+    }
+
+    /// A fetch holding no registered value draws no category row and offers `s` as it did before.
+    #[test]
+    fn a_fetch_holding_no_registered_value_draws_no_category_row_and_offers_the_session_key() {
+        let request = FetchRequest {
+            private_value: None,
+            ..a_private_fetch()
+        };
+        let (rows, _) = fetch_screen(&request, (100, 24), 0);
+        let shown = box_words(&rows);
+        assert!(!shown.contains("registered as private"), "{rows:#?}");
+        assert!(shown.contains(&fetch_keys_words()), "{rows:#?}");
+        assert_ne!(rendered_fetch(&request), rendered_fetch(&a_private_fetch()));
     }
 
     /// FETCH-2: a scroll moves the URL from where the last draw put it. A terminal made taller

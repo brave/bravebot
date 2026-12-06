@@ -1487,6 +1487,7 @@ fn command_approval_preserves_plan_shape_environment_and_redirections() {
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
         confined: None,
         record: None,
         pattern: None,
@@ -1629,6 +1630,58 @@ fn a_run_into_a_protected_path_says_so_across_the_bridge() {
     assert_eq!(marked(false)["canBeRemembered"], json!(true));
     assert_eq!(marked(true)["protected"], json!(true));
     assert_eq!(marked(true)["canBeRemembered"], json!(false));
+}
+
+/// A run or a fetch that holds a value the person registered as private carries `privateValue`, the
+/// category's phrase and never a value, and no standing answer is offered for it. One that holds
+/// none carries no such field at all, which is not the same as a null.
+///
+/// The faults it rejects: a bridge that drops the field, so the card draws nothing about it; one
+/// that sends it as null or empty for a request with none; and one that leaves `canBeRemembered` or
+/// `maySession` true beside it.
+#[test]
+fn a_run_and_a_fetch_carry_the_private_value_category_only_when_they_hold_one() {
+    use bravebot_agent::confirm::{FetchRequest, RunRequest};
+    use bravebot_core::command::{Pipeline, Stage};
+    use bravebot_core::private_values::Category;
+    let run = |private_value| {
+        let pipeline = Pipeline::new(vec![Stage::new("tee", vec![])]);
+        let mut request = RunRequest::from_pipeline(&pipeline, &["/usr/bin/tee".into()], "/w");
+        request.private_value = private_value;
+        wire::run_request(1, &request)
+    };
+    let fetch = |private_value| {
+        wire::fetch_request(
+            2,
+            &FetchRequest {
+                url: "https://example.com/a".into(),
+                host: "example.com".into(),
+                redirected_from: None,
+                classified: Default::default(),
+                may_keep_host: true,
+                private_value,
+            },
+        )
+    };
+
+    let email = run(Some(Category::Email));
+    assert_eq!(email["privateValue"], json!("an email address"));
+    assert_eq!(email["canBeRemembered"], json!(false));
+    assert_eq!(
+        run(Some(Category::Value))["privateValue"],
+        json!("a private value")
+    );
+    let email = fetch(Some(Category::Email));
+    assert_eq!(email["privateValue"], json!("an email address"));
+    assert_eq!(email["maySession"], json!(false));
+
+    // Controls: the same requests holding no registered value.
+    let plain = run(None);
+    assert!(plain.get("privateValue").is_none(), "{plain}");
+    assert_eq!(plain["canBeRemembered"], json!(true));
+    let plain = fetch(None);
+    assert!(plain.get("privateValue").is_none(), "{plain}");
+    assert_eq!(plain["maySession"], json!(true));
 }
 
 /// PROMPT-1: the desktop is handed the directory a line runs in and the file each step runs
@@ -1865,6 +1918,7 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
     };
     let value = wire::run_request(2, &request);
     assert_eq!(value["requestedScopes"], json!(["aws", "docker"]));
@@ -1980,6 +2034,7 @@ fn a_run_prompt_draws_the_entry_for_a_discarding_line_with_its_route() {
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
     };
     let value = wire::run_request(3, &request);
     assert_eq!(value["canBeRemembered"], json!(true));
@@ -2043,6 +2098,7 @@ fn a_run_prompt_carries_the_line_the_planner_wrote_beside_the_plan_it_compiled_t
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
     };
 
     let value = wire::run_request(4, &request);
@@ -2090,6 +2146,7 @@ fn a_call_that_was_never_spelled_as_a_line_says_so_rather_than_leaving_the_field
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
     };
 
     let value = wire::run_request(5, &request);
@@ -2281,6 +2338,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         },
     );
 
@@ -2311,6 +2369,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
             redirected_from: Some("docs.example.com".into()),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         },
     );
 
@@ -2332,6 +2391,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         },
     );
 

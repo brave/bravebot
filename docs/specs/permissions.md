@@ -54,9 +54,12 @@ which is [labels.md](labels.md), and never what is reachable, which is
 three lists, `additionalDirectories`, and the two keys of the block that are not rules. A third key
 of the block, `startInAuto`, is not a rule and is not covered here: it opens a session in auto, it is
 read from the home settings file and the file `--settings` names only, and
-[AUTO-1](auto-mode.md#AUTO-1) is its clause. It is the one key of the block a checkout and a managed
-file cannot set, because it widens what happens where the others only narrow it, and `deny` and
+[AUTO-1](auto-mode.md#AUTO-1) is its clause. It is the one key of the block that widens what happens
+and that a checkout and a managed file cannot set, and `deny` and
 `ask` rules and the two keys below hold in a session it opened in auto as in any other.
+`permissions.privateValues` is a further key of the block that is not a rule: it lists strings the
+person wants to be asked about, it is read from the same two files only, and it only adds questions.
+[private-values.md](private-values.md) is where it is specified.
 
 Those two are the block's other half and are not rules at all. `readsStayInWorkspace`
 ([PERM-16](#PERM-16)) and `bypassUnreachable` ([PERM-17](#PERM-17)) name nothing they refuse, so no

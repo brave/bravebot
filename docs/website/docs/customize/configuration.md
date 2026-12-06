@@ -332,6 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
 | `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `permissions.privateValues` | your own file and the file `--settings` names, whose entries are kept together; a project or local file's is ignored and reported, and a managed file's is not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -1703,6 +1704,30 @@ bypassing. Where a file you can see set
 asking. In the
 desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
 remove the key or set it to `false`.
+
+### `permissions.privateValues`
+
+```json
+{ "permissions": { "privateValues": ["you@example.com"] } }
+```
+
+A list of strings you want to be asked about, such as the address of your account. A `run` line, a
+`fetch_url` URL or a `download_url` URL that contains one of them is put to you every time, in every
+mode including bypassing, and no `allow` rule, remembered line, kept host, trusted directory or
+classifier answers it for you. The question says the line holds an email address (an entry with an
+`@`) or a private value, and never shows which entry matched. A yes is for that one line or URL and
+nothing is remembered. A `deny` rule still refuses it first, and a session with nobody to ask refuses
+it.
+
+An entry matches anywhere in the command's program, arguments, redirection targets and directory, or
+in the URL, ignoring ASCII case and after `%40`-style escapes are decoded. Blank entries and entries
+that are not strings are dropped.
+
+**Only your own file and the file `--settings` names are read for it.** A project or local file that
+names it is ignored and `bravebot doctor` names the file. A managed file is not read for it either.
+
+It does not cover `web_search` queries, plugin fetches, a value split across arguments or built by a
+program, what a program prints or sends on its own, or a manifest run.
 
 ### `attribution`
 

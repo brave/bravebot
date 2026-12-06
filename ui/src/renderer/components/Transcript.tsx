@@ -2113,6 +2113,20 @@ function YesOrNo({
 }
 
 /**
+ * The row a run or fetch card draws where the action holds a value the person registered as
+ * private. `category` is the phrase the bridge sent ("an email address"), never the value. The
+ * sentence is the terminal's `prompt-private-value`, and the row is one the approval waits on.
+ */
+function PrivateValueRow({ category }: { category: string }): React.JSX.Element {
+  return (
+    <p className="permission-scope" data-test="private-value" data-deciding="all">
+      <strong>Private value:</strong> this holds {category} you registered as private, so it is asked
+      about every time and no answer here is remembered
+    </p>
+  )
+}
+
+/**
  * A fetch's answers where the card may keep the host for the chat (FETCH-3): no, this page, and
  * this site for the rest of the chat. The third is its own button, outlined as a standing answer
  * is, because it answers fetches not yet asked.
@@ -2717,6 +2731,10 @@ function Card({
             </NotedApprove>
           </>}
         >
+          {/* What the line holds that the person registered as private: the category the bridge
+              sent, never the value. A row the approval waits on, and no standing answer is drawn
+              beside it. */}
+          {!!request.privateValue && <PrivateValueRow category={request.privateValue} />}
           {/* The line the planner wrote, above the plan and as context. It is not what the
               answer binds to: two spellings that compile alike are one thing to agree to, and
               the plan below is the one being agreed to. Drawn all the same, because a reader
@@ -2907,6 +2925,10 @@ function Card({
           <p className="permission-scope fetch-host" data-deciding="all">
             <strong>Talking to:</strong> <code>{request.host}</code>
           </p>
+
+          {/* The category the bridge sent, never the value; a row the approval waits on. The bridge
+              sends `maySession` false for such a fetch, so the answers above follow that field. */}
+          {!!request.privateValue && <PrivateValueRow category={request.privateValue} />}
 
           {/* Where a server sent a fetch that was approved for another host: the hop is a
               destination nobody was shown, so it is said to be one. */}

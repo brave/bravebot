@@ -35,6 +35,10 @@ hold are kept, what a grant binds, and who enforces each bound.
 The typed credential value does not become a labelled value, which is the split that puts this in a
 file of its own. Labelled content may nevertheless contain credential material.
 
+A string a person lists in `permissions.privateValues` is not a credential in this sense: it is
+compared with a line or a URL only to add a question, it moves no tier, and what it does is
+[private-values.md](private-values.md).
+
 
 
 

@@ -279,7 +279,11 @@ A run approved this way vouches for no program. The list of commands you said to
 written into the session record and outlives the mode, so a record claiming you approved programs you
 were never shown would be a standing permission nobody granted.
 
-## Two things no mode answers
+## Things no mode answers
+
+**A line or URL holding a value you listed as private is put to you in every mode**, bypassing
+included. No mode and no auto classifier answers it, and nothing is remembered from your answer. See
+[`permissions.privateValues`](../customize/configuration.md#permissionsprivatevalues).
 
 **A `deny` rule holds in every mode**, including the one that asks about nothing. It refuses before
 there is a prompt, so there is nothing for a mode to answer. A flag that quietly undid a rule you

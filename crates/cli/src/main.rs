@@ -1393,6 +1393,9 @@ fn prepare_the_run(
         .with_output_schema(output_schema)
         .with_run_limits(limits)
         .with_permissions(permissions)
+        .with_private_values(bravebot_core::private_values::PrivateValues::new(
+            settings.private_values().to_vec(),
+        ))
         .with_permission_mode(
             bravebot_agent::LiveMode::unattended(permission_mode).opened_by(
                 match (skip_permissions, starts_in) {
@@ -4434,6 +4437,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         let gates: Vec<_> = unattended.declined().iter().map(|d| d.gate).collect();
         assert_eq!(gates, ["manifest_plan", "web_fetch"]);
@@ -4486,6 +4490,7 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         });
         unattended.confirm_run(&run);
         unattended.confirm_manifest(&a_plan());

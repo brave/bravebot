@@ -143,6 +143,15 @@ const START_IN_AUTO_KEY: &str = "permissions.startInAuto";
 /// The name of [`START_IN_AUTO_KEY`] inside the `permissions` block.
 const START_IN_AUTO_NAME: &str = "startInAuto";
 
+/// The key listing values the person authorised as private, as a person's own settings file or the
+/// file `--settings` names states it.
+///
+/// Named as a constant for the reason [`START_IN_AUTO_KEY`] is.
+const PRIVATE_VALUES_KEY: &str = "permissions.privateValues";
+
+/// The name of [`PRIVATE_VALUES_KEY`] inside the `permissions` block.
+const PRIVATE_VALUES_NAME: &str = "privateValues";
+
 /// The block of keys that govern the editor front end (`bravebot acp`).
 ///
 /// Named as a constant because the parse of the merged root, the list of keys this build reads and
@@ -269,6 +278,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // not put to the person, so which sessions open there is the person's to say and not a
     // checkout's, whose file arrives with a clone and would be choosing who answers (AUTO-1).
     (START_IN_AUTO_KEY, Entitled::OwnOrNamed),
+    // An entry is a value the person said is private, and a later question is put before a run or
+    // a fetch sends one. A checkout's file arrives with a clone, so it could add nothing to the
+    // register without the person having typed it, and a checkout's entries are not read.
+    (PRIVATE_VALUES_KEY, Entitled::OwnOrNamed),
     // Turning it on lets an editor run commands the person's prompt names, and a checkout's file
     // arrives with a clone, so it cannot choose which front ends accept a command (ACP-13).
     (SLASH_COMMANDS_KEY, Entitled::OwnOrNamed),
@@ -803,6 +816,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session that
     /// opens asking (MODE-1).
     start_in_auto: Option<bool>,
+    /// The entries `permissions.privateValues` listed, as the person typed them.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is no value
+    /// registered. The entries are the person's secrets, so nothing here prints them.
+    private_values: Vec<String>,
     /// What `acp.slashCommands` said, if it said a boolean.
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is an editor that
@@ -2185,6 +2203,9 @@ impl Settings {
         settings.ask_idle_seconds = positive(root.get("askIdleSeconds"));
         settings.start_in_auto =
             object(root, PERMISSIONS_BLOCK).and_then(|block| flag(block, START_IN_AUTO_NAME));
+        settings.private_values = object(root, PERMISSIONS_BLOCK)
+            .map(|block| strings(block, PRIVATE_VALUES_NAME))
+            .unwrap_or_default();
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         // A count past what a `u32` holds is more delegates than a turn could start, which is
@@ -3019,6 +3040,7 @@ impl Settings {
             && self.language.is_none()
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
+            && self.private_values.is_empty()
             && self.slash_commands.is_none()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
@@ -3156,6 +3178,24 @@ impl Settings {
         self.start_in_auto == Some(true)
     }
 
+    /// The values the person's own file and the file `--settings` names listed under
+    /// `permissions.privateValues`, as typed.
+    ///
+    /// Empty where nothing is listed, where the key is not an array, and where every entry is not
+    /// a string or is blank. The entries are kept whole, with the whitespace the person typed. The
+    /// lists of the two layers are joined, so the named file cannot take away a value the home file
+    /// listed. A checkout's file and the managed file are never obeyed: see
+    /// [`Settings::not_obeyed_all`]. The entries are secrets, so nothing here prints them.
+    pub fn private_values(&self) -> &[String] {
+        &self.private_values
+    }
+
+    /// Whether this one file listed at least one usable entry under `permissions.privateValues`,
+    /// which is what the managed file is asked about, since it is not obeyed there.
+    pub(crate) fn names_private_values(&self) -> bool {
+        !self.private_values.is_empty()
+    }
+
     /// Whether the settings in force let an editor use the closed list of slash commands, which
     /// only the person's own file and the file `--settings` names can say (ACP-13).
     ///
@@ -3280,6 +3320,7 @@ impl Settings {
             .chain(self.style.is_some().then_some("style"))
             .chain(self.ask_idle_seconds.is_some().then_some("askIdleSeconds"))
             .chain(self.start_in_auto.is_some().then_some(START_IN_AUTO_KEY))
+            .chain((!self.private_values.is_empty()).then_some(PRIVATE_VALUES_KEY))
             .chain(self.slash_commands.is_some().then_some(SLASH_COMMANDS_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
@@ -4239,6 +4280,7 @@ const PERMISSIONS_READ: &[&str] = &[
     "deny",
     Narrowing::BYPASS_UNREACHABLE,
     Narrowing::READS_STAY_IN_WORKSPACE,
+    PRIVATE_VALUES_NAME,
     START_IN_AUTO_NAME,
 ];
 
@@ -4440,6 +4482,9 @@ fn lay_over(
 
 /// The `permissions` block, where every list unions and any other name overrides.
 ///
+/// `privateValues` is one of the lists: the person's own file and the file `--settings` names add
+/// their entries together, and a checkout's list was removed before the merge ([`HOME_ONLY`]).
+///
 /// A rule is added by a layer and never removed by one, so `deny` still holds whatever the weakest
 /// file said. `additionalDirectories` unions for the same reason it exists: a layer asks for
 /// somewhere to work, and the strongest file asking for one place should not un-ask another.
@@ -4462,7 +4507,7 @@ fn merge_permissions(
             (Some(serde_json::Value::Array(_)), value)
                 if matches!(
                     key.as_str(),
-                    "deny" | "ask" | "allow" | "additionalDirectories"
+                    "deny" | "ask" | "allow" | "additionalDirectories" | PRIVATE_VALUES_NAME
                 ) =>
             {
                 displaced.push(value);
@@ -11598,6 +11643,7 @@ mod tests {
         ("attribution", false, false),
         ("askIdleSeconds", false, false),
         ("permissions.startInAuto", false, false),
+        ("permissions.privateValues", false, false),
         ("acp.slashCommands", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
@@ -12940,6 +12986,176 @@ mod tests {
         );
         assert!(managed.names_start_in_auto());
         assert!(managed.is_empty(), "the key must pin nothing");
+    }
+
+    /// Only an array under `permissions` lists private values, and only its non-blank strings are
+    /// kept, as typed. A key that is not an array, a number, `null`, an empty string, a
+    /// whitespace-only string, and the same name at the top level or inside `tui` read nothing.
+    /// Rejects: a blank entry kept (it would match every value), an entry trimmed or altered, a
+    /// non-string entry read as text, and a top-level or `tui` copy honoured.
+    #[test]
+    fn only_non_blank_strings_in_a_permissions_array_are_private_values() {
+        let settings = Settings::parse(
+            r#"{"permissions": {"privateValues": ["  spaced value ", "", "   ", 5, null, true, ["x"], {"a": 1}, "token-1"]}}"#,
+        );
+        assert_eq!(settings.private_values(), ["  spaced value ", "token-1"]);
+        assert!(!settings.is_empty());
+
+        for text in [
+            r#"{"permissions": {"privateValues": "token-1"}}"#,
+            r#"{"permissions": {"privateValues": {"a": "token-1"}}}"#,
+            r#"{"permissions": {"privateValues": 5}}"#,
+            r#"{"permissions": {"privateValues": null}}"#,
+            r#"{"permissions": {"privateValues": []}}"#,
+            r#"{"permissions": {"privateValues": ["", "  ", 1, null]}}"#,
+            r#"{"permissions": "privateValues"}"#,
+            r#"{"privateValues": ["token-1"]}"#,
+            r#"{"tui": {"privateValues": ["token-1"]}}"#,
+            "{}",
+        ] {
+            assert!(
+                Settings::parse(text).private_values().is_empty(),
+                "{text:?} listed a private value"
+            );
+        }
+    }
+
+    /// The register is the person's: the home layer and a file `--settings` names list values, and
+    /// the project and local layers are ignored and each is reported. Rejects: a checkout's file
+    /// read for the key, which would let a clone add to or choose what is treated as private, and a
+    /// checkout copy dropped without being reported.
+    #[test]
+    fn a_checkout_layer_cannot_list_private_values() {
+        let key = "permissions.privateValues";
+        let list = |value: &str| format!(r#"{{"permissions": {{"privateValues": ["{value}"]}}}}"#);
+
+        let home = Layers::new("private-values-home")
+            .global(&list("home-value"))
+            .read();
+        assert_eq!(home.private_values(), ["home-value"]);
+        assert_eq!(home.not_obeyed(key).count(), 0);
+
+        let checkout = Layers::new("private-values-checkout")
+            .project(&list("project-value"))
+            .local(&list("local-value"))
+            .read();
+        assert!(checkout.private_values().is_empty());
+        assert_eq!(checkout.not_obeyed(key).count(), 2);
+        assert!(!checkout.is_empty());
+
+        let beside_the_persons_own = Layers::new("private-values-beside-home")
+            .global(&list("home-value"))
+            .project(&list("project-value"))
+            .local(&list("local-value"))
+            .read();
+        assert_eq!(beside_the_persons_own.private_values(), ["home-value"]);
+        assert_eq!(beside_the_persons_own.not_obeyed(key).count(), 2);
+
+        let named = Layers::new("private-values-named")
+            .named(&list("named-value"))
+            .read();
+        assert_eq!(named.private_values(), ["named-value"]);
+        assert_eq!(named.not_obeyed(key).count(), 0);
+
+        let inside = Layers::new("private-values-named-inside")
+            .named_inside_the_workspace(&list("named-value"))
+            .read();
+        assert_eq!(inside.private_values(), ["named-value"]);
+        assert_eq!(inside.not_obeyed(key).count(), 0);
+
+        // The rest of a checkout's `permissions` block is read as before.
+        let rules = Layers::new("private-values-rules")
+            .project(r#"{"permissions": {"privateValues": ["x"], "deny": ["Read(./.env)"]}}"#)
+            .read();
+        assert!(rules.private_values().is_empty());
+        assert_eq!(rules.not_obeyed(key).count(), 1);
+        assert!(!rules.permissions().deny.is_empty());
+    }
+
+    /// The home layer and the named file both list values, and the register holds both, weakest
+    /// layer first. A named file that writes the key as something other than an array, or an empty
+    /// array, takes none away. Rejects: the named file's list replacing the home file's, which
+    /// would drop a value the person registered in their own file from the register, and a
+    /// non-array value laid over the person's list.
+    #[test]
+    fn the_home_and_named_private_values_are_joined_and_one_cannot_remove_the_other() {
+        let both = Layers::new("private-values-joined")
+            .global(r#"{"permissions": {"privateValues": ["home-value", "shared"]}}"#)
+            .named(r#"{"permissions": {"privateValues": ["named-value", "shared"]}}"#)
+            .read();
+        assert_eq!(
+            both.private_values(),
+            ["home-value", "shared", "named-value", "shared"]
+        );
+
+        for (name, text) in [
+            ("empty", r#"{"permissions": {"privateValues": []}}"#),
+            ("string", r#"{"permissions": {"privateValues": "x"}}"#),
+            ("null", r#"{"permissions": {"privateValues": null}}"#),
+            (
+                "object",
+                r#"{"permissions": {"privateValues": {"a": "b"}}}"#,
+            ),
+            ("block", r#"{"permissions": null}"#),
+        ] {
+            let kept = Layers::new(&format!("private-values-kept-{name}"))
+                .global(r#"{"permissions": {"privateValues": ["home-value"]}}"#)
+                .named(text)
+                .read();
+            assert_eq!(kept.private_values(), ["home-value"], "{text}");
+        }
+    }
+
+    /// The key is among the names a file is said to set, and it is a key this build reads, so
+    /// `unread_keys` does not report it. Rejects: the key left out of the list of names in
+    /// `permissions` that are read, which would tell the person their register is ignored.
+    #[test]
+    fn the_private_values_key_is_named_and_is_not_an_unread_key() {
+        let settings = Settings::parse(r#"{"permissions": {"privateValues": ["token-1"]}}"#);
+        assert_eq!(
+            settings.names().collect::<Vec<_>>(),
+            ["permissions.privateValues"]
+        );
+        assert_eq!(settings.unread_keys().count(), 0);
+        assert!(
+            Settings::parse(r#"{"permissions": {"privateValues": []}}"#)
+                .names()
+                .next()
+                .is_none()
+        );
+    }
+
+    /// The managed file is read for the keys it pins and `permissions.privateValues` is not one, so
+    /// an administrator's list registers nothing and does not take away the person's own. Rejects:
+    /// the managed layer being read for the key.
+    #[test]
+    fn a_managed_file_cannot_list_private_values() {
+        let managed = pinned(
+            "private-values",
+            r#"{"permissions": {"privateValues": ["admin-value"]}}"#,
+        );
+        assert!(
+            Layers::new("private-values-managed-only")
+                .read()
+                .under(&managed)
+                .private_values()
+                .is_empty()
+        );
+        assert_eq!(
+            Layers::new("private-values-managed-beside-home")
+                .global(r#"{"permissions": {"privateValues": ["home-value"]}}"#)
+                .read()
+                .under(&managed)
+                .private_values(),
+            ["home-value"]
+        );
+        assert!(managed.names_private_values());
+        assert!(managed.is_empty(), "the key must pin nothing");
+        let quiet = pinned(
+            "private-values-blank",
+            r#"{"permissions": {"privateValues": ["", " "]}}"#,
+        );
+        assert!(!quiet.names_private_values());
     }
 
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,

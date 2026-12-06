@@ -39,6 +39,10 @@ documented-by:
 instance of this: it is not a tool and the planner cannot reach it. What a program may reach once it
 is running is [../sandboxing.md](../sandboxing.md)'s.
 
+A line whose compiled plan holds a value the person listed as private is put to them every time,
+whatever an `allow` rule, a vouched or remembered line, the trust of the directory or a mode would
+answer, and nothing is remembered from the answer: [../private-values.md](../private-values.md).
+
 ## Why a program is admissible when a shell is not
 
 A shell string is destination and payload at once, so there is nothing in it a person could

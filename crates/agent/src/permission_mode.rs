@@ -161,6 +161,9 @@ impl PermissionMode {
         request: &RunRequest,
         sandbox: bravebot_sandbox::SandboxMode,
     ) -> bool {
+        if request.private_value.is_some() {
+            return false;
+        }
         match self {
             // Auto answers a run only on the classifier's word, and only a line the sandbox
             // confines, that did not ask to start without a profile and that has no git stage
@@ -205,6 +208,9 @@ impl PermissionMode {
     /// answers a fetch too, but [`Confining::confirm_fetch`] does that on its own and the trail has
     /// never credited it, so this is the question auto asks.
     pub fn answers_this_fetch_unasked(self, request: &crate::confirm::FetchRequest) -> bool {
+        if request.private_value.is_some() {
+            return false;
+        }
         self == Self::Auto
             && request.classified == Classified::Allowed
             && request.redirected_from.is_none()
@@ -738,6 +744,9 @@ impl Unasked {
 
     /// See [`Confining::confirm_fetch`].
     pub fn fetch(&self, request: &crate::confirm::FetchRequest) -> Option<Decision> {
+        if request.private_value.is_some() {
+            return None;
+        }
         let mode = self.mode.get();
         match mode {
             PermissionMode::Bypass if request.redirected_from.is_none() => Some(Decision::Approve),
@@ -1000,6 +1009,10 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
     ) -> crate::confirm::FetchDecision {
         match self.unasked.fetch(request) {
             Some(answer) => crate::confirm::FetchDecision::once(answer),
+            None if request.private_value.is_some() => {
+                // A person answered a question about a registered value: the host is not kept.
+                crate::confirm::FetchDecision::once(self.asking().confirm_fetch(request))
+            }
             None => self.asking().confirm_fetch_for_the_session(request),
         }
     }
@@ -2664,6 +2677,7 @@ mod tests {
             redirected_from: redirected_from.map(str::to_string),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         };
         let mut inner = Unattended;
         let mut confining = Confining::new(&mut inner, PermissionMode::Bypass, false);
@@ -3039,6 +3053,7 @@ mod tests {
             redirected_from: None,
             classified: crate::confirm::Classified::NotAsked,
             may_keep_host: false,
+            private_value: None,
         };
         let mut refusing = Unattended;
         let mut confining = Confining::new(&mut refusing, PermissionMode::Auto, false);
@@ -3217,6 +3232,7 @@ mod tests {
             redirected_from: redirected.then(|| "origin.example".to_string()),
             classified: word,
             may_keep_host: false,
+            private_value: None,
         };
         let answered = |mode: PermissionMode, request: crate::confirm::FetchRequest| {
             let mut refusing = Unattended;
@@ -3282,6 +3298,69 @@ mod tests {
         ));
     }
 
+    /// A request carrying a registered private value is answered by no mode (issue 4502). The wrong
+    /// implementation: a mode answering it, or the check placed after the match in
+    /// `answers_this_run_unasked` / `answers_this_fetch_unasked`. Each control is the same request
+    /// with no value, which the mode answers as before.
+    #[test]
+    fn no_mode_answers_a_request_carrying_a_private_value() {
+        use bravebot_core::private_values::Category;
+        use bravebot_sandbox::SandboxMode;
+        for (mode, answers_a_plain_run) in [
+            (PermissionMode::Ask, false),
+            (PermissionMode::AcceptEdits, false),
+            (PermissionMode::Plan, false),
+            (PermissionMode::Bypass, true),
+            (PermissionMode::Auto, true),
+            (PermissionMode::AcceptRuns, true),
+        ] {
+            let run = |private_value| RunRequest {
+                classified: Classified::Allowed,
+                confined: (mode != PermissionMode::AcceptRuns).then(a_confined_line),
+                private_value,
+                ..a_run()
+            };
+            assert_eq!(
+                mode.answers_this_run_unasked(&run(None), SandboxMode::Off),
+                answers_a_plain_run,
+                "{} control changed",
+                mode.name()
+            );
+            assert!(
+                !mode.answers_this_run_unasked(&run(Some(Category::Email)), SandboxMode::Off),
+                "{} answered a run carrying a private value",
+                mode.name()
+            );
+            let fetch = |private_value| crate::confirm::FetchRequest {
+                url: "https://example.com/".to_string(),
+                host: "example.com".to_string(),
+                redirected_from: None,
+                classified: Classified::Allowed,
+                may_keep_host: false,
+                private_value,
+            };
+            assert_eq!(
+                mode.answers_this_fetch_unasked(&fetch(None)),
+                mode == PermissionMode::Auto,
+                "{} fetch control changed",
+                mode.name()
+            );
+            assert!(
+                !mode.answers_this_fetch_unasked(&fetch(Some(Category::Email))),
+                "{} answered a fetch carrying a private value",
+                mode.name()
+            );
+            let mut refusing = Unattended;
+            assert_eq!(
+                Confining::new(&mut refusing, mode, false)
+                    .confirm_fetch(&fetch(Some(Category::Email))),
+                Decision::Reject,
+                "{} approved a fetch carrying a private value without a person",
+                mode.name()
+            );
+        }
+    }
+
     /// AUTO-4: of the questions bypassing answers, auto answers none. Bypassing is run first and has
     /// to answer most of them, so the table is one that can tell an answering mode from an asking
     /// one. The confirmer behind the mode refuses, so a yes is the mode's own.
@@ -3294,6 +3373,7 @@ mod tests {
             redirected_from: None,
             classified: crate::confirm::Classified::NotAsked,
             may_keep_host: false,
+            private_value: None,
         };
         let a_tool_list = crate::confirm::ToolListRequest {
             alias: "docs".to_string(),
@@ -3785,6 +3865,7 @@ mod tests {
             redirected_from: None,
             classified: Classified::Allowed,
             may_keep_host: false,
+            private_value: None,
         };
         let a_path = crate::confirm::PathRequest {
             path: "/opt/toolchain".into(),

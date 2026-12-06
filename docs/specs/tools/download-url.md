@@ -16,7 +16,8 @@ documented-by: docs/website/docs/reference/tools.md
 Saving what an http or https URL serves to a file, byte for byte. [fetch-url.md](fetch-url.md)
 returns a reference to a body decoded lossily and capped at 2 MiB, which corrupts a picture, an
 archive, a PDF or a font. `url` and `path` are routing; the only content argument is the `why`
-every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is a sentence.
+every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is a sentence. A URL that holds a value the person listed as private is put to them as a
+fetch's is, and nothing is kept from the answer: [private-values.md](../private-values.md).
 
 ## Why both arguments are admissible as routing
 

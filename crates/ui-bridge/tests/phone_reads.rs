@@ -113,6 +113,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
         classified: Default::default(),
         protected: false,
         destinations: Vec::new(),
+        private_value: None,
     };
     let sent = wire::run_request(1, &confined);
     assert!(
@@ -131,6 +132,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
                 redirected_from: Some("https://example.com/".into()),
                 classified: Default::default(),
                 may_keep_host: false,
+                private_value: None,
             },
         ),
     );

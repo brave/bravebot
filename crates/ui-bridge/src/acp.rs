@@ -1263,7 +1263,11 @@ fn question(shared: &mut Shared, session: &str, name: &str, data: &Value) {
         return;
     }
     let remember = match stem {
-        "run" => data["canBeRemembered"].as_bool() == Some(true),
+        // Never for a run holding a value the person registered as private, whatever else the
+        // payload says about remembering it.
+        "run" => {
+            data["canBeRemembered"].as_bool() == Some(true) && data.get("privateValue").is_none()
+        }
         "mcp-call" => data["mayStand"].as_bool() == Some(true),
         _ => false,
     };
@@ -1407,20 +1411,20 @@ fn run_text(data: &Value) -> Option<String> {
             sentences: strings(&confined["sentences"]),
         }
     });
-    Some(
-        bravebot_approval::run_lines(&bravebot_approval::Run {
-            summary: text_of(data, "summary"),
-            steps: &steps,
-            writes: &strings(&data["shownWrites"]),
-            stdin: data["stdin"].as_str(),
-            confinement: confinement.as_ref(),
-            ambient: &ambient_of(data)?,
-            releases_private: data["releasesPrivate"].as_bool() == Some(true),
-            offers_remember: data["canBeRemembered"].as_bool() == Some(true),
-            unconfined: data["unconfined"].as_bool() == Some(true),
-        })
-        .join("\n"),
-    )
+    let lines = bravebot_approval::run_lines(&bravebot_approval::Run {
+        summary: text_of(data, "summary"),
+        steps: &steps,
+        writes: &strings(&data["shownWrites"]),
+        stdin: data["stdin"].as_str(),
+        confinement: confinement.as_ref(),
+        ambient: &ambient_of(data)?,
+        releases_private: data["releasesPrivate"].as_bool() == Some(true),
+        private_value: data["privateValue"].as_str(),
+        offers_remember: data["canBeRemembered"].as_bool() == Some(true)
+            && data.get("privateValue").is_none(),
+        unconfined: data["unconfined"].as_bool() == Some(true),
+    });
+    Some(lines.join("\n"))
 }
 
 fn vet_text(data: &Value) -> String {
@@ -1538,19 +1542,18 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
             write_text(data),
         ),
         "run" => (format!("run {}", text("plan")), "execute", run_text(data)?),
-        "fetch" => (
-            format!("fetch {}", text("url")),
-            "fetch",
-            bravebot_approval::fetch_lines(
+        "fetch" => {
+            let lines = bravebot_approval::fetch_lines(
                 text("host"),
                 text("url"),
                 data["ambient"]
                     .as_array()
                     .is_some_and(|ambient| !ambient.is_empty()),
                 data["redirectedFrom"].as_str(),
-            )
-            .join("\n"),
-        ),
+                data["privateValue"].as_str(),
+            );
+            (format!("fetch {}", text("url")), "fetch", lines.join("\n"))
+        }
         "output" => (
             format!("read the output of {}", text("command")),
             "read",
@@ -1936,6 +1939,7 @@ mod tests {
                 confinement: confinement.as_ref(),
                 ambient: &ambient,
                 releases_private: run.releases_private(),
+                private_value: run.private_value.map(|category| category.phrase()),
                 offers_remember: run.can_be_remembered(),
                 unconfined: run.unconfined,
             })
@@ -2023,13 +2027,15 @@ mod tests {
             redirected_from: None,
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         };
         let metadata = fetch.ambient_authority().is_some();
         assert!(metadata, "the fixture is not a metadata service");
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &fetch));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None).join("\n")
+            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None, None)
+                .join("\n")
         );
 
         let hop = FetchRequest {
@@ -2039,12 +2045,18 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &hop));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, Some("example.com"))
-                .join("\n")
+            bravebot_approval::fetch_lines(
+                &hop.host,
+                &hop.url,
+                metadata,
+                Some("example.com"),
+                None
+            )
+            .join("\n")
         );
         assert_ne!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None).join("\n"),
+            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None, None).join("\n"),
             "the redirect row is missing from the question"
         );
 
@@ -3354,6 +3366,95 @@ mod tests {
             ),
             "the question kept a standing answer open"
         );
+    }
+
+    /// A run or a fetch holding a value the person registered as private reaches the editor with
+    /// the category sentence in its text and with no "allow always" option, and the question is
+    /// kept with `remember: false`, so a selection of that option would be read as the single yes.
+    ///
+    /// The run is also put with `canBeRemembered` forced true in the payload, so the test fails for
+    /// an implementation that offers the option from that field alone and not from the private
+    /// value, and for one that adds the sentence to the terminal's text and not to this one. A run
+    /// holding no registered value is put beside them and offers both options with no sentence.
+    #[test]
+    fn a_private_value_run_or_fetch_reads_with_its_category_and_offers_no_standing_answer() {
+        use bravebot_agent::confirm::{FetchRequest, RunRequest};
+        use bravebot_core::command::{Pipeline, Stage};
+        use bravebot_core::private_values::Category;
+        let pipeline = Pipeline::new(vec![Stage::new("tee", vec![])]);
+        let plain = RunRequest::from_pipeline(&pipeline, &["/usr/bin/tee".into()], "/w");
+        assert!(
+            plain.can_be_remembered(),
+            "the fixture must be rememberable for this test to mean anything"
+        );
+        let mut private = RunRequest::from_pipeline(&pipeline, &["/usr/bin/tee".into()], "/w");
+        private.private_value = Some(Category::Email);
+        let mut forced = crate::wire::run_request(1, &private);
+        forced["canBeRemembered"] = json!(true);
+        let a_fetch = |private_value| FetchRequest {
+            url: "https://example.com/a".into(),
+            host: "example.com".into(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: true,
+            private_value,
+        };
+
+        let put = |stem: &str, data: Value| {
+            let written = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&written);
+            let mut shared = Shared {
+                write: Box::new(move |message| sink.lock().unwrap().push(message)),
+                wake: Box::new(|| {}),
+                sessions: HashMap::new(),
+                unasked: HashMap::new(),
+                asked: HashMap::new(),
+                next: 0,
+                queued: Vec::new(),
+            };
+            question(&mut shared, "s", &format!("{stem}.request"), &data);
+            let written = written.lock().unwrap();
+            assert_eq!(written.len(), 1);
+            let ids: Vec<String> = written[0]["params"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|option| option["optionId"].as_str().unwrap().to_string())
+                .collect();
+            let text = written[0]["params"]["toolCall"]["content"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let remember = matches!(
+                shared.asked.get(&1),
+                Some(Asked::Bridge { remember: true, .. })
+            );
+            (ids, text, remember)
+        };
+        let sentence =
+            bravebot_i18n::t!(prompt_private_value, category = "an email address").to_string();
+
+        for (what, data) in [
+            ("a run", crate::wire::run_request(1, &private)),
+            ("a run whose payload says it can be remembered", forced),
+            (
+                "a fetch",
+                crate::wire::fetch_request(1, &a_fetch(Some(Category::Email))),
+            ),
+        ] {
+            let (ids, text, remember) = put(if what == "a fetch" { "fetch" } else { "run" }, data);
+            assert_eq!(ids, [ALLOW_ONCE, REJECT_ONCE], "{what}");
+            assert!(text.contains(&sentence), "{what} has no category: {text}");
+            assert!(!remember, "{what} kept a standing answer open");
+        }
+
+        let (ids, text, remember) = put("run", crate::wire::run_request(1, &plain));
+        assert_eq!(ids, [ALLOW_ONCE, ALLOW_ALWAYS, REJECT_ONCE]);
+        assert!(!text.contains("registered as private"), "{text}");
+        assert!(remember);
+        let (ids, text, _) = put("fetch", crate::wire::fetch_request(1, &a_fetch(None)));
+        assert_eq!(ids, [ALLOW_ONCE, REJECT_ONCE]);
+        assert!(!text.contains("registered as private"), "{text}");
     }
 
     #[test]

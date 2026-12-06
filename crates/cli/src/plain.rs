@@ -825,6 +825,9 @@ fn begin(
         egress: bravebot_net::Egress::new(),
         workspace: &workspace,
         permissions,
+        private_values: bravebot_core::private_values::PrivateValues::new(
+            settings.private_values().to_vec(),
+        ),
         mode,
         attribution: settings.attribution().clone(),
         prompts,
@@ -1013,6 +1016,8 @@ struct Running<'a> {
     egress: bravebot_net::Egress,
     workspace: &'a Workspace,
     permissions: Permissions,
+    /// The values the person listed as private in their own settings, read once at the start.
+    private_values: bravebot_core::private_values::PrivateValues,
     mode: PermissionMode,
     /// The model the person chose, or `None` to leave the configured one in force.
     model: Option<String>,
@@ -1280,6 +1285,7 @@ impl Running<'_> {
             .with_effort(self.effort.filter(|_| self.reads_effort))
             .in_account_session(self.account.clone())
             .with_permissions(self.permissions.clone())
+            .with_private_values(self.private_values.clone())
             .with_permission_mode(self.mode)
             .with_attribution(self.attribution.clone())
             .with_system_prompts(self.prompts.clone())
@@ -1852,6 +1858,7 @@ fn program(request: &RunRequest) -> Vec<String> {
         confinement: confinement.as_ref(),
         ambient: &ambient,
         releases_private: request.releases_private(),
+        private_value: request.private_value.map(|category| category.phrase()),
         offers_remember: false,
         unconfined: request.unconfined,
     })
@@ -1919,6 +1926,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             &request.url,
             request.ambient_authority().is_some(),
             request.redirected_from.as_deref(),
+            request.private_value.map(|category| category.phrase()),
         );
         self.about(Held::Fetch);
         self.ask(&lines, t!(fetch_title))
@@ -5334,6 +5342,7 @@ mod tests {
             redirected_from: Some("example.com".to_string()),
             classified: Default::default(),
             may_keep_host: false,
+            private_value: None,
         };
         let mut asking = Prompting::new(
             std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
@@ -5346,12 +5355,89 @@ mod tests {
             &request.url,
             false,
             Some("example.com"),
+            None,
         ) {
             assert!(drawn.contains(&line), "`{line}` is missing from: {drawn}");
         }
         assert!(
             drawn.contains(&t!(fetch_redirected, from = "example.com")),
             "the redirect row is missing: {drawn}"
+        );
+    }
+
+    /// A fetch holding a value the person registered as private is asked with the category sentence
+    /// and a yes or a no, and nothing is kept for the host. The wrong implementation leaves the
+    /// sentence out, so a line-mode user approves a URL without being told what it carries.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_fetch_holding_a_registered_value_is_asked_with_the_category_and_a_yes_or_a_no() {
+        let request = FetchRequest {
+            url: "https://other.example/a?who=someone".to_string(),
+            host: "other.example".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: true,
+            private_value: Some(bravebot_core::private_values::Category::Email),
+        };
+        let sentence = t!(prompt_private_value, category = "an email address").to_string();
+        for (typed, expected) in [
+            ("y\n", Decision::Approve),
+            ("n\n", Decision::Reject),
+            ("a\n", Decision::Reject),
+            ("s\n", Decision::Reject),
+        ] {
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(typed.as_bytes().to_vec())),
+                Vec::new(),
+            );
+            assert_eq!(asking.confirm_fetch(&request), expected, "{typed:?}");
+            let drawn = String::from_utf8(asking.output).expect("text");
+            assert!(drawn.contains(&sentence), "{drawn}");
+            assert!(
+                drawn.contains(&format!("{} {}", t!(fetch_title), t!(line_answer))),
+                "{drawn}"
+            );
+        }
+    }
+
+    /// A run holding a registered value is asked with the category sentence and a yes or a no. A
+    /// standing answer typed beside it is a refusal and records nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_run_holding_a_registered_value_is_asked_with_the_category_and_a_yes_or_a_no() {
+        let pipeline =
+            bravebot_core::command::Pipeline::new(vec![bravebot_core::command::Stage::new(
+                "curl",
+                vec!["https://other.example/?who=someone".to_string()],
+            )]);
+        let mut request =
+            RunRequest::from_pipeline(&pipeline, &["/usr/bin/curl".to_string()], "/work");
+        request.private_value = Some(bravebot_core::private_values::Category::Email);
+        let sentence = t!(prompt_private_value, category = "an email address").to_string();
+        for (typed, expected) in [
+            ("y\n", RunDecision::approve()),
+            ("n\n", RunDecision::reject()),
+            ("a\n", RunDecision::reject()),
+            ("r\n", RunDecision::reject()),
+        ] {
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(typed.as_bytes().to_vec())),
+                Vec::new(),
+            );
+            assert_eq!(asking.confirm_run(&request), expected, "{typed:?}");
+            let drawn = String::from_utf8(asking.output).expect("text");
+            assert!(drawn.contains(&sentence), "{drawn}");
+            assert!(
+                drawn.contains(&format!("{} {}", t!(run_title), t!(line_answer))),
+                "{drawn}"
+            );
+        }
+        request.private_value = None;
+        assert!(
+            !program(&request)
+                .iter()
+                .any(|line| line.contains(&sentence)),
+            "a request holding nothing registered was given the sentence"
         );
     }
 
@@ -5720,6 +5806,7 @@ mod tests {
                     redirected_from: None,
                     classified: Default::default(),
                     may_keep_host: false,
+                    private_value: None,
                 });
             }),
             held(Held::Fetch)

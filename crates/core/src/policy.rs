@@ -1613,6 +1613,11 @@ pub struct Policy<'sink, S: Sink> {
     /// on round after round, and a question re-put every turn is a question people learn to
     /// answer without reading. It is carried in and out by the caller, as the run prompts are.
     exposed: crate::credentials::Exposed,
+    /// The values a person listed as private, which a `run` line or a fetched URL is compared
+    /// against before it is approved ([`Policy::before_private_value_in_run`]).
+    ///
+    /// Written by the person's own settings and never by the planner or a tool result.
+    private_values: crate::private_values::PrivateValues,
     /// The host a `fetch_url` call is approved for, while one is in flight.
     ///
     /// Set by [`Policy::before_fetch`] and cleared by [`Policy::fetch_finished`], so the egress
@@ -1765,6 +1770,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             tree: crate::delegate::Tree::default(),
             vouch_asked: std::collections::BTreeSet::new(),
             exposed: crate::credentials::Exposed::new(),
+            private_values: crate::private_values::PrivateValues::default(),
             fetching: None,
             fetch_hop: None,
             fetching_via: None,
@@ -2950,6 +2956,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             tree: self.tree.clone(),
             vouch_asked: self.vouch_asked.clone(),
             exposed: self.exposed.clone(),
+            private_values: self.private_values.clone(),
             fetching: self.fetching.clone(),
             fetch_hop: self.fetch_hop.clone(),
             fetching_via: self.fetching_via.clone(),
@@ -3224,6 +3231,90 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// The reads agreed to despite a finding, for the caller to carry into the next turn.
     pub fn exposed(&self) -> &crate::credentials::Exposed {
         &self.exposed
+    }
+
+    /// Seed the values a person listed as private in their own settings.
+    ///
+    /// Read by [`Policy::before_private_value_in_run`] and [`Policy::before_private_value_in_url`],
+    /// which only ever add a question, so a wrong list can cost a question drawn or not drawn and
+    /// grants nothing.
+    pub fn with_private_values(mut self, values: crate::private_values::PrivateValues) -> Self {
+        self.private_values = values;
+        self
+    }
+
+    /// The values the person listed as private, for a delegate's policy to inherit.
+    pub fn private_values(&self) -> &crate::private_values::PrivateValues {
+        &self.private_values
+    }
+
+    /// Whether a `run` line holds a value the person listed as private, and which kind.
+    ///
+    /// The strings compared are the plan's own words: the planner's arguments, which
+    /// [`Policy::read_planner_argument`] already released before the plan was compiled. That is why
+    /// this gate sits after it and releases nothing itself: it calls no `declassify`, builds no
+    /// `Labelled` and takes nothing out of one. It refuses where the context has met untrusted
+    /// content, as `read_planner_argument` does, because what a fallen planner wrote may not
+    /// decide anything, and the answer here decides whether a person is asked.
+    ///
+    /// With nothing listed it answers `Ok(None)` and records nothing. On a match it records the
+    /// tool and the category and never the value, and the answer is the category alone, so no
+    /// caller is handed the value to put in a question or a message to the model.
+    pub fn before_private_value_in_run(
+        &mut self,
+        plan: &crate::command::Plan,
+    ) -> Gated<Option<crate::private_values::Category>> {
+        if self.private_values.is_empty() {
+            return Ok(None);
+        }
+        self.require_trusted_context_for_private_values("run")?;
+        let found = self.private_values.find_in_plan(plan);
+        self.record_private_value("run", found);
+        Ok(found)
+    }
+
+    /// Whether a URL holds a value the person listed as private, and which kind.
+    ///
+    /// The same gate as [`Policy::before_private_value_in_run`], for the URL the planner gave
+    /// `fetch_url`, which [`Policy::read_planner_argument`] released.
+    pub fn before_private_value_in_url(
+        &mut self,
+        url: &str,
+    ) -> Gated<Option<crate::private_values::Category>> {
+        if self.private_values.is_empty() {
+            return Ok(None);
+        }
+        self.require_trusted_context_for_private_values("fetch_url")?;
+        let found = self.private_values.find(url);
+        self.record_private_value("fetch_url", found);
+        Ok(found)
+    }
+
+    fn require_trusted_context_for_private_values(&mut self, tool: &str) -> Gated<()> {
+        if self.context_integrity() != Integrity::Trusted {
+            return Err(self.deny(
+                "argument",
+                Principle::IntegrityGate,
+                format!(
+                    "{tool} cannot be compared with the private values: this context has met \
+                     untrusted content, so what the planner writes is untrusted too and must not \
+                     decide anything"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_private_value(&mut self, tool: &str, found: Option<crate::private_values::Category>) {
+        if let Some(category) = found {
+            self.allow(
+                "approval",
+                format!(
+                    "{tool} holds {}, so it is put to the person whatever else would answer",
+                    category.phrase()
+                ),
+            );
+        }
     }
 
     /// Hand over the record of lines somebody asked to be remembered past the session.
@@ -14300,6 +14391,182 @@ five
 
         // The real path comes from precommitted routing, untouched by the injection.
         assert_eq!(policy.routing().get("path"), Some("notes.md"));
+    }
+
+    fn private_register() -> crate::private_values::PrivateValues {
+        crate::private_values::PrivateValues::new(vec![
+            "alice@example.com".to_string(),
+            "hunter2-token".to_string(),
+        ])
+    }
+
+    fn approval_lines(sink: &RecordingSink) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "approval",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Wrong implementation: gates that compare and record even where the person listed nothing,
+    /// which adds a trail line to every run and fetch.
+    #[test]
+    fn with_nothing_listed_the_private_value_gates_answer_none_and_record_nothing() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let plan = plan_of(vec![step_named("echo", &["alice@example.com"])]);
+        assert_eq!(policy.before_private_value_in_run(&plan).unwrap(), None);
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h.test/?m=alice@example.com")
+                .unwrap(),
+            None
+        );
+        assert!(policy.finish(), "nothing was refused");
+        // `begin` records its own precommit line; the gates add nothing to it.
+        assert_eq!(
+            sink.events().len(),
+            1,
+            "an empty register left a trail: {:?}",
+            sink.events()
+        );
+    }
+
+    /// Wrong implementation: a gate that refuses a fallen context even where nothing is listed,
+    /// which changes what every session without the setting does.
+    #[test]
+    fn with_nothing_listed_a_fallen_context_is_not_refused_by_the_private_value_gates() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+        let plan = plan_of(vec![step_named("echo", &["hi"])]);
+        assert_eq!(policy.before_private_value_in_run(&plan).unwrap(), None);
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h.test/")
+                .unwrap(),
+            None
+        );
+    }
+
+    /// Wrong implementation: a run gate that answers `None` for a plan holding the value, or one
+    /// that records the value itself in the trail (TRACE-2).
+    #[test]
+    fn a_run_holding_a_listed_value_is_reported_by_category_and_the_trail_omits_the_value() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_private_values(private_register());
+
+        let email = plan_of(vec![step_named("curl", &["-d", "m=alice@example.com"])]);
+        assert_eq!(
+            policy.before_private_value_in_run(&email).unwrap(),
+            Some(crate::private_values::Category::Email)
+        );
+        let token = plan_of(vec![step_named("echo", &["hunter2-token"])]);
+        assert_eq!(
+            policy.before_private_value_in_run(&token).unwrap(),
+            Some(crate::private_values::Category::Value)
+        );
+        let clean = plan_of(vec![step_named("echo", &["bob@example.com"])]);
+        assert_eq!(policy.before_private_value_in_run(&clean).unwrap(), None);
+
+        assert_eq!(
+            approval_lines(&sink),
+            vec![
+                "run holds an email address, so it is put to the person whatever else would \
+                 answer"
+                    .to_string(),
+                "run holds a private value, so it is put to the person whatever else would answer"
+                    .to_string(),
+            ]
+        );
+        let everything = format!("{:?}", sink.events());
+        assert!(!everything.contains("alice"), "{everything}");
+        assert!(!everything.contains("hunter2"), "{everything}");
+    }
+
+    /// Wrong implementation: a comparison that gives up on a URL with a stray `%ff`.
+    #[test]
+    fn a_url_with_a_stray_non_utf8_escape_still_reports_a_listed_value() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_private_values(private_register());
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h/?q=alice%40example.com&x=%ff")
+                .unwrap(),
+            Some(crate::private_values::Category::Email)
+        );
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h/?q=bob%40example.com&x=%ff")
+                .unwrap(),
+            None
+        );
+    }
+
+    /// Wrong implementation: a URL gate that compares only the text as written, or one that
+    /// names the value in the trail.
+    #[test]
+    fn a_url_holding_a_listed_value_is_reported_by_category_and_the_trail_omits_the_value() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).with_private_values(private_register());
+
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h.test/?m=alice%40example.com")
+                .unwrap(),
+            Some(crate::private_values::Category::Email)
+        );
+        assert_eq!(
+            policy
+                .before_private_value_in_url("https://h.test/?m=bob%40example.com")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            approval_lines(&sink),
+            vec![
+                "fetch_url holds an email address, so it is put to the person whatever else \
+                 would answer"
+                    .to_string()
+            ]
+        );
+        let everything = format!("{:?}", sink.events());
+        assert!(!everything.contains("alice"), "{everything}");
+    }
+
+    /// Wrong implementation: comparing in a fallen context and answering, which is the driver
+    /// deciding from words an attacker may have steered. Both a matching and a clean input are
+    /// refused, so the refusal does not depend on what the text says.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_fallen_context_is_refused_and_nothing_is_compared() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_private_values(private_register())
+            .resuming(Integrity::Untrusted);
+
+        for text in ["alice@example.com", "nothing private"] {
+            let plan = plan_of(vec![step_named("echo", &[text])]);
+            let denial = policy
+                .before_private_value_in_run(&plan)
+                .expect_err("a fallen context must not be compared");
+            assert_eq!(denial.principle, Principle::IntegrityGate);
+            assert!(!denial.message.contains("alice"), "{denial}");
+            let denial = policy
+                .before_private_value_in_url(text)
+                .expect_err("a fallen context must not be compared");
+            assert_eq!(denial.principle, Principle::IntegrityGate);
+        }
+        assert!(!policy.finish(), "the refusals were not recorded");
+        assert!(
+            approval_lines(&sink).is_empty(),
+            "a comparison was made and recorded: {:?}",
+            sink.events()
+        );
     }
 
     fn a_plan() -> crate::command::Plan {

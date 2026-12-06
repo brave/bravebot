@@ -1195,12 +1195,13 @@ impl Confirmer for BridgeConfirmer {
 
     /// A window may keep the host for the session (FETCH-3) where the agent says the question may
     /// keep it. A keep that arrives for a question that did not offer it is read as the one-time
-    /// yes it also is, so a window cannot widen an answer its card did not offer.
+    /// yes it also is, so a window cannot widen an answer its card did not offer. A URL holding a
+    /// value the person registered as private never offers it.
     fn confirm_fetch_for_the_session(&mut self, request: &FetchRequest) -> FetchDecision {
         // A redirect's address is a remote server's choice, which a device is not shown, so the
         // question waits only on a connection that is not one.
         let mut asked = None;
-        let may_keep = request.may_keep_host;
+        let may_keep = request.may_keep_the_host();
         let answered = self
             .ask_where(
                 Kind::Fetch,
@@ -1401,6 +1402,10 @@ impl Confirmer for BridgeConfirmer {
     /// A line asked to run with no sandbox (SANDBOX-29) is put only to a client that draws it as
     /// unconfined, and refused unasked where the client may not. A yes to it is a yes to that line
     /// once: an answer that names a standing one is not acted on.
+    ///
+    /// The same holds for a line whose plan holds a value the person registered as private: the
+    /// card draws no standing answer for it, so a remember, a record, a kept reach or a chosen key
+    /// that arrives for it is read as the one-time yes it also is.
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         if request.unconfined && !self.answerers.draws_unconfined_runs() {
             return RunDecision::reject();
@@ -1412,9 +1417,11 @@ impl Confirmer for BridgeConfirmer {
         }) {
             // Rebuilt from whether it approved, so no standing answer survives and a no stays a no.
             // A note is kept where the answer could carry one.
-            Some(Reply::Run(decision)) if request.unconfined => {
+            Some(Reply::Run(decision)) if request.unconfined || request.private_value.is_some() => {
                 let once = if decision.approved() {
-                    self.granted(crate::widening::Grant::UnconfinedRun, asked);
+                    if request.unconfined {
+                        self.granted(crate::widening::Grant::UnconfinedRun, asked);
+                    }
                     RunDecision::approve()
                 } else {
                     RunDecision::reject()

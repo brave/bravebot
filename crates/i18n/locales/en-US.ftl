@@ -865,6 +865,11 @@ doctor-settings-ask-idle-ignored =
 # wrote it there believes it binds.
 doctor-settings-start-in-auto-ignored =
     permissions.startInAuto in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+# Which values are private is the person's to say, so a checkout's file or the managed file cannot
+# list one. The managed file is named here as well, since an administrator who wrote it there
+# believes it binds. The sentence names the key and the file and never an entry.
+doctor-settings-private-values-ignored =
+    permissions.privateValues in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 # Which commands an editor may use is the person's to say, so a checkout's file or the managed file
 # cannot turn them on. The managed file is named here as well, since an administrator who wrote it
 # there believes it binds.
@@ -2858,6 +2863,11 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Said on a run or fetch question whose command or URL holds a value the person registered as
+# private in permissions.privateValues. `$category` is the kind of value, such as "an email
+# address", and never the value. Every front end says it and offers only a yes for this one and a no.
+prompt-private-value =
+    this holds { $category } you registered as private, so it is asked about every time and no answer here is remembered
 
 
 ## Approving a write
