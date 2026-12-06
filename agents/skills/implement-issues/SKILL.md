@@ -533,20 +533,22 @@ fails on the base is not this pull request's: it is filed and cited as step 6, i
 left.
 
 **The verdict.** Read it for the current head with
-`gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,reviews,reviewRequests`
-(`scopes: ["remote"]`). Only a review made at `headRefOid` by an account that reviewed this pull request
-(or netzenbot-reviewer, where none has) counts: a push makes
-every earlier review a review of different code, so the verdict after a push is pending until the
-reviewer looks again. Reviews in the `PENDING` (never submitted) or `DISMISSED` state say nothing
-about the code and are ignored.
+`gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,author,reviews,reviewRequests`
+(`scopes: ["remote"]`). A review counts when it was submitted at `headRefOid` by an account that is
+not the pull request's `author` and is not a bot (a login ending in `[bot]`); `pr-fix review` asks
+the same accounts. A push makes every earlier review a review of different code, so the verdict after
+a push is pending until a counted review exists. Reviews in the `PENDING` (never submitted) or
+`DISMISSED` state say nothing about the code and are ignored. Take each counted account's latest
+review. The verdict is the first row below that matches, so a request for changes from one account
+decides it whatever another account approved.
 
 | Verdict | Meaning | What to do |
 | --- | --- | --- |
-| pending | no counted review at the head | request the review if the reviewer is not in `reviewRequests` (once), then poll |
-| approved | `APPROVED`, or `COMMENTED` with none of the reviewer's threads open in `... comments <pr>` | the review wait is over |
-| changes | `CHANGES_REQUESTED`, or `COMMENTED` with a thread of the reviewer's open | a fix round |
 | closed | the state is not `OPEN` | stop and report (step 7) |
-| draft | a draft nobody asked the reviewer to review | the review wait is over; say so in the report |
+| draft | a draft nobody asked a reviewer to review | the review wait is over; say so in the report |
+| changes | any counted account's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>` | a fix round |
+| pending | no counted review at the head | request the review if the accounts are not in `reviewRequests` (once), then poll |
+| approved | every counted account's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
 Bash call that reads the verdict fields and runs `sleep 10` inside a loop until a counted review
