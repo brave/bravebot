@@ -1058,8 +1058,8 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file() {
 fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() {
     use std::os::unix::ffi::OsStrExt;
 
-    /// `EILSEQ` on Linux: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
-    const EILSEQ: i32 = 84;
+    // `EILSEQ`: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
+    let eilseq = rustix::io::Errno::ILSEQ.raw_os_error();
 
     let scratch = Scratch::new("run-approval-not-text");
     let work = scratch.path.join("work");
@@ -1075,7 +1075,7 @@ fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() 
         Err(error)
             if error.kind() == std::io::ErrorKind::InvalidInput
                 || error.kind() == std::io::ErrorKind::InvalidFilename
-                || error.raw_os_error() == Some(EILSEQ) =>
+                || error.raw_os_error() == Some(eilseq) =>
         {
             eprintln!(
                 "skipped: {} does not accept a name that is not UTF-8: {error}",
