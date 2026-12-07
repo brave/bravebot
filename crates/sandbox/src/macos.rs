@@ -646,8 +646,13 @@ impl Sandbox for SeatbeltSandbox {
         streams: Streams,
         environment: Environment,
     ) -> Result<ConfinedChild, SandboxError> {
-        let wrapped = Self::wrapping(program, args, policy, &environment)?;
-        crate::process::start(wrapped, streams, &environment)
+        let (wrapped, profile) = Self::wrapping(program, args, policy, &environment)?;
+        let mut child = crate::process::start(wrapped, streams, &environment)?;
+        // This call owns the process the profile was written for, so unlike `command()`'s
+        // caller, it can say exactly when `sandbox-exec` can no longer need the file: once the
+        // `ConfinedChild` reports the process gone (SANDBOX-35).
+        child.remove_file_once_the_process_is_gone(profile);
+        Ok(child)
     }
 
     fn command(
@@ -657,23 +662,28 @@ impl Sandbox for SeatbeltSandbox {
         policy: &SandboxPolicy,
         environment: &Environment,
     ) -> Result<Command, SandboxError> {
-        let mut wrapped = Self::wrapping(program, args, policy, environment)?;
+        let (mut wrapped, _profile) = Self::wrapping(program, args, policy, environment)?;
         crate::process::apply_environment(&mut wrapped, environment);
         // The same property the Linux backend gives with `setsid` in its pre-exec: `sandbox-exec`
         // and the program it runs are one process, so the session is the program's (RUN-11).
         crate::process::leading_a_session(&mut wrapped);
+        // `_profile` is left for `profile_file::write`'s own sweep (SANDBOX-35): this call's
+        // caller spawns `wrapped` at a point this function cannot see
+        // (`crates/agent/src/confine.rs::wrap`), so nothing here can say when `sandbox-exec` has
+        // read it.
         Ok(wrapped)
     }
 }
 
 impl SeatbeltSandbox {
-    /// `program` behind `sandbox-exec` with the profile for `policy`, or a refusal of the policy.
+    /// `program` behind `sandbox-exec` with the profile for `policy`, and the path that profile
+    /// was written to, or a refusal of the policy.
     fn wrapping(
         program: &OsStr,
         args: &[OsString],
         policy: &SandboxPolicy,
         environment: &Environment,
-    ) -> Result<Command, SandboxError> {
+    ) -> Result<(Command, PathBuf), SandboxError> {
         if !policy.is_meaningful() {
             return Err(SandboxError::PolicyTooPermissive);
         }
@@ -712,14 +722,11 @@ impl SeatbeltSandbox {
         // produces one of for every entry of every directory on the way to the home's credential
         // and persistence directories, makes the start fail with `E2BIG` once the profile outgrows
         // what a new process may be given. `-f <path>` reads the same text from a file instead, so
-        // the profile's size no longer competes with that limit. The file is never deleted: a
-        // caller using `command()` (`crates/agent/src/confine.rs::wrap`) hands the `Command` back
-        // to spawn later, at a point this function has already returned from, so nothing here can
-        // know when `sandbox-exec` has read the file and it is safe to remove. It sits instead in
-        // `profile_file::directory`, a directory nothing ever grants a confined stage, where it
-        // costs disk and nothing else.
+        // the profile's size no longer competes with that limit. Removing it is left to this
+        // function's two callers (SANDBOX-35), since only they know whether and when the process
+        // it was written for is gone.
         let profile = profile_file::write(&Self::profile(policy))?;
-        wrapped.arg("-f").arg(profile);
+        wrapped.arg("-f").arg(&profile);
         wrapped.args(confined_argv(
             program,
             args,
@@ -730,7 +737,7 @@ impl SeatbeltSandbox {
             wrapped.current_dir(directory);
         }
 
-        Ok(wrapped)
+        Ok((wrapped, profile))
     }
 }
 
@@ -745,7 +752,19 @@ mod profile_file {
     use crate::private::{owner_only_directory, random_name};
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    /// How long a profile is kept once nothing has removed it itself (SANDBOX-35).
+    ///
+    /// `wrapping`'s caller either spawns the program it confines straight away (`spawn()`'s
+    /// `crate::process::start`, in the same call) or hands the `Command` back to be spawned at a
+    /// point this crate cannot see (`command()`, read by `crates/agent/src/confine.rs::wrap`, in
+    /// turn read by `crates/agent/src/exec.rs`, which spawns it before doing anything else with
+    /// it). Both are far under this: a profile that has sat here this long was never going to be
+    /// read, whether its process never started or [`write`]'s own cleanup already removed it
+    /// first.
+    const RETAINED: Duration = Duration::from_secs(600);
 
     /// The directory every profile is written in: a subdirectory of the per-user cache directory
     /// other than the one [`crate::base::with_security_cache`] grants. A policy built from this
@@ -773,19 +792,51 @@ mod profile_file {
         Ok(directory)
     }
 
+    /// Every entry of `directory` older than [`RETAINED`], removed.
+    ///
+    /// Read by [`write`] so the directory does not hold a profile forever where nothing else
+    /// removed it: a profile `command()` handed to a caller this crate loses track of the moment
+    /// `wrapping` returns, so this is the only removal a profile that outlives its `ConfinedChild`
+    /// (there is none to outlive) ever gets. A directory entry that is not a file, or whose age
+    /// cannot be read, is left rather than guessed about. Every error here is swallowed: a sweep
+    /// that cannot run must not stop the write it ran ahead of.
+    fn sweep(directory: &Path) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let Ok(age) = SystemTime::now().duration_since(modified) else {
+                continue;
+            };
+            if age > RETAINED {
+                std::fs::remove_file(entry.path()).ok();
+            }
+        }
+    }
+
     /// `text` in a new file in [`directory`], no confined stage may write, named from the
     /// operating system's random source so none can create it first.
     ///
-    /// Not removed on drop, unlike the OpenShell backend's own policy file: that file is written
-    /// and read inside one function, synchronously, with nothing else holding it past the call,
-    /// so a guard can delete it once the call that reads it returns. A profile built by `wrapping`
-    /// can be read by `command()`'s caller at an unknown later point (`crates/agent/src/confine.rs`'s
-    /// `wrap`, which hands the `Command` back for somebody else to spawn), so nothing here can
-    /// know when `sandbox-exec` has read the file and it is safe to remove. It is left for the
-    /// directory to hold, which costs disk and nothing a confined stage can reach.
+    /// Swept for files older than [`RETAINED`] first, so the directory holds at most what the
+    /// last [`RETAINED`] window wrote and whatever this call's own caller has not yet removed
+    /// (SANDBOX-35). `spawn()` removes the file it gets back from here once the `ConfinedChild`
+    /// reports the process gone, which is before this call could ever see it as swept: the
+    /// window is minutes and the gap from this returning to that report is not. `command()`,
+    /// whose caller spawns the process at a point this crate does not see, leaves the file for a
+    /// later call here to sweep instead.
     pub(super) fn write(text: &str) -> Result<PathBuf, super::SandboxError> {
         (|| -> std::io::Result<PathBuf> {
             let directory = directory()?;
+            sweep(&directory);
             let path = directory.join(format!("{}.sb", random_name()?));
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create_new(true).mode(0o600);
@@ -797,6 +848,55 @@ mod profile_file {
             mechanism: "seatbelt",
             detail: format!("writing the sandbox's profile failed: {error}"),
         })
+    }
+
+    /// [`directory`], for a test outside this module that checks what is in it.
+    #[cfg(test)]
+    pub(super) fn testing_directory() -> std::io::Result<PathBuf> {
+        directory()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// `path`'s modification time, moved back by `age`.
+        fn age_by(path: &Path, age: Duration) {
+            let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        }
+
+        /// SANDBOX-35: a profile older than [`RETAINED`] is removed the next time a profile is
+        /// written, and one inside the window is left, so a write bounds the directory's growth
+        /// to what the retention window covers without removing a profile a slow caller has not
+        /// spawned its process from yet.
+        ///
+        /// The margins either side of `RETAINED` are a minute, not a second, so a slow test
+        /// runner cannot cross the boundary between `age_by` setting a file's time and the write
+        /// that reads it back.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not() {
+            let old = write("stale profile").expect("should write");
+            age_by(&old, RETAINED + Duration::from_secs(60));
+            let fresh = write("fresh profile").expect("should write");
+            age_by(&fresh, RETAINED - Duration::from_secs(60));
+
+            let third = write("newest profile").expect("should write");
+
+            assert!(
+                !old.exists(),
+                "a profile older than the window should be swept"
+            );
+            assert!(fresh.exists(), "a profile inside the window should be kept");
+            assert!(
+                third.exists(),
+                "the write that swept should still leave its own file"
+            );
+
+            std::fs::remove_file(fresh).ok();
+            std::fs::remove_file(third).ok();
+        }
     }
 }
 
@@ -1222,7 +1322,7 @@ mod argument_tests {
     #[test]
     fn the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument() {
         let policy = SandboxPolicy::strict().allow_read("/usr");
-        let wrapped = SeatbeltSandbox::wrapping(
+        let (wrapped, profile_path) = SeatbeltSandbox::wrapping(
             OsStr::new("/usr/bin/true"),
             &[],
             &policy,
@@ -1238,6 +1338,11 @@ mod argument_tests {
         let at = args.iter().position(|arg| *arg == "-f");
         assert!(at.is_some(), "the profile is not passed with -f: {args:?}");
         let path = args[at.unwrap() + 1];
+        assert_eq!(
+            path,
+            profile_path.as_os_str(),
+            "wrapping's own path is not the one -f names"
+        );
         let text = std::fs::read_to_string(path).unwrap();
         assert_eq!(text, SeatbeltSandbox::profile(&policy));
     }
@@ -4347,6 +4452,57 @@ int main(int argc, char **argv) {
         }
 
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// SANDBOX-35: `spawn`'s profile file exists while its process could still read it and is
+    /// gone once `wait` reports the process collected, so a `run` stage and a local MCP server
+    /// each leave nothing in `bravebot-seatbelt-profiles` once their caller has reaped them.
+    ///
+    /// The regression this rejects is the file surviving every spawned process for the life of
+    /// the account, which #4025's own fix left as a known cost until this clause.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_spawned_processs_profile_file_is_removed_once_it_is_waited_for() {
+        let (scratch, home, temporary) = a_home_and_a_temporary_directory(
+            "bravebot-sandbox-seatbelt-profile-removed-after-wait",
+        );
+        let policy = crate::base::base(crate::base::Prelude::MacOs, &temporary, None, Some(&home));
+        let directory =
+            super::profile_file::testing_directory().expect("a profile directory exists");
+        let before: std::collections::HashSet<PathBuf> = std::fs::read_dir(&directory)
+            .expect("the profile directory exists")
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+
+        let mut child = SeatbeltSandbox::new()
+            .expect("sandbox-exec is present on macOS")
+            .spawn(
+                OsStr::new("/usr/bin/true"),
+                &[],
+                &policy,
+                nothing_attached(),
+                Environment::Only(a_stage_for(&home)),
+            )
+            .expect("should spawn");
+        let written = std::fs::read_dir(&directory)
+            .expect("the profile directory exists")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| !before.contains(path))
+            .expect("spawn wrote a new profile file");
+        assert!(
+            written.exists(),
+            "the profile file should exist while the process could still read it"
+        );
+
+        child.wait().expect("should wait");
+        assert!(
+            !written.exists(),
+            "the profile file should be removed once wait reports the process gone"
+        );
+
+        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// SANDBOX-8: a program confined by either base cannot list the other processes of the machine,

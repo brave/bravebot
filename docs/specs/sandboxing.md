@@ -8182,6 +8182,42 @@ need Linux and a kernel with Landlock or user namespaces, and say so when the ke
 `verified-by: bravebot_sandbox::alloc_probe::a_refusal_between_the_fork_and_the_exec_allocates_nothing`
 `verified-by: bravebot_sandbox::alloc_probe::entering_a_namespace_allocates_nothing`
 
+<a id="SANDBOX-35"></a>
+### SANDBOX-35: a Seatbelt profile written to a file is removed once its process is known gone, or after ten minutes if nothing ever learns that
+
+On macOS the profile `sandbox-exec` is given is written to a file in `bravebot-seatbelt-profiles`,
+under the per-user cache directory, rather than put on the command line as `-p`'s argument
+([SANDBOX-17](#SANDBOX-17)): the file, like the OpenShell backend's own policy file
+([SANDBOX-33](#SANDBOX-33)), is in a directory no confined stage can write, so a stage cannot
+replace it before `sandbox-exec` opens it, and holds nothing secret a stage's own command line
+would not have held just as readably as `-p`.
+
+`spawn()` owns the `ConfinedChild` the profile was written for, so it removes the file itself:
+once `wait` or `try_wait` reports the process gone, which is after `sandbox-exec` has either read
+the file or will never run again to, the file is removed. Neither removes it on a mere `kill`: a
+signal queued is not a process stopped, and a profile `sandbox-exec` has not yet opened under it
+is still allowed to be read. `command()` hands the `Command` back to a caller that spawns it at a
+point this crate does not see (`crates/agent/src/confine.rs::wrap`), so nothing here can remove
+that file itself. Every write instead sweeps the directory first, removing any file untouched for
+ten minutes: long enough that no process this crate has ever measured starting takes that long to
+be spawned from the `Command` it was given in, and short enough to bound what a session that never
+collects a `ConfinedChild` leaves behind to ten minutes of writes rather than the life of the
+account.
+
+A file a signal kills `bravebot` itself before either removal runs is left, the same known cost
+[STATE-4](state-directory.md#STATE-4) already accepts for the OpenShell policy file it does not
+sweep, for the same reason: what a profile holds is not secret, so a file this leaves behind costs
+disk and nothing else, until the ten-minute sweep removes it on the next write anyway.
+
+**Why.** `command()`'s caller has always spawned the `Command` before this function returns in
+every path that exists today, so the ten minutes a sweep waits is not a bound chosen to matter in
+practice; it is chosen wide enough that it never could, so a slow caller added later is not a
+reason to shorten it.
+
+`verified-by: bravebot_sandbox::macos::the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument`
+`verified-by: bravebot_sandbox::macos::a_spawned_processs_profile_file_is_removed_once_it_is_waited_for`
+`verified-by: bravebot_sandbox::macos::a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not`
+
 ## Programs a person asked for
 
 A program `run` ([tools/run.md](tools/run.md)) starts is confined on Linux, macOS and Windows

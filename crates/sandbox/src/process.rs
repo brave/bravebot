@@ -17,6 +17,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 #[cfg(not(windows))]
 use std::process::Child;
 #[cfg(unix)]
@@ -408,6 +409,12 @@ pub struct ConfinedChild {
     stdin: Option<ConfinedStdin>,
     stdout: Option<ConfinedStdout>,
     stderr: Option<ConfinedStderr>,
+    /// A path a backend wrote for this process alone to read, removed once [`wait`](Self::wait)
+    /// or [`try_wait`](Self::try_wait) reports the process gone (SANDBOX-35): the Seatbelt
+    /// backend's profile file is the only one today (`crates/sandbox/src/macos.rs`), kept here
+    /// rather than there because only a `ConfinedChild`'s own caller, not the backend that built
+    /// it, ever learns the process has exited.
+    remove_once_gone: Vec<PathBuf>,
 }
 
 impl ConfinedChild {
@@ -418,6 +425,27 @@ impl ConfinedChild {
             Started::Spawned(child) => child.id(),
             #[cfg(windows)]
             Started::Created(process) => process.id(),
+        }
+    }
+
+    /// Remove `path` once this reports the process gone, through [`wait`](Self::wait) or
+    /// [`try_wait`](Self::try_wait).
+    ///
+    /// Not removed here and not on a signal sent through [`kill`](Self::kill): either reports
+    /// only that the signal was queued, not that the process has stopped running, and a profile
+    /// `sandbox-exec` has not opened yet is still allowed to be read by it. A `kill` a caller
+    /// means to be final is always followed by a `wait` to reap the process (`crates/agent/src/exec.rs`),
+    /// which is where this removes the path once that confirms the process gone.
+    pub(crate) fn remove_file_once_the_process_is_gone(&mut self, path: PathBuf) {
+        self.remove_once_gone.push(path);
+    }
+
+    /// Every path [`remove_file_once_the_process_is_gone`](Self::remove_file_once_the_process_is_gone)
+    /// was given, removed. Errors are swallowed: a file already gone, or one this account cannot
+    /// remove for some other reason, costs that file's disk and nothing else.
+    fn remove_now(&mut self) {
+        for path in self.remove_once_gone.drain(..) {
+            std::fs::remove_file(path).ok();
         }
     }
 
@@ -447,22 +475,33 @@ impl ConfinedChild {
     /// end is open, so waiting without closing it waits forever.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
-        match &mut self.started {
+        let status = match &mut self.started {
             #[cfg(not(windows))]
             Started::Spawned(child) => child.wait(),
             #[cfg(windows)]
             Started::Created(process) => process.wait(),
-        }
+        };
+        // A `wait` that fails still means this cannot ask about the process again, so the files
+        // left for it are removed either way.
+        self.remove_now();
+        status
     }
 
     /// The process's exit status if it has exited, without waiting for it to.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        match &mut self.started {
+        let status = match &mut self.started {
             #[cfg(not(windows))]
             Started::Spawned(child) => child.try_wait(),
             #[cfg(windows)]
             Started::Created(process) => process.try_wait(),
+        };
+        // `Ok(None)` is still running: removing a file meant for it here would be the same race
+        // as removing it right after `spawn`. `Err` is, like `wait`'s, a process this cannot ask
+        // about again.
+        if !matches!(status, Ok(None)) {
+            self.remove_now();
         }
+        status
     }
 
     /// Ask the operating system to end the process, and on Windows every process it started.
@@ -493,6 +532,7 @@ pub(crate) fn confined(
         stdin: stdin.map(ConfinedStdin),
         stdout: stdout.map(ConfinedStdout),
         stderr: stderr.map(ConfinedStderr),
+        remove_once_gone: Vec::new(),
     }
 }
 
@@ -550,6 +590,7 @@ pub(crate) fn start(
         stdin,
         stdout,
         stderr,
+        remove_once_gone: Vec::new(),
     })
 }
 
