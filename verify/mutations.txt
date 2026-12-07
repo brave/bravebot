@@ -1258,7 +1258,7 @@ mutation: inherits_none ignores an inherited name the entry lists
 file: crates/core/src/compare.rs
 replace: let inherited = inherits(held, names[at], fold); => let inherited = false;
 
-mutation: inherits reads a name nobody holds as held
+mutation: inherits reads a held name as absent
 file: crates/core/src/compare.rs
 replace: if same_variable(&held[at], name, fold) { => if false {
 
