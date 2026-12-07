@@ -1325,7 +1325,10 @@ the trust of the directory, a host kept for the session and the classifier of au
 mode but bypassing answers it. A `deny` rule still refuses first, before anybody is asked.
 Nothing the person answers keeps it closed: the prompt offers no
 entry, no remembered line and no kept host, and a front end that sends one back is not obeyed. The
-question says that the line or URL carries a registered value, and does not repeat the value.
+question says that the line or URL carries a registered value, and does not repeat the value. The
+plain prompt, the editor bridge, the terminal and the desktop window all say so, the first two
+through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program answering over lines
+(CLI-36) is not put the question: a one-shot run refuses it as it refuses a line asking for a scope.
 
 Only the person's own file registers a value: a project or local file naming `privateValues` is
 not obeyed and is reported. A register with no entries decides nothing, and the state every session
@@ -1346,6 +1349,10 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 
 `verified-by: bravebot_core::private_values::a_blank_entry_is_dropped_and_the_rest_are_compared_without_case`
 `verified-by: bravebot_core::private_values::a_value_is_found_inside_a_string_and_through_a_percent_escape`
+`verified-by: bravebot_core::private_values::a_value_is_found_beside_a_byte_that_is_not_text_and_not_across_one`
+`verified-by: bravebot_approval::lib::the_lines_say_when_a_fetch_or_a_run_carries_a_registered_value`
+`verified-by: bravebot_cli::one_shot::a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything`
+`verified-by: bravebot_ui_bridge::phone_reads::a_marked_run_and_fetch_keep_the_mark_on_the_phone`
 `verified-by: bravebot_core::private_values::an_empty_register_finds_nothing`
 `verified-by: bravebot_core::private_values::debug_does_not_print_a_value`
 `verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
