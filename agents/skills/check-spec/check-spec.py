@@ -1082,23 +1082,60 @@ def depth_zero_parts(body):
     return parts
 
 
+def pattern_context_ends(text, at):
+    """Whether the text from `at`, just past a braced group, ends the pattern that group sits in.
+
+    A pattern is followed by what introduces the value or the body it is matched against: `=`
+    (also `=>`), `|`, `if`, `in` or the `:` of a typed parameter. The groups it is nested in are
+    left first, so `Some(Type { name })` and `(Type { name }, other)` are read at the `=` after
+    their closing brackets: a closing bracket is skipped, and so is a comma with the elements
+    that follow it up to the bracket that closes their group. A `;` first means the group was a
+    value, as does anything else that is not one of those words."""
+    ends = re.compile(r"(?:=(?!=)|\|(?!\|)|if\b|in\b|:(?!:))")
+    pos = at
+    while pos < len(text):
+        if text[pos].isspace() or text[pos] in ")]}":
+            pos += 1
+        elif text[pos] == ",":
+            depth, pos = 0, pos + 1
+            while pos < len(text):
+                char = text[pos]
+                pos += 1
+                if char == ";":
+                    return False
+                if char in "({[":
+                    depth += 1
+                elif char in ")}]":
+                    if depth == 0:
+                        break
+                    depth -= 1
+        else:
+            return ends.match(text, pos) is not None
+    return False
+
+
 def field_bindings(text, qualifier, bare):
     """The lines where a struct pattern of `qualifier` binds the field `bare`, as `{line: count}`.
 
-    `let Type { name, .. } = value`, `Type { name: Some(x), .. } => ...` and `Self { name, .. }`
-    read the field without a `.name`. A braced group after the type is a pattern, and not a
-    struct literal, where it ends in a rest pattern `..` or is followed by `=`, `=>`, `|`, `if`
-    or `:`; a literal's `name:` or `name,` is not a read and is not counted. A declaration
-    (`struct`, `enum`, `impl`, `for`) and a function body after `->` are not patterns. The match
-    is textual: `Self` is read as the type in any file, so the same field name on another type
-    counts too, which is reported rather than missed."""
+    `let Type { name, .. } = value`, `Type { name: Some(x), .. } => ...`, `Self { name, .. }`,
+    `for Type { name, .. } in values` and `Some(Type { name })` read the field without a `.name`.
+    A braced group after the type is a pattern, and not a struct literal, where it ends in a rest
+    pattern `..` or is followed by a pattern's end (`pattern_context_ends`); a literal's `name:`
+    or `name,` is not a read and is not counted. A group after `struct`, `enum`, `union`, `trait`,
+    inside the header of an `impl` (so `impl Trait for Type {` is a body) and after `->` (a
+    function body) is not a pattern. A group after `for` is a pattern only where `in` follows
+    it, and the rest pattern does not decide it. The match is textual: `Self` is read as the type
+    in any file, so the same field name on another type counts too, which is reported rather
+    than missed."""
     opens = re.compile(rf"\b(?:{re.escape(qualifier)}|Self)\s*(?:{GENERICS})?\s*\{{")
-    declaring = re.compile(r"(?:\b(?:struct|enum|union|impl|trait|for)\s+|->\s*)$")
-    pattern_follows = re.compile(r"[\s)\]]*(?:=(?!=)|\||if\b|:(?!:))")
+    declaring = re.compile(r"(?:\b(?:struct|enum|union|trait)\s+|\bimpl\b[^;{}]*|->\s*)$")
+    looping = re.compile(r"\bfor\s+$")
+    loop_ends = re.compile(r"\s*in\b")
     field = re.compile(r"(?:ref\s+)?(?:mut\s+)?(\w+)\s*(?::(?!:)|$)")
     found = {}
     for opened in opens.finditer(text):
-        if declaring.search(text[max(0, opened.start() - 40) : opened.start()]):
+        before = text[max(0, opened.start() - 200) : opened.start()]
+        if declaring.search(before):
             continue
         depth, at = 1, opened.end()
         while at < len(text) and depth:
@@ -1107,7 +1144,10 @@ def field_bindings(text, qualifier, bare):
         if depth:
             continue
         body = text[opened.end() : at - 1]
-        if not (re.search(r"\.\.\s*$", body) or pattern_follows.match(text, at)):
+        if looping.search(before):
+            if not loop_ends.match(text, at):
+                continue
+        elif not (re.search(r"\.\.\s*$", body) or pattern_context_ends(text, at)):
             continue
         for offset, part in depth_zero_parts(body):
             named = field.match(part.lstrip())

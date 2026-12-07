@@ -2765,6 +2765,50 @@ def field_scanner_checks():
     ]
 
 
+def field_binding_checks():
+    """The exact `{line: count}` `field_bindings` reports for each form of the enclosing Rust
+    pattern context, so a form it loses or a literal it adds moves a count that is pinned here."""
+    bound = lambda source: check.field_bindings(source, "Holder", "hop")
+    counted = [
+        ("a let pattern", "let Holder { hop, .. } = held;\n", {1: 1}),
+        ("a let pattern with no rest pattern", "let Holder { hop } = held;\n", {1: 1}),
+        ("a Self pattern", "let Self { hop, .. } = held;\n", {1: 1}),
+        ("a match arm", "match held {\n    Holder { hop: Some(_) } => 1,\n    _ => 0,\n}\n", {2: 1}),
+        ("an alternative arm", "match held {\n    A | Holder { hop } => 1,\n}\n", {2: 1}),
+        ("a guarded arm", "match held {\n    Holder { hop } if ready => 1,\n}\n", {2: 1}),
+        ("a for loop pattern", "for Holder { hop, .. } in holders {\n}\n", {1: 1}),
+        ("a for loop pattern with no rest pattern", "for Holder { hop } in holders {\n}\n", {1: 1}),
+        ("a pattern inside a tuple in a for loop", "for (Holder { hop }, n) in pairs {\n}\n", {1: 1}),
+        ("a pattern nested in a variant", "if let Some(Holder { hop }) = held {\n}\n", {1: 1}),
+        ("a pattern nested in a variant in a while let", "while let Some(Holder { hop }) = next() {\n}\n", {1: 1}),
+        ("a pattern nested in a tuple", "let (Holder { hop }, other) = pair;\n", {1: 1}),
+        ("a pattern nested in a struct pattern", "let Outer { inner: Holder { hop } } = held;\n", {1: 1}),
+        ("a typed parameter", "fn read(Holder { hop }: Holder) {\n}\n", {1: 1}),
+        ("two bindings of the field in two arms", "match held {\n    Holder { hop: None } => 0,\n    Holder { hop: Some(_), .. } => 1,\n}\n", {2: 1, 3: 1}),
+        ("another field of the type beside it", "let Holder { other, hop } = held;\n", {1: 1}),
+    ]
+    skipped = [
+        ("a struct literal bound to a name", "let held = Holder { hop };\n"),
+        ("a struct literal that names the field", "let held = Holder { hop: None };\n"),
+        ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
+        ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
+        ("a struct literal that is a field of another literal", "let x = Outer { inner: Holder { hop }, other: 1 };\n"),
+        ("a struct literal compared with ==", "if Some(Holder { hop }) == other {\n}\n"),
+        ("a struct literal iterated over", "for item in vec![Holder { hop }] {\n}\n"),
+        ("a struct literal's method call", "let word = Holder { hop }.word();\n"),
+        ("the declaration", "struct Holder {\n    hop: u8,\n}\n"),
+        ("an inherent impl", "impl Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl", "impl Trait for Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl with generics", "impl<T: Clone> Trait<T> for Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl whose header spans lines", "impl<T> From<T>\n    for Holder\n{\n    hop: u8,\n}\n"),
+        ("a trait impl for Self", "impl Trait for Self {\n    hop: u8,\n}\n"),
+        ("a function body after an arrow", "fn make() -> Self {\n    hop: u8,\n}\n"),
+    ]
+    return [(f"{name} reports one binding on its line", bound(source) == want) for name, source, want in counted] + [
+        (f"{name} reports no binding", bound(source) == {}) for name, source in skipped
+    ]
+
+
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
 # about all of it.
 SELECTIONS = [
@@ -3084,6 +3128,7 @@ def main():
         + [(c, "the scripts did not do what a run needs") for c in in_fixture(build_incremental, record_checks)]
         + [(c, "a prompt did not carry the uses of a guarded field") for c in in_fixture(build_incremental, field_preparation_checks)]
         + [(c, "the field scanner read the text differently") for c in field_scanner_checks()]
+        + [(c, "a struct pattern was read as a literal, or a literal as a pattern") for c in field_binding_checks()]
         + [(c, "the run did not exit as a bracket naming a file requires") for c in exit_status_checks()]
     )
     for (name, held), why in repeated:

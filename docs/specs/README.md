@@ -195,7 +195,8 @@ Front matter, then numbered clauses. Everything outside a clause is commentary a
   does. It has to pin `sites:`, and a `struct` of the qualifier has to declare the field, or the entry
   fails as missing. The count is of `.field` accesses that are not calls, in every file under `crates/`
   whether or not it spells the struct, and of struct patterns of the type or `Self` that bind the field
-  (`let Type { field, .. } = value`): a read, a write, a clear, a clone and a binding each count once, and
+  (`let Type { field, .. } = value`, a `match` arm, a `for` loop pattern, a pattern nested in
+  another): a read, a write, a clear, a clone and a binding each count once, and
   the declaration and a struct literal do not. A function added that reads
   the field raises its file's count, so `make check-spec` fails until the spec records it. `field: yes`
   and `every-spelling: yes` do not combine.
