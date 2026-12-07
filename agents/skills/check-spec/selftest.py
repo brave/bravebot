@@ -2847,6 +2847,8 @@ def field_binding_checks():
         ("a rest pattern after a field with a trailing comma", "let Holder { hop, .. , } = held;\n", {1: 1}),
         ("a complete pattern in the pattern argument of matches!", "if matches!(held, Holder { hop: None }) {\n}\n", {1: 1}),
         ("a complete pattern in matches! that ends a statement", "let ok = matches!(held, Holder { hop: None });\n", {1: 1}),
+        ("a complete pattern in matches! with square brackets that ends a statement", "let ok = matches![held, Holder { hop: None }];\n", {1: 1}),
+        ("a complete pattern in matches! with braces that ends a statement", "let ok = matches!{held, Holder { hop: None }};\n", {1: 1}),
         ("a complete pattern in matches! with a guard", "let ok = matches!(held, Holder { hop } if hop > 0);\n", {1: 1}),
         ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
         ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),

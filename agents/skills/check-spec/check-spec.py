@@ -1145,7 +1145,7 @@ def in_matches_pattern(text, at):
         elif char in "({[":
             if depth:
                 depth -= 1
-            elif char == "(" and re.search(r"\bmatches\s*!\s*$", text[:index]):
+            elif re.search(r"\bmatches\s*!\s*$", text[:index]):
                 if invocation_position(text, index + 1, at) == "pattern":
                     return True
     return False
