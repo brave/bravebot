@@ -7330,51 +7330,102 @@ fn in_a_terminal_within(
         .stderr(Stdio::piped())
         .spawn()
         .expect("script runs the built binary in a terminal");
-    let readers: Vec<_> = [
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .map(|stream| {
+    // The readers hand what they read to this thread as it arrives, so the deadline bounds the
+    // output as well as the status: a pipe that never reaches its end (a descendant of `script`
+    // holding it open) cannot keep a timeout from being reported, and is not waited for.
+    let (sender, received) = mpsc::channel::<(bool, Vec<u8>)>();
+    for (is_stderr, stream) in [
+        (
+            false,
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+        (
+            true,
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+    ] {
         let mut stream = stream.expect("the terminal's output");
+        let sender = sender.clone();
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stream.read_to_end(&mut bytes).ok();
-            bytes
-        })
-    })
-    .collect();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if sender.send((is_stderr, chunk[..read].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut keep = |(is_stderr, bytes): (bool, Vec<u8>)| {
+        if is_stderr {
+            stderr.extend(bytes);
+        } else {
+            stdout.extend(bytes);
+        }
+    };
     let deadline = std::time::Instant::now() + limit;
+    let mut open = true;
     let status = loop {
         if let Some(status) = child.try_wait().expect("script can be waited on") {
             break Some(status);
         }
-        if std::time::Instant::now() >= deadline {
+        let now = std::time::Instant::now();
+        if now >= deadline {
             child.kill().ok();
             child.wait().ok();
             break None;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let step = (deadline - now).min(Duration::from_millis(20));
+        if open {
+            match received.recv_timeout(step) {
+                Ok(chunk) => keep(chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+            }
+        } else {
+            std::thread::sleep(step);
+        }
     };
-    let mut streams = readers
-        .into_iter()
-        .map(|reader| reader.join().unwrap_or_default());
-    let (stdout, stderr) = (
-        streams.next().unwrap_or_default(),
-        streams.next().unwrap_or_default(),
-    );
-    let Some(status) = status else {
-        panic!(
+    // After the run ends, the rest of what it wrote is collected until both pipes reach their end or
+    // the deadline passes, whichever is first. What was collected by then is what is reported.
+    let mut output_complete = true;
+    while open {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            output_complete = false;
+            break;
+        }
+        match received.recv_timeout(deadline - now) {
+            Ok(chunk) => keep(chunk),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                output_complete = false;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+        }
+    }
+    while let Ok(chunk) = received.try_recv() {
+        keep(chunk);
+    }
+    let status = match status {
+        Some(status) if output_complete => status,
+        _ => panic!(
             "the run did not end within {limit:?} and was stopped:\n{}{}",
             String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&stderr)
-        );
+        ),
     };
     Output {
         status,
