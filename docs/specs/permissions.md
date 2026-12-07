@@ -1235,7 +1235,8 @@ names it reads the rewrite as the person's. Two rules keep that so. The file is 
 the write tools and for a `run` redirection ([PERM-9](#PERM-9)), and on macOS the sandbox profile
 refuses a stage every write to it ([SANDBOX-14](sandboxing.md#SANDBOX-14)), so there the file keeps
 granting wherever it sits. On Linux and Windows the sandbox grants a directory with everything in it
-and cannot hold one file back ([#2599](https://github.com/brave/bravebot/issues/2599)), so a named
+and cannot hold one file back ([#2599](https://github.com/brave/bravebot/issues/2599), the known cost in
+[SANDBOX-14](sandboxing.md#SANDBOX-14)), so a named
 file that lies inside a directory a stage may write, the working directory, one `--add-dir`,
 `/add-dir` or `--sandbox-allow-write` opened, or one an earlier process recorded
 ([sandboxing.md](sandboxing.md#SANDBOX-30)), is read as a checkout's file is. It grants no `allow`

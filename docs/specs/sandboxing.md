@@ -1019,7 +1019,7 @@ to it, rename another file over it or move it away. Reading it is allowed. The p
 ([PERM-9](permissions.md#PERM-9)). A stage does not start while the file has a second hard link,
 since a profile rule is by path and cannot name the inode, and the sentence refusing it names the
 file. On Linux and Windows nothing holds one file back from a stage that may write the directory it
-sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599)): the file
+sits in, which is a known cost ([#2599](https://github.com/brave/bravebot/issues/2599), the entry below): the file
 is read as a checkout's file there while it lies inside such a directory, which is
 [PERM-14](permissions.md#PERM-14)'s rule and is what the person is told.
 
@@ -1067,6 +1067,39 @@ earlier process recorded ([SANDBOX-30](#SANDBOX-30)). The temporary,
 scratch, state and cache directories a policy writes are not counted as directories a stage may
 write for this, so a named file inside one of them is not withheld on Linux and Windows although a
 stage can write it there.
+
+**Known cost: Linux and Windows hold no protected name back ([#2599](https://github.com/brave/bravebot/issues/2599)).**
+A stage on either platform may write a repository's hooks and configuration, and the other names above,
+beneath any write row, and the hold-back is not built there because neither platform can make it
+cover a name a stage creates.
+
+- *Linux.* Landlock grants rights on a directory with everything beneath it, by a path that exists
+  when the ruleset is made, and has no rule that denies a name wherever it appears. A refusal of an
+  existing `.git` would be made by listing the directory above it entry by entry, which leaves that
+  directory without the right to make an entry directly in it
+  (`SandboxPolicy::writable_by_enumeration`). That would cover the `.git` that exists and nothing else:
+  a stage still makes a `.git` beneath any other writable directory, a `below/.git/hooks/pre-commit`
+  among them, which git runs the next time anybody works in `below`, and the listed directory pays
+  for it, since no new file can be made at the top of the project, the lockfile `npm install` renames
+  into place or git's `index.lock` among them. Spreading every writable directory around the name
+  would remove creation from all of them. A read-only bind of each existing `.git` in a mount
+  namespace covers the `.git` that exists when the stage starts and no name made later.
+- *Windows.* A container is granted entries written onto objects, and the backend reports that
+  nothing can be taken from a grant (`subtracts_from_a_grant` is false, and `refusal_for` refuses a
+  policy that carries a refusal of writes). A deny entry written onto an existing `.git` with
+  inheritance refuses writes beneath that directory and no other: a `.git` made later beneath a
+  writable directory inherits that directory's entries and none of the deny, and the denied
+  directory can be renamed away by a process that may delete entries of its parent, leaving a fresh
+  `.git` at the same name with no deny on it.
+
+What would end this cost on a platform is a hold that covers a protected name made after the stage
+starts as well as one that exists: on Linux, a mount namespace that binds each existing protected
+path read-only (`netns.rs` already makes a user namespace for the network) together with a means of
+refusing the creation of the name, which is for a Linux host to build and test; on Windows, a
+means of refusing a name at any depth, which an access list does not express. Until a platform has
+one, the rule stays off there, and no per-name refusal is made in its place. The clauses that
+depend on it, [RUN-5](tools/run.md#RUN-5)'s trusted-directory road and
+[AUTO-3](auto-mode.md#AUTO-3)'s classifier, read it as off there.
 
 A person's trust of a directory lets a plain line run there without asking only where every stage of it
 is held back from a protected name by this clause, so on macOS and for a stage that is not git ([RUN-5](tools/run.md#RUN-5)).
@@ -2018,7 +2051,7 @@ shim that resolves to that manager. The planner is told to run git as a step of 
 stage, so `> .git/config` written on the line itself is not refused, except under `read-only`, where
 any redirection into a file is ([SANDBOX-22](#SANDBOX-22)). A `core.hooksPath` that points into the work tree makes files every stage writes into hooks,
 and a bare repository in a toolchain cache, cargo's under `~/.cargo/git/db` and Go's under its module
-cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back, so every stage there may
+cache, has a configuration every stage writes and a later fetch reads. On Linux and Windows nothing holds a `.git` back (the known cost in [SANDBOX-14](#SANDBOX-14)), so every stage there may
 write a repository's hooks and configuration, and the confirmation of a line with a stage whose
 program is not git says so wherever that stage writes more than the temporary directory
 ([PROMPT-2](prompting.md#PROMPT-2)). Landlock holds
