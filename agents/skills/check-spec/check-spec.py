@@ -1161,7 +1161,9 @@ def field_sites(symbol, sources):
     """Every access of a guarded struct field, as `(path, line, text, count)`, and nothing where
     no `struct Type` declares it.
 
-    An access is `.name` on any receiver that is not a call, or a struct pattern that binds the
+    An access is `.name` on any receiver that is not a call, read over the whole file so a dot
+    and a name on separate lines are one access and a `.name` whose `(` is on the next line is a
+    call and is not counted, or a struct pattern that binds the
     field (see `field_bindings`), so a read, a write, a clear, a clone and a binding each count
     once and an added reader moves the count of its file. The declaration and a struct literal's
     `name:` are not accesses and are not counted. Comments are not read. A string literal is
@@ -1184,10 +1186,13 @@ def field_sites(symbol, sources):
             declared = field_declared(code, qualifier, bare)
         if not any(bare in line for line in code):
             continue
-        counts = field_bindings("\n".join(code), qualifier, bare)
+        joined = "\n".join(code)
+        counts = dict(field_bindings(joined, qualifier, bare))
+        for match in access.finditer(joined):
+            line = joined.count("\n", 0, match.end() - len(bare)) + 1
+            counts[line] = counts.get(line, 0) + 1
         for number, raw in enumerate(code, start=1):
-            count = len(access.findall(raw)) if bare in raw else 0
-            count += counts.get(number, 0)
+            count = counts.get(number, 0)
             if count:
                 hits.append((str(path), number, raw.strip(), count))
     return hits if declared else []

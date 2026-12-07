@@ -2806,7 +2806,27 @@ def field_binding_checks():
     ]
     return [(f"{name} reports one binding on its line", bound(source) == want) for name, source, want in counted] + [
         (f"{name} reports no binding", bound(source) == {}) for name, source in skipped
+    ] + field_access_checks()
+
+
+def field_access_checks():
+    """The exact lines and counts `field_sites` reports for accesses a line break splits, asked of
+    the function directly so a missed access and an invented one both change the answer."""
+    declaration = "struct Holder {\n    hop: u8,\n}\n"
+
+    def counts(source):
+        sources = {Path("demo.rs"): lines_of(declaration + source)}
+        return [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", sources)]
+
+    cases = [
+        ("an access on one line", "fn a(h: &Holder) {\n    h.hop.take();\n}\n", [(5, 1)]),
+        ("two accesses on one line", "fn a(h: &Holder) {\n    h.hop == h.hop;\n}\n", [(5, 2)]),
+        ("a dot and a name on separate lines", "fn a(h: &Holder) {\n    h\n        .\n        hop\n        .take();\n}\n", [(7, 1)]),
+        ("a name after a dot at the end of a line", "fn a(h: &Holder) {\n    h.\n        hop\n        .take();\n}\n", [(6, 1)]),
+        ("a method whose parenthesis is on the next line", "fn a(h: &Holder) {\n    h.hop\n        (1);\n}\n", []),
+        ("a method whose parenthesis is two lines down", "fn a(h: &Holder) {\n    h.hop\n\n        ();\n}\n", []),
     ]
+    return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases]
 
 
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
