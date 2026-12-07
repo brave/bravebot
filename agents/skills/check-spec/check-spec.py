@@ -1177,6 +1177,9 @@ def invocation_position(text, start, at):
     comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket. The
     parameter list of a closure that opens the value is skipped (`closure_params_end`)."""
     depth, angle, seen_comma = 0, 0, False
+    # The angle count of the generic argument list a bracketed group sits in is saved on entering
+    # the group, so a `<<` or `>` of an expression in a braced const argument does not change it.
+    saved = []
     params_end = closure_params_end(text, start)
     for index in range(start, at):
         if index < params_end:
@@ -1184,8 +1187,11 @@ def invocation_position(text, start, at):
         char = text[index]
         if char in "({[":
             depth += 1
+            saved.append(angle)
+            angle = 0
         elif char in ")}]":
             depth -= 1
+            angle = saved.pop() if saved else 0
         elif char == "<" and (angle or re.search(r"::\s*$", text[:index])):
             # The `<` of a turbofish `::<A, B>` opens a generic argument list, whose commas
             # separate type arguments and not the value from the pattern.
