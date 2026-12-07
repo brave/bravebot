@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ArgumentError, InputRefusedError, ProcessError, Session, startSession, type QuestionEvent, type RunResult, type SessionOptions, type Turn } from '../src/index.js'
+import { ArgumentError, InputRefusedError, ProcessError, startSession, type QuestionEvent, type RunResult, type SessionOptions, type Turn } from '../src/index.js'
 import type { Handlers, Running } from '../src/process.js'
+import { SessionCore as Session } from '../src/session-impl.js'
 import { fake } from './support/fake.js'
 import { processGone, within } from './support/wait.js'
 

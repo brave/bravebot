@@ -10,6 +10,7 @@ governs:
   - packages/sdk/src/mailbox.ts
   - packages/sdk/src/process.ts
   - packages/sdk/src/run.ts
+  - packages/sdk/src/session-impl.ts
   - packages/sdk/src/session.ts
   - packages/sdk/src/types.ts
   - packages/sdk/tests/args.test.ts
