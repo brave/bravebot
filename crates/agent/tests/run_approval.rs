@@ -31,6 +31,7 @@ use bravebot_agent::confirm::{RunDecision, RunRequest};
 use bravebot_agent::turn::{self, Task};
 use bravebot_agent::{Confirmer, Workspace};
 use bravebot_core::cancel::Cancel;
+use bravebot_core::command::Route;
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::label::Label;
 use bravebot_core::permissions::{Anchors, Permissions};
@@ -418,7 +419,32 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
             step.program,
             step.resolved
         );
+        assert!(
+            step.started_as.is_absolute()
+                && step.started_as.file_name() == Some(std::ffi::OsStr::new(&step.program))
+                && step.resolved.is_file(),
+            "{} was shown as started as {:?} and resolved to {:?}",
+            step.program,
+            step.started_as,
+            step.resolved
+        );
     }
+    assert_eq!(
+        request
+            .plan
+            .steps()
+            .iter()
+            .map(|step| step.routes.clone())
+            .collect::<Vec<_>>(),
+        [
+            Vec::new(),
+            vec![Route::Stdout {
+                path: workspace.root().join("upper.txt"),
+                append: false,
+            }]
+        ],
+        "the prompt did not show the second stage's stdout going to upper.txt, truncating it"
+    );
     assert_eq!(request.plan.directory, workspace.root());
     assert_eq!(request.plan.writes, [workspace.root().join("upper.txt")]);
     assert!(request.plan.stdin.is_none());
