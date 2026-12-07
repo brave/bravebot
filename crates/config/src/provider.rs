@@ -1177,6 +1177,9 @@ impl Provider {
             // The table's address for this id is the one its own protocol is spoken at, so an entry
             // that names another protocol has no address here and says where its service is.
             None if id == ANTHROPIC_ID && protocol != Protocol::Messages => return None,
+            // The reverse: naming the Anthropic SDK under another known id moves the entry to
+            // Messages, a protocol that id's own compiled address does not speak either.
+            None if id != ANTHROPIC_ID && protocol == Protocol::Messages => return None,
             None => known_endpoint(id)?.to_string(),
         };
 
@@ -1925,18 +1928,21 @@ impl fmt::Debug for Credential {
 ///
 /// An entry naming the SDK that speaks the Responses API is reached in it, whatever its id but
 /// `google-vertex`, whose own protocols, and the header its key goes in, are fixed by the id.
-/// An entry naming the Anthropic SDK is reached in the Messages protocol under any id, and so is the
-/// `anthropic` id naming no SDK, as opencode reaches it, unless it names the OpenAI-compatible one.
-/// The `openai` id is reached in the Responses protocol where it is reached at OpenAI's own API,
-/// unless it too names the OpenAI-compatible SDK. An `openai` entry that states a proxy's endpoint
-/// is reached in chat completions there, which may speak that protocol alone. Any other SDK an entry
-/// names is not read: the id decides.
+/// An entry naming the Anthropic SDK is reached in the Messages protocol under any id but
+/// `google-vertex`, for the same reason, and so is the `anthropic` id naming no SDK, as opencode
+/// reaches it, unless it names the OpenAI-compatible one. The `openai` id is reached in the
+/// Responses protocol where it is reached at OpenAI's own API, unless it too names the
+/// OpenAI-compatible SDK. An `openai` entry that states a proxy's endpoint is reached in chat
+/// completions there, which may speak that protocol alone. Any other SDK an entry names is not
+/// read: the id decides.
 pub(crate) fn protocol_of(id: &str, npm: Option<&str>, stated: Option<&str>) -> Protocol {
     if npm.is_some_and(|npm| OLLAMA_SDKS.contains(&npm)) && id != GOOGLE_VERTEX_ID {
         Protocol::Ollama
     } else if npm == Some(RESPONSES_SDK) && id != GOOGLE_VERTEX_ID {
         Protocol::Responses
-    } else if npm == Some(ANTHROPIC_SDK) || (id == ANTHROPIC_ID && npm != Some(CHAT_SDK)) {
+    } else if (npm == Some(ANTHROPIC_SDK) && id != GOOGLE_VERTEX_ID)
+        || (id == ANTHROPIC_ID && npm != Some(CHAT_SDK))
+    {
         Protocol::Messages
     } else if id == OPENAI_ID && npm != Some(CHAT_SDK) && stated.is_none_or(is_openais_endpoint) {
         Protocol::Responses
@@ -4459,6 +4465,52 @@ mod tests {
             )
             .is_empty(),
             "an id of someone's choosing has no address compiled in"
+        );
+    }
+
+    /// BACKEND-57, BACKEND-58: `google-vertex`'s own protocols are fixed by the id, so naming the
+    /// Anthropic SDK does not move a project-backed entry, or a projectless one with a stated
+    /// endpoint, to the Messages protocol: both still read as chat completions at the OpenAI-compatible
+    /// route, and the key still goes in `x-goog-api-key` either way.
+    #[test]
+    fn google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing() {
+        let project_backed = one(r#"{"provider": {"google-vertex": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"project": "a-project", "location": "us-central1"}
+            }}}"#);
+        assert_eq!(project_backed.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            project_backed.credential_header("a-key"),
+            ("x-goog-api-key", "a-key".to_string())
+        );
+
+        let projectless_with_endpoint = one(r#"{"provider": {"google-vertex": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"baseURL": "https://proxy.example.invalid/v1"}
+            }}}"#);
+        assert_eq!(
+            projectless_with_endpoint.protocol(),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(
+            projectless_with_endpoint.credential_header("a-key"),
+            ("x-goog-api-key", "a-key".to_string())
+        );
+    }
+
+    /// BACKEND-57: a known id that is reached at a compiled-in address speaks the protocol that
+    /// address is written for. Naming the Anthropic SDK there asks for Messages, a protocol that
+    /// address does not speak, and states no endpoint of its own, so there is nowhere to send it:
+    /// the entry is dropped rather than read at the compiled address in the wrong protocol.
+    #[test]
+    fn a_known_id_naming_the_anthropic_sdk_with_no_endpoint_of_its_own_is_not_kept() {
+        assert!(
+            parsed(r#"{"provider": {"openai": {"npm": "@ai-sdk/anthropic"}}}"#).is_empty(),
+            "openai's compiled address speaks the Responses protocol, not Messages"
+        );
+        assert!(
+            parsed(r#"{"provider": {"openrouter": {"npm": "@ai-sdk/anthropic"}}}"#).is_empty(),
+            "openrouter's compiled address speaks chat completions, not Messages"
         );
     }
 

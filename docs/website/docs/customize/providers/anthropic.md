@@ -113,9 +113,12 @@ uses, as opencode does, and is reached as any other gateway is:
 
 ## A proxy kept under a name of its own
 
-A block naming `@ai-sdk/anthropic` is reached in Anthropic's Messages protocol under any id, not
-only `anthropic`, with its key in `x-api-key`. Unlike the `anthropic` id, such a block needs its own
-`baseURL`: there is no address compiled in for an id of your choosing.
+A block naming `@ai-sdk/anthropic` is reached in Anthropic's Messages protocol under any id but
+`amazon-bedrock` and `google-vertex`, not only `anthropic`, with its key in `x-api-key`. Unlike the
+`anthropic` id, such a block needs its own `baseURL`: there is no address compiled in for an id of
+your choosing. `amazon-bedrock` is always a signed Bedrock service and `google-vertex` keeps its own
+protocols, whatever SDK either names; see [Amazon Bedrock](bedrock.md) and
+[Google Vertex AI](google-vertex.md).
 
 ```json
 {

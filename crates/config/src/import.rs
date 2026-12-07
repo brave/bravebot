@@ -1361,10 +1361,12 @@ fn speaks_the_protocol(id: &str, npm: Option<&str>, stated: Option<&str>) -> boo
         Some("@openrouter/ai-sdk-provider") => id == "openrouter",
         Some("@ai-sdk/amazon-bedrock") => id == AWS_PROVIDER_ID,
         Some("@ai-sdk/google-vertex") => id == GOOGLE_VERTEX_ID,
-        // The Anthropic SDK is reached in the Messages protocol under any id (BACKEND-57), so the
-        // entry written out keeps naming it where the id is not `anthropic`, there being no other
-        // way to say so for an id of someone's choosing. See `gateway` below.
-        Some(ANTHROPIC_SDK) => true,
+        // The Anthropic SDK is reached in the Messages protocol under any id but the two whose own
+        // protocol is fixed regardless of what SDK they name (BACKEND-57): `amazon-bedrock`, always
+        // read as a signed Bedrock service, and `google-vertex`, excluded the same way above. The
+        // entry written out keeps naming the SDK where the id is not `anthropic`, there being no
+        // other way to say so for an id of someone's choosing. See `gateway` below.
+        Some(ANTHROPIC_SDK) => id != AWS_PROVIDER_ID && id != GOOGLE_VERTEX_ID,
         Some(npm) if provider::OLLAMA_SDKS.contains(&npm) => id != GOOGLE_VERTEX_ID,
         Some(_) => false,
     }
@@ -2747,6 +2749,40 @@ mod tests {
             Some(&Value::from("@ai-sdk/anthropic"))
         );
         assert!(left(&found).is_empty(), "{:?}", left(&found));
+    }
+
+    /// IMPORT-3, BACKEND-57, BACKEND-58: the two ids whose own protocol is fixed are not moved to
+    /// Messages by naming the Anthropic SDK. `amazon-bedrock` is always read as a signed Bedrock
+    /// service at its regional endpoint, which would silently drop the proxy's own `baseURL` and key
+    /// if it were offered with the SDK kept; `google-vertex` is Vertex's own protocols, covered
+    /// already by [`an_entry_naming_another_sdk_is_not_offered`]. Both are left rather than offered.
+    #[test]
+    fn the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex() {
+        let home = Scratch::new("import-anthropic-sdk-reserved-ids");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {
+                "amazon-bedrock": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"region": "us-west-2", "baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                },
+                "google-vertex": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"project": "a-project", "baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                }
+            }}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
+        assert!(ids(&found).is_empty(), "{:?}", ids(&found));
+        assert_eq!(
+            left(&found),
+            [
+                ("amazon-bedrock", Reason::AnotherSdk),
+                ("google-vertex", Reason::AnotherSdk)
+            ]
+        );
     }
 
     /// IMPORT-3: `opencode auth login` keeps an Anthropic API key in `auth.json` and writes no

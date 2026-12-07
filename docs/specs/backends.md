@@ -4610,9 +4610,8 @@ the body, and it carries `anthropic-version` with the date this build writes req
 key. The key is attached as a socket header ([NET-2](network-egress.md#NET-2)): a redirect that
 leaves the scheme, host and port of the endpoint is sent the conversation and not the key, on the
 roster request as on a message. An entry naming no place for a key sends none, and an exported `ANTHROPIC_API_KEY` is read only
-where the entry names it and is keyed `anthropic`. An endpoint the `anthropic` entry states is where
-requests go regardless, and is spoken to in the same protocol, unless the entry names the
-OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
+where the entry names it. An endpoint the entry states is where requests go regardless, and is spoken
+to in the same protocol, unless the entry names the OpenAI-compatible SDK ([BACKEND-17](#BACKEND-17)).
 The key is in no trace, no error text a refused request produces, and no session record.
 
 The conversation is restated as turns of blocks by the function a Bedrock request uses as well: the
@@ -4751,8 +4750,10 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_agent::failure_categories::a_failure_anthropic_reports_keeps_its_actionable_category`
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
 `verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
+`verified-by: bravebot_config::provider::a_known_id_naming_the_anthropic_sdk_with_no_endpoint_of_its_own_is_not_kept`
 `verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
@@ -4883,6 +4884,8 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_agent::backend::a_request_reaches_the_route_and_header_its_providers_protocol_states`
 `verified-by: bravebot_agent::backend::a_failed_generate_content_call_keeps_its_attempts_and_what_the_service_counted`
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
+`verified-by: bravebot_config::provider::google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 
 <a id="BACKEND-59"></a>
 ### BACKEND-59: a streamed chat-completions reply hands the thinking it sends in `reasoning_content` to the screen and to nothing else

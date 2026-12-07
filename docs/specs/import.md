@@ -210,13 +210,18 @@ offered the same way, as an entry of its own at that endpoint, where the setting
 from it would send it to Anthropic's, so the key and the host are both left
 ([IMPORT-4](#IMPORT-4)).
 
-**An entry naming `@ai-sdk/anthropic` under any other id is reached through the Messages API too**
-([BACKEND-57](backends.md#BACKEND-57)), at the `baseURL` it states, with the entry written out
-keeping `npm`: an id of someone's choosing has no endpoint compiled in, so there is nothing else to
-say which protocol it is read in once the entry no longer names the SDK. An entry that states no
-`baseURL` is left as having no endpoint ([IMPORT-4](#IMPORT-4)), there being no address to fall back
-to. The key named as `env` or `apiKey` is offered the same way any other gateway's is
-([IMPORT-6](#IMPORT-6)).
+**An entry naming `@ai-sdk/anthropic` under any other id but `amazon-bedrock` and `google-vertex` is
+reached through the Messages API too** ([BACKEND-57](backends.md#BACKEND-57)), at the `baseURL` it
+states, with the entry written out keeping `npm`: an id of someone's choosing has no endpoint
+compiled in, so there is nothing else to say which protocol it is read in once the entry no longer
+names the SDK. An entry that states no `baseURL` is left as having no endpoint
+([IMPORT-4](#IMPORT-4)), there being no address to fall back to, and the same holds for a known id
+whose own compiled address speaks another protocol, such as `openai` or `openrouter`: that address
+is not one Messages is spoken at either. `amazon-bedrock` is always read as a signed Bedrock service
+and `google-vertex` keeps its own protocols ([BACKEND-58](backends.md#BACKEND-58)) regardless of
+this field, so an entry under either id naming the Anthropic SDK is left as naming another SDK
+instead ([IMPORT-4](#IMPORT-4)). The key named as `env` or `apiKey` is offered the same way any
+other gateway's is ([IMPORT-6](#IMPORT-6)).
 
 **A key command is not run.** A person who signs Claude Code in to Anthropic's API with a command
 writes it as `apiKeyHelper`, and the key it prints is for that API unless the settings send it
@@ -329,6 +334,7 @@ build reads it.
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_the_openai_compatible_sdk_is_left_as_another_sdk`
 `verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 `verified-by: bravebot_config::import::an_auth_json_key_for_anthropic_is_a_provider_and_its_sign_in_is_not`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_is_an_anthropic_provider`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_for_another_host_or_a_bearer_token_is_left`
