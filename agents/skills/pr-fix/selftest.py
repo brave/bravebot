@@ -1090,24 +1090,33 @@ def test_a_check_that_failed_is_reported_when_the_feedback_read_after_it_times_o
         "on a later page": (FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None),
         "on the first page": (FIRST_PAGE, EMPTY_SECOND_PAGE, None),
     }.items():
-        looks, count = paged_looks(*steps), []
+        looks, count, timed_out = paged_looks(*steps), [], []
 
         def feedback():
             count.append(1)
-            return looks(len(count))
+            try:
+                return looks(len(count))
+            except subprocess.TimeoutExpired:
+                timed_out.append(len(count))
+                raise
 
         code, out, _, _ = wait_on(still_open(failing), feedback=feedback)
+        assert timed_out and timed_out[0] == len(steps), \
+            (name, "the read after the checks was not cut short by the scripted timeout", timed_out, len(count))
         assert code == 1, (name, code, out)
         assert "0 passed, 1 failed, 0 pending" in out and "failed (failure): bad u" in out, (name, out)
         assert "pending:" not in out, (name, out)
 
 
-def check_with(looks, failed=0, answered=3, paged=False):
+def check_with(looks, failed=0, answered=3, paged=False, until_feedback=False):
     """Run `check 7 --target t` while the review query answers each look with `looks(n)` for the n-th look,
     the checks running until `answered` looks have been made, or a second has passed, and exiting with `failed`.
+    With `until_feedback`, the checks run until the feedback watcher reports feedback instead, and the call fails
+    with a message saying so if it has not by five seconds.
     With `paged`, the clock stands still so that every page of a look is requested inside its time limit.
     Returns the exit code, what was printed and how many looks were made."""
-    count, enough = [], threading.Event()
+    count, enough, started, watchers = [], threading.Event(), threading.Event(), []
+    real_watch = pr_fix.watch_feedback
 
     def feedback():
         count.append(1)
@@ -1115,17 +1124,29 @@ def check_with(looks, failed=0, answered=3, paged=False):
             enough.set()
         return looks(len(count))
 
+    def watching(number, stop, arrived):
+        watchers.append(arrived)
+        started.set()
+        return real_watch(number, stop, arrived)
+
     def commands(tree, run, log):
-        enough.wait(1)
+        if until_feedback:
+            if started.wait(5):
+                watchers[0].wait(5)
+        else:
+            enough.wait(1)
         return failed
 
     pr = SimpleNamespace(number=7, tree=Path("/nonexistent"))
     frozen = Clock().time if paged else pr_fix.time
     with mock.patch.object(pr_fix, "POLL_SECONDS", 0.01), mock.patch.object(pr_fix, "rebase_dir", lambda tree: None), \
-            mock.patch.object(pr_fix, "time", frozen), \
+            mock.patch.object(pr_fix, "time", frozen), mock.patch.object(pr_fix, "watch_feedback", watching), \
             mock.patch.object(pr_fix.pr_worktree, "run_commands", commands), \
             mock.patch.object(pr_fix, "run", gh(lambda *a, **k: None, feedback)):
         code, out = quietly(pr_fix.check, pr, ["t"])
+    if until_feedback:
+        assert watchers and watchers[0].is_set(), \
+            f"the feedback watcher had not reported feedback after five seconds ({len(count)} looks made)\n{out}"
     return code, out, len(count)
 
 
@@ -1150,14 +1171,14 @@ EMPTY_SECOND_PAGE = ((), None)
 
 def test_a_check_reports_a_comment_that_appears_only_on_the_second_page_of_threads():
     looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, ((600,), None))
-    code, out, _ = check_with(looks, answered=99, paged=True)
+    code, out, _ = check_with(looks, paged=True, until_feedback=True)
     assert code == 3, (code, out)
     assert "review feedback arrived while checking: 1 new comment(s)" in out and "comments 7" in out, out
 
 
 def test_a_look_that_times_out_on_a_later_page_is_skipped_quietly_and_a_later_look_reports_page_two():
     looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None, FIRST_PAGE, ((600,), None))
-    code, out, made = check_with(looks, answered=99, paged=True)
+    code, out, made = check_with(looks, paged=True, until_feedback=True)
     assert code == 3, (code, out, made)
     assert out.count("review feedback arrived") == 1 and "1 new comment(s)" in out, out
     assert "Timeout" not in out and "timed out" not in out, out
@@ -1165,7 +1186,7 @@ def test_a_look_that_times_out_on_a_later_page_is_skipped_quietly_and_a_later_lo
 
 def test_a_later_page_timing_out_still_reports_the_new_feedback_on_the_pages_it_read():
     looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, ((500, 501), "c1"), None)
-    code, out, _ = check_with(looks, answered=99, paged=True)
+    code, out, _ = check_with(looks, paged=True, until_feedback=True)
     assert code == 3, (code, out)
     assert "review feedback arrived while checking: 1 new comment(s)" in out, out
 
