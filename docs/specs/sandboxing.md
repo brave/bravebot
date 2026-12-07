@@ -4126,6 +4126,9 @@ whether or not it asked for the scope, and its output is not trusted.
   starts with an option has no operation to key on, so the line is offered neither key. The keys are
   unbound where they are not drawn, and the acting layer works the shapes out again from the plan and
   the closed scope table rather than from what was drawn.
+- Not offered, and not obeyed if a front end sends one back, for a line that carries a value the
+  person registered as private ([CRED-27](credential-protection.md#CRED-27)): remembering the scope
+  would write the line's programs and operation words to `reach.jsonl`.
 - A toolchain list, loopback and `ssh-key` are never remembered as reach, whether asked for alone or beside a scope,
   and nor is the `signing` scope, which `/reach` has no name for. The prompt says so.
 - The line that asked is still asked about every time, with the remembered scope shown on it, and
