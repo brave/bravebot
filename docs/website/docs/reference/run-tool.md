@@ -420,8 +420,10 @@ nothing of the line had started, it says the line was not run. Otherwise it says
 program that was not started, and that the part before it may have run. For a program that could not be
 confined, it also says that running the same line again is refused the same way until one of the routes it
 names is taken: `unconfined: true`, and the sandbox mode `off`, each named only where the session would accept
-it. A line left running in the background is told the same. A program inside a `$(...)` that is refused
-this way is told in the older words, that the command substitution produced no value and the line may have
+it. A line left running in the background is told the same. A program inside a `$(...)` that is refused for
+want of confinement is told this same way too: not started, the routes named, and the request earned. Only a
+program inside a `$(...)` that could not be started at all, because it is missing or the system refused to
+start it, is told in the older words: that the command substitution produced no value and the line may have
 run in part, with no routes named, and the refusal earns no request for no sandbox.
 
 A line stopped at its deadline or by you, a line that already ran with no sandbox, a line started
