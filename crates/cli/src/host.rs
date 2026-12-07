@@ -678,7 +678,8 @@ impl Waits for std::os::unix::net::UnixStream {
 /// macOS refuses a wait on a socket whose peer has closed. Where a wait is refused the stream is
 /// read once without waiting: a stream that has ended is [`Heard::Closed`] unless a whole line
 /// arrived first, and a stream that is open with nothing to read is the error of the refused
-/// wait. Neither reads with no bound.
+/// wait. Neither reads with no bound. A stream that cannot be made to return at once, or cannot be
+/// put back to waiting, for that one read is the error of that failure, and not a stream that ended.
 #[cfg(unix)]
 pub(crate) fn line_before<S: Read + Waits>(
     from: &mut std::io::BufReader<S>,
@@ -692,7 +693,7 @@ pub(crate) fn line_before<S: Read + Waits>(
             return Ok(Heard::TimedOut);
         }
         if let Err(refused) = from.get_ref().limit_wait(Some(left)) {
-            match probe(from) {
+            match probe(from)? {
                 Ok(0) => return Ok(Heard::Closed),
                 Ok(_) => {}
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
@@ -730,14 +731,20 @@ pub(crate) fn line_before<S: Read + Waits>(
     }
 }
 
-/// How many bytes `from` holds, read without waiting, and the stream waiting again as it did. A
-/// stream that cannot be put back is an error, so no later read is made on it.
+/// How many bytes `from` holds, read without waiting, and the stream waiting again as it did.
+///
+/// The outer result is the change of the stream's mode: a stream that cannot be made to return at
+/// once, or cannot be put back, is an error whatever the read found, so no later read is made on a
+/// stream in a mode the caller did not choose, and a failure to read the stream is never taken for
+/// one to change its mode. The inner result is the read.
 #[cfg(unix)]
-fn probe<S: Read + Waits>(from: &mut std::io::BufReader<S>) -> std::io::Result<usize> {
+fn probe<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+) -> std::io::Result<std::io::Result<usize>> {
     from.get_ref().set_polling(true)?;
     let held = from.fill_buf().map(<[u8]>::len);
     from.get_ref().set_polling(false)?;
-    held
+    Ok(held)
 }
 
 /// The line in `bytes`, which ends with a newline, without it, or [`Heard::Closed`] where it is not

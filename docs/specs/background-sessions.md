@@ -377,7 +377,10 @@ did not answer in time. It does not say the session is not running, it tries not
 starts no process, and it changes no record. A process that closes the connection without answering,
 or after part of the first line with no newline, is still reported as not running. A line that
 completes after the deadline has passed is a timeout. A wait that cannot be set fails `attach` with the sentence for a
-session that could not be reached, and no read of the answer is made without a limit. After `ok`
+session that could not be reached, and no read of the answer is made without a limit. Where macOS
+refuses the wait and the stream cannot be made to read without waiting, or put back to waiting, for
+the one read that tells whether the session closed, `attach` fails the same way and does not say the
+session is not running. After `ok`
 only the quarter-second look at the terminal's input applies, so an attached session that sends
 nothing for longer than the deadline does not end the attachment. A wait that cannot be set after
 `ok` fails `attach` in the same way.
@@ -405,6 +408,7 @@ conversation.
 `verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
 `verified-by: bravebot_cli::background::a_wait_that_cannot_be_set_fails_the_attach_and_makes_no_unbounded_read`
 `verified-by: bravebot_cli::background::a_wait_that_cannot_be_moved_after_ok_fails_the_attach`
+`verified-by: bravebot_cli::background::a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable`
 `verified-by: bravebot_cli::background::a_session_that_answers_ok_and_closes_fails_where_no_wait_can_be_set`
 `verified-by: bravebot_cli::background::after_ok_the_only_wait_left_is_the_poll_and_idle_time_is_not_bounded_by_the_deadline`
 `verified-by: bravebot_cli::background::the_words_a_session_answers_with_are_told_as_they_were_before_the_deadline`

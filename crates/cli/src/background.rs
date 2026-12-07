@@ -1259,6 +1259,8 @@ mod the_attach_answer {
         unread: Cursor<Vec<u8>>,
         open: bool,
         refuses: fn(Option<Duration>) -> bool,
+        /// Whether a move into (`true`) or out of (`false`) reading without waiting is refused.
+        refuses_polling: fn(bool) -> bool,
         wire: Rc<RefCell<Wire>>,
     }
 
@@ -1267,11 +1269,21 @@ mod the_attach_answer {
         open: bool,
         refuses: fn(Option<Duration>) -> bool,
     ) -> (BufReader<Scripted>, Rc<RefCell<Wire>>) {
+        scripted_polling(written, open, refuses, |_| false)
+    }
+
+    fn scripted_polling(
+        written: &str,
+        open: bool,
+        refuses: fn(Option<Duration>) -> bool,
+        refuses_polling: fn(bool) -> bool,
+    ) -> (BufReader<Scripted>, Rc<RefCell<Wire>>) {
         let wire = Rc::new(RefCell::new(Wire::default()));
         let stream = Scripted {
             unread: Cursor::new(written.as_bytes().to_vec()),
             open,
             refuses,
+            refuses_polling,
             wire: Rc::clone(&wire),
         };
         (BufReader::new(stream), wire)
@@ -1279,6 +1291,10 @@ mod the_attach_answer {
 
     fn refused() -> std::io::Error {
         std::io::Error::new(ErrorKind::InvalidInput, "the wait was refused")
+    }
+
+    fn mode_refused() -> std::io::Error {
+        std::io::Error::new(ErrorKind::PermissionDenied, "the mode was refused")
     }
 
     impl Read for Scripted {
@@ -1308,6 +1324,9 @@ mod the_attach_answer {
         }
 
         fn set_polling(&self, polling: bool) -> std::io::Result<()> {
+            if (self.refuses_polling)(polling) {
+                return Err(mode_refused());
+            }
             self.wire.borrow_mut().polling = polling;
             Ok(())
         }
@@ -1331,6 +1350,16 @@ mod the_attach_answer {
     /// Refuses every wait, as macOS does for a socket the session closed.
     fn every_wait(_: Option<Duration>) -> bool {
         true
+    }
+
+    /// Refuses the move into reading without waiting.
+    fn entering_polling(polling: bool) -> bool {
+        polling
+    }
+
+    /// Refuses the move back to waiting.
+    fn leaving_polling(polling: bool) -> bool {
+        !polling
     }
 
     const LONG: Duration = Duration::from_secs(20);
@@ -1454,6 +1483,32 @@ mod the_attach_answer {
         let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
         assert_eq!(told, Err(not_running()));
         assert!(!wire.borrow().read_unbounded);
+    }
+
+    /// BG-9: where the wait is refused and the stream cannot then be made to read without waiting,
+    /// or cannot be put back to waiting afterwards, the attach fails as unreachable with the problem.
+    /// The stream is not reported as a session that is not running, because it was not seen to end.
+    ///
+    /// It rejects reading a failure to change the stream's mode as the end of the stream, which would
+    /// tell the person the session is not running when nothing showed it.
+    #[test]
+    fn a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable() {
+        for refuses_polling in [entering_polling, leaving_polling] {
+            let (mut from, wire) = scripted_polling("", false, every_wait, refuses_polling);
+            let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+            let told = told.expect_err("a mode that cannot be changed is a failed attach");
+            assert_ne!(told, not_running());
+            assert_eq!(
+                told,
+                t!(
+                    attach_unreachable,
+                    name = "build".to_string(),
+                    problem = mode_refused()
+                )
+                .to_string()
+            );
+            assert!(!wire.borrow().read_unbounded);
+        }
     }
 
     /// BG-9: a wait that cannot be set fails the attach, naming the problem, and no read is made
