@@ -2929,10 +2929,13 @@ function Card({
           <AmbientNotice ambient={request.ambient} deciding />
 
           {request.privateValue && (
-            <p className="permission-scope" data-deciding="all">
-              This address contains a value you registered as private. You are asked every time,
-              whatever you answered before.
-            </p>
+            <div data-deciding="all">
+              <Alert type="warning" size="small" className="card-alert warn">
+                <Icon name="shield-alert" slot="icon" />
+                This address contains a value you registered as private. You are asked every time,
+                whatever you answered before.
+              </Alert>
+            </div>
           )}
 
           <p className="permission-scope">
