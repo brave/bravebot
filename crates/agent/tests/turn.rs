@@ -43587,6 +43587,56 @@ fn a_push_carrying_a_registered_value_is_not_offered_a_key_choice() {
     }
 }
 
+/// CRED-27, SANDBOX-27: a push line carrying a registered value, asking for a scope that is
+/// normally kept, is not offered `m` or `e`, and a front end sending the answer back anyway writes
+/// nothing to the reach store while the one-time approval still runs the line. The same push
+/// registering nothing the line carries is offered the answer and the answer writes the grant. Run
+/// through `run` with the same scope, key and state directory in both cases, so the register is the
+/// only difference. The regression it rejects: the owner of a marked line, which a grant copies as
+/// its operation, written to disk by a remember-scope answer.
+#[test]
+fn a_run_carrying_a_registered_value_is_not_offered_or_obeyed_a_keep_reach_answer() {
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-keep-reach");
+    for (case, registered, marked) in [
+        ("marked", ["acme"], true),
+        ("unmarked", ["nobody@example.test"], false),
+    ] {
+        let state = Scratch::new(&format!("keep-reach-{case}-state"));
+        let (said, seen) = a_push_answered_registering(
+            &format!("keep-reach-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_and_keep_reach(
+                bravebot_agent::reach::Lasting::EverySession,
+            ),
+            serde_json::json!(["aws"]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, marked, "{case}");
+        assert_eq!(
+            seen[0].reach_record.is_some(),
+            !marked,
+            "{case}: the keep-reach choice did not match the register"
+        );
+        assert_eq!(seen[0].offers_to_keep_reach(), !marked, "{case}");
+        assert!(
+            !message_from(&said, "Result of run").contains("the user did not approve"),
+            "{case}: the one-time approval did not run the line: {said}"
+        );
+        let store = bravebot_agent::reach::Store::new(&state.path);
+        let written = std::fs::read_to_string(store.path()).unwrap_or_default();
+        assert_eq!(
+            written.contains("aws"),
+            !marked,
+            "{case}: the reach store did not match what the prompt offered: {written}"
+        );
+    }
+}
+
 /// SANDBOX-16, SANDBOX-26: after a key was chosen for an owner, a push that asks for `ssh-key` puts
 /// the numbered keys to the person again, the answer replaces the earlier choice, and a push that
 /// does not ask is not asked. Run through `run` so the request, the acting layer and the record are
