@@ -661,31 +661,36 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
     let original = "echo alpha | tr alph ALPH > upper.txt";
-    // (what changed, the second call, the file the second plan would write if it ran)
-    let variants: [(&str, serde_json::Value, &str); 4] = [
+    // (what changed, the second call, the file the second plan would write if it ran, and what
+    // it writes there)
+    let variants: [(&str, serde_json::Value, &str, &str); 4] = [
         (
             "a stage",
             run_of("echo alpha | cat > upper.txt"),
             "upper.txt",
+            "alpha\n",
         ),
         (
             "an argument",
             run_of("echo alpha | tr alph alph > upper.txt"),
             "upper.txt",
+            "alpha\n",
         ),
         (
             "the order of the stages",
             run_of("tr alph ALPH | echo alpha > upper.txt"),
             "upper.txt",
+            "alpha\n",
         ),
         (
             "the destination",
             run_of("echo alpha | tr alph ALPH > lower.txt"),
             "lower.txt",
+            "ALPHA\n",
         ),
     ];
 
-    for (changed, second, lands) in variants {
+    for (changed, second, lands, written) in variants {
         let _ = std::fs::remove_file(work.join("upper.txt"));
         let _ = std::fs::remove_file(work.join("lower.txt"));
         let calls = [run_of(original), second];
@@ -732,18 +737,17 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
         let mut person = Scripted::new([], RunDecision::approve());
         let turned = turn_making(&work, &calls, &mut person, Settings::none());
         assert_eq!(turned.asked.len(), 2, "{changed}");
+        let told = turned.result_of(1);
         assert!(
-            landed.exists(),
-            "{changed}: the control did not write {lands}, so the refusal above is not the person's"
+            told.contains("It exited 0."),
+            "{changed}: the approved variant did not succeed: {told}"
         );
-        if lands == "upper.txt" {
-            assert_ne!(
-                std::fs::read_to_string(&landed).expect("the control wrote the file"),
-                "ALPHA\n",
-                "{changed}: the variant writes the first plan's bytes, so the check above cannot \
-                 tell it ran"
-            );
-        }
+        assert_eq!(
+            std::fs::read_to_string(&landed).expect("the control wrote the file"),
+            written,
+            "{changed}: the approved variant did not write {lands} in full, so the refusal above \
+             is not the person's"
+        );
         assert_eq!(turned.endorsements(), (2, 2), "{changed}");
         assert_eq!(
             turned.labels(),
