@@ -1178,6 +1178,102 @@ def test_what_git_said_is_cut_to_its_error_and_leaves_the_hints_behind():
     assert pr_worktree.stop_reason("plain words\nmore words\n") == ["more words"], "no error line: the last line"
 
 
+PRE_PUSH_CHECKS = HERE.parent / ".githooks" / "pre-push-checks"
+PRE_COMMIT = HERE.parent / ".githooks" / "pre-commit"
+
+
+def a_push_of(root, paths, remote=True):
+    """A clone with a first commit, a second commit that adds `paths`, and the stdin lines for pushing the second.
+
+    Returns the clone, a directory whose `cargo` appends its arguments to `cargo.log` (and fails when
+    `fail` exists there), and the stdin the pre-push hook would give. `remote` False makes a new
+    branch: the remote sha is all zeros and a remote-tracking ref holds the first commit."""
+    clone = a_plain_clone(root)
+    first = git("rev-parse", "HEAD", cwd=clone)
+    for path in paths:
+        (clone / path).parent.mkdir(parents=True, exist_ok=True)
+        (clone / path).write_text("two\n")
+        git("add", path, cwd=clone)
+    git("commit", "-q", "-m", "two", cwd=clone)
+    second = git("rev-parse", "HEAD", cwd=clone)
+    bin = root / "bin"
+    bin.mkdir()
+    cargo = bin / "cargo"
+    cargo.write_text(
+        '#!/bin/sh\necho "$*" >> "$(dirname "$0")/cargo.log"\n[ ! -e "$(dirname "$0")/fail" ]\n'
+    )
+    cargo.chmod(0o755)
+    if remote:
+        stdin = f"refs/heads/main {second} refs/heads/main {first}\n"
+    else:
+        git("update-ref", "refs/remotes/origin/main", first, cwd=clone)
+        stdin = f"refs/heads/topic {second} refs/heads/topic {'0' * 40}\n"
+    return clone, bin, stdin
+
+
+def run_the_pre_push_checks(clone, bin, stdin):
+    env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+    return subprocess.run(
+        [str(PRE_PUSH_CHECKS)], cwd=clone, env=env, input=stdin, capture_output=True, text=True
+    )
+
+
+def cargo_calls(bin):
+    log = bin / "cargo.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_push_of_rust_runs_fmt_and_clippy_and_a_push_of_only_prose_runs_neither():
+    for remote in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote)
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            calls = cargo_calls(bin)
+            assert done.returncode == 0, done.stderr
+            assert len(calls) == 2 and calls[0].startswith("fmt") and calls[1].startswith("clippy"), calls
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(
+                Path(tmp).resolve(), ["docs/development/a.md", "agents/b.py", "README.md"], remote
+            )
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            assert done.returncode == 0 and cargo_calls(bin) == [], (done.stderr, cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md", "Cargo.toml"])
+        run_the_pre_push_checks(clone, bin, stdin)
+        assert len(cargo_calls(bin)) == 2, "one path outside the prose list runs the checks"
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"])
+        deletion = f"(delete) {'0' * 40} refs/heads/gone {'1' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, deletion)
+        assert done.returncode == 0 and cargo_calls(bin) == [], "a deleted ref sends no paths"
+        run_the_pre_push_checks(clone, bin, "")
+        assert len(cargo_calls(bin)) == 2, "a run with no ref lines checks everything"
+
+
+def test_a_failing_fmt_or_clippy_makes_the_push_checks_exit_1_and_name_the_script():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        (bin / "fail").write_text("")
+        done = run_the_pre_push_checks(clone, bin, stdin)
+        assert done.returncode == 1, done.returncode
+        assert "pre-push-checks: formatting" in done.stderr, done.stderr
+        assert len(cargo_calls(bin)) == 1, "clippy does not run after fmt fails"
+
+
+def test_a_commit_runs_no_cargo_command_and_the_checks_are_tracked_executable_scripts():
+    assert os.access(PRE_PUSH_CHECKS, os.X_OK), "the script is not executable"
+    assert os.access(PRE_COMMIT, os.X_OK)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, _ = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+        git("add", ".", cwd=clone)
+        done = subprocess.run([str(PRE_COMMIT)], cwd=clone, env=env, capture_output=True, text=True)
+        assert done.returncode == 0 and cargo_calls(bin) == [], (done.stderr, cargo_calls(bin))
+    assert "cargo" not in "\n".join(
+        line for line in PRE_COMMIT.read_text().splitlines() if not line.lstrip().startswith("#")
+    )
+
+
 def main():
     tests = [(name, one) for name, one in globals().items() if name.startswith("test_")]
     for name, one in tests:
