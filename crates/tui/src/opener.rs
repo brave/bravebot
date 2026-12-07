@@ -1708,13 +1708,10 @@ mod tests {
     /// The same bound on Windows, where only the program the command started is ended. The
     /// regression it rejects: the deadline path of [`crate::testutil::wait_within`] not
     /// returning on Windows, so a `powershell` that never exits stalls the run, not naming the
-    /// run that timed out, or leaving the program it started running. A command that ends in time
-    /// returns its exit code. `ping` with a count far above the deadline is started by the test and
-    /// waited on with the deadline: the call fails with the name the caller gave, and `tasklist`
-    /// then reports whether that process id still runs, which the test fails on and ends with
-    /// `taskkill`. Not run on a Windows host when this was written: that the test fails with the
-    /// `kill` and `wait` removed from `wait_within` follows from reading it (the panic still comes,
-    /// and `tasklist` then lists the process) and was not run.
+    /// run that timed out, or leaving the program it started running. A deadline that only
+    /// reports the timeout while the program keeps running would pass a check on the message
+    /// alone, so the test also checks that the exact process it started is gone. A command that
+    /// ends in time returns its exit code.
     #[cfg(windows)]
     #[test]
     fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
