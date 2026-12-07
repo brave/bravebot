@@ -43411,6 +43411,18 @@ fn a_push_answered_asking(
     answer: bravebot_agent::RunDecision,
     scopes: serde_json::Value,
 ) -> (String, Vec<bravebot_agent::RunRequest>) {
+    a_push_answered_registering(name, profile, state, answer, scopes, &[])
+}
+
+/// `a_push_answered_asking` in a session whose person registered `registered` as private values.
+fn a_push_answered_registering(
+    name: &str,
+    profile: &std::path::Path,
+    state: &std::path::Path,
+    answer: bravebot_agent::RunDecision,
+    scopes: serde_json::Value,
+    registered: &[&str],
+) -> (String, Vec<bravebot_agent::RunRequest>) {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_sequence(vec![
@@ -43426,12 +43438,17 @@ fn a_push_answered_asking(
     ]);
     let mut person = AskedAboutRuns::answering(answer);
     let seen = person.seen.clone();
-    let task = Task::new("push it")
+    let mut task = Task::new("push it")
         .with_profile(Some(profile.to_path_buf()))
         .with_confined_runs(true)
         .with_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite)
         .with_home(Some(state.to_path_buf()))
         .remembering(Some("a-session".to_string()));
+    if !registered.is_empty() {
+        task = task.with_permissions(rules(&[], &[], &[]).with_private_values(
+            bravebot_core::private_values::PrivateValues::new(registered),
+        ));
+    }
     let outcome = turn::resume(
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
@@ -43529,6 +43546,45 @@ fn a_key_chosen_at_the_run_prompt_is_offered_and_remembered_and_one_not_numbered
         message_from(&said, "Result of run").contains("offered whichever key ssh tried first"),
         "{said}"
     );
+}
+
+/// CRED-27, SANDBOX-16: a push line carrying a registered value is not offered the choice of an ssh
+/// key, because the choice writes the address's host and owner to the reach store, and the same
+/// push registering nothing the line carries is offered it. Run through `run`, with two keys and
+/// a state directory in both cases, so the unmarked control shows the choice is available and the
+/// marked case is refused by the register and by nothing else in the fixture. The regression it
+/// rejects: the owner of a marked line written to disk by a digit at the prompt.
+#[test]
+fn a_push_carrying_a_registered_value_is_not_offered_a_key_choice() {
+    use bravebot_agent::confirm::KeyAnswer;
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-choice");
+    for (case, registered, offered) in [
+        ("marked", ["acme"], false),
+        ("unmarked", ["nobody@example.test"], true),
+    ] {
+        let state = Scratch::new(&format!("key-choice-{case}-state"));
+        let (_, seen) = a_push_answered_registering(
+            &format!("key-choice-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_with_key(KeyAnswer::Candidate(1)),
+            serde_json::json!([]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, !offered, "{case}");
+        assert_eq!(seen[0].key_choice.is_some(), offered, "{case}");
+        assert_eq!(
+            bravebot_agent::reach::Store::new(&state.path)
+                .chosen_keys()
+                .len(),
+            usize::from(offered),
+            "{case}: a key choice was written or not written against what the prompt offered"
+        );
+    }
 }
 
 /// SANDBOX-16, SANDBOX-26: after a key was chosen for an owner, a push that asks for `ssh-key` puts
