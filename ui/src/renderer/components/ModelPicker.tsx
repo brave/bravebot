@@ -9,6 +9,7 @@ import { useDelayedFlag, useFocusReturn } from '../hooks'
 import { knownModelName } from '../models'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
+import { ModelOptionBody } from './ModelOptionBody'
 import { ModelWarnings } from './ModelWarnings'
 import { Skeleton } from './Skeleton'
 
@@ -398,17 +399,9 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => { setZone('models'); setActive(index) }}
                   onClick={() => choose(row, 'stay')}>
-                  {marked && <Icon className="model-provider-mark" name={providerLogo(row.providerKey) as IconName} aria-hidden="true" data-test="model-provider-mark" />}
-                  <span className="model-description">
-                    <span className="model-name" data-tooltip={row.name}>{row.name}</span>
-                    <span className="model-detail">{[
-                      row.id === catalogue?.defaultModel ? 'Default' : null,
-                      row.premium ? 'Premium' : null,
-                      row.contextWindow ? `${row.contextWindow.toLocaleString()} context tokens` : null,
-                      preferences.recentModels.includes(row.id) ? 'Recent' : null,
-                    ].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  <span className="model-check" aria-hidden="true">{row.id === model ? <Icon name="check-normal" /> : null}</span>
+                  <ModelOptionBody row={row} marked={marked} selected={row.id === model}
+                    before={[row.id === catalogue?.defaultModel ? 'Default' : null, row.premium ? 'Premium' : null]}
+                    after={[preferences.recentModels.includes(row.id) ? 'Recent' : null]} />
                 </leo-option>
               ))}
             </leo-menu-section>
