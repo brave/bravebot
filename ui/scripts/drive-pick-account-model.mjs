@@ -225,15 +225,16 @@ try {
   await decline()
   console.log('PASS: a warning shows above the rows')
 
-  // Where no account offered a row, the window says why and offers nothing to choose.
-  await openAsking('none')
-  assert.equal(await rowsShown.count(), 0, 'rows are offered where no account gave one')
-  assert.equal(await dialogBox.locator('[data-test="model-warning"]').count(), 1, 'the reason is not said')
-  assert.equal(await dialogBox.locator('[data-test="pick-account-model-use"]').count(), 0, 'Use is offered with nothing to use')
+  // Where no account offered a row, the window says why in a toast and opens no dialog.
+  await app.evaluate(() => { globalThis.askTest.variant = 'none' })
+  const asksBefore = await startOn()
+  await page.locator('[data-test="new-project"]').click()
+  await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+  await page.locator('[data-test="status-toast"]').filter({ hasText: 'No model to choose' }).waitFor()
+  assert.equal(await startOn(), asksBefore + 1)
+  assert.equal(await dialogBox.count(), 0, 'a dialog opened with nothing to choose')
   await shootBoth('pick-account-model-none')
-  await page.locator('[data-test="pick-account-model-close"]').click()
-  await dialogBox.waitFor({ state: 'detached' })
-  console.log('PASS: an answer that does not ask but names an account that offered nothing says why, with no rows')
+  console.log('PASS: an answer that does not ask but names an account that offered nothing says why in a toast, with no dialog')
 
   // Both accounts' rows, each with its service's mark; picking an xAI row says so in a light toast.
   await openAsking('both')

@@ -6883,10 +6883,8 @@ ui-unconfigured-details = Technical details
 ui-pick-account-model-title = Choose a model
 ui-pick-account-model-use = Use
 ui-pick-account-model-not-now = Not now
-# The same dialog where no account offered a model: only why is said, under this title, and Close
-# dismisses it.
+# The toast's title where no account offered a model to choose; its line says why.
 ui-pick-account-model-none-title = No model to choose
-ui-pick-account-model-close = Close
 # The toast's title and line after a pick in that dialog. The name is the model's.
 ui-pick-account-model-picked = This conversation will use { $name }
 ui-pick-account-model-picked-hint = You can change it in the model picker.

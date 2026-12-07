@@ -555,13 +555,12 @@ export function App(): React.JSX.Element {
   const declinedAccountModel = useRef(new Declined(0))
   /** Conversations the bridge already answered for in this accounts revision, so each lists the accounts once. */
   const askedAccountModel = useRef(new Declined(0))
-  /**
-   * The question while it is out, kept for its conversation's handle. `rows` is empty where no
-   * account offered one, and the dialog then says only why.
-   */
+  /** The question while it is out, kept for its conversation's handle. */
   const [accountModelAsk, setAccountModelAsk] = useState<{
-    handle: string; keys: readonly string[]; heading: string | null; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
+    handle: string; keys: readonly string[]; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
   } | null>(null)
+  /** The accounts revision under which the window last said that no account offered a model. */
+  const toldNoAccountModel = useRef<number | null>(null)
   /**
    * The conversation as `shouldAsk` reads it, with its saved record's key and its draft's as what
    * a decline is kept under, so closing and opening it again under a new handle does not forget one.
@@ -594,16 +593,23 @@ export function App(): React.JSX.Element {
       if (stale || !answer) return
       askedAccountModel.current.add(revision, current.handle)
       const warnings = answer.warnings ?? []
-      // An answer that does not ask and says nothing about an account leaves nothing to show; one
-      // that names an account that offered no row says why, with the way to sign in again.
-      if (!answer.asks && warnings.length === 0) { setAccountModelAsk((old) => old?.handle === current.handle ? null : old); return }
       const now = liveRef.current
+      if (!answer.asks) {
+        setAccountModelAsk((old) => old?.handle === current.handle ? null : old)
+        // Where no account offered a row there is nothing to choose, so nothing waits on the person:
+        // why is said in a toast, once for these accounts and not for each conversation, and the
+        // model picker says it again with the way to sign in.
+        if (warnings.length > 0 && toldNoAccountModel.current !== revision && now?.handle === current.handle) {
+          toldNoAccountModel.current = revision
+          showToast(words.uiPickAccountModelNoneTitle(), warnings.join(' '), 'note')
+        }
+        return
+      }
       if (!now || now.handle !== current.handle) return
       const asked = askedAs(now)
       if (!shouldAsk(asked, declinedAccountModel.current.at(revision))) return
       setAccountModelAsk({
-        handle: current.handle, keys: asked.keys,
-        heading: answer.asks ? answer.heading : null, rows: answer.asks ? answer.rows : [],
+        handle: current.handle, keys: asked.keys, heading: answer.heading, rows: answer.rows,
         warnings, warningCommands: answer.warningCommands,
       })
     }).catch(() => {})

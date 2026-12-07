@@ -5201,7 +5201,6 @@ ui-pick-account-model-title = Choisir un modèle
 ui-pick-account-model-use = Utiliser
 ui-pick-account-model-not-now = Pas maintenant
 ui-pick-account-model-none-title = Aucun modèle à choisir
-ui-pick-account-model-close = Fermer
 ui-pick-account-model-picked = Cette conversation utilisera { $name }
 ui-pick-account-model-picked-hint = Vous pouvez en changer dans le sélecteur de modèle.
 ui-usage-ping-notice = Une fois par jour, BraveBot envoie à Brave un signal d'utilisation anonyme avec la version, votre système d'exploitation, la façon dont il a été installé, l'interface et le type de service que vous utilisez, si vous avez premium, et s'il s'agit de votre première utilisation du jour, de la semaine et du mois. Il ne contient jamais vos invites, vos fichiers ni vos clés. Vous pouvez le désactiver dans les réglages, sous Général.

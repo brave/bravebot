@@ -106,13 +106,15 @@ test('formatting and control characters in a model’s name are written out, and
 })
 
 // What the window shows where the bridge does not ask: an answer naming an account that offered no
-// row is shown with its sentence and no rows, and one that names none shows nothing.
-test('an answer that does not ask but says why an account offered nothing is shown, with no rows to choose', () => {
+// row is said in a toast that needs no answer, once per accounts revision, and opens no dialog.
+test('an answer that does not ask but says why an account offered nothing is said once, in a toast', () => {
   const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
-  assert.match(app, /if \(!answer\.asks && warnings\.length === 0\)/, 'a warning-only answer is dropped')
-  assert.match(app, /rows: answer\.asks \? answer\.rows : \[\]/, 'a warning-only answer is not shown without rows')
-  const dialog = readFileSync(new URL('../src/renderer/components/PickAccountModel.tsx', import.meta.url), 'utf8')
-  assert.match(dialog, /if \(rows\.length === 0\) \{[\s\S]*?<ModelWarnings[\s\S]*?<\/Modal>/, 'the dialog with no rows does not show the warnings')
+  const branch = app.match(/if \(!answer\.asks\) \{[\s\S]*?\n {8}return\n {6}\}/)?.[0] ?? ''
+  assert.ok(branch !== '', 'the branch for an answer that does not ask was not found')
+  assert.match(branch, /warnings\.length > 0 && toldNoAccountModel\.current !== revision/, 'the reason is not said, or said for every conversation')
+  assert.match(branch, /toldNoAccountModel\.current = revision/, 'saying it is not recorded for the revision')
+  assert.match(branch, /showToast\(words\.uiPickAccountModelNoneTitle\(\), warnings\.join\(' '\), 'note'\)/, 'the reason is not a toast')
+  assert.doesNotMatch(branch, /setAccountModelAsk\(\{/, 'an answer with nothing to choose opens the dialog')
 })
 
 // A turn sent from the Chat menu while the dialog is out makes the conversation one that is not
