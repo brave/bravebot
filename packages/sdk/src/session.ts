@@ -122,7 +122,16 @@ export class Session {
     const number = this.#submit('prompt', text)
     const waiting = this.#turns.take()
     let refused: Promise<never> | undefined
-    if (number !== undefined) refused = new Promise<never>((_, reject) => this.#refusals.set(number, reject))
+    if (number !== undefined) {
+      // The wait is withdrawn when the refusal is dispatched, before any line read after it: a result
+      // written in the same chunk goes to the next reader and not to this refused prompt.
+      refused = new Promise<never>((_, reject) =>
+        this.#refusals.set(number, (error) => {
+          waiting.cancel()
+          reject(error)
+        }),
+      )
+    }
     try {
       const step = await (refused ? Promise.race([waiting.result, refused]) : waiting.result)
       if (step.done) throw new ProcessError('the session ended before the turn did')

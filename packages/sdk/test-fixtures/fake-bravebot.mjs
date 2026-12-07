@@ -61,6 +61,28 @@ if (scenario === 'echo') {
 } else if (scenario === 'not-an-object') {
   process.stdout.write('[1,2]\n')
   setInterval(() => undefined, 1000)
+} else if (scenario === 'blank-line') {
+  // A blank line before a valid result: the line is not the stream, so the run is to fail and stop the process.
+  process.stdout.write(`\n${JSON.stringify(result('after the blank line'))}\n`)
+  setInterval(() => undefined, 1000)
+} else if (scenario === 'refuse-then-result') {
+  // Writes the refusal of the first line and the result of the second in one chunk, once both are read.
+  let seen = 0
+  let held = ''
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (chunk) => {
+    held += chunk
+    const parts = held.split('\n')
+    held = parts.pop() ?? ''
+    for (const _part of parts) {
+      seen += 1
+      if (seen === 2) {
+        process.stdout.write(
+          `${JSON.stringify({ schema: 1, event: 'input_refused', line: 1, reason: 'bad_field' })}\n${JSON.stringify(result('second'))}\n`,
+        )
+      }
+    }
+  })
 } else if (scenario === 'hang') {
   write({ schema: 1, event: 'call', tool: 'list_files', target: '.', refused: false })
   setInterval(() => undefined, 1000)

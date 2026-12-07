@@ -230,6 +230,18 @@ test('a prompt the command line refuses rejects with its reason, and a later pro
   })
 })
 
+test('a refusal and the result of the next turn written together go to the right prompts', async () => {
+  await withFake('refuse-then-result', async (stand) => {
+    const session = open({ command: stand.command, env: stand.env })
+    const first = session.prompt('first')
+    const second = session.prompt('second')
+    // The stand-in writes both in one chunk, so the refusal and the result are dispatched in one callback.
+    await assert.rejects(within(first, 'the refusal'), InputRefusedError)
+    const turn = await within(second, 'the second turn')
+    assert.equal(turn.result.reply, 'second')
+  })
+})
+
 test('text that is not a string is refused before anything is written, and a closed session refuses a send', async () => {
   await withFake('lines', async (stand) => {
     const session = open({ command: stand.command, env: stand.env })
