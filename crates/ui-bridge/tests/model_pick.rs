@@ -5,6 +5,19 @@
 //! Driven through the binary, because the record lives in the person's home.
 
 #![allow(clippy::disallowed_methods, reason = "the test names its program")]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "a request's params are built in the call that sends them"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "a scratch directory or a child that is already gone needs no cleaning"
+)]
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
