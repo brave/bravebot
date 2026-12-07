@@ -550,7 +550,7 @@ account decides it whatever another account approved, and an approval waits for 
 | closed | the state is not `OPEN` | stop and report (step 7) |
 | draft | a draft nobody asked a reviewer to review | the review wait is over; say so in the report |
 | changes | an answered reviewer's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>` | a fix round |
-| pending | some reviewer has not answered, or no account has reviewed yet | request the review from any account that is not in `reviewRequests` (once), then poll |
+| pending | some reviewer has not answered, or no account has reviewed yet | request the review (once) from each reviewer that has not answered and is not a user in `reviewRequests`, or from netzenbot-reviewer when no account has reviewed; never from a reviewer that has answered, since that puts it back in `reviewRequests`; do not run `... review <pr>` for this, since it asks every reviewer; then poll |
 | approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
 `... comments <pr>` lists the first 100 review threads and prints
