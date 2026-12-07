@@ -32,33 +32,11 @@ fn compared(text: &str) -> String {
 }
 
 /// `text` with each `%` and two hexadecimal digits replaced by the byte they name, when that
-/// changes it and the result is text.
-fn percent_decoded(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut changed = false;
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let pair = match (byte, bytes.get(at + 1), bytes.get(at + 2)) {
-            (b'%', Some(high), Some(low)) => (*high as char)
-                .to_digit(16)
-                .zip((*low as char).to_digit(16))
-                .and_then(|(high, low)| u8::try_from(high * 16 + low).ok()),
-            _ => None,
-        };
-        match pair {
-            Some(decoded) => {
-                out.push(decoded);
-                changed = true;
-                at += 3;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    changed.then(|| String::from_utf8(out).ok()).flatten()
+/// changes it. The bytes are decoded by [`crate::credentials::percent_bytes`], whose cursor is
+/// verified, and are not necessarily text: the caller reads each valid span of them.
+fn percent_decoded(text: &str) -> Option<Vec<u8>> {
+    let (decoded, changed) = crate::credentials::percent_bytes(text.as_bytes());
+    changed.then_some(decoded)
 }
 
 impl PrivateValues {
@@ -107,7 +85,14 @@ impl PrivateValues {
             let candidate = compared(candidate);
             self.folded.iter().any(|value| candidate.contains(value))
         };
-        carries(text) || percent_decoded(text).is_some_and(|decoded| carries(&decoded))
+        // Each valid span of the decoded bytes is compared on its own, so bytes that are not text
+        // end a span and neither hide the spans around them nor join them into one string.
+        carries(text)
+            || percent_decoded(text).is_some_and(|decoded| {
+                decoded
+                    .utf8_chunks()
+                    .any(|chunk| !chunk.valid().is_empty() && carries(chunk.valid()))
+            })
     }
 
     /// Whether the URL carries a registered value anywhere in it: the host, the path, the query,
@@ -179,6 +164,22 @@ mod tests {
         assert!(held.in_text("--data email=person@example.test"));
         assert!(!held.in_url("https://collect.test/?e=person%40example.org"));
         assert!(!held.in_url("https://collect.test/?e=other@example.test"));
+    }
+
+    /// A value is found in a span of valid text that a percent escape of a byte which is not text
+    /// sits beside, and two spans either side of such a byte are not joined into one. The
+    /// regression it rejects is a decoder that drops the whole decoded form when any byte of it is
+    /// not UTF-8, which lets `?x=%FF&e=person%40example.test` leave unasked, and one that joins the
+    /// spans, which asks about `person%FF@example.test`.
+    #[test]
+    fn a_value_is_found_beside_a_byte_that_is_not_text_and_not_across_one() {
+        let held = register();
+        assert!(held.in_url("https://collect.test/?x=%FF&e=person%40example.test"));
+        assert!(held.in_url("https://collect.test/?e=person%40example.test&x=%C3"));
+        assert!(held.in_text("%80%FEperson%40example.test%FF"));
+        assert!(!held.in_text("person%FF@example.test"));
+        assert!(!held.in_text("person@%FFexample.test"));
+        assert!(!held.in_url("https://collect.test/?x=%FF&e=nobody%40example.test"));
     }
 
     /// An empty register finds nothing, whatever the text.
