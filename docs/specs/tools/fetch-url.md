@@ -155,7 +155,10 @@ rules are read first (FETCH-2), and an `allow` rule answers before the session's
 A covered fetch is asked about again while the planner's context holds private content, as a web
 search is ([WEBSEARCH-2](web-search.md#WEBSEARCH-2)): the path and the query are the planner's own
 words and may carry what it has read, and the answer was given about a request nobody had read
-anything private for. Which of the two holds is the label of the context and nothing the URL says.
+anything private for. Which of the two holds is the label of the context and nothing the URL says,
+with one exception: a URL carrying a value the person registered as private is asked about even in
+a public context, since a kept host does not answer it ([FETCH-2](#FETCH-2),
+[CRED-27](../credential-protection.md#CRED-27)).
 
 The hosts kept this way belong to the session's workspace. `/clear`, `/branch` and `/resume` end
 them, and `/cd` leaves them, since the key is a host name and names no directory. A desktop
@@ -183,6 +186,7 @@ its query. An answer given before anything private was read is not an answer abo
 `verified-by: bravebot_core::policy::approving_a_fetch_leaves_nothing_behind_for_the_next_one`
 `verified-by: bravebot_core::policy::a_host_kept_for_the_session_answers_a_fetch_only_while_the_context_is_public`
 `verified-by: bravebot_core::policy::a_host_kept_for_the_session_covers_that_name_and_no_other`
+`verified-by: bravebot_core::policy::a_url_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
 `verified-by: bravebot_agent::turn::a_host_kept_for_the_session_answers_later_urls_on_it_and_asks_about_another`
 `verified-by: bravebot_agent::turn::a_host_kept_for_the_session_asks_again_once_the_context_is_private`
 `verified-by: bravebot_agent::turn::a_redirect_is_not_offered_the_session_key`
@@ -451,8 +455,9 @@ by the flag is the release `vet_content` makes of it. No byte of the page is rea
 ## Known costs
 
 - **A host kept for the session is fetched with paths and queries nobody was shown.** The answer
-  covers every later URL on the host ([FETCH-3](#FETCH-3)), so the planner picks the path and the
-  query of each one with nobody asked. While the planner's context holds private content it asks
+  covers every later URL on the host ([FETCH-3](#FETCH-3)) except one carrying a registered value
+  ([CRED-27](../credential-protection.md#CRED-27)), so the planner picks the path and the
+  query of each other one with nobody asked. While the planner's context holds private content it asks
   again, so what such a URL can carry out is what the planner holds publicly. A redirect off the
   host is still stopped and asked about ([FETCH-4](#FETCH-4)), and what comes back is untrusted
   ([FETCH-1](#FETCH-1)).
