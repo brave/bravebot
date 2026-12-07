@@ -49,13 +49,17 @@ struct Watching {
     runs: Vec<(bool, bool)>,
     fetches: Vec<(bool, bool)>,
     approve_and_keep_the_host: bool,
+    /// What a run question is answered with. A no where none is given.
+    run_answer: Option<crate::confirm::RunDecision>,
 }
 
 impl Confirmer for Watching {
     fn confirm_run(&mut self, request: &crate::confirm::RunRequest) -> crate::confirm::RunDecision {
         self.runs
             .push((request.private_value, request.can_be_remembered()));
-        crate::confirm::RunDecision::reject()
+        self.run_answer
+            .clone()
+            .unwrap_or_else(crate::confirm::RunDecision::reject)
     }
     fn confirm_fetch(&mut self, request: &crate::confirm::FetchRequest) -> Decision {
         self.fetches
@@ -371,4 +375,79 @@ fn a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_i
         scratch.path.join("ran").exists(),
         "the line this test contrasts with did not run, so the first half proves nothing: {said}"
     );
+}
+
+/// A run question about a line carrying a registered value, answered with each standing answer the
+/// prompt did not offer, leaves no session vouch and no saved line, and the same answers to the
+/// paired line carrying no value leave one. The state is read after the approval, from the policy's
+/// vouched programs and the record on disk, so a refusal to honour an unoffered answer is observed
+/// and not inferred from a later prompt. The regression it rejects: a front end answering with a
+/// key the prompt never offered widening what a marked line records.
+#[cfg(unix)]
+#[test]
+fn an_unoffered_standing_answer_to_a_marked_run_records_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let registered = ["person@example.test"];
+    for (name, answer) in [
+        ("always", crate::confirm::RunDecision::approve_always()),
+        ("record", crate::confirm::RunDecision::approve_and_record()),
+    ] {
+        for (line, marked) in [
+            ("./probe.sh person@example.test", true),
+            ("./probe.sh nobody", false),
+        ] {
+            let scratch = Scratch::new(&format!("private-value-standing-{name}-{marked}"));
+            let program = scratch.path.join("probe.sh");
+            std::fs::write(&program, "#!/bin/sh\ntouch ran\n").expect("a program");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("executable");
+            let home = scratch.path.join("state");
+            std::fs::create_dir_all(&home).expect("a state directory");
+            let home: &'static std::path::Path =
+                Box::leak(home.canonicalize().expect("canonical").into_boxed_path());
+            let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+            let mut sink = RecordingSink::new();
+            let mut policy = policy_registering(&mut sink, workspace.root(), &[], &registered);
+            let mut watching = Watching {
+                run_answer: Some(answer.clone()),
+                ..Watching::default()
+            };
+            with_tools(&workspace, |tools| {
+                tools.home = Some(home);
+                tools.remembering = Some("session");
+                run(
+                    &mut policy,
+                    tools,
+                    &mut watching,
+                    &mut crate::report::IgnoreReports,
+                    &json!({ "command": line }),
+                )
+            });
+            assert_eq!(
+                watching.runs.len(),
+                1,
+                "{name} {line}: the line was not asked about"
+            );
+            assert_eq!(
+                watching.runs[0].0, marked,
+                "{name} {line}: the request did not say whether the line carries the value"
+            );
+            let saved = !crate::remembered::Store::new(home, workspace.root())
+                .read()
+                .is_empty();
+            let vouched = !policy.programs().is_empty();
+            assert_eq!(
+                vouched,
+                !marked && name == "always",
+                "{name} {line}: session vouch"
+            );
+            assert_eq!(
+                saved,
+                !marked && name == "record",
+                "{name} {line}: saved line"
+            );
+        }
+    }
 }
