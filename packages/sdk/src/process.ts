@@ -63,8 +63,7 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
       if (broken) return
       number += 1
       guarded(() => {
-        const message = parseLine(line, number)
-        if (message) handlers.message(message)
+        handlers.message(parseLine(line, number))
       })
     }
   }

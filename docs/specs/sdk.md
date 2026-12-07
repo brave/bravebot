@@ -124,7 +124,7 @@ fixes how many empty arrays a decline carries ([SDK-6](#SDK-6)), and for an even
 field it does not know are handed to the caller whole, as the strings the command line wrote.
 The `target` of a call, the `reply` of a result and a question's words can hold text from outside
 the run, so they are data and not instructions, and the library neither matches them against
-anything nor puts them in a command line or a line it sends. A line that is not JSON, is not an
+anything nor puts them in a command line or a line it sends. A line that is not JSON, is empty or blank, is not an
 object, or is neither an event nor a result of that shape ends the run
 with an error that does not repeat the line, and the process is stopped.
 

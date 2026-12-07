@@ -38,15 +38,15 @@ export class LineSplitter {
 }
 
 /**
- * Reads one line of stdout. An empty line is nothing and gives `null`.
+ * Reads one line of stdout. Every line is one JSON object (SDK-5), so an empty or blank line is
+ * not the stream and is a `ProtocolError` like any other line that is not JSON.
  *
  * An object with an `event` field is an event and one without is the result object (CLI-24). The
  * library reads only the envelope: `event`, and `ok` and `status` of the result. Everything else is
  * carried as it was written.
  */
-export function parseLine(line: string, number: number): Message | null {
+export function parseLine(line: string, number: number): Message {
   const text = line.endsWith('\r') ? line.slice(0, -1) : line
-  if (text.trim() === '') return null
   let value: unknown
   try {
     value = JSON.parse(text)
