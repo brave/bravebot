@@ -2855,6 +2855,7 @@ def field_binding_checks():
         ("a rest pattern on its own line in a tuple that ends at a semicolon", "let (Holder {\n    hop,\n    ..\n}, n);\n", {2: 1}),
         ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
         ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
+        ("a pattern in matches! after a closure value with two parameters", "let ok = matches!(|a, b| a, Holder { hop: 2 });\n", {1: 1}),
     ]
     skipped = [
         ("a struct literal bound to a name", "let held = Holder { hop };\n"),
@@ -2867,6 +2868,8 @@ def field_binding_checks():
         ("a struct literal with an open-ended range in a tuple that ends at a semicolon", "let (Holder { hop: 0.. }, n);\n"),
         ("a struct literal that spreads a base in a tuple that ends at a semicolon", "let (Holder { hop: 1, ..base }, n);\n"),
         ("a struct literal in matches! with no pattern", "let ok = matches!(Holder { hop: 1 });\n"),
+        ("a struct literal in the body of a closure with two parameters in matches!", "let ok = matches!(|a, b| Holder { hop: 1 }, _);\n"),
+        ("a struct literal in the body of a move closure with typed parameters in matches!", "let ok = matches!(move |a: u8, b: Vec<u8>| Holder { hop: 1 }, _);\n"),
         ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
         ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
         ("a struct literal that is a field of another literal", "let x = Outer { inner: Holder { hop }, other: 1 };\n"),

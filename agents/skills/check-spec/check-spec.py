@@ -1151,11 +1151,36 @@ def in_matches_pattern(text, at):
     return False
 
 
+def closure_params_end(text, start):
+    """The index just past the `|...|` parameter list of a closure that opens the text at `start`
+    (after any `move`, `async` or `static`), or `start` where the text does not open with one. The
+    commas in that list separate parameters and not the value from the pattern of `matches!`."""
+    opening = re.compile(r"\s*(?:(?:move|async|static)\s+)*\|(?!\|)").match(text, start)
+    if opening is None:
+        return start
+    depth = 0
+    for index in range(opening.end(), len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+            if depth < 0:
+                return start
+        elif char == "|" and depth == 0:
+            return index + 1
+    return start
+
+
 def invocation_position(text, start, at):
     """Where `text[at]` sits in the arguments that begin at `start`: `value` before the first
-    comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket."""
+    comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket. The
+    parameter list of a closure that opens the value is skipped (`closure_params_end`)."""
     depth, angle, seen_comma = 0, 0, False
+    params_end = closure_params_end(text, start)
     for index in range(start, at):
+        if index < params_end:
+            continue
         char = text[index]
         if char in "({[":
             depth += 1
