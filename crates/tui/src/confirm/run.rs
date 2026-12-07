@@ -282,11 +282,15 @@ impl RowsShown {
 /// Standalone as well as available through [`TerminalConfirmer`], for the same reason the write
 /// prompt is: a turn on a worker thread cannot hold the terminal, so the main thread calls this on
 /// its behalf.
-pub fn ask_run<B: Backend>(terminal: &mut Terminal<B>, request: &RunRequest) -> Noted<RunAnswer> {
+pub fn ask_run<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &RunRequest,
+) -> Noted<RunAnswer> {
     ask_run_reading(
         terminal,
         request,
-        next_press,
+        || next_press(wheel_rows),
         crate::input::the_last_event_arrived_alone,
     )
 }

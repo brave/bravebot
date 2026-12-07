@@ -197,8 +197,12 @@ fr:open-loops-unbuilt
 fr:open-loops-uncommitted
 fr:outputs-hint
 fr:outputs-none
+fr:panel-command-takes
 fr:panel-rename-line-in-use
 fr:panel-sandbox
+fr:panel-task-no-plan
+fr:panel-task-not-done
+fr:panel-task-out-of-range
 fr:peek-close
 fr:peek-heading
 fr:peek-keys

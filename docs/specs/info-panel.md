@@ -148,9 +148,9 @@ draws it at the stored width clamped to the new size, and the stored width is le
 press on the border starts no selection in either pane ([MOUSE-2](mouse.md#MOUSE-2)), and the
 release of a drag that began there copies nothing. A drag that the button does not end, because the
 window lost focus, the terminal was resized or another press landed, ends as the release ends it,
-and keeps the width ([MOUSE-49](mouse.md#MOUSE-49)). The drag has no key: the width is a choice about
-where the room goes and nothing else changes with it, and a person for whom the panel does not fit
-hides it with the chord ([PANEL-5](#PANEL-5)).
+and keeps the width ([MOUSE-49](mouse.md#MOUSE-49)). From the keyboard, `/panel width <cols>` sets
+the width clamped to the same bounds and keeps it, and `/panel width reset` restores 36 and keeps
+it, both at rest and while a turn runs.
 
 In a terminal that draws a pointer shape on request, the pointer is the resize one while it is over
 the border column, from the panel's first row to its last, and while a drag of the border is held.
@@ -165,6 +165,7 @@ written nothing and keeps its own pointer. Every terminal is told of motion with
 `verified-by: bravebot_tui::panel::the_transcript_and_the_input_wrap_to_the_columns_the_panel_leaves`
 `verified-by: bravebot_tui::panel::a_drag_on_the_border_moves_it_and_the_transcript_rewraps`
 `verified-by: bravebot_tui::panel::the_width_is_clamped_at_both_ends`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_width_command_resizes_clamps_resets_and_works_mid_turn`
 `verified-by: bravebot_tui::panel::a_narrowed_terminal_reclamps_without_forgetting_the_choice`
 `verified-by: bravebot_tui::panel::a_drag_from_the_border_never_selects_or_copies`
 `verified-by: bravebot_tui::app::tests::scrollbar::a_drag_of_the_panels_border_ends_when_focus_is_lost_the_terminal_resizes_or_another_press_lands`

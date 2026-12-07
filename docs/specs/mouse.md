@@ -51,23 +51,10 @@ the links ([CMD-30](commands.md#CMD-30)).
 
 What is not built, each named in the clause it bears on:
 
-- A check of the interface inside tmux and GNU screen at a column or row past 223, with more than
-  one pane or window open, and a copy through GNU screen's own path. A single pane filling the
-  window forwarded the wheel, a right click and, through tmux, a drag's copy to the clipboard,
-  byte-identical to running outside either ([MOUSE-53](#MOUSE-53)).
 - Branching from an earlier turn. The menu's `branch this session` copies the whole session, since
   nothing cuts a copy at a turn ([MOUSE-52](#MOUSE-52)).
-- A wheel that reads `tui.wheelRows` in an approval or other question that scrolls. It moves the body
-  three rows, and it does not walk the questions that move a cursor among answers, the questions asked
-  before a session starts, the reading of a credential or the question of deleting a record
-  ([MOUSE-46](#MOUSE-46)).
-- A key for the mark of a finished task, which opens words the transcript already holds, or for
-  resizing the panel with a drag ([MOUSE-32](#MOUSE-32), [PANEL-6](info-panel.md#PANEL-6)).
 - A link from a task of the plan to a delegate: no task belongs to a delegate, so a click on one never
   opens a delegate's view ([MOUSE-31](#MOUSE-31)).
-- A triple click that takes a paragraph or a message block of the transcript. It takes the row the
-  screen draws, and a line the wrap cut over several rows is taken a row at a time
-  ([MOUSE-6](#MOUSE-6)).
 - A modifier that every terminal sends. Terminals do not report the Cmd key, and one that keeps
   ctrl-click or shift for its own use never sends it, so the link clicks need ctrl, a right click can be
   left to the terminal with `tui.contextMenu`, and the bypass modifier is the terminal's
@@ -145,8 +132,7 @@ made ([MOUSE-2](#MOUSE-2) and [MOUSE-3](#MOUSE-3), [MOUSE-5](#MOUSE-5) to [MOUSE
 ### MOUSE-2: a press between panes starts nothing
 
 A press that lands in no recorded pane begins no selection and clears the one held. A press on the
-info panel's border column starts a resize instead ([PANEL-6](info-panel.md#PANEL-6), which says why
-the resize has no key), which also begins no selection and copies nothing on release. In the files
+info panel's border column starts a resize instead ([PANEL-6](info-panel.md#PANEL-6)), which also begins no selection and copies nothing on release. In the files
 state, where the border is not a handle ([FILES-4](files-mode.md#FILES-4)), a press on it starts
 nothing at all.
 
@@ -219,19 +205,20 @@ same rows, and its lines are not joined by it.
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_copy_of_the_transcript_beside_the_session_id_keeps_its_lines_apart`
 
 <a id="MOUSE-6"></a>
-### MOUSE-6: a double click takes a word and a triple click a row
+### MOUSE-6: a double click takes a word and a triple click a paragraph
 
 Two presses of the left button on the same cell within 400 milliseconds select the word there, and
-a third the whole row, inside the pane the press belongs to. The row is the row the screen draws: a
-line the wrap cut over several rows is taken one row at a time, and the paragraph or the message block
-that the issue allows as a reading of a line is not taken. A selection that spans the rows of one
-wrapped line copies them as that line ([MOUSE-8](#MOUSE-8)), and a reply is copied whole by its marker
-or `/copy` ([MOUSE-26](#MOUSE-26)). A word is a run of letters, digits and
-underscores, a run of blanks, or a run of anything else. A character drawn two cells wide is one
-character: both of its cells belong to the word it is in. A row is taken up to its last character,
-without the blanks the widget padded it with. Dragging on from such a press grows the selection by
-whole words or whole rows at the loose end. A fourth press starts the count again, and a press on
-another cell or after the interval is a single press.
+a third the whole line inside the pane the press belongs to. In the transcript and in the scroller,
+where the wrap cut one line over several screen rows, a triple click on any of those rows takes the
+whole wrapped paragraph, and copies it as one line ([MOUSE-8](#MOUSE-8)), including rows that have
+scrolled off the screen. In other panes, such as the info panel, a triple click takes the single
+drawn row. A reply is copied whole by its marker or `/copy` ([MOUSE-26](#MOUSE-26)). A word is a run
+of letters, digits and underscores, a run of blanks, or a run of anything else. A character drawn
+two cells wide is one character: both of its cells belong to the word it is in. A row is taken up
+to its last character, without the blanks the widget padded it with. Dragging on from such a press
+grows the selection by whole words or whole lines (wrapped paragraphs in the transcript) at the loose
+end. A fourth press starts the count again, and a press on another cell or after the interval is a
+single press.
 
 `verified-by: bravebot_tui::select::a_double_click_takes_the_word_under_it`
 `verified-by: bravebot_tui::select::a_word_stops_at_punctuation`
@@ -239,9 +226,13 @@ another cell or after the interval is a single press.
 `verified-by: bravebot_tui::select::a_drag_after_a_double_click_grows_by_words`
 `verified-by: bravebot_tui::select::a_triple_click_takes_the_row_without_its_padding`
 `verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_rows`
+`verified-by: bravebot_tui::select::a_triple_click_takes_a_whole_wrapped_paragraph`
+`verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_wrapped_paragraphs`
+`verified-by: bravebot_tui::select::a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows`
 `verified-by: bravebot_tui::select::a_word_never_leaves_its_pane`
 `verified-by: bravebot_tui::select::a_press_counts_as_part_of_a_run_only_on_the_same_cell_in_time`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_double_click_selects_a_word_and_a_triple_click_a_row`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_paragraph`
 `verified-by: bravebot_tui::app::tests::mouse_selection::two_presses_on_different_cells_are_not_a_double_click`
 
 <a id="MOUSE-7"></a>
@@ -1002,12 +993,11 @@ were. As for [MOUSE-12](#MOUSE-12), the press and the release are on one cell an
 single click, so a drag is a selection, and a click over the scroller or a history search opens
 nothing.
 
-**The keyboard.** The mark has no key. Once the turn that wrote the plan has ended, the transcript
-holds the words of a task whole under it, which the keys that move the view and the scroller's
-search reach ([SCROLL-3](scroller.md#SCROLL-3)). While that turn runs the plan the panel draws is
-the list it has reported, which is in no entry of the transcript yet ([MOUSE-31](#MOUSE-31)), so the
-mark is the one way to read a task's whole words then. Opening them changes only how many rows of
-the panel are drawn.
+**The keyboard.** `/panel task <n>` (with `n` counted from 1) opens and closes the full words of a
+finished task in the current plan, both at rest and while a turn runs. Where there is no plan, `n`
+is out of range, or the task is not finished, it leaves a note and changes nothing. Once the turn
+that wrote the plan has ended, the transcript also holds the words of a task whole under it, which
+the keys that move the view and the scroller's search reach ([SCROLL-3](scroller.md#SCROLL-3)).
 
 `verified-by: bravebot_tui::panel::the_mark_of_a_finished_task_opens_the_whole_of_its_words_and_closes_them_again`
 `verified-by: bravebot_tui::panel::the_mark_is_the_glyph_and_its_two_blanks_and_the_words_open_to_six_rows`
@@ -1016,6 +1006,7 @@ the panel are drawn.
 `verified-by: bravebot_tui::panel::what_was_opened_is_closed_when_the_plan_is_replaced_or_dropped`
 `verified-by: bravebot_tui::panel::a_drag_on_a_mark_or_a_click_on_it_over_the_scroller_leaves_the_task_closed`
 `verified-by: bravebot_tui::panel::a_double_click_on_a_mark_opens_the_words_once`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn`
 
 <a id="MOUSE-33"></a>
 ### MOUSE-33: no click puts what a tool returned in the panel
@@ -1676,11 +1667,11 @@ list is up the wheel does nothing: the list holds the input, does not scroll, an
 stays where it was.
 
 In an approval or other question whose body scrolls with the arrow keys, a turn of the wheel moves the
-body three rows, as three presses of Down do, and stops where the keys stop. Three is the distance
-`tui.wheelRows` has where it is not set, and the setting is not read there. The wheel answers nothing
-([MOUSE-44](#MOUSE-44)). The questions the planner and the interface ask that move a cursor among
-answers, the questions asked before a session starts, the reading of a credential and the question of
-deleting a record do not read the wheel. The keys stay the way to do it without a mouse.
+body by the number of rows `tui.wheelRows` names, as that many presses of Down or Up do, and stops
+where the keys stop. The wheel answers nothing ([MOUSE-44](#MOUSE-44)). The questions the planner
+and the interface ask that move a cursor among answers, the questions asked before a session starts,
+the reading of a credential and the question of deleting a record do not read the wheel. The keys
+stay the way to do it without a mouse.
 
 `verified-by: bravebot_tui::list_picker::the_wheel_moves_the_cursor_by_the_rows_asked_and_stops_at_both_ends`
 `verified-by: bravebot_tui::app::tests::pickers::the_wheel_walks_a_picker_opened_mid_turn_by_the_wheel_rows`
@@ -1691,6 +1682,7 @@ deleting a record do not read the wheel. The keys stay the way to do it without 
 `verified-by: bravebot_tui::sessions_screen_tests::the_wheel_walks_the_cursor_and_stops_at_the_ends`
 `verified-by: bravebot_tui::sessions_screen_tests::the_wheel_scrolls_the_details_over_them_and_walks_the_cursor_elsewhere`
 `verified-by: bravebot_tui::app::tests::completions::the_wheel_over_the_list_walks_it_and_elsewhere_scrolls_the_transcript`
+`verified-by: bravebot_tui::confirm::a_report_of_the_mouse_that_is_not_the_wheel_changes_nothing_a_question_draws`
 `verified-by: bravebot_tui::confirm::tests::mouse_tests::a_turn_of_the_wheel_moves_the_body_of_a_question_as_the_keys_do`
 `verified-by: bravebot_tui::app::tests::popups::a_press_outside_the_scrollers_key_list_puts_it_away_and_nothing_else`
 
@@ -2107,7 +2099,7 @@ not arriving: the wheel and a drag then do nothing in the session, or act on the
 own scrollback and selection. The page that documents `tui.mouse` says that the multiplexer has to
 forward the reports and names the modifier that gives a drag to the terminal (MOUSE-4).
 
-**Why.** What the tmux and GNU screen documents show, which is all that is said about them. In tmux
+**Why.** What the tmux and GNU screen documents and checks on macOS show. In tmux
 3.5a, `input.c` keeps one tracking mode for a pane, the last of 1000, 1002 and 1003 that the program
 asked for, which is why the interface asks for 1003 after the other two; `input-keys.c` writes the
 SGR form to the program only when the program asked for 1006 and the terminal tmux runs in sent the
@@ -2115,12 +2107,25 @@ report in that form, and otherwise writes the older form, in which a position pa
 is set to the last cell it can name; `server-client.c` forwards a mouse report to the pane while its
 `mouse` option is off, and `key-bindings.c` binds a press, a drag and a turn of the wheel with it on to
 `send-keys -M` when the pane's program asked for mouse reports. The GNU screen manual lists mouse
-tracking in the table of private modes it understands as modes 9 and 1000, and no other. Run inside
-both, a single pane filling the window, with tmux 3.8 and GNU screen 4.00.03 (FAU) on macOS: the
-wheel and a right click forwarded through each, byte-identical to running outside either, and a
-drag's copy reached the system clipboard through tmux. A click at a wide column past 223 has not
-been tried inside either, nor has more than one pane or window open at once, nor copying through
-screen's own path.
+tracking in the table of private modes it understands as modes 9 and 1000, and no other.
+
+Inside tmux 3.8 on macOS in a 260 by 40 PTY, with `mouse` both off and on: a single wide pane
+forwards SGR reports at column 250 (`ESC[<0;250;10M`, release, wheel and right click) verbatim; with
+two horizontal panes (`split-window -h`) and the right pane focused, tmux translates outer column
+250 to pane-local SGR column 119 (`ESC[<0;119;10M`, release, wheel and right click) for both `mouse`
+off and on; with two windows (`new-window -d`), tmux forwards SGR reports at column 250 verbatim to
+the active window; and a drag's copy reaches the system clipboard through the platform clipboard
+command.
+
+Inside GNU screen 4.00.03 (FAU) on macOS in a 260 by 40 PTY: screen requests only mode 1000
+(`?1000h`) from the outer terminal and never requests SGR mode 1006 (`?1006h`), so an outer terminal
+following screen's request sends plain X10/1000 reports capped at column and row 223. When SGR
+reports past column 223 (`ESC[<0;250;10M`, release, wheel and right click) arrive from the outer
+terminal anyway, screen passes those unrecognized bytes verbatim to the active window in a single
+window, with two windows open, and with two split regions (without translating a split region's
+origin). Clipboard copy inside screen succeeds through the local platform clipboard command
+(`pbcopy`) and writes to the system clipboard, while raw OSC 52 (`ESC]52;c;...BEL`) is swallowed by
+screen and does not reach the outer terminal.
 
 `verified-by: bravebot_tui::app::tests::wide::a_press_a_drag_and_a_release_on_the_scrollbar_at_a_column_past_223_move_the_view`
 `verified-by: bravebot_tui::app::tests::wide::a_drag_of_the_thumb_to_a_row_past_223_goes_where_that_row_is_on_the_track`

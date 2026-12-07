@@ -1168,7 +1168,12 @@ fn highlight_selection(frame: &mut Frame, session: &Session, laid: &Laid) {
     {
         return;
     }
-    crate::select::highlight(frame.buffer_mut(), &selection, &laid.chrome);
+    crate::select::highlight(
+        frame.buffer_mut(),
+        &selection,
+        &laid.chrome,
+        &laid.continued,
+    );
 }
 
 /// Draw the thumbnails side by side, leftmost first, each only where it fits whole.

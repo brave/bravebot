@@ -513,7 +513,7 @@ fn slash_p_and_tab_still_give_the_panel() {
     for key_code in [KeyCode::Char('/'), KeyCode::Char('p'), KeyCode::Tab] {
         handle_key(&mut session, key(key_code));
     }
-    assert_eq!(session.input(), PANEL_COMMAND);
+    assert_eq!(session.input(), format!("{PANEL_COMMAND} "));
     assert!(
         completions("/p")
             .iter()
@@ -992,4 +992,149 @@ fn a_prompt_reported_as_hit_and_miss_counts_draws_an_eighty_percent_hit_rate() {
         crate::render::cache_hit_rate(&session),
         Some(hit_rate(80, 0))
     );
+}
+
+/// PANEL-6. `/panel width <cols>` sets the panel width clamped to the panel's bounds,
+/// `/panel width reset` restores the default width, invalid arguments leave a usage note and
+/// change nothing, and the command runs both at rest and while a turn is running.
+#[test]
+fn the_panel_width_command_resizes_clamps_resets_and_works_mid_turn() {
+    let mut session = Session::new("none");
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+
+    assert_eq!(
+        dispatch_command(&mut session, commanded("/panel width 44")),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), 44);
+
+    dispatch_command(&mut session, commanded("/panel width 10"));
+    assert_eq!(session.panel_columns(120), crate::panel::NARROWEST_PANEL);
+
+    dispatch_command(&mut session, commanded("/panel width 90"));
+    assert_eq!(session.panel_columns(120), crate::panel::clamped(90, 120));
+
+    dispatch_command(&mut session, commanded("/panel width reset"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+
+    let before = session.transcript.len();
+    dispatch_command(&mut session, commanded("/panel width nope"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+    assert_eq!(session.transcript.len(), before + 1);
+    assert!(
+        last_note(&session).contains(t!(panel_command_takes)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    let before = session.transcript.len();
+    dispatch_command(&mut session, commanded("/panel unknown"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+    assert_eq!(session.transcript.len(), before + 1);
+
+    // Narrow / unmeasured terminal still enforces the minimum panel width.
+    let mut narrow = Session::new("none");
+    dispatch_command(&mut narrow, commanded("/panel width 10"));
+    assert_eq!(narrow.panel_columns(120), crate::panel::NARROWEST_PANEL);
+    dispatch_command(&mut narrow, commanded("/panel width 42"));
+    assert_eq!(narrow.panel_columns(120), 42);
+
+    // Mid-turn: runs immediately without queueing behind the active turn.
+    type_line(&mut session, "start a turn");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert!(session.a_turn_is_running());
+    assert_eq!(
+        type_while_working(&mut session, "/panel width 48"),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), 48);
+    assert_eq!(
+        type_while_working(&mut session, "/panel width reset"),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+}
+
+/// MOUSE-32. `/panel task <n>` toggles the full words of finished task `n` (1-based) in the
+/// current plan, both at rest and while a turn runs, and refuses missing plans, out-of-range
+/// numbers, and unfinished tasks with a localized note.
+#[test]
+fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = Session::new("none");
+    assert_eq!(
+        dispatch_command(&mut session, commanded("/panel task 1")),
+        Action::Redraw
+    );
+    assert!(session.plan_detail().is_empty());
+    assert!(
+        last_note(&session).contains(t!(panel_task_no_plan)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(
+            "Finished task with a long description that wraps in the panel",
+            Status::Done,
+        ),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(session.plan_detail_open(0));
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(!session.plan_detail_open(0));
+
+    for bad in ["/panel task 0", "/panel task 3"] {
+        dispatch_command(&mut session, commanded(bad));
+        assert!(session.plan_detail().is_empty(), "{bad} changed detail");
+        assert!(
+            last_note(&session).contains("out of range"),
+            "{bad} note: {:?}",
+            last_note(&session)
+        );
+    }
+
+    dispatch_command(&mut session, commanded("/panel task 2"));
+    assert!(session.plan_detail().is_empty());
+    assert!(
+        last_note(&session).contains(&t!(panel_task_not_done, number = 2)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    dispatch_command(&mut session, commanded("/panel task nope"));
+    assert!(session.plan_detail().is_empty());
+    assert!(
+        last_note(&session).contains(t!(panel_command_takes)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    // Mid-turn: toggles immediately while a turn is running and has reported a plan.
+    type_line(&mut session, "keep working");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert!(session.a_turn_is_running());
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(
+            "Finished task with a long description that wraps in the panel",
+            Status::Done,
+        ),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    assert_eq!(
+        type_while_working(&mut session, "/panel task 1"),
+        Action::Redraw
+    );
+    assert!(session.plan_detail_open(0));
+    assert_eq!(
+        type_while_working(&mut session, "/panel task 1"),
+        Action::Redraw
+    );
+    assert!(!session.plan_detail_open(0));
 }

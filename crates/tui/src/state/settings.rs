@@ -1032,6 +1032,28 @@ impl Session {
         }
     }
 
+    /// Set the panel width from `/panel width <cols>`, clamped to `PANEL-6` bounds, and keep it
+    /// for the next session when persisting.
+    pub fn set_panel_width(&mut self, requested: u16) {
+        let columns = self.laid.columns;
+        self.panel_width = if crate::panel::fits(columns) {
+            crate::panel::clamped(requested, columns)
+        } else {
+            requested.max(crate::panel::NARROWEST_PANEL)
+        };
+        if self.persist {
+            bravebot_session::store::save_panel_width(self.panel_width);
+        }
+    }
+
+    /// Reset the panel width to the default and keep it for the next session when persisting.
+    pub fn reset_panel_width(&mut self) {
+        self.panel_width = crate::panel::WIDTH;
+        if self.persist {
+            bravebot_session::store::save_panel_width(self.panel_width);
+        }
+    }
+
     /// Take the answer an earlier session gave to `/caffeinate`'s explanation.
     ///
     /// Read only for a session that persists, as the panel is, so a test is not handed the

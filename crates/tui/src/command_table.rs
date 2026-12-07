@@ -731,7 +731,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: PANEL_COMMAND,
-            argument: "",
+            argument: "[width|task]",
             description: t!(command_panel),
             mid_turn: MidTurn::Runs,
         },

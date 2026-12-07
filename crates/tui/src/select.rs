@@ -700,30 +700,36 @@ impl Selection {
         self.region.contains((column, row).into())
     }
 
-    /// This selection with each end moved out to the edge of the word or row it sits in, read
+    /// This selection with each end moved out to the edge of the word or paragraph it sits in, read
     /// off the screen. A selection by cells is returned as it is, and so is an end that is not on
     /// the screen: it is not drawn, and no row that is drawn depends on where it stops.
-    fn resolved(&self, buffer: &Buffer) -> Selection {
+    fn resolved(&self, buffer: &Buffer, wrapped: &[(u16, bool)]) -> Selection {
         let area = buffer.area.intersection(self.bounds);
         if self.unit == Unit::Cell || area.is_empty() {
             return *self;
         }
+        let wrapped = if matches!(self.pane, Pane::Transcript | Pane::Screen) {
+            wrapped
+        } else {
+            &[]
+        };
         let (first, last) = self.ends();
         Selection {
-            anchor: self.resolved_end(buffer, area, first, false),
-            head: self.resolved_end(buffer, area, last, true),
+            anchor: self.resolved_end(buffer, area, first, false, wrapped),
+            head: self.resolved_end(buffer, area, last, true, wrapped),
             unit: Unit::Cell,
             ..*self
         }
     }
 
-    /// One end of the selection moved out to the edge of the word or row it sits in.
+    /// One end of the selection moved out to the edge of the word or paragraph it sits in.
     fn resolved_end(
         &self,
         buffer: &Buffer,
         area: Rect,
         (held, column): (u16, u16),
         forward: bool,
+        wrapped: &[(u16, bool)],
     ) -> (u16, u16) {
         let screen = i32::from(held) + self.shift;
         if screen < i32::from(area.top()) || screen >= i32::from(area.bottom()) {
@@ -733,7 +739,7 @@ impl Selection {
             return (held, column);
         };
         let at = (screen, column.clamp(area.left(), area.right() - 1));
-        let (row, column) = self.edge(buffer, area, at, forward);
+        let (row, column) = self.edge(buffer, area, at, forward, wrapped);
         (held_row(row, self.shift), column)
     }
 
@@ -772,13 +778,28 @@ impl Selection {
         }
     }
 
-    /// The far side of the word or row holding `at`: its end when `forward`, its start otherwise.
-    fn edge(&self, buffer: &Buffer, area: Rect, at: (u16, u16), forward: bool) -> (u16, u16) {
+    /// The far side of the word or paragraph holding `at`: its end when `forward`, its start
+    /// otherwise.
+    fn edge(
+        &self,
+        buffer: &Buffer,
+        area: Rect,
+        at: (u16, u16),
+        forward: bool,
+        wrapped: &[(u16, bool)],
+    ) -> (u16, u16) {
         let (row, column) = at;
         if self.unit == Unit::Line {
+            let mut row = row;
             return if forward {
+                while row + 1 < area.bottom() && wrapped.iter().any(|(r, _)| *r == row + 1) {
+                    row += 1;
+                }
                 (row, text_end(buffer, row, area))
             } else {
+                while row > area.top() && wrapped.iter().any(|(r, _)| *r == row) {
+                    row -= 1;
+                }
                 (row, area.left())
             };
         }
@@ -948,12 +969,12 @@ pub fn text_without_chrome(
     chrome: &[Rect],
 ) -> String {
     let area = buffer.area.intersection(selection.bounds);
-    let selection = &selection.resolved(buffer).on_screen(area);
     let wrapped = if matches!(selection.pane, Pane::Transcript | Pane::Screen) {
         wrapped
     } else {
         &[]
     };
+    let selection = &selection.resolved(buffer, wrapped).on_screen(area);
     // The rows the panel joins are rows of the panel, and the transcript beside it is drawn on the
     // same ones.
     let joined = if selection.pane == Pane::Panel {
@@ -1012,6 +1033,24 @@ pub fn text_of_transcript(
 ) -> String {
     let bounds = selection.bounds;
     let (mut start, mut end) = selection.ends();
+    if selection.unit == Unit::Line {
+        while start.0 > 0
+            && render(start.0, start.0)
+                .continued
+                .iter()
+                .any(|(r, _)| *r == 0)
+        {
+            start.0 -= 1;
+        }
+        while end.0 < u16::MAX
+            && render(end.0 + 1, end.0 + 1)
+                .continued
+                .iter()
+                .any(|(r, _)| *r == 0)
+        {
+            end.0 += 1;
+        }
+    }
     if selection.unit != Unit::Cell {
         // Whole words and rows are found where the ends are, which is on a row of their own each.
         for (at, forward) in [(&mut start, false), (&mut end, true)] {
@@ -1023,7 +1062,7 @@ pub fn text_of_transcript(
             if !area.is_empty() {
                 let column = at.1.clamp(area.left(), area.right() - 1);
                 at.1 = selection
-                    .edge(&rendered.buffer, area, (0, column), forward)
+                    .edge(&rendered.buffer, area, (0, column), forward, &[])
                     .1;
             }
         }
@@ -1071,8 +1110,13 @@ pub fn text_of_transcript(
 /// row's text, so it does not run over the blanks the row is padded with.
 ///
 /// The cells in `chrome` are passed over, since a copy does not take them.
-pub fn highlight(buffer: &mut Buffer, selection: &Selection, chrome: &[Rect]) {
-    let selection = &selection.resolved(buffer);
+pub fn highlight(
+    buffer: &mut Buffer,
+    selection: &Selection,
+    chrome: &[Rect],
+    wrapped: &[(u16, bool)],
+) {
+    let selection = &selection.resolved(buffer, wrapped);
     let area = buffer.area.intersection(selection.bounds);
     for row in area.top()..area.bottom() {
         let end = if selection.pane == Pane::Panel {
@@ -1230,7 +1274,7 @@ mod tests {
         assert_eq!(text(&buffer, &selection), "row eight\nrow");
 
         let mut painted = buffer.clone();
-        highlight(&mut painted, &selection, &[]);
+        highlight(&mut painted, &selection, &[], &[]);
         let marked = theme::picked_out().bg;
         assert_eq!(painted[(0, 0)].style().bg, marked);
         assert_eq!(painted[(8, 0)].style().bg, marked);
@@ -1261,7 +1305,7 @@ mod tests {
         assert_eq!(text(&buffer, &scrolled), "delta");
         let mut painted = buffer.clone();
         let _held = theme::exclusive();
-        highlight(&mut painted, &scrolled, &[]);
+        highlight(&mut painted, &scrolled, &[], &[]);
         let marked = theme::picked_out().bg;
         assert_eq!(painted[(6, 0)].style().bg, marked);
         assert_ne!(painted[(5, 0)].style().bg, marked);
@@ -1335,7 +1379,7 @@ mod tests {
             selection.extend_to(53, 53);
             assert_eq!(text(&buffer, &selection), "", "{unit:?}");
             let mut painted = buffer.clone();
-            highlight(&mut painted, &selection, &[]);
+            highlight(&mut painted, &selection, &[], &[]);
             assert_eq!(painted, buffer, "{unit:?}");
 
             let mut scrolled = Selection::in_transcript(52, 51, in_view(outside, 9)).by(unit);
@@ -1828,7 +1872,7 @@ mod tests {
         let mut buffer = screen(&["left side|right side"]);
         let mut selection = Selection::in_pane(0, 0, Pane::Transcript, Rect::new(0, 0, 10, 1));
         selection.extend_to(0, 19);
-        highlight(&mut buffer, &selection, &[]);
+        highlight(&mut buffer, &selection, &[], &[]);
         assert_eq!(
             buffer.cell((9, 0)).expect("cell").bg,
             theme::brand_primary()
@@ -1875,7 +1919,7 @@ mod tests {
         let panel = Rect::new(4, 0, 12, 1);
         let mut selection = Selection::in_pane(0, 4, Pane::Panel, panel);
         selection.extend_to(0, 16);
-        highlight(&mut buffer, &selection, &[]);
+        highlight(&mut buffer, &selection, &[], &[]);
         let marked = |column| buffer.cell((column, 0)).expect("cell").bg == theme::brand_primary();
         assert!(!marked(4), "the border was marked");
         assert!(!marked(5), "the indent was marked");
@@ -1917,7 +1961,7 @@ mod tests {
         let mut buffer = screen(&["hello there"]);
         let mut selection = Selection::started_at(0, 6);
         selection.extend_to(0, 11);
-        highlight(&mut buffer, &selection, &[]);
+        highlight(&mut buffer, &selection, &[], &[]);
 
         assert_eq!(
             buffer.cell((6, 0)).expect("cell").bg,
@@ -1991,7 +2035,7 @@ mod tests {
         let selection = Selection::started_at(0, 3).by(Unit::Line);
         assert_eq!(text(&buffer, &selection), "hello there");
         let mut painted = buffer.clone();
-        highlight(&mut painted, &selection, &[]);
+        highlight(&mut painted, &selection, &[], &[]);
         let marked = theme::picked_out().bg;
         assert_eq!(painted[(0, 0)].style().bg, marked);
         assert_eq!(painted[(10, 0)].style().bg, marked);
@@ -2013,7 +2057,7 @@ mod tests {
             "delegate d2"
         );
         let mut painted = buffer.clone();
-        highlight(&mut painted, &selection, &chrome);
+        highlight(&mut painted, &selection, &chrome, &[]);
         let marked = theme::picked_out().bg;
         assert_eq!(painted[(14, 0)].style().bg, marked);
         for column in 15..19 {
@@ -2043,6 +2087,7 @@ mod tests {
             highlight(
                 &mut painted,
                 &Selection::started_at(0, column).by(Unit::Word),
+                &[],
                 &[],
             );
             (0..buffer.area.width)
@@ -2165,8 +2210,100 @@ mod tests {
             selection.extend_to(0, to);
             assert_eq!(text(&buffer, &selection), copied, "{from} to {to}");
             let mut painted = buffer.clone();
-            highlight(&mut painted, &selection, &[]);
+            highlight(&mut painted, &selection, &[], &[]);
             assert_eq!(marked(&painted), cells, "{from} to {to}");
         }
+    }
+
+    /// MOUSE-6. Triple-clicking any row of a wrapped paragraph in the transcript selects,
+    /// highlights, and copies the whole wrapped paragraph as one line, while a triple-click in the
+    /// info panel on the same row numbers takes only the single row.
+    #[test]
+    fn a_triple_click_takes_a_whole_wrapped_paragraph() {
+        let _held = theme::exclusive();
+        let buffer = screen(&["heading", "alpha beta", "gamma delta", "epsilon", "footer"]);
+        let pane = Rect::new(0, 0, 20, 5);
+        let wrapped = [(2, true), (3, true)];
+        let marked = theme::picked_out().bg;
+
+        for clicked in [1u16, 2, 3] {
+            let selection = Selection::in_pane(clicked, 3, Pane::Transcript, pane).by(Unit::Line);
+            assert_eq!(
+                text_wrapping(&buffer, &selection, &[], &wrapped),
+                "alpha beta gamma delta epsilon",
+                "clicked row {clicked}"
+            );
+            let mut painted = buffer.clone();
+            highlight(&mut painted, &selection, &[], &wrapped);
+            assert_ne!(painted[(0, 0)].style().bg, marked, "row 0 not marked");
+            assert_eq!(painted[(0, 1)].style().bg, marked, "row 1 marked");
+            assert_eq!(painted[(0, 2)].style().bg, marked, "row 2 marked");
+            assert_eq!(painted[(0, 3)].style().bg, marked, "row 3 marked");
+            assert_eq!(painted[(6, 3)].style().bg, marked, "row 3 end marked");
+            assert_ne!(painted[(7, 3)].style().bg, marked, "row 3 padding unmarked");
+            assert_ne!(painted[(0, 4)].style().bg, marked, "row 4 not marked");
+        }
+
+        // The info panel does not expand with transcript wrap continuations.
+        let panel_buffer = screen(&[
+            "│ heading",
+            "│ alpha",
+            "│ gamma delta",
+            "│ epsilon",
+            "│ end",
+        ]);
+        let panel_selection = Selection::in_pane(2, 4, Pane::Panel, pane).by(Unit::Line);
+        assert_eq!(
+            text_wrapping(&panel_buffer, &panel_selection, &[], &wrapped),
+            "gamma delta"
+        );
+    }
+
+    /// MOUSE-6. Dragging after a triple-click grows the selection by whole wrapped paragraphs.
+    #[test]
+    fn a_drag_after_a_triple_click_grows_by_wrapped_paragraphs() {
+        let buffer = screen(&[
+            "first para",
+            "continues here",
+            "second para",
+            "also wraps",
+            "third",
+        ]);
+        let pane = Rect::new(0, 0, 20, 5);
+        let wrapped = [(1, true), (3, true)];
+
+        // Triple-click on the second row of paragraph 1 and drag to the first row of paragraph 2.
+        let mut selection = Selection::in_pane(1, 2, Pane::Transcript, pane).by(Unit::Line);
+        selection.extend_to(2, 2);
+        assert_eq!(
+            text_wrapping(&buffer, &selection, &[], &wrapped),
+            "first para continues here\nsecond para also wraps"
+        );
+    }
+
+    /// MOUSE-6. Off-screen wrapped paragraph expansion in `text_of_transcript` walks up and down
+    /// across continuation rows and copies the full wrapped paragraph as one line.
+    #[test]
+    fn a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows() {
+        let rows = ["before", "part one", "part two", "part three", "after"];
+        let wrapped = [(2u16, true), (3, true)];
+        let window = in_view(Rect::new(0, 0, 20, 2), 2);
+        // Row 2 is the middle row of the wrapped paragraph (rows 1..=3); row 1 is above the window
+        // and row 3 is below it.
+        let selection = Selection::in_transcript(0, 2, window).by(Unit::Line);
+        let copied = text_of_transcript(&selection, |first, last| {
+            drawn_rows(
+                first,
+                last,
+                |row| {
+                    rows.get(usize::from(row))
+                        .copied()
+                        .unwrap_or("")
+                        .to_string()
+                },
+                &wrapped,
+            )
+        });
+        assert_eq!(copied, "part one part two part three");
     }
 }

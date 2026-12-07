@@ -3929,6 +3929,17 @@ panel-hint = { $chord } info
 panel-hide = { $chord } hide panel
 # Left in the transcript when the info panel's key is pressed on a terminal too narrow for it.
 panel-too-narrow = The info panel needs a terminal at least { $columns } columns wide.
+# Usage note left in the transcript when /panel is given an argument it does not recognize.
+panel-command-takes = /panel takes no arguments to toggle, `width <columns>`, `width reset`, or `task <number>`.
+# Left in the transcript when /panel task <n> is run with no plan in the session.
+panel-task-no-plan = There is no plan in this session.
+# Left in the transcript when /panel task <n> names a task number outside the current plan.
+panel-task-out-of-range = { $count ->
+    [one] Task { $number } is out of range (the plan has 1 task).
+   *[other] Task { $number } is out of range (the plan has { $count } tasks).
+    }
+# Left in the transcript when /panel task <n> names a task that is not finished.
+panel-task-not-done = Task { $number } is not finished, so it has no folded detail to open.
 # Left in the transcript by the first /caffeinate, which turns nothing on.
 caffeinate-explained =
     /caffeinate keeps the computer from going to sleep while a turn runs or a loop waits for its

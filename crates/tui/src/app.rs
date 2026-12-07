@@ -905,8 +905,8 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     if line.trim() == SESSIONS_COMMAND {
         return Action::OpenCenter;
     }
-    if line.trim() == PANEL_COMMAND {
-        session.toggle_panel();
+    if let Some(argument) = argument_to(line, PANEL_COMMAND) {
+        handle_panel_command(session, argument);
         return Action::Redraw;
     }
     // Opens the checklist of the panel's sections. It edits the session and nothing else, so it is
@@ -962,6 +962,41 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
 ///
 /// The one path `/outputs` and the outputs chord both take (WATCH-7), so the two cannot come to
 /// disagree about what an empty list does.
+/// Carry out `/panel` and its subcommands: bare toggles open/closed, `width <cols>` and
+/// `width reset` set the panel width (PANEL-6), and `task <n>` toggles the full words of a
+/// finished task in the current plan (MOUSE-32).
+fn handle_panel_command(session: &mut Session, argument: &str) {
+    let words: Vec<&str> = argument.split_whitespace().collect();
+    match words.as_slice() {
+        [] => session.toggle_panel(),
+        ["width", "reset"] => session.reset_panel_width(),
+        ["width", cols] => match cols.parse::<u16>() {
+            Ok(width) => session.set_panel_width(width),
+            Err(_) => session.note(t!(panel_command_takes)),
+        },
+        ["task", raw] => match raw.parse::<usize>() {
+            Ok(number) => {
+                let plan = session.plan();
+                if plan.is_empty() {
+                    session.note(t!(panel_task_no_plan));
+                } else if number == 0 || number > plan.len() {
+                    session.note(t!(
+                        panel_task_out_of_range,
+                        number = number,
+                        count = plan.len()
+                    ));
+                } else if plan[number - 1].status != bravebot_core::todo::Status::Done {
+                    session.note(t!(panel_task_not_done, number = number));
+                } else {
+                    session.toggle_plan_detail(number - 1);
+                }
+            }
+            Err(_) => session.note(t!(panel_command_takes)),
+        },
+        _ => session.note(t!(panel_command_takes)),
+    }
+}
+
 fn open_outputs(session: &mut Session) -> Action {
     if !session.watch_outputs() {
         session.note(t!(outputs_none));
@@ -2880,13 +2915,15 @@ fn event_loop(
     // of a session runs (HOOK-10). A plugin's hook there is asked about first, in this terminal, by
     // the decision every moment of a plugin's hook goes through (PLUGIN-7).
     moments.keep_answers(session.account_session().clone());
+    let wheel_rows = session.wheel_rows();
     start_the_session(
         &mut session,
         moments,
         terminal,
         redraw,
         |terminal, moments| {
-            let mut asking = crate::confirm::TerminalConfirmer::new(terminal);
+            let mut asking =
+                crate::confirm::TerminalConfirmer::new(terminal).with_wheel_rows(wheel_rows);
             moments.started_asking(&mut asking)
         },
     )?;
@@ -2931,7 +2968,8 @@ fn event_loop(
         if let Some(watching) = watching.as_ref()
             && may_put_a_plugin_question(&session)
         {
-            let mut asking = crate::confirm::TerminalConfirmer::new(terminal);
+            let mut asking = crate::confirm::TerminalConfirmer::new(terminal)
+                .with_wheel_rows(session.wheel_rows());
             needs_draw |= watching.serve(&mut asking);
         }
 
