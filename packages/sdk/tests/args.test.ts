@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ArgumentError, run, startSession } from '../src/index.js'
+import { ArgumentError, run, startSession, stream } from '../src/index.js'
 import { FLAG_OPTIONS, PROCESS_OPTIONS, RUN_OPTION_NAMES, SESSION_ONLY_OPTIONS, SESSION_OPTION_NAMES, runArguments, sessionArguments } from '../src/args.js'
 import { fake } from './support/fake.js'
 
@@ -82,6 +82,16 @@ test('a value that starts with a dash is refused before anything is started, so 
     assert.throws(() => runArguments('ok', { cwd: '-x' }), ArgumentError)
     assert.throws(() => sessionArguments({ cwd: '-x' }), ArgumentError)
     assert.deepEqual(runArguments('ok', { cwd: '/path/to/project' }), ['--json-stream', '-p', 'ok'], 'a valid cwd adds no flag')
+    // The command is started and not passed as a flag, and is held to the same rule as every other value.
+    for (const command of ['-bravebot', '--version', '', '  ', 5 as never]) {
+      await assert.rejects(run('ok', { env: stand.env, command }), ArgumentError, String(command))
+      assert.throws(() => stream('ok', { env: stand.env, command }), ArgumentError, String(command))
+      assert.throws(() => startSession({ env: stand.env, command }), ArgumentError, String(command))
+      assert.throws(() => runArguments('ok', { command }), ArgumentError, String(command))
+      assert.throws(() => sessionArguments({ command }), ArgumentError, String(command))
+    }
+    assert.deepEqual(runArguments('ok', { command: '/usr/local/bin/bravebot' }), ['--json-stream', '-p', 'ok'], 'a valid command adds no flag')
+    assert.deepEqual(sessionArguments({ command: 'bravebot' }), ['--json-stream', '--input-format', 'lines'], 'a valid command adds no flag')
     assert.throws(() => runArguments('', {}), ArgumentError)
     assert.throws(() => runArguments('ok', { maxRounds: 0 }), ArgumentError)
     assert.throws(() => runArguments('ok', { maxTokens: 1.5 }), ArgumentError)
