@@ -553,6 +553,13 @@ account decides it whatever another account approved, and an approval waits for 
 | pending | some reviewer has not answered, or no account has reviewed yet | request the review from any account that is not in `reviewRequests` (once), then poll |
 | approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
+`... comments <pr>` lists the first 100 review threads and prints
+`more than 100 review threads; only the first 100 are shown` when there are more. Where it prints
+that line, read the remaining pages (`reviewThreads(first: 100, after: <endCursor>)` through
+`gh api graphql`) before deciding that a reviewer has no open thread. Do not give the verdict
+approved from a partial list: where the remaining pages cannot be read, the verdict is
+undetermined, so report that and stop waiting.
+
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
 Bash call that reads the verdict fields and runs `sleep 10` inside a loop, recomputing the verdict on
 each pass, until the verdict is no longer pending or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
