@@ -42,6 +42,8 @@ pub struct OllamaChatClient<'a> {
     provider: &'a Provider,
     /// What the server calls the model, without the provider's id in front.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).
     headers: Vec<(String, Secret)>,
@@ -100,15 +102,23 @@ impl<'a> OllamaChatClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             headers: Vec::new(),
             window: None,
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// Ask the server to allocate `window` tokens for each request (BACKEND-72).
@@ -161,7 +171,7 @@ impl<'a> OllamaChatClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -194,7 +204,7 @@ impl<'a> OllamaChatClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             crate::merge_options_one_level_down(&mut body, &options, &protocol::TOOL_KEYS);

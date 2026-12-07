@@ -496,10 +496,10 @@ pub(super) fn provider_models(
             // Qualified by the provider's own id, because the key is what a choice is remembered as
             // and what later selects a backend. The same slug may be reachable through more than one
             // service, and the bare name says nothing about which was picked.
-            key: format!("{}/{}", provider.id, model.id),
-            // The slug whole, since it is what a request names, and unqualified, since the gateway
-            // is said over the section rather than on every row under it.
-            display_name: model.id.clone(),
+            key: format!("{}/{}", provider.id, model.key),
+            // The label the entry gave, else the key, and unqualified, since the gateway is said
+            // over the section rather than on every row under it.
+            display_name: model.name.clone(),
             premium: false,
             provider: Some(provider.display_name().to_string()),
             // Stated or assumed, never absent: a window is what the budget is taken from, and

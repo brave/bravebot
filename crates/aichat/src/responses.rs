@@ -90,6 +90,8 @@ pub struct ResponsesClient<'a> {
     /// the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// Set where the service is a ChatGPT account, whose token is asked for before each request.
     account: Option<AccountRequests<'a>>,
@@ -171,15 +173,23 @@ impl<'a> ResponsesClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             account: None,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// A client for a ChatGPT account, whose `provider` is the one
@@ -289,7 +299,7 @@ impl<'a> ResponsesClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -325,7 +335,7 @@ impl<'a> ResponsesClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             let merged: serde_json::Map<String, Value> = options

@@ -52,6 +52,8 @@ pub struct GenerateContentClient<'a> {
     /// by the provider's own id to say which service is meant, and that qualified form is one the
     /// service has never heard of.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).
     headers: Vec<(String, Secret)>,
@@ -122,14 +124,22 @@ impl<'a> GenerateContentClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             headers: Vec::new(),
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// Requests handed to egress in the last call, including capability probes.
@@ -185,7 +195,7 @@ impl<'a> GenerateContentClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -227,7 +237,7 @@ impl<'a> GenerateContentClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             // The generation settings are one object the turn also writes into, so a setting the

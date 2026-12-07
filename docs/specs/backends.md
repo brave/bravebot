@@ -965,7 +965,9 @@ what keeps a known name usable against a proxy or a private deployment.
 
 A name selecting a gateway model may carry the gateway's own identifier ahead of the name that
 gateway knows the model by, separated once. The identifier selects the service; only the remainder is
-sent to it, and it is also what a reply's name is compared against. A name no configured gateway
+sent to it, and it is also what a reply's name is compared against. Where the entry listed under that
+remainder names a sent id, [BACKEND-76](#BACKEND-76) sends that id and compares a reply against it.
+A name no configured gateway
 claims reaches the service that does recognise it, as before, except a name written for a service
 bravebot recognises that has no `provider` entry, which is refused ([BACKEND-3](#BACKEND-3)).
 
@@ -1014,6 +1016,45 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+
+<a id="BACKEND-76"></a>
+### BACKEND-76: a gateway model may name the id a request sends and the label a picker shows
+
+A gateway model's entry may set `modelID`, `id`, and `name`. The id a request sends is `modelID`
+when that value is a non-empty string, otherwise `id` when that value is a non-empty string,
+otherwise the key the entry is listed under. Surrounding space is removed before a value is read,
+and a value that is empty after that is absent. The picker row's label is `name` on the same
+reading, otherwise the key. The row's key is the gateway id, a slash, and the map key.
+
+The options, the variants, the stated context window, and the stated output limit are that entry's,
+read by the map key. Two keys may name one sent id and still send different option bodies. A name
+selects an entry only when the part after the gateway id, or the whole bare name, is that map key.
+A sent id that is not also a key does not select the entry. A qualified remainder that is not a key
+is sent as written.
+
+`doctor` shows the key when it is the sent id, and `key (sent id)` when the two differ.
+
+An `amazon-bedrock` entry does not read `modelID` or `id` as a replacement for the model id. The id
+stays the key.
+
+An import of an opencode gateway model keeps `modelID`, `id`, and `name` when each is a non-empty
+string, and still drops every other model field it does not read, including `variants`. An
+`amazon-bedrock` model import keeps `name` and does not keep `modelID` or `id`.
+
+**Why.** The map key is the name a person writes after the gateway id, and the id the upstream model
+is called is often a different string. The label is a third string: the key is what a later session
+selects by, and the upstream id is what a request has to carry. Options stay on the key because two
+keys can share one sent id and still be different requests.
+
+`verified-by: bravebot_config::provider::model_id_is_the_sent_id_ahead_of_id_and_the_key_and_name_is_the_label`
+`verified-by: bravebot_config::provider::an_aws_model_id_stays_the_key_when_the_entry_sets_model_id_or_id`
+`verified-by: bravebot_config::lib::an_entry_naming_no_sent_id_and_no_label_sends_and_labels_the_key`
+`verified-by: bravebot_config::lib::a_qualified_name_that_is_not_a_configured_key_sends_the_remainder`
+`verified-by: bravebot_aichat::lib::two_keys_sharing_one_sent_id_send_it_and_each_keys_options`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_ui_bridge::models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
+`verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
 <a id="BACKEND-19"></a>
 ### BACKEND-19: a gateway that was told no models is asked what it serves

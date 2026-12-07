@@ -551,7 +551,7 @@ fn offered_by_ollama(
             conversation_tokens: Some(
                 provider.budget_in(
                     provider
-                        .model(&tagged.name)
+                        .model_sent(&tagged.name)
                         .and_then(|model| model.context_window)
                         .or(provider.context_window)
                         .or(shown
@@ -999,7 +999,7 @@ fn offered_by_gateway(
             // above the real one does not delay compaction, it removes it.
             conversation_tokens: Some(
                 provider
-                    .model(&entry.id)
+                    .model_sent(&entry.id)
                     .and_then(|model| model.context_window)
                     .or(provider.context_window)
                     .or(entry.context_length)

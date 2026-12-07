@@ -139,10 +139,10 @@ fn named_rows(provider: &bravebot_config::provider::Provider) -> Vec<Model> {
         .models
         .iter()
         .map(|model| Model {
-            key: format!("{}/{}", provider.id, model.id),
-            display_name: model.id.clone(),
+            key: format!("{}/{}", provider.id, model.key),
+            display_name: model.name.clone(),
             premium: false,
-            reads_effort: true,
+            reads_effort: bravebot_aichat::reads_effort(&provider.completion_url(), &model.id),
             provider: Some(provider.display_name().to_string()),
             conversation_tokens: Some(provider.budget_of(model)),
             advertised: Advertised::default(),
@@ -1221,6 +1221,38 @@ mod tests {
         assert_eq!(rows[0]["providerKey"], "chatgpt");
         assert_eq!(rows[0]["readsEffort"], false);
         assert_eq!(rows[1]["providerKey"], "xai");
+    }
+
+    /// BACKEND-76: the row is labelled with `name` and keyed by the map key, not by the id a request
+    /// sends. An entry that sets no `name` is labelled with the key.
+    #[test]
+    fn a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key() {
+        let provider = bravebot_config::Settings::parse(
+            r#"{"provider": {"openrouter": {
+                "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "name": "Coding"},
+                    "plain": {}
+                }
+            }}}"#,
+        )
+        .providers()
+        .first()
+        .expect("one provider")
+        .clone();
+        let rows = named_rows(&provider);
+        let coding = rows
+            .iter()
+            .find(|row| row.key == "openrouter/coding-default")
+            .expect("the named row");
+        assert_eq!(coding.display_name, "Coding");
+        assert!(coding.reads_effort);
+        let plain = rows
+            .iter()
+            .find(|row| row.key == "openrouter/plain")
+            .expect("the plain row");
+        assert_eq!(plain.display_name, "plain");
+        assert!(rows.iter().all(|row| !row.key.ends_with("gpt-4o")));
     }
 
     /// BACKEND-7, BACKEND-14 and COMPACT-9 in the window: every turn is built from a fresh

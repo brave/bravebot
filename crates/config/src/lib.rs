@@ -18,6 +18,7 @@ compile_error!(
 );
 
 use bravebot_sandbox::swap::LockedText;
+use std::borrow::Cow;
 use std::env;
 use std::fmt;
 use std::time::Duration;
@@ -1276,16 +1277,34 @@ impl RosterScope<'_> {
     }
 }
 
+/// How a name reaches one gateway ([BACKEND-18](../../../docs/specs/backends.md#BACKEND-18),
+/// [BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+///
+/// `sent` is the id a request names. `key` is the key the block lists the model under, which is where
+/// its options, variants, stated window and stated output limit are read. The two are equal where the
+/// name is not a configured key, and where that entry names no sent id.
+///
+/// A selected entry borrows both from the configuration. A name that is not a key owns its copy, so
+/// the provider stays usable after the name that was asked about is gone.
+#[derive(Debug, Clone)]
+pub struct GatewayRoute<'config> {
+    pub provider: &'config provider::Provider,
+    /// What the request body names.
+    pub sent: Cow<'config, str>,
+    /// Key under `models` when an entry was selected; otherwise the same text as `sent`.
+    pub key: Cow<'config, str>,
+}
+
 /// The service that answers a request naming a model ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)).
 ///
-/// `'config` is the configuration the service is found in, and `'name` the model's own spelling,
-/// from which the name a service knows it by is taken.
-#[derive(Debug, Clone, Copy)]
+/// `'config` is the configuration. `'name` is the model's spelling, which the account variants borrow.
+/// A gateway's sent id is borrowed from the configuration or owned, so it does not borrow `'name`.
+#[derive(Debug, Clone)]
 pub enum Serves<'config, 'name> {
     /// An AWS account, from the tier variables or from a `provider` block that names AWS.
     Bedrock(&'config bedrock::Bedrock),
-    /// A gateway, and the name it knows the model by.
-    Gateway(&'config provider::Provider, &'name str),
+    /// A gateway, the id it is sent, and the key the block lists.
+    Gateway(GatewayRoute<'config>),
     /// The ChatGPT account, and the name it knows the model by.
     Chatgpt(&'name str),
     /// The xAI account, and the name it knows the model by.
@@ -1315,6 +1334,35 @@ pub enum VariantChoice<'config> {
     NoneOffered,
     /// A name the model does not offer: the pick is left as it was, and these are offered.
     NotOffered(Vec<&'config str>),
+}
+
+/// The map key `model` names on `provider_id`: the remainder of a qualified name for that id, and
+/// `model` otherwise.
+fn listed_key<'a>(provider_id: &str, model: &'a str) -> &'a str {
+    model
+        .split_once('/')
+        .filter(|(id, wire)| *id == provider_id && !wire.is_empty())
+        .map_or(model, |(_, wire)| wire)
+}
+
+/// The route for `name` on `provider`: the entry's sent id and key where `name` is a key it lists,
+/// and `name` for both where it is not.
+fn gateway_route<'config>(
+    provider: &'config provider::Provider,
+    name: &str,
+) -> GatewayRoute<'config> {
+    match provider.model(name) {
+        Some(model) => GatewayRoute {
+            provider,
+            sent: Cow::Borrowed(model.id.as_str()),
+            key: Cow::Borrowed(model.key.as_str()),
+        },
+        None => GatewayRoute {
+            provider,
+            sent: Cow::Owned(name.to_string()),
+            key: Cow::Owned(name.to_string()),
+        },
+    }
 }
 
 /// Everything needed to talk to the backends this build can reach.
@@ -2123,9 +2171,9 @@ impl Config {
     /// The model names the service, so this is the whole of how a request reaches a gateway. Two
     /// spellings reach one:
     ///
-    /// - `openrouter/z-ai/glm-4.6`, the provider's own id and then the name that gateway knows the
-    ///   model by. Split at the first separator only, because the remainder is the gateway's to
-    ///   spell and most of them contain one.
+    /// - `openrouter/z-ai/glm-4.6`, the provider's own id and then the key the block lists. Split at
+    ///   the first separator only, because the remainder is the gateway's to spell and most of them
+    ///   contain one. Where that key's entry names a sent id, the request carries the sent id.
     /// - the gateway's bare name, where the block listed it. Kept because a name chosen before this
     ///   crate qualified anything is still sitting in `~/.bravebot/model`.
     ///
@@ -2142,19 +2190,24 @@ impl Config {
     /// account's id is held apart in the same way ([`Config::xai_model`],
     /// [XAI-13](../../../docs/specs/xai-sign-in.md#XAI-13)).
     ///
-    /// The returned name is what goes on the wire. A gateway has never heard of the id this crate
-    /// files it under, so returning them together is what stops the qualified form reaching it.
-    pub fn provider_for<'name>(
-        &self,
-        model: &'name str,
-    ) -> Option<(&provider::Provider, &'name str)> {
-        if let Some((id, wire)) = model.split_once('/').filter(|(_, wire)| !wire.is_empty())
+    /// The returned route says what goes on the wire. A gateway has never heard of the id this crate
+    /// files it under, so the sent id is the entry's where the remainder is a key it lists, and the
+    /// remainder otherwise ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+    pub fn provider_for<'config>(&'config self, model: &str) -> Option<GatewayRoute<'config>> {
+        let provider = self.gateway_of(model)?;
+        Some(gateway_route(provider, listed_key(&provider.id, model)))
+    }
+
+    /// The gateway `model` names. The borrow is the configuration's, so a caller can keep a field of
+    /// the provider after `model` is gone.
+    fn gateway_of<'a>(&'a self, model: &str) -> Option<&'a provider::Provider> {
+        if let Some((id, _)) = model.split_once('/').filter(|(_, wire)| !wire.is_empty())
             && let Some(provider) = self
                 .providers
                 .iter()
                 .find(|provider| provider.id == id && provider.bedrock.is_none())
         {
-            return Some((provider, wire));
+            return Some(provider);
         }
         if self.chatgpt_model(model).is_some() || self.xai_model(model).is_some() {
             return None;
@@ -2163,17 +2216,19 @@ impl Config {
             .iter()
             .filter(|provider| provider.bedrock.is_none())
             .find(|provider| provider.offers(model))
-            .map(|provider| (provider, model))
     }
 
     /// The variant names `model` offers, in the file's order
     /// ([BACKEND-66](../../../docs/specs/backends.md#BACKEND-66)).
     ///
-    /// They come from the provider block [`Config::provider_for`] resolves the name to. A disabled
-    /// variant is not offered, and a model no provider block lists offers none.
-    pub fn variants_offered(&self, model: &str) -> Vec<&str> {
-        self.provider_for(model)
-            .and_then(|(provider, wire)| provider.model(wire))
+    /// They come from the provider block [`Config::provider_for`] resolves the name to, read by the
+    /// map key. A disabled variant is not offered, and a model no provider block lists offers none.
+    pub fn variants_offered<'a>(&'a self, model: &str) -> Vec<&'a str> {
+        let Some(provider) = self.gateway_of(model) else {
+            return Vec::new();
+        };
+        provider
+            .model(listed_key(&provider.id, model))
             .map(provider::Model::variant_names)
             .unwrap_or_default()
     }
@@ -2287,8 +2342,8 @@ impl Config {
         if let Some(bedrock) = self.bedrock_for(model) {
             return Serves::Bedrock(bedrock);
         }
-        if let Some((provider, wire)) = self.provider_for(model) {
-            return Serves::Gateway(provider, wire);
+        if let Some(route) = self.provider_for(model) {
+            return Serves::Gateway(route);
         }
         if let Some(wire) = self.chatgpt_model(model) {
             return Serves::Chatgpt(wire);
@@ -2329,7 +2384,8 @@ impl Config {
     /// others as well made a start wait on every gateway a person had configured, one after the
     /// next, before it drew anything. An AWS account is asked nothing, since its rows come from the
     /// configuration, so a turn on a model it serves waits on no one.
-    pub fn roster_scope_for_a_turn(&self, model: Option<&str>) -> RosterScope<'_> {
+    pub fn roster_scope_for_a_turn<'a>(&'a self, model: Option<&str>) -> RosterScope<'a> {
+        let name = model.unwrap_or(self.default_model.as_str());
         let nothing = RosterScope {
             accounts: RosterAccounts {
                 chatgpt: false,
@@ -2338,20 +2394,24 @@ impl Config {
             gateways: Gateways::Nothing,
             brave: false,
         };
-        match self.serves(model.unwrap_or(&self.default_model)) {
-            Serves::Bedrock(_) => nothing,
-            Serves::Gateway(provider, _) => RosterScope {
+        if self.bedrock_for(name).is_some() {
+            return nothing;
+        }
+        if let Some(provider) = self.gateway_of(name) {
+            return RosterScope {
                 gateways: Gateways::Only(provider.id.as_str()),
                 ..nothing
-            },
-            Serves::Chatgpt(_) | Serves::Xai(_) => RosterScope {
+            };
+        }
+        if self.chatgpt_model(name).is_some() || self.xai_model(name).is_some() {
+            return RosterScope {
                 accounts: self.roster_accounts_for_a_turn(model),
                 ..nothing
-            },
-            Serves::Aichat => RosterScope {
-                brave: true,
-                ..nothing
-            },
+            };
+        }
+        RosterScope {
+            brave: true,
+            ..nothing
         }
     }
 
@@ -2587,18 +2647,19 @@ impl Config {
         // A gateway model has two spellings, the qualified one and the one the gateway is sent, and
         // an entry may name either whichever the model was asked for as. So does an account model,
         // `chatgpt/gpt-5` being sent to the account as `gpt-5`.
-        let Some((provider, wire)) = self.provider_for(&name) else {
+        let Some(route) = self.provider_for(&name) else {
             return match self.chatgpt_model(&name).or_else(|| self.xai_model(&name)) {
                 Some(wire) => self.managed_refusal_of(&[&name, wire]),
                 None => self.managed_refusal_of(&[&name]),
             };
         };
-        let qualified = format!("{}/{wire}", provider.id);
+        let qualified = format!("{}/{}", route.provider.id, route.key);
         // The machine-level layer answers first, since it names a file somebody can act on.
-        self.managed_refusal_of(&[&name, wire, &qualified])
+        self.managed_refusal_of(&[&name, route.sent.as_ref(), route.key.as_ref(), &qualified])
             .or_else(|| {
-                provider
-                    .retrieves(wire)
+                route
+                    .provider
+                    .retrieves(route.sent.as_ref())
                     .then_some((None, managed::ModelRefusal::Retrieves))
             })
     }
@@ -4071,8 +4132,9 @@ mod tests {
             .expect("the selected gateway needs no Brave credentials");
             assert!(!config.serves_aichat());
             assert_eq!(config.default_model, "openrouter/z-ai/glm-4.6");
-            let (provider, model) = config.provider_for(&config.default_model).expect("gateway");
-            assert_eq!(model, "z-ai/glm-4.6");
+            let route = config.provider_for(&config.default_model).expect("gateway");
+            let provider = route.provider;
+            assert_eq!(route.sent, "z-ai/glm-4.6");
             assert_eq!(provider.base_url, "https://openrouter.ai/api/v1");
             assert!(matches!(
                 provider.credential(|_| None),
@@ -4281,11 +4343,12 @@ mod tests {
     #[test]
     fn a_name_qualified_by_a_provider_id_names_the_gateway_and_the_model_separately() {
         let config = with_a_gateway("{}");
-        let (provider, wire) = config
+        let route = config
             .provider_for("openrouter/z-ai/glm-4.6")
             .expect("a gateway");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "z-ai/glm-4.6");
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "z-ai/glm-4.6");
+        assert_eq!(route.key, "z-ai/glm-4.6");
     }
 
     /// A name chosen before this crate qualified anything is still sitting in `~/.bravebot/model`, so
@@ -4293,9 +4356,57 @@ mod tests {
     #[test]
     fn a_bare_name_the_block_lists_still_finds_its_gateway() {
         let config = with_a_gateway(r#"{"z-ai/glm-4.6": {}}"#);
-        let (provider, wire) = config.provider_for("z-ai/glm-4.6").expect("a gateway");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "z-ai/glm-4.6");
+        let route = config.provider_for("z-ai/glm-4.6").expect("a gateway");
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "z-ai/glm-4.6");
+        assert_eq!(route.key, "z-ai/glm-4.6");
+    }
+
+    /// BACKEND-76: an entry that sets none of `modelID`, `id`, and `name` is sent and labelled as
+    /// the key it is listed under. A blank value is the same as a missing one.
+    #[test]
+    fn an_entry_naming_no_sent_id_and_no_label_sends_and_labels_the_key() {
+        let config = with_a_gateway(r#"{"plain": {"modelID": " ", "id": "", "name": "  "}}"#);
+        let route = config.provider_for("openrouter/plain").expect("the key");
+        assert_eq!(route.sent, "plain");
+        assert_eq!(route.key, "plain");
+        let model = route.provider.model(route.key.as_ref()).expect("the entry");
+        assert_eq!(model.id, "plain");
+        assert_eq!(model.name, "plain");
+        assert_eq!(model.key, "plain");
+    }
+
+    /// BACKEND-76: a qualified remainder that is not a configured key is sent unchanged, and a bare
+    /// sent id does not select the entry that names it. The key does, and the request then carries
+    /// the sent id, including when that id itself contains a slash.
+    #[test]
+    fn a_qualified_name_that_is_not_a_configured_key_sends_the_remainder() {
+        let config = with_a_gateway(
+            r#"{"coding-default": {"modelID": "gpt-4o", "name": "Coding"}, "alias": {"modelID": "z-ai/glm-4.6"}}"#,
+        );
+        let route = config
+            .provider_for("openrouter/gpt-4o")
+            .expect("the gateway, by a name it did not list as a key");
+        assert_eq!(route.sent, "gpt-4o");
+        assert_eq!(route.key, "gpt-4o");
+        assert!(config.provider_for("gpt-4o").is_none());
+        let listed = config
+            .provider_for("openrouter/coding-default")
+            .expect("the key");
+        assert_eq!(listed.sent, "gpt-4o");
+        assert_eq!(listed.key, "coding-default");
+        assert_eq!(
+            listed
+                .provider
+                .model(listed.key.as_ref())
+                .expect("the entry")
+                .name,
+            "Coding"
+        );
+        let alias = config.provider_for("openrouter/alias").expect("the key");
+        assert_eq!(alias.sent, "z-ai/glm-4.6");
+        assert_eq!(alias.key, "alias");
+        assert!(config.provider_for("z-ai/glm-4.6").is_none());
     }
 
     /// The other two rosters share this name space. A Brave slug carries no separator and a Bedrock
@@ -4368,9 +4479,12 @@ mod tests {
         assert!(!config.offers_chatgpt_account());
         assert!(!config.runs_on_chatgpt_account(Some("chatgpt/gpt-5")));
         assert_eq!(config.chatgpt_model("chatgpt/gpt-5"), None);
-        let (provider, wire) = config.provider_for("chatgpt/gpt-5").expect("the gateway");
-        assert_eq!(provider.base_url, "https://gateway.example.invalid/v1");
-        assert_eq!(wire, "gpt-5");
+        let route = config.provider_for("chatgpt/gpt-5").expect("the gateway");
+        assert_eq!(
+            route.provider.base_url,
+            "https://gateway.example.invalid/v1"
+        );
+        assert_eq!(route.sent, "gpt-5");
     }
 
     /// CHATGPT-9: a gateway of another id that lists a model whose own name begins `chatgpt/` does
@@ -4390,16 +4504,16 @@ mod tests {
             "the gateway's bare listing took a name that begins with the account's id"
         );
 
-        let (provider, wire) = config
+        let route = config
             .provider_for("openrouter/chatgpt/gpt-5.5")
             .expect("the gateway, by the name its row has");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "chatgpt/gpt-5.5");
-        let (provider, wire) = config
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "chatgpt/gpt-5.5");
+        let route = config
             .provider_for("z-ai/glm-4.6")
             .expect("a bare name that does not begin with the account's id");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "z-ai/glm-4.6");
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "z-ai/glm-4.6");
 
         let settings = Settings::parse(
             r#"{"provider": {
@@ -4416,11 +4530,11 @@ mod tests {
         let mut config = Config::from_lookup(complete_env).expect("configured");
         config.providers = settings.providers().to_vec();
         assert!(!config.offers_chatgpt_account());
-        let (provider, wire) = config
+        let route = config
             .provider_for("chatgpt/gpt-5.5")
             .expect("the entry that holds the id");
-        assert_eq!(provider.id, "chatgpt");
-        assert_eq!(wire, "gpt-5.5");
+        assert_eq!(route.provider.id, "chatgpt");
+        assert_eq!(route.sent, "gpt-5.5");
     }
 
     /// CHATGPT-9: a Bedrock account that lists a model under a name beginning `chatgpt/`, in a block
@@ -4481,10 +4595,10 @@ mod tests {
             Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
                 .expect("configured");
         assert!(config.bedrock_for("chatgpt/gpt-5.5").is_none());
-        let (provider, _) = config
+        let route = config
             .provider_for("chatgpt/gpt-5.5")
             .expect("the entry that holds the id");
-        assert_eq!(provider.id, "chatgpt");
+        assert_eq!(route.provider.id, "chatgpt");
     }
 
     /// XAI-13: a name selects the xAI account only by carrying the account's id, since a bare
@@ -4649,7 +4763,7 @@ mod tests {
         assert!(matches!(config.serves("opus-arn"), Serves::Bedrock(_)));
         assert!(matches!(
             config.serves("one/llama3"),
-            Serves::Gateway(provider, "llama3") if provider.id == "one"
+            Serves::Gateway(route) if route.provider.id == "one" && route.sent == "llama3"
         ));
         assert!(matches!(
             config.serves("chatgpt/gpt-5"),
@@ -4778,9 +4892,12 @@ mod tests {
         assert!(!config.offers_xai_account());
         assert!(!config.runs_on_xai_account(Some("xai/grok-4.5")));
         assert_eq!(config.xai_model("xai/grok-4.5"), None);
-        let (provider, wire) = config.provider_for("xai/grok-4.5").expect("the gateway");
-        assert_eq!(provider.base_url, "https://gateway.example.invalid/v1");
-        assert_eq!(wire, "grok-4.5");
+        let route = config.provider_for("xai/grok-4.5").expect("the gateway");
+        assert_eq!(
+            route.provider.base_url,
+            "https://gateway.example.invalid/v1"
+        );
+        assert_eq!(route.sent, "grok-4.5");
     }
 
     /// XAI-13: an entry named `xai` that states no endpoint and is no known name is no gateway, so it
@@ -4826,16 +4943,16 @@ mod tests {
             "the gateway's bare listing took a name that begins with the account's id"
         );
 
-        let (provider, wire) = config
+        let route = config
             .provider_for("openrouter/xai/grok-4.5")
             .expect("the gateway, by the name its row has");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "xai/grok-4.5");
-        let (provider, wire) = config
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "xai/grok-4.5");
+        let route = config
             .provider_for("z-ai/glm-4.6")
             .expect("a bare name that does not begin with the account's id");
-        assert_eq!(provider.id, "openrouter");
-        assert_eq!(wire, "z-ai/glm-4.6");
+        assert_eq!(route.provider.id, "openrouter");
+        assert_eq!(route.sent, "z-ai/glm-4.6");
     }
 
     /// XAI-13: a Bedrock account that lists a model under a name beginning `xai/`, in a block or in
@@ -5225,8 +5342,8 @@ mod tests {
             }}"#,
         );
         let limit = |config: &Config, model: &str| {
-            let (provider, wire) = config.provider_for(model).expect("a configured entry");
-            provider.stated_output_limit(wire)
+            let route = config.provider_for(model).expect("a configured entry");
+            route.provider.stated_output_limit(route.key.as_ref())
         };
 
         let config = resolved(&settings, |_| None, |_| None).expect("configured");
@@ -5959,11 +6076,11 @@ mod tests {
     #[test]
     fn a_name_qualified_by_the_google_vertex_id_names_that_service_and_the_rest_is_sent() {
         let config = resolved(&Settings::default(), google_env, |_| None).expect("configured");
-        let (provider, wire) = config
+        let route = config
             .provider_for("google-vertex/google/gemini-2.5-flash")
             .expect("the service");
-        assert_eq!(provider.id, provider::GOOGLE_VERTEX_ID);
-        assert_eq!(wire, "google/gemini-2.5-flash");
+        assert_eq!(route.provider.id, provider::GOOGLE_VERTEX_ID);
+        assert_eq!(route.sent, "google/gemini-2.5-flash");
         assert!(config.provider_for("google/gemini-2.5-flash").is_none());
     }
 
@@ -5979,9 +6096,9 @@ mod tests {
         assert!(!compiled.is_empty());
         for id in compiled {
             let qualified = format!("google-vertex/{id}");
-            let (provider, wire) = config.provider_for(&qualified).expect("the service");
-            assert_eq!(provider.id, provider::GOOGLE_VERTEX_ID);
-            assert_eq!(wire, *id);
+            let route = config.provider_for(&qualified).expect("the service");
+            assert_eq!(route.provider.id, provider::GOOGLE_VERTEX_ID);
+            assert_eq!(route.sent, *id);
             assert!(config.provider_for(id).is_none(), "{id} was routed bare");
         }
     }
@@ -6229,11 +6346,12 @@ mod tests {
             )
             .expect("configured from the settings and the key alone");
 
-            let (vertex, wire) = config
+            let route = config
                 .provider_for(MODEL)
                 .unwrap_or_else(|| panic!("{project:?}: {MODEL} names no service"));
+            let vertex = route.provider;
             assert_eq!(vertex.id, provider::GOOGLE_VERTEX_ID, "{project:?}");
-            assert_eq!(wire, WIRE, "{project:?}");
+            assert_eq!(route.sent, WIRE, "{project:?}");
             assert_eq!(vertex.base_url, base_url, "{project:?}");
             assert_eq!(vertex.host(), host, "{project:?}");
             assert!(

@@ -249,7 +249,11 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     let unset = unset_gateways(&config, &offered.gateways);
     let blocked = config
         .provider_for(&crate::model::model_for_this_run(named, &config))
-        .is_some_and(|(serving, _)| unset.iter().any(|provider| provider.id == serving.id));
+        .is_some_and(|route| {
+            unset
+                .iter()
+                .any(|provider| provider.id == route.provider.id)
+        });
     if blocked {
         let lines: Vec<String> = unset
             .iter()
