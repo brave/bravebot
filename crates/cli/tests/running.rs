@@ -333,8 +333,9 @@ fn a_first_run_with_no_service_configured_says_how_to_configure_one() {
 }
 
 /// Brave's endpoint with the Bedrock switch on, a valid region, a profile no machine has and no tier
-/// model. The run is stopped before any request, so nothing listens anywhere.
-const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
+/// model, and Brave's default model, which nothing here serves: a build that bakes in another default
+/// would take another path. The run is stopped before any request, so nothing listens anywhere.
+const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 8] = [
     ("SERVICES_KEY_AICHAT", "a-services-key"),
     ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
     ("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com"),
@@ -345,6 +346,7 @@ const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
     ("BRAVEBOT_USE_BEDROCK", "1"),
     ("AWS_REGION", "us-west-2"),
     ("AWS_PROFILE", "a-profile-no-machine-has"),
+    ("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"),
 ];
 
 /// What a start says where Bedrock is on with a valid region and no tier model: the model is the
@@ -400,10 +402,7 @@ fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missin
 #[test]
 fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-doctor");
-    // Brave's default, which nothing here serves: a build that bakes in another default would take
-    // another path.
-    let mut without_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
-    without_a_tier.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
+    let without_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
     let output = bravebot(&scratch.path, &without_a_tier, &["doctor"]);
 
     let (stdout, stderr) = said(&output);
@@ -488,9 +487,6 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_i
     let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
-    // Brave's default, which nothing here serves: a build that bakes in another default would take
-    // another path.
-    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
     let output = in_a_terminal_within(&scratch.path, &environment, &[], Duration::from_secs(60));
 
     let (transcript, _) = said(&output);
@@ -518,11 +514,9 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_
         }}}"#,
     );
 
-    // Brave's default, which the named account does not serve: a build that bakes in the account's
-    // model as its default would not ask.
-    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
-    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
-    let output = in_a_terminal_answering(&scratch.path, &environment, &[], "\n");
+    // The default is Brave's, which the named account does not serve: a build that bakes in the
+    // account's model as its default would not ask.
+    let output = in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[], "\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
@@ -554,10 +548,8 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
         }}}"#,
     );
 
-    // Brave's default, as in the declined start.
-    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
-    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
-    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "1\n");
+    let output =
+        in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["--plain"], "1\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{transcript}");
@@ -594,8 +586,6 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
     let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
-    // Brave's default, which nothing here serves, for the unnamed run; the named run gives its own.
-    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
     let path = aws_stand_in(&scratch);
     let mut environment_with_aws = environment.clone();
     environment_with_aws.extend([("PATH", path.as_str()), ("AWS_PROFILE", "lapsed")]);
