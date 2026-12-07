@@ -225,16 +225,49 @@ try {
   await decline()
   console.log('PASS: a warning shows above the rows')
 
-  // Where no account offered a row, the window says why in a toast and opens no dialog.
-  await app.evaluate(() => { globalThis.askTest.variant = 'none' })
-  const asksBefore = await startOn()
-  await page.locator('[data-test="new-project"]').click()
-  await page.getByRole('button', { name: "Don't trust", exact: true }).click()
-  await page.locator('[data-test="status-toast"]').filter({ hasText: 'No model to choose' }).waitFor()
-  assert.equal(await startOn(), asksBefore + 1)
+  // A turn sent from the Chat menu while the question is out hides it, and the question is kept:
+  // it comes back once the turn ends, without the bridge being asked again.
+  await openAsking('one')
+  const opened = await app.evaluate(() => globalThis.askTest.opened)
+  const session = opened === 1 ? 's-new' : `s-new-${opened}`
+  const asksWithDialog = await startOn()
+  await rowsShown.nth(0).click()
+  await page.locator(COMPOSER_INPUT).fill('Sent from the menu')
+  const sentBefore = await app.evaluate(() => globalThis.askTest.sent.length)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:command', 'turn.send', null))
+  await until('the menu\'s turn to be sent', async () => (await app.evaluate(() => globalThis.askTest.sent.length)) > sentBefore)
+  await dialogBox.waitFor({ state: 'detached' })
+  assert.equal(await current.innerText(), unpicked, 'the selected row was applied when the turn started')
+  await app.evaluate(({ BrowserWindow }, session) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', {
+    event: 'turn.done', session, data: { id: 'B', turn: 1, reply: 'Done', archived: 0 },
+  }), session)
+  await dialogBox.waitFor()
+  assert.equal(await startOn(), asksWithDialog, 'the kept question asked the bridge again')
+  await decline()
+  console.log('PASS: a turn sent while the question is out hides it, and it comes back unanswered when the turn ends')
+
+  // Where no account offered a row, the window says why in a toast and opens no dialog, and says
+  // it once for these accounts, not again for the next conversation.
+  const noneToast = page.locator('[data-test="status-toast"]').filter({ hasText: 'No model to choose' })
+  const openOnNone = async () => {
+    await app.evaluate(() => { globalThis.askTest.variant = 'none' })
+    const asksBefore = await startOn()
+    await page.locator('[data-test="new-project"]').click()
+    await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+    await until('the bridge to be asked for the new conversation', async () => (await startOn()) === asksBefore + 1)
+  }
+  await openOnNone()
+  await noneToast.waitFor()
   assert.equal(await dialogBox.count(), 0, 'a dialog opened with nothing to choose')
   await shootBoth('pick-account-model-none')
-  console.log('PASS: an answer that does not ask but names an account that offered nothing says why in a toast, with no dialog')
+  await noneToast.waitFor({ state: 'detached', timeout: 10000 })
+  await openOnNone()
+  // The toast is drawn as the reply is handled, and no toast is a signal; this waits longer than a
+  // reply takes to be handled once the bridge was asked, then checks none came.
+  await page.waitForTimeout(500)
+  assert.equal(await noneToast.count(), 0, 'the reason was said again for the next conversation')
+  assert.equal(await dialogBox.count(), 0)
+  console.log('PASS: an answer naming only an account that offered nothing says why once, in a toast, with no dialog')
 
   // Both accounts' rows, each with its service's mark; picking an xAI row says so in a light toast.
   await openAsking('both')
