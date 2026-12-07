@@ -2611,6 +2611,21 @@ def guard_a_field(extra="", pinned=2, entry="    field: yes\n", symbol="Holder::
     return write
 
 
+def guard_a_field_without_sites(root):
+    """A valid `field: yes` entry that omits `sites:`, in a spec where no other guard pins sites, so
+    `guard-sites-partial` has nothing to report and `guard-field-malformed` is the only finding
+    that can name the omission."""
+    path = root / "crates" / "demo" / "src" / "lib.rs"
+    path.write_text(path.read_text(encoding="utf-8") + HOLDER, encoding="utf-8")
+    spec = root / "docs" / "specs" / "demo.md"
+    text = spec.read_text(encoding="utf-8")
+    start = text.index("guards:\n")
+    end = text.index(DOCUMENTED_BY, start)
+    spec.write_text(
+        text[:start] + "guards:\n  - symbol: Holder::hop\n    field: yes\n" + text[end:], encoding="utf-8"
+    )
+
+
 def read_the_field_elsewhere(root):
     guard_a_field()(root)
     (root / "crates" / "demo" / "src" / "extra.rs").write_text(
@@ -2736,6 +2751,11 @@ CASES += [
     (
         "a field entry that also asks for every-spelling",
         guard_a_field(entry="    field: yes\n    every-spelling: yes\n"),
+        "guard-field-malformed",
+    ),
+    (
+        "a field entry with no sites list beside no other pinned guard",
+        guard_a_field_without_sites,
         "guard-field-malformed",
     ),
 ]
