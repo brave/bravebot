@@ -20,7 +20,10 @@ async function withFake<T>(scenario: string, body: (stand: ReturnType<typeof fak
 test('a one-shot run resolves with the events in order and the result object, and unknown fields and event kinds pass through', async () => {
   await withFake('echo', async (stand) => {
     const seen: BravebotEvent[] = []
-    const turn = await run('hello there', { command: stand.command, env: stand.env, onEvent: (event) => seen.push(event) })
+    const turn = await within(
+      run('hello there', { command: stand.command, env: stand.env, onEvent: (event) => seen.push(event) }),
+      'the run',
+    )
     assert.deepEqual(turn.events.map((event) => event.event), ['call', 'future_kind', 'usage'])
     assert.deepEqual(seen, turn.events, 'onEvent saw the same events, in the same order')
     assert.deepEqual(turn.events[1], { schema: 1, event: 'future_kind', anything: [1, 2] })
@@ -34,7 +37,7 @@ test('a one-shot run resolves with the events in order and the result object, an
 
 test('a run that ends badly resolves with its status, reason and refusal principle as data', async () => {
   await withFake('refused', async (stand) => {
-    const turn = await run('write something', { command: stand.command, env: stand.env })
+    const turn = await within(run('write something', { command: stand.command, env: stand.env }), 'the run')
     assert.equal(turn.result.ok, false)
     assert.equal(turn.result.status, 4)
     assert.equal(turn.result.reason, 'refusal')
@@ -46,7 +49,7 @@ test('a run that ends badly resolves with its status, reason and refusal princip
 
 test('a reply, a message and a call target full of JSON, newlines and escapes come through whole and decide nothing', async () => {
   await withFake('hostile', async (stand) => {
-    const turn = await run('hello', { command: stand.command, env: stand.env })
+    const turn = await within(run('hello', { command: stand.command, env: stand.env }), 'the run')
     assert.equal(turn.result.reply, HOSTILE)
     assert.equal(turn.result.message, HOSTILE)
     assert.equal(turn.result.ok, true, 'the text did not close the object and set ok')
@@ -60,7 +63,7 @@ test('a reply, a message and a call target full of JSON, newlines and escapes co
 
 test('a result object split into three-byte chunks, with multi-byte characters cut in two, is read whole', async () => {
   await withFake('chunks', async (stand) => {
-    const turn = await run('hello', { command: stand.command, env: stand.env })
+    const turn = await within(run('hello', { command: stand.command, env: stand.env }), 'the run')
     assert.equal(turn.result.reply, 'héllo ✓ 🙂')
   })
 })
@@ -70,10 +73,15 @@ test('stream gives each event as it is written and then the result, and calls on
     const kinds: string[] = []
     const events: BravebotEvent[] = []
     const called: BravebotEvent[] = []
-    for await (const message of stream('go', { command: stand.command, env: stand.env, onEvent: (event) => called.push(event) })) {
-      if (message.type === 'event') events.push(message.event)
-      kinds.push(message.type === 'event' ? message.event.event : 'result')
-    }
+    await within(
+      (async () => {
+        for await (const message of stream('go', { command: stand.command, env: stand.env, onEvent: (event) => called.push(event) })) {
+          if (message.type === 'event') events.push(message.event)
+          kinds.push(message.type === 'event' ? message.event.event : 'result')
+        }
+      })(),
+      'the stream to end',
+    )
     assert.deepEqual(kinds, ['call', 'future_kind', 'usage', 'result'])
     assert.deepEqual(called, events, 'onEvent saw the events the iterator gave, in order')
   })
@@ -81,10 +89,15 @@ test('stream gives each event as it is written and then the result, and calls on
 
 test('leaving a stream early stops the process, which then ends', async () => {
   await withFake('hang', async (stand) => {
-    for await (const message of stream('go', { command: stand.command, env: stand.env })) {
-      assert.equal(message.type, 'event')
-      break
-    }
+    await within(
+      (async () => {
+        for await (const message of stream('go', { command: stand.command, env: stand.env })) {
+          assert.equal(message.type, 'event')
+          break
+        }
+      })(),
+      'the first event',
+    )
     const pid = stand.pid()
     assert.ok(pid !== undefined, 'the stand-in recorded its process id')
     await processGone(pid, 'the process to end')
@@ -111,7 +124,7 @@ test('a stderr sink that throws rejects the run, and the error is not left to es
 
 test('a run whose process ends without a result object rejects, and says how it ended', async () => {
   await withFake('no-result', async (stand) => {
-    await assert.rejects(run('x', { command: stand.command, env: stand.env }), (error: ProcessError) => {
+    await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), (error: ProcessError) => {
       assert.ok(error instanceof ProcessError)
       assert.equal(error.code, 0)
       return true
@@ -121,7 +134,7 @@ test('a run whose process ends without a result object rejects, and says how it 
 
 test('stdout that closes in the middle of a line rejects instead of giving a half result', async () => {
   await withFake('half-line', async (stand) => {
-    await assert.rejects(run('x', { command: stand.command, env: stand.env }), ProtocolError)
+    await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError)
   })
 })
 
@@ -139,7 +152,7 @@ test('a line that is not JSON rejects without repeating the line, and the proces
 })
 
 test('a command that does not exist rejects with a ProcessError', async () => {
-  await assert.rejects(run('x', { command: '/nonexistent/bravebot-for-test' }), ProcessError)
+  await assert.rejects(within(run('x', { command: '/nonexistent/bravebot-for-test' }), 'the rejection'), ProcessError)
 })
 
 test('aborting the signal stops the process and rejects', async () => {
@@ -153,7 +166,7 @@ test('aborting the signal stops the process and rejects', async () => {
 test('stderr goes to the sink as text and is never read, and without a sink it is not an error', async () => {
   await withFake('stderr', async (stand) => {
     const chunks: string[] = []
-    const turn = await run('x', { command: stand.command, env: stand.env, onStderr: (text) => chunks.push(text) })
+    const turn = await within(run('x', { command: stand.command, env: stand.env, onStderr: (text) => chunks.push(text) }), 'the run')
     assert.equal(chunks.join(''), 'progress \u2713 line\n')
     assert.equal(turn.result.reply, 'quiet')
   })
