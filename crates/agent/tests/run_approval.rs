@@ -551,6 +551,8 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         ],
         RunDecision::reject(),
     );
+    // `tr -d a` is vouched for from the start. It drops a byte, so the byte count of what the
+    // mixed line prints below shows the filter ran.
     let turned = turn_making(
         &work,
         &[
@@ -559,11 +561,11 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             run_of("echo alpha | tr alph ALPH"),
             run_of("tr alph ALPH | echo alpha"),
             run_of("echo alpha | tr alph bmqi"),
-            // An unvouched producer (`echo beta`) feeding a vouched filter (`tr alph ALPH`).
-            run_of("echo beta | tr alph ALPH"),
+            // An unvouched producer (`echo beta`) feeding a vouched filter (`tr -d a`).
+            run_of("echo beta | tr -d a"),
         ],
         &mut person,
-        Settings::none(),
+        Settings::vouching(vec![vouched_in("tr", &["-d", "a"], &work)]),
     );
 
     let lines: Vec<Vec<(String, Vec<String>)>> = turned.asked.iter().map(the_stages).collect();
@@ -577,10 +579,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         lines[3],
         [
             ("echo".to_string(), vec!["beta".to_string()]),
-            (
-                "tr".to_string(),
-                vec!["alph".to_string(), "ALPH".to_string()]
-            ),
+            ("tr".to_string(), vec!["-d".to_string(), "a".to_string()]),
         ],
         "the fourth question was not about the line whose unvouched stage comes first"
     );
@@ -611,9 +610,9 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
     assert_eq!(turned.endorsements(), (6, 6));
     assert_eq!(
         turned.programs.len(),
-        2,
-        "the vouched programs are not exactly the two the person said always to, or the one-shot \
-         yes vouched for the third stage"
+        3,
+        "the vouched programs are not exactly the one vouched at the start and the two the person \
+         said always to, or a one-shot yes vouched for a stage"
     );
     for call in 0..6 {
         assert!(
@@ -652,19 +651,22 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         newest
     );
     // The unvouched stage comes first and the vouched filter last, so a decision that rested on
-    // the last stage alone would print `betA` as text. It is asked about and quarantined: `betA`
-    // is 5 bytes with its newline, and the planner's own words never spell it.
+    // the last stage alone would print `bet` as text. It is asked about and quarantined. The
+    // filter deletes the `a` of `beta`, so what the line printed is `bet` and a newline, 4 bytes.
+    // Without the filter it would be `beta` and a newline, 5 bytes, so the count shows the filter
+    // ran.
     let first = turned.result_of(5);
     assert!(
         first.contains("It exited 0.")
             && first.contains("[ref:")
-            && first.contains("1 lines, 5 bytes, (U,priv)). Quarantined"),
+            && first.contains("1 lines, 4 bytes, (U,priv)). Quarantined"),
         "what the line with an unvouched first stage printed was not handed back as a \
-         quarantined (U,priv) reference: {first}"
+         quarantined (U,priv) reference of 4 bytes, so the filter did not run on it: {first}"
     );
     assert!(
-        !first.contains("betA"),
-        "what the line with an unvouched first stage printed reached the planner: {first}"
+        !first.contains("5 bytes") && !first.contains("(T,priv)"),
+        "what the line with an unvouched first stage printed was not filtered, or was handed \
+         over as text: {first}"
     );
 }
 
@@ -680,6 +682,9 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 /// to, so a variant that compiled to the same plan could not pass. The first answer is a yes and
 /// every later one a refusal. The control is the same pairs under a yes for both, which run:
 /// each variant is a line that works, so the refusal is the person's and not a failure.
+///
+/// The control for the refusal is the same fed call with a no for the second question: the planner
+/// is told it was refused and the file it would have written is absent.
 ///
 /// It rejects a driver that takes the yes for the first line as the answer to the next one, and
 /// one that endorses the second line without asking. The plan a person endorses is the plan
@@ -1366,6 +1371,40 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
             "{pressed:?}: what the fed line printed reached the planner: {told}"
         );
     }
+
+    // The refusal control: the producer is approved and the call fed the reference is refused,
+    // so the person's no is what stops it. The planner is told it was refused, nothing is written
+    // to the fresh output path, and the answer vouches for nothing.
+    let refused = serde_json::json!({
+        "command": "tr FIXTUREBYS fixturebys | cat > refused.txt",
+        "stdin_ref": "ref:1",
+    });
+    let mut person = Scripted::new(
+        [RunDecision::approve(), RunDecision::reject()],
+        RunDecision::reject(),
+    );
+    let turned = turn_making(
+        &work,
+        &[feed.clone(), refused],
+        &mut person,
+        Settings::none(),
+    );
+    let [_, request] = turned.asked.as_slice() else {
+        panic!("{} questions, not two", turned.asked.len());
+    };
+    assert!(request.feeds_a_reference());
+    assert!(
+        turned
+            .result_of(1)
+            .contains("refused: the user did not approve running this"),
+        "the fed call the person refused was not reported to the planner as refused: {}",
+        turned.result_of(1)
+    );
+    assert!(
+        !work.join("refused.txt").exists(),
+        "the fed call the person refused wrote its output file"
+    );
+    assert!(turned.programs.is_empty());
 
     // The vouched control: not asked without a reference, asked with one, and the label follows
     // the input.
