@@ -20,7 +20,8 @@ import shutil
 import subprocess  # nosemgrep: gitlab.bandit.B404
 import sys
 import tempfile
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -2962,6 +2963,22 @@ def field_access_checks():
     declared_raw = [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", raw_declared)]
     windows = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n")}
     windows_keys = [path for path, _number, _text, _count in check.field_sites("Holder::hop", windows)]
+    body = declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n"
+    odd = os.fsdecode(b"crates/demo/\xff.rs")
+    lookalike = "crates/demo/\ufffd.rs"
+    posix = {PurePosixPath(odd): lines_of(body), PurePosixPath(lookalike): lines_of(body)}
+    posix_keys = sorted(path for path, _number, _text, _count in check.field_sites("Holder::hop", posix))
+    gate = (
+        "pub struct Gate;\nimpl Gate {\n    pub fn open(&self) {}\n}\nuse Gate as G;\n"
+        "fn a(g: &Gate) {\n    g.open();\n    G::open(g);\n}\n"
+    )
+    gated = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(gate)}
+    gate_sites = check.guard_sites("Gate::open", gated)
+    pinned = f"crates/demo/lib.rs: {sum(count for _p, _n, _t, count in gate_sites)}"
+    stub = SimpleNamespace(rel="demo.md")
+    gate_findings = list(check.check_allowlist(stub, "Gate::open", [pinned], gate_sites))
+    gate_aliases = check.unseen_aliases("Gate", gated)
+    gate_unseen = check.unseen_spellings("Gate::open", gated)
     whole = lambda source: [
         (number, count)
         for _path, number, _text, count in check.field_sites("Holder::hop", {Path("demo.rs"): lines_of(source)})
@@ -2976,6 +2993,23 @@ def field_access_checks():
             check.field_declared(lines_of(shifted), "Holder", "hop"),
         ),
         ("a field site on a Windows path is keyed by its slash-separated path", windows_keys == ["crates/demo/lib.rs"]),
+        (
+            "two POSIX names that differ only by a non-UTF-8 byte and its replacement character get distinct field keys",
+            len(posix_keys) == 2 and posix_keys[0] != posix_keys[1],
+        ),
+        (
+            "a method guard on a Windows path is keyed by its slash-separated path",
+            {path for path, _n, _t, _c in gate_sites} == {"crates/demo/lib.rs"},
+        ),
+        ("a slash-separated pin matches a method guard read from a Windows path", gate_findings == []),
+        (
+            "an alias diagnostic for a Windows path names its slash-separated location",
+            [path for path, _n, _t, _w in gate_aliases] == ["crates/demo/lib.rs"],
+        ),
+        (
+            "an unseen spelling diagnostic for a Windows path names its slash-separated location",
+            bool(gate_unseen) and {path for path, _n, _t, _w in gate_unseen} == {"crates/demo/lib.rs"},
+        ),
         ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
     ]
 
