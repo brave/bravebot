@@ -3721,6 +3721,8 @@ desktop-chatgpt-models-compiled = Impossible de charger les modèles de ChatGPT,
 desktop-chatgpt-models-usage-limit = Impossible de charger les modèles de ChatGPT parce que le compte a atteint sa limite d'utilisation, donc réessayez plus tard.
 desktop-chatgpt-models-not-permitted = Impossible de charger les modèles de ChatGPT parce qu'OpenAI n'autorise pas ce compte à être utilisé de cette façon, donc utilisez un autre compte ou un modèle d'un autre service.
 desktop-xai-models-unreadable = Impossible de charger les modèles de xAI, donc réessayez, ou lancez { $command } dans un terminal pour vous reconnecter.
+desktop-chatgpt-models-empty = Le compte ChatGPT ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
+desktop-xai-models-empty = Le compte xAI ne propose aucun modèle que cette machine autorise, donc aucun de ses modèles ne peut être choisi.
 
 ## Ce que la fenêtre dit du compte xAI
 

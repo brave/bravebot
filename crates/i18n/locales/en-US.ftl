@@ -5053,6 +5053,10 @@ desktop-chatgpt-models-not-permitted = Could not load models from ChatGPT becaus
 # The model picker's warning for the xAI account's models, said where a sign-in is stored and its listing
 # could not be had. The window draws { $command } as code.
 desktop-xai-models-unreadable = Could not load models from xAI, so try again, or run { $command } in a terminal to sign in again.
+# Said in the window's question about the accounts' models where an account's listing was read and offered
+# no model this machine allows, so the account has no row to choose.
+desktop-chatgpt-models-empty = The ChatGPT account offers no model this machine allows, so none of its models can be chosen.
+desktop-xai-models-empty = The xAI account offers no model this machine allows, so none of its models can be chosen.
 
 ## What the desktop window says of the xAI account
 

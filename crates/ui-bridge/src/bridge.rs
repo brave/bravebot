@@ -866,7 +866,13 @@ impl Bridge {
             .ok_or_else(Failure::no_such_session)?;
         let picked = crate::models::selection(request.params.get("model"))?;
         let config = crate::settings::config(Some(&open.project), self.settings.as_deref())?;
-        let named = picked.or_else(|| open.model.clone());
+        // A session records the model its turn ran on, which is the default where nothing was
+        // picked; that is no model named, so a default the session ran on still asks.
+        let named = picked.or_else(|| {
+            open.model
+                .clone()
+                .filter(|model| model != &config.default_model)
+        });
         let in_force = named.as_deref().unwrap_or(&config.default_model);
         let serving = crate::models::serving(&config, in_force);
         Ok(

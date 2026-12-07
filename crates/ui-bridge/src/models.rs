@@ -451,12 +451,22 @@ pub fn to_start_on(config: &Config, accounts: bravebot_agent::backend::StoredAcc
             AccountModels::Offered(models) => {
                 let models = offered(models);
                 chatgpt = !models.is_empty();
+                if !chatgpt {
+                    warnings.push(account_words::Said::plain(bravebot_i18n::t!(
+                        desktop_chatgpt_models_empty
+                    )));
+                }
                 rows.extend(models.into_iter().map(|row| row_json(row, "chatgpt")));
             }
             // A sign-in that was stored when the question was decided and is absent now was found
             // to have ended while its listing was asked for.
             AccountModels::Absent => {
                 warnings.push(account_words::of_failure(AccountFailure::Ended));
+            }
+            // The question shows no built-in list, so a listing that fell back to one is said as a
+            // listing that could not be read.
+            AccountModels::Compiled(_) => {
+                warnings.extend(account_words::of_listing(&AccountModels::Unreadable));
             }
             listing => warnings.extend(account_words::of_listing(&listing)),
         }
@@ -467,6 +477,11 @@ pub fn to_start_on(config: &Config, accounts: bravebot_agent::backend::StoredAcc
             AccountModels::Offered(models) => {
                 let models = offered(models);
                 xai = !models.is_empty();
+                if !xai {
+                    warnings.push(account_words::Said::plain(bravebot_i18n::t!(
+                        desktop_xai_models_empty
+                    )));
+                }
                 rows.extend(models.into_iter().map(|row| row_json(row, "xai")));
             }
             AccountModels::Absent => {
@@ -2022,7 +2037,8 @@ mod tests {
     }
 
     /// A compiled list is not offered, as the terminal's start does not offer it: it may name a model
-    /// the account cannot reach. The picker's warning says why.
+    /// the account cannot reach. The warning is the unreadable listing's, since no built-in list is
+    /// shown.
     #[test]
     fn a_start_offers_no_compiled_row_and_says_the_listing_failed() {
         use bravebot_agent::chatgpt::AccountModels;
@@ -2031,9 +2047,11 @@ mod tests {
         assert_eq!(answer["asks"], false);
         assert_eq!(
             answer["warnings"],
-            json!([
-                "Could not load models from ChatGPT, so the list shown is built in and may name a model the account cannot reach; try again, or run bravebot auth login chatgpt in a terminal to sign in again."
-            ])
+            json!([bravebot_i18n::t!(
+                desktop_chatgpt_models_unreadable,
+                command = "bravebot auth login chatgpt"
+            )
+            .to_string()])
         );
         assert_eq!(
             answer["warningCommands"],
@@ -2073,6 +2091,40 @@ mod tests {
             answer["warningCommands"],
             json!(["bravebot auth login chatgpt"])
         );
+    }
+
+    /// An account whose listing offered nothing this machine allows says so, while the other
+    /// account's rows are still offered; and either account empty alone asks nothing.
+    #[test]
+    fn an_empty_account_says_so_beside_the_other_accounts_rows() {
+        let managed = r#"{"models": {"deny": ["denied-model"]}}"#;
+        let config = configured("the-configured-model", Some(managed));
+        let both = bravebot_agent::backend::StoredAccounts {
+            chatgpt: true,
+            xai: true,
+        };
+        let chatgpt_empty = bravebot_i18n::t!(desktop_chatgpt_models_empty).to_string();
+        let xai_empty = bravebot_i18n::t!(desktop_xai_models_empty).to_string();
+
+        scripted_account::offer(vec![account_row("denied-model")]);
+        scripted_xai::offer(vec![xai_row("xai/grok-4.5")]);
+        let answer = to_start_on(&config, both);
+        assert_eq!(answer["asks"], true);
+        assert_eq!(ids(&answer), ["xai/grok-4.5"]);
+        assert_eq!(answer["warnings"], json!([chatgpt_empty]));
+        assert_eq!(answer["warningCommands"], json!([null]));
+
+        scripted_account::offer(vec![account_row("chatgpt/gpt-a")]);
+        scripted_xai::offer(Vec::new());
+        let answer = to_start_on(&config, both);
+        assert_eq!(answer["asks"], true);
+        assert_eq!(ids(&answer), ["chatgpt/gpt-a"]);
+        assert_eq!(answer["warnings"], json!([xai_empty]));
+
+        scripted_account::offer(Vec::new());
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(answer["asks"], false);
+        assert_eq!(answer["warnings"], json!([chatgpt_empty]));
     }
 
     /// An account that is not stored is not asked: where only ChatGPT's sign-in is, the xAI listing is

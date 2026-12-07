@@ -132,6 +132,21 @@ fn a_recorded_model_is_never_asked_about() {
     );
 }
 
+/// A session that recorded the configured default ran on it without a model being named, so it
+/// still asks, as a session that recorded nothing does.
+#[test]
+fn a_recorded_default_model_is_not_a_model_named() {
+    let (mut bridge, handle, _held) = opened(Some(DEFAULT));
+    scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
+    scripted_serving::script(only_a_stored_sign_in());
+
+    let answer = start_on(&mut bridge, json!({ "session": handle }));
+
+    assert_eq!(answer["asks"], true, "{answer}");
+    assert_eq!(scripted_account::asked(), 1);
+    assert_eq!(scripted_serving::asked_about().as_deref(), Some(DEFAULT));
+}
+
 /// A stored sign-in on an unserved default, with no model named, asks with the account's rows.
 #[test]
 fn a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows() {
