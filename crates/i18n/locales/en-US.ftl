@@ -6873,6 +6873,14 @@ ui-unconfigured-body = Sign in to an account, or set up a gateway or AWS Bedrock
 ui-unconfigured-open-settings = Open Agent settings
 ui-unconfigured-continue = Continue browsing
 ui-unconfigured-details = Technical details
+# The window's question where nothing configured serves a conversation's model and a sign-in is
+# stored: the account's models are listed under the start heading, and Use picks the one selected.
+ui-pick-account-model-title = Choose a model for this conversation
+ui-pick-account-model-subtitle = No configured service serves this conversation's model.
+ui-pick-account-model-use = Use
+ui-pick-account-model-not-now = Not now
+# Said after a pick in that dialog. The name is the model's.
+ui-pick-account-model-picked = This conversation will use { $name }. The model picker changes it.
 
 # The line under a reply whose turn recalled earlier messages, and its rows (RETRIEVE-27)
 ui-recalled-title = { $count ->

@@ -1,0 +1,93 @@
+import type { ModelOption, StartOnAnswer } from '../shared/protocol'
+
+/** What `shouldAsk` reads of a conversation. */
+export interface AskedConversation {
+  handle: string
+  bot: { slug: string } | null
+  running: boolean
+  modelPicked?: boolean
+}
+
+/**
+ * Whether to ask the bridge (`models.startOn`) which of the stored accounts' models a conversation
+ * uses. Never for a bot's conversation, whose model the bot names; never while a turn runs; never
+ * where the person picked a model; and never for a conversation the person already declined to
+ * pick for since the accounts last changed.
+ */
+export function shouldAsk(live: AskedConversation | null | undefined, declined: ReadonlySet<string>): boolean {
+  if (!live) return false
+  if (live.bot) return false
+  if (live.running) return false
+  if (live.modelPicked) return false
+  return !declined.has(live.handle)
+}
+
+/**
+ * The conversations the person answered "Not now" for, kept only while the accounts stay as they
+ * were. A new sign-in changes `revision`, and every conversation is asked again, as a new start of
+ * the terminal is.
+ */
+export class Declined {
+  private revision: number
+  private handles = new Set<string>()
+
+  constructor(revision: number) {
+    this.revision = revision
+  }
+
+  /** The handles declined under `revision`; an earlier revision's are forgotten. */
+  at(revision: number): ReadonlySet<string> {
+    if (revision !== this.revision) {
+      this.revision = revision
+      this.handles = new Set()
+    }
+    return this.handles
+  }
+
+  add(revision: number, handle: string): void {
+    this.at(revision)
+    this.handles.add(handle)
+  }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+const isCommands = (value: unknown): value is (string | null)[] =>
+  Array.isArray(value) && value.every((item) => item === null || typeof item === 'string')
+
+function parseRow(value: unknown): ModelOption | null {
+  if (!isObject(value)) return null
+  const { id, name, provider, providerKey, readsEffort, premium, contextWindow, capabilities } = value
+  if (typeof id !== 'string' || !id || typeof name !== 'string' || typeof provider !== 'string') return null
+  if (typeof providerKey !== 'string' || typeof readsEffort !== 'boolean' || typeof premium !== 'boolean') return null
+  if (contextWindow !== null && typeof contextWindow !== 'number') return null
+  if (capabilities !== undefined && !isStrings(capabilities)) return null
+  return { id, name, provider, providerKey, readsEffort, premium, contextWindow, ...(capabilities ? { capabilities } : {}) }
+}
+
+/**
+ * The bridge's answer to `models.startOn`, or `null` where it is not one. An answer that asks has
+ * a heading and at least one row, and every row has the shape `models.list` gives.
+ */
+export function parseStartOn(answer: unknown): StartOnAnswer | null {
+  if (!isObject(answer) || typeof answer.asks !== 'boolean') return null
+  const warnings = answer.warnings ?? []
+  if (!isStrings(warnings)) return null
+  const commands = answer.warningCommands
+  if (commands !== undefined && !isCommands(commands)) return null
+  const warningCommands = commands ? { warningCommands: commands } : {}
+  if (!answer.asks) return { asks: false, warnings, ...warningCommands }
+  if (typeof answer.heading !== 'string' || !answer.heading) return null
+  if (!Array.isArray(answer.rows) || answer.rows.length === 0) return null
+  const rows: ModelOption[] = []
+  for (const value of answer.rows) {
+    const row = parseRow(value)
+    if (!row) return null
+    rows.push(row)
+  }
+  return { asks: true, heading: answer.heading, rows, warnings, ...warningCommands }
+}
