@@ -3578,8 +3578,10 @@ listing found ended is said to have ended, with the routes, and is not said to b
 **The desktop window asks the same question per conversation.** Where a stored sign-in is all that is
 configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
 in it, and none recorded by its session other than the configured default, which a session that ran on the
-default records without a model being named), the window lists the rows above, from the same test and with the
-same sentences for an account that offered none, in a dialog with no row chosen. It asks when such a
+default records without a model being named), the window lists the rows above, from the same test, in the same
+order and under the same heading, in a dialog with no row chosen. An account that offered none is said in the
+window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
+back to the compiled names is said as one that could not be read. It asks when such a
 conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
 a bot's conversation, whose model the bot names, or while a turn runs. Use applies the chosen row to that
 conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick
