@@ -40,7 +40,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
 import { CrashReportsNotice } from './components/CrashReportsNotice'
 import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/update'
-import { pickModel, reopenedModel } from './models'
+import { earlierPickedModel, pickModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
 import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
@@ -355,10 +355,12 @@ export function App(): React.JSX.Element {
         id: summary.id,
       })
       if (bot) setConversation(conversationKey(summary.directory, summary.id), { botSlug: bot.slug })
+      // A pick an earlier build stored for this conversation alone, which it reopens on (COMPAT-001).
+      const earlier = bot ? null : earlierPickedModel(summary.directory, summary.id)
       setLive(newLive({
         handle: opened.session,
         staging: restaged(undefined, conversationPreferences(conversationKey(summary.directory, summary.id)).folded),
-        ...reopenedModel(bot?.model, opened.model),
+        ...reopenedModel(bot?.model, earlier, opened.model),
         summary: {
           id: summary.id,
           title: opened.record.title,
@@ -395,8 +397,9 @@ export function App(): React.JSX.Element {
         context: opened.context,
         rewind: opened.rewind ?? [],
       }))
-      // A bot's own model outranks the pick, so a pick set aside says nothing about a bot's chat.
-      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, bot?.model ? null : opened.modelSetAside].filter(Boolean) as string[]
+      // A bot's own model, or a pick stored for this conversation, outranks the recorded pick, so a
+      // recorded pick set aside says nothing about that chat.
+      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, bot?.model || earlier ? null : opened.modelSetAside].filter(Boolean) as string[]
       setProblem(notes.length ? notes.join(' · ') : null)
     } catch (error) {
       setProblem(String(error))
