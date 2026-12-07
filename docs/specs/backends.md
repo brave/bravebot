@@ -3415,9 +3415,11 @@ model that a configured service serves does not read either file.
 
 **A Bedrock account with no model is told apart too, and says which setting is missing.** Where the
 switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
-the start and the one-shot run are refused with the sentence `bravebot auth login bedrock` says for the
-same configuration, from the same catalog message: no AWS account is configured for Bedrock, set the
-region and a model in one of the tier variables, or run `bravebot auth login import`. A gateway block
+the start and the one-shot run are refused with a sentence that names the missing model and no other
+setting: Bedrock is turned on but no model is configured for it, set a model in one of the tier
+variables, or run `bravebot auth login import`. The region is not asked for, since a valid region is
+what puts a start in this state. `bravebot auth login bedrock` says the longer sentence that also asks
+for the region, because it is also said where the region is missing. A gateway block
 is a `provider` block that is not an AWS account, as `Config::provider_for` takes it, so a named
 `amazon-bedrock` block beside the empty tier account does not stand for one. An endpoint left blank,
 which a build with nothing baked in has beside a Bedrock account, is not somebody's own deployment,
@@ -3530,9 +3532,9 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
-`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured`
 `verified-by: bravebot_cli::running::doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
-`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured`
 `verified-by: bravebot_agent::advisor::an_advisor_call_with_bedrock_on_and_no_tier_model_is_answered_as_not_served`
 `verified-by: bravebot_agent::compact::a_summary_model_with_bedrock_on_and_no_tier_model_is_refused_as_not_served`
 `verified-by: bravebot_cli::main::a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run`

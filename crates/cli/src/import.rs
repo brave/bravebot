@@ -146,7 +146,7 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
             ));
         }
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-            return Some(fail(Ending::Configuration, crate::auth::no_aws_account()));
+            return Some(fail(Ending::Configuration, crate::auth::no_bedrock_model()));
         }
         bravebot_agent::backend::Serving::NothingConfigured {
             a_service_is_configured,
@@ -288,7 +288,7 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
             crate::model::unconfigured_service(&model, &id),
         )),
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-            Start::Ended(fail(Ending::Configuration, crate::auth::no_aws_account()))
+            Start::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
         }
         bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
     }

@@ -354,7 +354,7 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
             None,
         )),
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-            Some(crate::auth::no_aws_account())
+            Some(crate::auth::no_bedrock_model())
         }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             Some(managed_refusal(model, file.as_deref(), why))

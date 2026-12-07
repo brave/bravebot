@@ -1221,7 +1221,7 @@ fn report_serving(config: &Config, ending: &mut Ending) {
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
             *ending = ends_on(*ending, Ending::Configuration);
             println!();
-            println!("{}", crate::auth::no_aws_account());
+            println!("{}", crate::auth::no_bedrock_model());
         }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             *ending = ends_on(*ending, Ending::Configuration);

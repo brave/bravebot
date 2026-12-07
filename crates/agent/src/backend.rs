@@ -1074,8 +1074,9 @@ fn serving_with(
     }
 
     // A Bedrock account that holds no model and has no gateway beside it is the half-configured
-    // case: the person turned the switch on and set a region, and the sentence for it is the one
-    // `bravebot auth` says for that account.
+    // case: the person turned the switch on and set a valid region, and the sentence for it names
+    // the missing model alone. `Bedrock::from_lookup` returns no account for a missing or invalid
+    // region, so the region is not what is left to set here.
     //
     // A gateway is a `provider` block that is not an AWS account, as [`Config::provider_for`] takes
     // it: a named Bedrock account beside the empty tier account is no service for a Brave model.

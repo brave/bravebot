@@ -1879,15 +1879,28 @@ fn listed<'n>(names: impl Iterator<Item = &'n str>) -> String {
     names.map(printable).collect::<Vec<_>>().join(", ")
 }
 
-/// What is said where the Bedrock switch is on and no tier names a model.
+/// What `auth` says where no AWS account is configured: no valid region, and no tier naming a
+/// model, so the region is among the settings to make.
 ///
-/// One place for it, since `auth`, a one-shot run and a session start each say it and the three
-/// would otherwise build the arguments three times
-/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)).
-pub(crate) fn no_aws_account() -> String {
+/// One place for it, since `auth login bedrock` and `auth status` each say it and would otherwise
+/// build the arguments twice.
+fn no_aws_account() -> String {
     t!(
         auth_no_aws_account,
         region = env_var::AWS_REGION,
+        tiers = listed(Tier::ALL.into_iter().map(Tier::env_var))
+    )
+    .to_string()
+}
+
+/// What is said where the Bedrock switch is on, the region is valid and no tier names a model.
+///
+/// Only the model is missing, so the region is not among the settings it asks for. One place for
+/// it, since a one-shot run, a session start, an import and `doctor` each say it
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)).
+pub(crate) fn no_bedrock_model() -> String {
+    t!(
+        bedrock_no_tier_model,
         tiers = listed(Tier::ALL.into_iter().map(Tier::env_var))
     )
     .to_string()

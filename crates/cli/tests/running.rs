@@ -347,16 +347,19 @@ const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 7] = [
     ("AWS_PROFILE", "a-profile-no-machine-has"),
 ];
 
-const NO_AWS_ACCOUNT: &str = "no AWS account is configured for Bedrock: set AWS_REGION and a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL";
+/// What a start says where Bedrock is on with a valid region and no tier model: the model is the
+/// missing setting, and the region is not asked for.
+const NO_BEDROCK_MODEL: &str = "Bedrock is turned on, but no model is configured for it: set a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, or run bravebot auth login import where Claude Code or opencode uses one";
 
-/// BACKEND-39: a one-shot run with the Bedrock switch on, a region and no tier model is stopped
-/// before any request and says which setting is missing, with the sentence `bravebot auth` says.
-/// A person told only that no service is configured would not learn that the tier variables are
-/// what to set.
+/// BACKEND-39: a one-shot run with the Bedrock switch on, a valid region and no tier model is
+/// stopped before any request and names the tier variables as what is missing. The region is a
+/// prerequisite of this state, so it is not asked for again. A person told only that no service is
+/// configured would not learn that the tier variables are what to set.
 ///
 /// Rejects a `serving` that leaves this case as `NothingConfigured`, whose text names neither
-/// Bedrock nor the tiers, and a front end that words the answer from a copy of the sentence instead
-/// of the catalog message.
+/// Bedrock nor the tiers, a front end that words the answer from a copy of the sentence instead of
+/// the catalog message, and the sentence `bravebot auth login bedrock` says for a missing account,
+/// which tells a person with a valid region to set it.
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-one-shot");
@@ -365,40 +368,29 @@ fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missin
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains(NO_AWS_ACCOUNT), "{stderr}");
+    assert!(stderr.contains(NO_BEDROCK_MODEL), "{stderr}");
+    assert!(
+        !stderr.contains("AWS_REGION"),
+        "the region is valid, so it is not asked for: {stderr}"
+    );
     assert!(
         !stderr.contains("no model service is configured yet"),
         "{stderr}"
     );
 
-    // The whole diagnostic is what `auth login bedrock` says where no account is configured, in the
-    // language in force, so a copy of the English prefix, or a catalog that drops the import remedy,
-    // differs from it. The reference run has no switch and no profile, so it reaches that message.
-    for locale in ["en-US", "fr"] {
-        let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
-        environment.push(("BRAVEBOT_LOCALE", locale));
-        let (_, run_said) = said(&bravebot(&scratch.path, &environment, &["-p", "say hi"]));
-        let mut nothing = NOTHING_CONFIGURED.to_vec();
-        nothing.push(("BRAVEBOT_LOCALE", locale));
-        let (_, auth_said) = said(&bravebot(
-            &scratch.path,
-            &nothing,
-            &["auth", "login", "bedrock"],
-        ));
-        assert!(
-            !auth_said.trim().is_empty() && run_said.contains(auth_said.trim()),
-            "{locale}: the run does not say what auth login bedrock says:\n{run_said}\n{auth_said}"
-        );
-        assert!(
-            run_said.contains("bravebot auth login import"),
-            "{locale}: the import remedy is missing: {run_said}"
-        );
-    }
+    // The French catalog says the same: the tiers and the import remedy, and no region to set.
+    let mut in_french = BEDROCK_WITHOUT_A_TIER.to_vec();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (_, french) = said(&bravebot(&scratch.path, &in_french, &["-p", "say hi"]));
+    assert!(french.contains("aucun modèle n'est configuré"), "{french}");
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(french.contains("bravebot auth login import"), "{french}");
+    assert!(!french.contains("AWS_REGION"), "{french}");
 }
 
-/// BACKEND-39, CLI-7: `doctor` with the Bedrock switch on, a region, no tier model and Brave's
-/// endpoint says which setting is missing with the sentence `bravebot auth` says, and fails with
-/// the status of a configuration this build cannot use. With a tier model it is not told that.
+/// BACKEND-39, CLI-7: `doctor` with the Bedrock switch on, a valid region, no tier model and
+/// Brave's endpoint names the tier variables as what is missing, and fails with the status of a
+/// configuration this build cannot use. With a tier model it is not told that.
 ///
 /// Rejects `report_serving` leaving `BedrockWithoutAModel` unreported (no sentence, a passing
 /// status) and one that words it from a copy of the sentence.
@@ -409,7 +401,8 @@ fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
-    assert!(stdout.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stdout.contains("AWS_REGION"), "{stdout}{stderr}");
     for tier in [
         "ANTHROPIC_DEFAULT_OPUS_MODEL",
         "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -422,13 +415,13 @@ fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     with_a_tier.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
     let output = bravebot(&scratch.path, &with_a_tier, &["doctor"]);
     let (stdout, stderr) = said(&output);
-    assert!(!stdout.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
-    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(!stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
 }
 
-/// BACKEND-39: the terminal start with the Bedrock switch on, a region and no tier model ends
-/// before a session opens and says which setting is missing, with the sentence `bravebot auth`
-/// says. A session that opened would send a turn that ends as unconfigured, after the person typed
+/// BACKEND-39: the terminal start with the Bedrock switch on, a valid region and no tier model
+/// ends before a session opens and names the tier variables as what is missing. A session that
+/// opened would send a turn that ends as unconfigured, after the person typed
 /// a prompt.
 ///
 /// Rejects a start that opens the session, and one that says the line for a service configured
@@ -441,21 +434,21 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_miss
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
-    assert!(transcript.contains(NO_AWS_ACCOUNT), "{transcript}");
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
     assert!(
         !transcript.contains("nothing here was configured to send the request"),
         "{transcript}"
     );
 }
 
-/// BACKEND-39: the terminal start with a tier model set is not told that no AWS account is
+/// BACKEND-39: the terminal start with a tier model set is not told that no Bedrock model is
 /// configured, and gets the line for a service configured while the model in force is Brave's own.
 ///
 /// Rejects a terminal start that answers the Bedrock sentence for every Bedrock switch, whatever the
 /// tier variables hold.
 #[cfg(unix)]
 #[test]
-fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
+fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured() {
     let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
@@ -463,7 +456,7 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
-    assert!(!transcript.contains(NO_AWS_ACCOUNT), "{transcript}");
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
     assert!(
         transcript.contains("A service is configured, but the model in force is one of Brave's"),
         "{transcript}"
@@ -490,7 +483,7 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
     let unnamed = bravebot(&scratch.path, &environment, &["-p", "say hi"]);
     let (stdout, stderr) = said(&unnamed);
     assert_eq!(unnamed.status.code(), Some(3), "{stdout}{stderr}");
-    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(
         stderr.contains("A service is configured, but the model in force is one of Brave's"),
         "{stdout}{stderr}"
@@ -505,7 +498,7 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
     // Past the check for a missing account and into Bedrock, whose credentials come from the AWS
     // CLI: the stand-in has no session for `lapsed`, so the run ends on that account's own failure.
     assert_eq!(named.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(!stderr.contains(NO_AWS_ACCOUNT), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(
         !stderr.contains("no model service is configured"),
         "{stdout}{stderr}"
@@ -10425,7 +10418,7 @@ fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_th
         .find("imported what Claude Code configured")
         .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
     let refusal = transcript
-        .find("no AWS account is configured for Bedrock")
+        .find("Bedrock is turned on, but no model is configured for it")
         .unwrap_or_else(|| panic!("the refusal for a missing tier was not shown: {transcript}"));
     assert!(said_written < refusal, "{transcript}");
     assert!(

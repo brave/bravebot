@@ -1144,6 +1144,8 @@ auth-which-way = Laquelle ? Tapez son numéro ou son nom, ou rien pour arrêter 
 auth-not-a-listed-way = { $answer } n'est pas l'une des façons listées
 auth-no-aws-account =
     aucun compte AWS n'est configuré pour Bedrock : définissez { $region } et un modèle dans l'une des variables { $tiers }, ou lancez bravebot auth login import si Claude Code ou opencode en utilise un
+bedrock-no-tier-model =
+    Bedrock est activé, mais aucun modèle n'est configuré pour lui : définissez un modèle dans l'une des variables { $tiers }, ou lancez bravebot auth login import si Claude Code ou opencode en utilise un
 auth-bedrock-off =
     { $switch } a une autre valeur que 1, ce qui désactive Bedrock, et aucun bloc provider amazon-bedrock ne nomme de compte AWS
 auth-bedrock-pinned-off =
