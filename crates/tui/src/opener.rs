@@ -1774,11 +1774,48 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(60))
             .unwrap_or_else(|_| {
                 // The thread that waits on the program is stuck and still owns the handle, so
-                // the program is ended by its id from here before the test fails.
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &id.to_string()])
-                    .output();
-                panic!("a command with a deadline of 500ms was waited on for 60s")
+                // the program is ended by its id from here before the test fails. The cleanup
+                // has a deadline of its own, so a `taskkill` that stalls cannot keep the test
+                // from reporting the timeout, and a cleanup that fails is named in the report.
+                let cleanup = (|| -> Result<(), String> {
+                    let mut killer = std::process::Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &id.to_string()])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map_err(|error| format!("taskkill was not started: {error}"))?;
+                    let cleanup_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    loop {
+                        match killer.try_wait() {
+                            Ok(Some(status)) if status.success() => return Ok(()),
+                            Ok(Some(status)) => {
+                                return Err(format!("taskkill exited with {status}"));
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                let _ = killer.kill();
+                                let _ = killer.wait();
+                                return Err(format!("taskkill was not polled: {error}"));
+                            }
+                        }
+                        if std::time::Instant::now() >= cleanup_deadline {
+                            let _ = killer.kill();
+                            let _ = killer.wait();
+                            return Err("taskkill did not end within 5s".to_string());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                })();
+                match cleanup {
+                    Ok(()) => {
+                        panic!("a command with a deadline of 500ms was waited on for 60s")
+                    }
+                    Err(problem) => panic!(
+                        "a command with a deadline of 500ms was waited on for 60s; the cleanup of process {id} failed: {problem}"
+                    ),
+                }
             });
         if let Err(problem) = ended {
             panic!("{problem}");
