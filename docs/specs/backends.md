@@ -3417,7 +3417,10 @@ model that a configured service serves does not read either file.
 switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
 the start and the one-shot run are refused with a sentence that names the missing model and no other
 setting: Bedrock is turned on but no model is configured for it, set a model in one of the tier
-variables, or run `bravebot auth login import`. The region is not asked for, since a valid region is
+variables, or run `bravebot auth login import`. A terminal start that can ask, with a named
+`amazon-bedrock` block that lists models beside the empty tier account, asks which of them to use
+first, as the paragraph on a Bedrock or gateway block says, and is refused with this sentence where that is declined or
+the block lists none. The region is not asked for, since a valid region is
 what puts a start in this state. `bravebot auth login bedrock` says the longer sentence that also asks
 for the region, because it is also said where the region is missing. A gateway block
 is a `provider` block that is not an AWS account, as `Config::provider_for` takes it, so a named
@@ -3473,6 +3476,14 @@ asked about and not read, so the question is about the block's services alone. A
 names no models is asked for its listing, and one that cannot be asked offers nothing, so the start
 goes on to the refusal that names the `model` key. A one-shot run, a start that names a model and
 `doctor` ask nothing.
+
+**The Bedrock account with no tier model is asked about too.** Where the switch is on, the region is
+valid and no tier variable names a model, an unnamed terminal start that a person can be asked on offers
+the models of a named `amazon-bedrock` block beside the empty tier account, where that block lists at
+least one model that the machine-level layer allows. The question is the one above, answered, recorded and
+declined as above. A decline, an answer that is not the number of a row, and a block that lists no model
+go on to the refusal that names the tier variables, and nothing is recorded. A pick is put in force and
+the start opens on it.
 
 The refusal is the configuration ending of [CLI-6](cli.md#CLI-6) rather than a status of its own.
 
@@ -3532,6 +3543,7 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model`
 `verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
 `verified-by: bravebot_cli::running::doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
 `verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured`
