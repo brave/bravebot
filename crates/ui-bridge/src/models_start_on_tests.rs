@@ -46,11 +46,9 @@ fn opened(recorded: Option<&str>) -> (Bridge, String, [tempfile::TempDir; 2]) {
     (bridge, handle, [project, settings])
 }
 
-fn start_on(bridge: &mut Bridge, params: Value) -> Value {
+fn start_on(bridge: &mut Bridge, params: &Value) -> Value {
     let line = json!({ "id": 1, "method": "models.startOn", "params": params }).to_string();
-    bridge
-        .dispatch(&Request::parse(&line).unwrap())
-        .expect("answered")
+    bridge.dispatch(&Request::parse(&line).unwrap()).unwrap()
 }
 
 /// What a stored ChatGPT sign-in with nothing else configured is, for a model nothing serves.
@@ -82,7 +80,7 @@ fn a_served_model_is_not_asked_about_and_no_account_is_asked() {
     scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
     scripted_serving::script(Serving::Configured);
 
-    let answer = start_on(&mut bridge, json!({ "session": handle }));
+    let answer = start_on(&mut bridge, &json!({ "session": handle }));
 
     assert_eq!(answer, json!({ "asks": false }));
     assert_eq!(scripted_account::asked(), 0, "the account was asked");
@@ -103,7 +101,7 @@ fn a_named_model_is_never_asked_about() {
 
     let answer = start_on(
         &mut bridge,
-        json!({ "session": handle, "model": "a-picked-model" }),
+        &json!({ "session": handle, "model": "a-picked-model" }),
     );
 
     assert_eq!(answer, json!({ "asks": false }));
@@ -122,7 +120,7 @@ fn a_recorded_model_is_never_asked_about() {
     scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
     scripted_serving::script(only_a_stored_sign_in());
 
-    let answer = start_on(&mut bridge, json!({ "session": handle }));
+    let answer = start_on(&mut bridge, &json!({ "session": handle }));
 
     assert_eq!(answer, json!({ "asks": false }));
     assert_eq!(scripted_account::asked(), 0, "the account was asked");
@@ -140,7 +138,7 @@ fn a_recorded_default_model_is_not_a_model_named() {
     scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
     scripted_serving::script(only_a_stored_sign_in());
 
-    let answer = start_on(&mut bridge, json!({ "session": handle }));
+    let answer = start_on(&mut bridge, &json!({ "session": handle }));
 
     assert_eq!(answer["asks"], true, "{answer}");
     assert_eq!(scripted_account::asked(), 1);
@@ -154,17 +152,17 @@ fn a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows() {
     scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
     scripted_serving::script(only_a_stored_sign_in());
 
-    let answer = start_on(&mut bridge, json!({ "session": handle }));
+    let answer = start_on(&mut bridge, &json!({ "session": handle }));
 
     assert_eq!(answer["asks"], true, "{answer}");
     assert_eq!(scripted_account::asked(), 1);
-    let ids: Vec<&str> = answer["rows"]
+    let ids: Vec<Option<&str>> = answer["rows"]
         .as_array()
-        .expect("rows")
+        .unwrap()
         .iter()
-        .map(|row| row["id"].as_str().expect("an id"))
+        .map(|row| row["id"].as_str())
         .collect();
-    assert_eq!(ids, ["chatgpt/gpt-5.5"]);
+    assert_eq!(ids, [Some("chatgpt/gpt-5.5")]);
     assert!(answer["heading"].as_str().is_some_and(|h| !h.is_empty()));
 }
 
@@ -174,8 +172,9 @@ fn an_unknown_session_is_refused() {
     let (mut bridge, _handle, _held) = opened(None);
     let line =
         json!({ "id": 1, "method": "models.startOn", "params": { "session": "nope" } }).to_string();
-    let failure = bridge
+    let code = bridge
         .dispatch(&Request::parse(&line).unwrap())
-        .expect_err("refused");
-    assert_eq!(failure.code, ErrorCode::NoSuchSession);
+        .err()
+        .map(|failure| failure.code);
+    assert_eq!(code, Some(ErrorCode::NoSuchSession), "refused");
 }
