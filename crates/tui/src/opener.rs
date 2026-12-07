@@ -1715,25 +1715,38 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
-        let mut quick = std::process::Command::new("cmd");
-        quick.args(["/c", "exit 3"]);
-        let status = crate::testutil::status_within(
-            &mut quick,
-            std::time::Duration::from_secs(60),
-            "a quick command",
-        );
+        // The quick command is waited on from a thread, so a helper that does not return for it
+        // fails this test at a deadline of its own, named for this check, and does not stall the
+        // run before the second check starts.
+        let (quick_sender, quick_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut quick = std::process::Command::new("cmd");
+            quick.args(["/c", "exit 3"]);
+            let status = crate::testutil::status_within(
+                &mut quick,
+                std::time::Duration::from_secs(60),
+                "a quick command",
+            );
+            let _ = quick_sender.send(status);
+        });
+        let status = quick_receiver
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .unwrap_or_else(|error| panic!("no status for the quick command in 120s: {error}"));
         assert_eq!(status.code(), Some(3));
 
-        let started = std::time::Instant::now();
+        // The test starts the program that never ends and keeps its id, so that the test thread
+        // can end exactly that program if the thread that waits on it stalls.
+        let mut never = std::process::Command::new("ping");
+        never
+            .args(["-n", "600", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = never.spawn().expect("ping started");
+        let id = child.id();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut never = std::process::Command::new("ping");
-            never
-                .args(["-n", "600", "127.0.0.1"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            let mut child = never.spawn().expect("ping started");
+            let entered = std::time::Instant::now();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::testutil::wait_within(
                     &mut child,
@@ -1741,6 +1754,7 @@ mod tests {
                     "a command that never ends",
                 )
             }));
+            let waited = entered.elapsed();
             // `child` is still held here, so the same handle that started the program reports
             // whether it ended. Only `Ok(Some(_))` is proof that it ended: a program still
             // running (`Ok(None)`) and a failed query (`Err`) both fail the test, and the
@@ -1754,11 +1768,18 @@ mod tests {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            let _ = sender.send((result, ended));
+            let _ = sender.send((result, waited, ended));
         });
-        let (failed, ended) = receiver
+        let (failed, waited, ended) = receiver
             .recv_timeout(std::time::Duration::from_secs(60))
-            .unwrap_or_else(|_| panic!("a command with a deadline of 500ms was waited on for 60s"));
+            .unwrap_or_else(|_| {
+                // The thread that waits on the program is stuck and still owns the handle, so
+                // the program is ended by its id from here before the test fails.
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &id.to_string()])
+                    .output();
+                panic!("a command with a deadline of 500ms was waited on for 60s")
+            });
         if let Err(problem) = ended {
             panic!("{problem}");
         }
@@ -1769,10 +1790,13 @@ mod tests {
                 .cloned()
                 .unwrap_or_default(),
         };
+        // The wait is timed from the thread's entry to the call, so the 60 second bound above is
+        // only the failsafe. A deadline of 500ms is enforced late if it takes more than the
+        // deadline plus 10 seconds of scheduling.
+        let late = std::time::Duration::from_millis(500) + std::time::Duration::from_secs(10);
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(60),
-            "the wait took {:?}",
-            started.elapsed()
+            waited >= std::time::Duration::from_millis(500) && waited < late,
+            "a deadline of 500ms ended the wait after {waited:?}"
         );
         assert!(
             message.contains("a command that never ends did not end within 500ms"),
