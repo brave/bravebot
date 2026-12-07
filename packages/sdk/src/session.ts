@@ -11,8 +11,9 @@ import type { BravebotEvent, ExitInfo, InputRefusedEvent, Positions, QuestionEve
  *
  * The session sends lines and reads lines. It decides nothing from what the process writes except
  * the envelope: whether a line is an event or a result, for an event named `question` its `id`,
- * which an answer must name, and for an event named `input_refused` its line number, which says
- * which line it sent was not taken.
+ * which an answer must name and the number of its questions, which fixes how many empty arrays a
+ * decline carries, and for an event named `input_refused` its line number, which says which line it
+ * sent was not taken.
  */
 export class Session {
   readonly #running: ReturnType<typeof start>

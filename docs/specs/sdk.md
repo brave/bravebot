@@ -118,8 +118,9 @@ not default to it.
 Each line of standard output is one JSON object. A line with an `event` field is an event, and the
 field must be a string. A line without one is the result object that ends a run or a turn, and its
 `ok` must be a boolean and its `status` a number. For an event named `question` the
-library also reads its number, which an answer must name, and for an event named `input_refused` its
-line number, which says which line the session sent was not taken. It reads nothing else to decide anything:
+library also reads its number, which an answer must name, and how many questions it holds, which
+fixes how many empty arrays a decline carries ([SDK-6](#SDK-6)), and for an event named
+`input_refused` its line number, which says which line the session sent was not taken. It reads nothing else to decide anything:
 `reply`, `message`, `target`, `reason`, the words of a question, a refusal's text and every
 field it does not know are handed to the caller whole, as the strings the command line wrote.
 The `target` of a call, the `reply` of a result and a question's words can hold text from outside
