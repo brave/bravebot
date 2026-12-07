@@ -9,7 +9,7 @@ evidence, and this file is updated when a change materially moves the status bel
 
 The design is merged. Slice 1 is merged. Slices 2a through 7 are on `bots/slices-2a-to-5`, in
 https://github.com/brave/bravebot/pull/4410. The stacked pull requests for slices 2a through 5 are
-closed. Slices 8 to 11 are not built.
+closed. Slices 8 to 10 are not built.
 The design is
 [design/bots-layer.md](design/bots-layer.md) and the clauses are [specs/bots.md](specs/bots.md),
 which is `proposed`. The clauses and the slices below agree with the design.
@@ -145,8 +145,7 @@ archive and the line under the list for a failed write are slice 4. Tab between 
 pane. The session that Enter on a bot begins is slice 7. The `bots-none` line names the desktop app and
 changes when the terminal can make a bot.
 
-Rebased onto main. `MOVABLE` is 16 where the session can be suspended and 15 where it cannot:
-upstream already had `todos` and `outputs`, and this slice adds `panes` on `alt-p`. `Start` has
+Rebased onto main. `MOVABLE` is 17 where the session can be suspended and 16 where it cannot. `Start` has
 `Prefilling`, which `begin_session` and `beginning_of` match beside `Start::Layout`. `--resume` opens
 the Sessions screen over a session, so the bots layout is the phase with no session. `/diff` is the
 command that opens the files state, and the bots layout refuses it the way it refuses `/panel`.

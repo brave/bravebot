@@ -2,7 +2,7 @@
 //! that name into no record (BOT-10).
 
 use super::{Unusable, definition_named};
-use crate::state::Session;
+use crate::state::{ConversationAt, Session};
 use bravebot_agent::Workspace;
 use bravebot_agent::bots;
 use bravebot_core::permissions::Permissions;
@@ -27,7 +27,7 @@ pub(super) struct Opened {
 pub(super) enum Departure {
     Bot {
         slug: String,
-        conversation: Option<String>,
+        conversation: Option<crate::state::ConversationAt>,
         workspace: Workspace,
         sandbox: crate::sandbox_command::Sandboxed,
     },
@@ -41,7 +41,7 @@ pub(super) enum Departure {
 pub(super) fn open(
     workspace: &mut Workspace,
     slug: &str,
-    conversation: Option<&str>,
+    conversation: Option<&ConversationAt>,
 ) -> Result<Opened, String> {
     if bravebot_core::incognito::engaged() {
         return Err(t!(bots_incognito).to_string());
@@ -54,12 +54,16 @@ pub(super) fn open(
         return Err(t!(bots_no_such_bot, slug = slug).to_string());
     };
     let folder = match conversation {
-        Some(id) => row
-            .conversations
-            .iter()
-            .find(|each| each.id == id)
-            .map(|each| each.directory.clone())
-            .unwrap_or_else(|| row.home.clone()),
+        Some(chosen) => {
+            let Some(found) = row
+                .conversations
+                .iter()
+                .find(|each| each.id == chosen.id && each.directory == chosen.directory)
+            else {
+                return Err(t!(bots_conversation_gone).to_string());
+            };
+            found.directory.clone()
+        }
         None => row.home.clone(),
     };
     if folder == row.home
@@ -68,7 +72,7 @@ pub(super) fn open(
         return Err(refused.to_string());
     }
     let needs_migration = row.definition.is_none();
-    let resume = conversation.and_then(|id| sessions::load(Path::new(&folder), id));
+    let resume = conversation.and_then(|chosen| sessions::load(Path::new(&folder), &chosen.id));
     let map = resume
         .as_ref()
         .and_then(|record| record.trust_map(Path::new(&folder)));
@@ -670,6 +674,153 @@ mod tests {
             let _ = std::fs::remove_dir(&path);
         }
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The same id can be recorded in two directories, and opening one uses the directory that was chosen.
+    #[test]
+    fn opening_the_chosen_directory_when_two_conversations_share_an_id() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bot-open-pair");
+        let _ = std::fs::remove_dir_all(&root);
+        let first = root.join("first");
+        let second = root.join("second");
+        let home = root.join("home");
+        let elsewhere = root.join("elsewhere");
+        for path in [&first, &second, &home, &elsewhere] {
+            std::fs::create_dir_all(path).expect("a directory");
+        }
+        let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
+        let first_text = text(&first);
+        let second_text = text(&second);
+        write_bots(serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": text(&home),
+            "conversations": [
+                {"id": "same", "directory": first_text},
+                {"id": "same", "directory": second_text},
+            ],
+        }]));
+        let at = |directory: &str| crate::state::ConversationAt {
+            id: "same".to_string(),
+            directory: directory.to_string(),
+        };
+
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let opened =
+            super::open(&mut workspace, "keeper", Some(&at(&second_text))).expect("the second");
+        assert_eq!(opened.folder, second_text);
+
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let opened =
+            super::open(&mut workspace, "keeper", Some(&at(&first_text))).expect("the first");
+        assert_eq!(opened.folder, first_text);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A chosen pair the row no longer lists does not start the session in the bot's home.
+    #[test]
+    fn a_conversation_missing_from_the_row_does_not_open_the_home() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bot-open-gone");
+        let _ = std::fs::remove_dir_all(&root);
+        let first = root.join("first");
+        let second = root.join("second");
+        let home = root.join("home");
+        let elsewhere = root.join("elsewhere");
+        for path in [&first, &second, &home, &elsewhere] {
+            std::fs::create_dir_all(path).expect("a directory");
+        }
+        let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
+        write_bots(serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": text(&home),
+            "conversations": [
+                {"id": "same", "directory": text(&first)},
+                {"id": "same", "directory": text(&second)},
+            ],
+        }]));
+        let chosen = crate::state::ConversationAt {
+            id: "same".to_string(),
+            directory: text(&root.join("neither")),
+        };
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let before = workspace.root().to_path_buf();
+        let refused = match super::open(&mut workspace, "keeper", Some(&chosen)) {
+            Err(refused) => refused,
+            Ok(opened) => panic!("opened {} instead of refusing", opened.folder),
+        };
+        assert!(
+            refused
+                .to_lowercase()
+                .contains("no longer in this bot's list"),
+            "{refused}"
+        );
+        assert_eq!(workspace.root(), before);
+        assert_ne!(
+            workspace.root(),
+            std::fs::canonicalize(&home).expect("the home")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Enter on the second conversation carries that directory, not the first row with the same id.
+    #[test]
+    fn the_conversations_list_carries_the_selected_directory() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let conversations = [("/bots/first", "same"), ("/bots/second", "same")]
+            .into_iter()
+            .map(|(directory, id)| bravebot_agent::bots::Conversation {
+                id: id.to_string(),
+                directory: directory.to_string(),
+            })
+            .collect();
+        let row = bravebot_agent::bots::Row {
+            slug: "keeper".to_string(),
+            name: "Keeper".to_string(),
+            purpose: "Keeps notes.".to_string(),
+            avatar: "keeper".to_string(),
+            model: None,
+            home: "/bots/home".to_string(),
+            definition: None,
+            session: None,
+            conversations,
+            last_home: None,
+            archived: 0,
+            retired: 0.0,
+            created: 1.0,
+            updated: 1.0,
+        };
+        let mut session = crate::state::Session::new("none")
+            .in_layout(crate::layout::Layout::Bots)
+            .with_bots(crate::bots_pane::State::listing(
+                bravebot_agent::bots::Listing {
+                    rows: vec![row],
+                    ..bravebot_agent::bots::Listing::default()
+                },
+                None,
+            ));
+        session.laid.columns = 120;
+        session.bots_mut().set_focus(crate::bots_pane::Focus::Panes);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        crate::app::handle_key(&mut session, key(KeyCode::Tab));
+        assert!(session.bots().list_is_conversations());
+        crate::app::handle_key(&mut session, key(KeyCode::Down));
+        crate::app::handle_key(&mut session, key(KeyCode::Enter));
+        let open = session
+            .take_bot_open()
+            .expect("Enter begins the conversation");
+        let chosen = open.conversation.expect("the selected conversation");
+        assert_eq!(chosen.id, "same");
+        assert_eq!(chosen.directory, "/bots/second");
     }
 
     fn write_bots(entries: serde_json::Value) {

@@ -2254,6 +2254,28 @@ mod the_layout_command {
 
     /// BOT-17.
     #[test]
+    fn a_bot_session_takes_layout_default() {
+        let mut session = Session::new("none").in_layout(Layout::Bots);
+        session.as_bot("keeper".to_string());
+        session.work_under(crate::state::Addressed {
+            name: "keeper".to_string(),
+            model: None,
+        });
+        assert!(session.standing_definition().is_some());
+        assert!(!session.standing_is_by_setting());
+        assert_eq!(session.bot_slug(), Some("keeper"));
+
+        let action = typed_in(&mut session, "/layout default");
+        assert_eq!(
+            action,
+            Action::Layout(Layout::Default),
+            "{}",
+            said(&session)
+        );
+    }
+
+    /// BOT-17.
+    #[test]
     fn a_definition_the_agent_setting_chose_does_not_refuse_the_layout() {
         let mut session = Session::new("none");
         session.work_under(bravebot_agent::standing_definition::Addressed {

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 mod accounts;
 mod attachments;
 mod bots;
+pub use bots::ConversationAt;
 mod completion;
 mod editing;
 mod entry;

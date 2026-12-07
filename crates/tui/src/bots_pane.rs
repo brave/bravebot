@@ -2,7 +2,7 @@
 
 use crate::app::Action;
 use crate::avatar;
-use crate::state::Session;
+use crate::state::{ConversationAt, Session};
 use crate::theme;
 use bravebot_agent::bots::{Changes, Listing, NewBot, Refused};
 use bravebot_i18n::t;
@@ -101,7 +101,7 @@ pub enum Pressed {
     ReturnToPrompt,
     Begin {
         slug: String,
-        conversation: Option<String>,
+        conversation: Option<ConversationAt>,
     },
     Archived(String),
 }
@@ -477,7 +477,13 @@ impl State {
         let (slug, _, _) = self.selected_row()?;
         let conversation = match self.list {
             WhichList::Bots => None,
-            WhichList::Conversations => Some(self.selected_conversation()?.id.clone()),
+            WhichList::Conversations => {
+                let chosen = self.selected_conversation()?;
+                Some(ConversationAt {
+                    id: chosen.id.clone(),
+                    directory: chosen.directory.clone(),
+                })
+            }
         };
         Some(Pressed::Begin { slug, conversation })
     }

@@ -385,8 +385,7 @@ impl Held<'_> {
         servers: &mut Servers,
         layout: crate::layout::Layout,
     ) -> (LayoutChange, Ended) {
-        self.workspace.end_session();
-        *servers = std::mem::take(&mut self.session.servers);
+        super::hand_the_session_back(self.session, self.workspace, servers);
         let change = LayoutChange {
             layout,
             workspace: self.session.workspace_to_leave_with(self.workspace.clone()),
