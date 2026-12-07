@@ -1268,7 +1268,10 @@ interface. The prompt numbers the public keys ssh could offer, those at its defa
 those an `IdentityFile` line of the person's ssh configuration names, each judged as an entry's key
 is, outside every directory the plan may write included. It does so for a line whose `git` stages
 that carry the remote scope by their argv and are decided by nothing all name one host and owner,
-where there are two to nine such keys, and in a session that may write to its state directory. A
+where there are two to nine such keys, and in a session that may write to its state directory. It
+does not do so for a line carrying a value the person registered as private
+([CRED-27](credential-protection.md#CRED-27)), since the choice would write that line's host and owner
+to `reach.jsonl`. A
 stage is decided by nothing where no entry names its owner and no choice was made for it. `1` to the
 last number runs the line with that key offered first, and `0` runs it with the key left to ssh.
 Either writes the choice for the host and owner to `reach.jsonl` in the state directory, and it then

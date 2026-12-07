@@ -1324,7 +1324,7 @@ person. The question comes before an `allow` rule, a vouched entry, a remembered
 the trust of the directory, a host kept for the session and the classifier of auto mode, and no
 mode but bypassing answers it. A `deny` rule still refuses first, before anybody is asked.
 Nothing the person answers keeps it closed: the prompt offers no
-entry, no remembered line and no kept host, and a front end that sends one back is not obeyed. The
+entry, no remembered line, no kept host and, for a `git` push, no choice of ssh key ([SANDBOX-16](sandboxing.md#SANDBOX-16)), which would write the address's host and owner to `reach.jsonl`, and a front end that sends one back is not obeyed. The
 question says that the line or URL carries a registered value, and does not repeat the value. The
 plain prompt, the editor bridge, the terminal and the desktop window all say so, the first two
 through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program answering over lines
@@ -1374,6 +1374,8 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_agent::permission_mode::a_line_carrying_a_registered_value_offers_nothing_to_remember`
 `verified-by: bravebot_agent::tools::tests::private_values::a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host`
 `verified-by: bravebot_agent::tools::tests::private_values::keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing`
+`verified-by: bravebot_agent::tools::tests::private_values::an_unoffered_standing_answer_to_a_marked_run_records_nothing`
+`verified-by: bravebot_agent::turn::a_push_carrying_a_registered_value_is_not_offered_a_key_choice`
 `verified-by: bravebot_agent::tools::tests::private_values::a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it`
 `verified-by: bravebot_agent::turn::a_redirect_question_says_when_the_url_carries_a_registered_value`
 `verified-by: bravebot_agent::permissions::a_registered_private_value_reaches_the_policy_through_both_constructors`
