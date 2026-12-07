@@ -23,7 +23,17 @@ const { result } = await run('what does src/main.rs do?', { cwd: '/path/to/proje
 console.log(result.status, result.reply)
 ```
 
-The package is private and is used from this repository. It requires Node 22 or later. Its manifest
+The package is private and is used from this repository. It requires Node 22 or later. To use it
+from another project, build it and add it as a local dependency; it runs the `bravebot` on the
+`PATH` or the one the `command` option names.
+
+```sh
+pnpm --dir /path/to/bravebot/packages/sdk install --frozen-lockfile --ignore-scripts
+pnpm --dir /path/to/bravebot/packages/sdk run build
+pnpm add /path/to/bravebot/packages/sdk
+```
+
+Its manifest
 already lists `files`, `repository` and `publishConfig`, and its version follows the repository's
 (`make check-versions`), so a first publish needs only the workflow, the registry's trusted
 publisher and removing `private` ([RELEASE-10](../../docs/specs/releases.md#RELEASE-10)).
@@ -31,8 +41,9 @@ publisher and removing `private` ([RELEASE-10](../../docs/specs/releases.md#RELE
 ## Check
 
 `make check-sdk` from the repository root builds `bravebot`, installs, type-checks, builds and runs
-the tests. Inside the package, `pnpm run check` does the same once `bravebot` is built; set
-`BRAVEBOT_BIN` to use a binary other than `target/debug/bravebot`. The tests use an empty home, a
+the tests against the binary Cargo reports it wrote. Inside the package, `pnpm run check` does the
+same once `bravebot` is built; set `BRAVEBOT_BIN` to the binary to test, which is
+`target/debug/bravebot` of the workspace when Cargo's target directory is not changed. The tests use an empty home, a
 scratch project and a model service of their own, and read no credentials or settings.
 
 ## Notes for embedders

@@ -903,13 +903,15 @@ check-agent-client:
 
 # The TypeScript SDK under packages/sdk: its types, its build, and its tests, which run the real
 # bravebot binary against a model service of their own. The binary is built here because the tests
-# never build it themselves. The package has its own lockfile and is not a pnpm workspace.
+# never build it themselves, and the path Cargo wrote it to is passed on as BRAVEBOT_BIN, so a target
+# directory configured elsewhere cannot make the tests run a different or older binary. The package
+# has its own lockfile and is not a pnpm workspace.
 .PHONY: check-sdk
 check-sdk:
 	ls packages/sdk/tests/*.test.ts >/dev/null
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-cli --bin bravebot
 	pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts
-	pnpm --dir packages/sdk run check
+	bin="$$(node packages/sdk/scripts/built-binary.mjs)" && BRAVEBOT_BIN="$$bin" pnpm --dir packages/sdk run check
 
 # The crates the phone apps link, checked for the phone targets: the Android device and emulator
 # ABIs and the iPhone and its simulator, failing on a warning, so a crate the phone links stays clean
