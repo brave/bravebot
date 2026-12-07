@@ -371,7 +371,9 @@ though the session sends nothing and nothing wakes its read.
 terminal sends its first line. The write of that line is not bounded. The deadline covers the
 whole read of the answer's first line, so a
 process that sends bytes and never ends the line is cut off at the same time as one that sends
-nothing, and each byte received leaves the deadline where it was. When the deadline passes the
+nothing, and each byte received leaves the deadline where it was. The exception is the length of
+the line: a first line that reaches 64 KiB with no newline is refused at that point, before the
+deadline, and is reported as not running, as a line that is not text is. When the deadline passes the
 terminal closes the connection and `attach` fails with a sentence that names the session and says it
 did not answer in time. It does not say the session is not running, it tries nothing again, it
 starts no process, and it changes no record. A process that closes the connection without answering,
@@ -407,6 +409,7 @@ conversation.
 `verified-by: bravebot_cli::background::a_session_that_never_answers_fails_the_attach_at_the_deadline`
 `verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline`
 `verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
+`verified-by: bravebot_cli::host::both_readers_frame_a_line_the_same_way`
 `verified-by: bravebot_cli::background::a_stream_that_cannot_be_read_without_waiting_fails_the_attach_and_makes_no_read`
 `verified-by: bravebot_cli::background::a_wait_that_cannot_be_moved_after_ok_fails_the_attach`
 `verified-by: bravebot_cli::background::a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable`
