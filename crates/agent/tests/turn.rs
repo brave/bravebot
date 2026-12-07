@@ -43623,10 +43623,12 @@ fn a_run_carrying_a_registered_value_is_not_offered_or_obeyed_a_keep_reach_answe
             "{case}: the keep-reach choice did not match the register"
         );
         assert_eq!(seen[0].offers_to_keep_reach(), !marked, "{case}");
+        let result = message_from(&said, "Result of run");
         assert!(
-            !message_from(&said, "Result of run").contains("the user did not approve"),
-            "{case}: the one-time approval did not run the line: {said}"
+            result.contains("step 1 exited"),
+            "{case}: the approved line did not start, so no exit status was reported: {said}"
         );
+        assert!(!result.contains("did not approve"), "{case}: {said}");
         let store = bravebot_agent::reach::Store::new(&state.path);
         let written = std::fs::read_to_string(store.path()).unwrap_or_default();
         assert_eq!(
