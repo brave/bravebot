@@ -253,6 +253,44 @@ test('a refusal and the result of the next turn dispatched in one callback go to
   assert.equal(turn.result.reply, 'second', 'the result went to the prompt that was not refused')
 })
 
+test('a result already waiting to be read is not taken by a later prompt, which waits for a turn that ends after its line was sent', async () => {
+  const started: { handlers?: Handlers } = {}
+  const running: Running = { write: () => true, endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
+  const session = new Session({}, (_args, _options, given) => {
+    started.handlers = given
+    return running
+  })
+  const handlers = started.handlers
+  assert.ok(handlers, 'the session started its process')
+  const result = (reply: string): RunResult => ({ ok: true, status: 0, reply }) as unknown as RunResult
+  session.send('earlier')
+  handlers.message({ type: 'result', result: result('earlier') })
+  const later = session.prompt('later')
+  handlers.message({ type: 'result', result: result('later') })
+  const turn = await within(later, 'the later turn')
+  assert.equal(turn.result.reply, 'later', 'the prompt took the turn that ended after its line was sent')
+  const earlier = await turnOf(session.nextTurn())
+  assert.equal(earlier.result.reply, 'earlier', 'the earlier result stayed for nextTurn')
+})
+
+test('a prompt the command line refuses leaves a result that was already waiting to be read for nextTurn', async () => {
+  const started: { handlers?: Handlers } = {}
+  const running: Running = { write: () => true, endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
+  const session = new Session({}, (_args, _options, given) => {
+    started.handlers = given
+    return running
+  })
+  const handlers = started.handlers
+  assert.ok(handlers, 'the session started its process')
+  session.send('earlier')
+  handlers.message({ type: 'result', result: { ok: true, status: 0, reply: 'earlier' } as unknown as RunResult })
+  const refused = session.prompt('')
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 2, reason: 'bad_field' } })
+  await assert.rejects(within(refused, 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 2)
+  const earlier = await turnOf(session.nextTurn())
+  assert.equal(earlier.result.reply, 'earlier', 'the earlier turn was not consumed by the refused prompt')
+})
+
 test('a refusal and the result of the next turn written together by a process go to the right prompts', async () => {
   await withFake('refuse-then-result', async (stand) => {
     const session = open({ command: stand.command, env: stand.env })

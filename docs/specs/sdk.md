@@ -187,7 +187,9 @@ line never waits for input, and a session closes it only when the caller closes 
 closed, rejects its next turn. A sink that throws rejects the run or the turn and stops the process.
 The command line, and not the library, decides whether a prompt or steer line is acceptable, an
 empty one for example: it writes an `input_refused` event numbered by the line, and `prompt()`
-rejects with an `InputRefusedError` for that line and leaves the session usable.
+rejects with an `InputRefusedError` for that line and leaves the session usable. `prompt()` resolves with
+the first turn that ends after its line was sent, so a turn that had already ended and was not read
+stays for `nextTurn()`, including when the line is refused.
 
 `verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open and a kill in the middle of a turn)`
 

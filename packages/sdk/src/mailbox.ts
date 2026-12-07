@@ -41,6 +41,15 @@ export class Mailbox<T> {
    */
   take(): { result: Promise<IteratorResult<T, undefined>>; cancel(): void } {
     if (this.items.length > 0) return { result: Promise.resolve({ value: this.items.shift() as T, done: false }), cancel: () => undefined }
+    return this.takeNext()
+  }
+
+  /**
+   * Like `take`, but never gives an item that was queued before the call: the wait is for the next
+   * item to arrive, and the items already queued stay for `next`. A failure or an end is reported at
+   * once, since nothing more will arrive.
+   */
+  takeNext(): { result: Promise<IteratorResult<T, undefined>>; cancel(): void } {
     if (this.failure) return { result: Promise.reject(this.failure), cancel: () => undefined }
     if (this.ended) return { result: Promise.resolve({ value: undefined, done: true }), cancel: () => undefined }
     let waiter: Waiter<T> | undefined

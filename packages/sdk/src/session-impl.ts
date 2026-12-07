@@ -117,14 +117,17 @@ export class SessionCore {
   }
 
   /**
-   * Sends `text` and resolves with the next turn to end. This is the turn of `text` only while no
-   * other turn is running or waiting, since turns end in order and a `steer` may start a turn of
-   * its own. Rejects with an `InputRefusedError`, and leaves the session usable, when the command
-   * line does not take the line.
+   * Sends `text` and resolves with the next turn to end after the line was sent. This is the turn of
+   * `text` only while no other turn is running or waiting, since turns end in order and a `steer` may
+   * start a turn of its own. A turn that had ended and was not read before the call is not taken: it
+   * stays for `nextTurn`. Rejects with an `InputRefusedError`, and leaves the session usable, when the
+   * command line does not take the line.
    */
   async prompt(text: string): Promise<Turn> {
     const number = this.#submit('prompt', text)
-    const waiting = this.#turns.take()
+    // Only a result that ends after the line was sent can be this prompt's: one already waiting to be
+    // read belongs to an earlier turn and stays for `nextTurn`.
+    const waiting = this.#turns.takeNext()
     let refused: Promise<never> | undefined
     if (number !== undefined) {
       // The wait is withdrawn when the refusal is dispatched, before any line read after it: a result
