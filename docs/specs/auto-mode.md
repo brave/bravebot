@@ -178,6 +178,7 @@ person could approve the field alone ([RUN-2](tools/run.md#RUN-2), [FETCH-2](too
 `verified-by: bravebot_agent::turn::a_run_into_a_protected_file_is_not_put_to_the_classifier_by_any_name_it_has`
 `verified-by: bravebot_agent::turn::no_mode_but_auto_consults_the_classifier`
 `verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
+`verified-by: bravebot_agent::turn::auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value`
 `verified-by: bravebot_agent::turn::a_run_with_a_scope_a_reference_or_a_private_release_is_not_put_to_the_classifier`
 `verified-by: bravebot_agent::turn::in_auto_a_line_that_only_connects_to_a_local_port_needs_no_loopback_and_one_that_asks_goes_to_the_person`
 `verified-by: bravebot_agent::turn::a_line_with_a_git_stage_is_not_put_to_the_classifier_and_goes_to_the_person`

@@ -103231,6 +103231,79 @@ fn auto_answers_a_fetch_on_the_classifiers_allow_word_and_asks_the_person_otherw
     }
 }
 
+/// AUTO-3, CRED-27: in auto, a line or a first-hop URL that carries a registered value is never
+/// put to the classifier, so no request is sent to it, and a line or URL that carries none is. The
+/// consultations are counted through the real `run` and `fetch_url` paths, and each paired control
+/// carries no value and is consulted once, so the zero comes from the register and from nothing
+/// else in the fixture. The classifier says no, so nothing runs or goes out. The regression it
+/// rejects: a marked question sent to the classifier and its verdict then ignored.
+#[test]
+fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value() {
+    use bravebot_agent::PermissionMode;
+    let confinable = bravebot_sandbox::base::Prelude::current().is_some();
+    for (tool, input, carries) in [
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=person%40example.test"}"#,
+            true,
+        ),
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=nobody"}"#,
+            false,
+        ),
+        (
+            "run",
+            r#"{"command":"touch person@example.test.txt"}"#,
+            true,
+        ),
+        ("run", r#"{"command":"touch made.txt"}"#, false),
+    ] {
+        if tool == "run" && !confinable {
+            continue;
+        }
+        let scratch = Scratch::new(&format!("auto-classifier-private-{tool}-{carries}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_sequence_answering_checks_with(
+            vec![reply_with("deny")],
+            vec![tool_request_2(tool, input), reply_with("done")],
+        );
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let live = bravebot_agent::LiveMode::new(PermissionMode::Auto);
+        let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+        let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
+        let task = Task::new("look at the guide")
+            .with_permission_mode(live)
+            .with_confined_runs(true)
+            .with_permissions(rules(&[], &[], &[]).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(["person@example.test"]),
+            ));
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .expect("turn runs");
+
+        let consulted = received
+            .try_iter()
+            .filter(|body| body.contains(A_CLASSIFIER_ASKING))
+            .count();
+        assert_eq!(
+            consulted,
+            usize::from(!carries),
+            "{tool} {input}: the classifier was consulted {consulted} times"
+        );
+    }
+}
+
 /// AUTO-6: in a turn, a context that has met something untrusted runs no line on the classifier's
 /// word and sends the classifier nothing, whatever else it holds. The argument gate refuses the
 /// planner's `run.command` in such a context before the run is asked about, so this pins the
