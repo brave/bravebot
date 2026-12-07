@@ -382,14 +382,22 @@ fn a_marked_run_and_fetch_keep_the_mark_on_the_phone() {
         request.private_value = private_value;
         match questions::asked("run", &wire::run_request(1, &request)) {
             Asked::Card(question) => match *question {
-                Question::Run(card) => card.private_value,
-                other => panic!("a run read as another card: {other:?}"),
+                Question::Run(card) => Some(card.private_value),
+                _ => None,
             },
-            other => panic!("the phone could not read the run: {other:?}"),
+            _ => None,
         }
     };
-    assert!(run(true), "a marked run lost the mark on the phone");
-    assert!(!run(false), "an unmarked run gained the mark on the phone");
+    assert_eq!(
+        run(true),
+        Some(true),
+        "a marked run lost the mark on the phone"
+    );
+    assert_eq!(
+        run(false),
+        Some(false),
+        "an unmarked run gained the mark on the phone, or did not read as a run card"
+    );
 
     let fetch = |private_value: bool| {
         let request = FetchRequest {
@@ -402,16 +410,21 @@ fn a_marked_run_and_fetch_keep_the_mark_on_the_phone() {
         };
         match questions::asked("fetch", &wire::fetch_request(1, &request)) {
             Asked::Card(question) => match *question {
-                Question::Fetch(card) => card.private_value,
-                other => panic!("a fetch read as another card: {other:?}"),
+                Question::Fetch(card) => Some(card.private_value),
+                _ => None,
             },
-            other => panic!("the phone could not read the fetch: {other:?}"),
+            _ => None,
         }
     };
-    assert!(fetch(true), "a marked fetch lost the mark on the phone");
-    assert!(
-        !fetch(false),
-        "an unmarked fetch gained the mark on the phone"
+    assert_eq!(
+        fetch(true),
+        Some(true),
+        "a marked fetch lost the mark on the phone"
+    );
+    assert_eq!(
+        fetch(false),
+        Some(false),
+        "an unmarked fetch gained the mark on the phone, or did not read as a fetch card"
     );
 }
 

@@ -1391,6 +1391,85 @@ fn run_reason(facts: RunFacts) -> RunReason {
     RunReason::Unanswered
 }
 
+/// What the trail says about the question that decided whether a line is put to a person.
+///
+/// `requested` and `remembered` are the scopes the planner asked for and the scopes a stage is
+/// lent, which a request's sentence names.
+fn run_reason_said(reason: RunReason, requested: &[&str], remembered: &[&str]) -> String {
+    match reason {
+        RunReason::PrivateValue => {
+            "the line carries a value the person registered as private, which no vouched \
+             entry, remembered line, rule or mode answers for, asking"
+                .to_string()
+        }
+        RunReason::Private => {
+            "private input into a program, which releases it past this policy, asking".to_string()
+        }
+        RunReason::Requested if requested.is_empty() => format!(
+            "a stage of this line is lent {}, which a person kept at an earlier prompt and \
+             which no vouched entry, remembered line or rule records, asking",
+            remembered.join(", ")
+        ),
+        RunReason::Requested if remembered.is_empty() => format!(
+            "the planner asked for {} on this line, which no vouched entry, remembered line or rule \
+             records, asking",
+            requested.join(", ")
+        ),
+        RunReason::Requested => format!(
+            "the planner asked for {} on this line and a stage is lent {}, which a person kept at an \
+             earlier prompt, which no vouched entry, remembered line or rule records, asking",
+            requested.join(", "),
+            remembered.join(", ")
+        ),
+        RunReason::Writes => {
+            "the line names files to write, which is a destination of its own, asking".to_string()
+        }
+        RunReason::OutsideRoot => {
+            "the line runs outside the workspace root, in a tree no vouched entry names and \
+             no answer spelled against the root covers, asking"
+                .to_string()
+        }
+        RunReason::Assignment => {
+            "the line writes an assignment in front of a program, which decides what it loads \
+             before its arguments are read and which no standing answer covers, asking"
+                .to_string()
+        }
+        RunReason::Ruled(ruling) => format!(
+            "a rule in the settings file says {ruling} for this line, {}",
+            if reason.asks() { "asking" } else { "no prompt" }
+        ),
+        RunReason::ReadProven => {
+            "every step is an audited call that reads what the line names and the user \
+             vouched for every path it reads, no prompt"
+                .to_string()
+        }
+        RunReason::Fed => {
+            "the line is fed a reference, which no vouched entry or remembered line records, \
+             asking"
+                .to_string()
+        }
+        RunReason::DirectoryTrust => {
+            "the line is held to a closed sandbox in the directory the person trusted, and \
+             their yes said such lines run without asking, no prompt"
+                .to_string()
+        }
+        RunReason::Vouched => {
+            "every step is a command the user vouched for in this tree this session, no prompt"
+                .to_string()
+        }
+        RunReason::Remembered => {
+            "the user asked at a prompt for this exact line to be remembered past the \
+             session, no prompt"
+                .to_string()
+        }
+        RunReason::Unanswered => {
+            "nothing can establish that a program changes nothing, and not every step was \
+             vouched for, asking"
+                .to_string()
+        }
+    }
+}
+
 /// What [`Policy::measure_a_run`] knows about a line, gathered before it labels the output.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -9910,81 +9989,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         if reason == RunReason::DirectoryTrust {
             self.answered_by_directory_trust = true;
         }
-        let said = match reason {
-            RunReason::PrivateValue => {
-                "the line carries a value the person registered as private, which no vouched \
-                 entry, remembered line, rule or mode answers for, asking"
-                    .to_string()
-            }
-            RunReason::Private => {
-                "private input into a program, which releases it past this policy, asking"
-                    .to_string()
-            }
-            RunReason::Requested if requested.is_empty() => format!(
-                "a stage of this line is lent {}, which a person kept at an earlier prompt and \
-                 which no vouched entry, remembered line or rule records, asking",
-                remembered.join(", ")
-            ),
-            RunReason::Requested if remembered.is_empty() => format!(
-                "the planner asked for {} on this line, which no vouched entry, remembered line or rule \
-                 records, asking",
-                requested.join(", ")
-            ),
-            RunReason::Requested => format!(
-                "the planner asked for {} on this line and a stage is lent {}, which a person kept at an \
-                 earlier prompt, which no vouched entry, remembered line or rule records, asking",
-                requested.join(", "),
-                remembered.join(", ")
-            ),
-            RunReason::Writes => {
-                "the line names files to write, which is a destination of its own, asking"
-                    .to_string()
-            }
-            RunReason::OutsideRoot => {
-                "the line runs outside the workspace root, in a tree no vouched entry names and \
-                 no answer spelled against the root covers, asking"
-                    .to_string()
-            }
-            RunReason::Assignment => {
-                "the line writes an assignment in front of a program, which decides what it loads \
-                 before its arguments are read and which no standing answer covers, asking"
-                    .to_string()
-            }
-            RunReason::Ruled(ruling) => format!(
-                "a rule in the settings file says {ruling} for this line, {}",
-                if reason.asks() { "asking" } else { "no prompt" }
-            ),
-            RunReason::ReadProven => {
-                "every step is an audited call that reads what the line names and the user \
-                 vouched for every path it reads, no prompt"
-                    .to_string()
-            }
-            RunReason::Fed => {
-                "the line is fed a reference, which no vouched entry or remembered line records, \
-                 asking"
-                    .to_string()
-            }
-            RunReason::DirectoryTrust => {
-                "the line is held to a closed sandbox in the directory the person trusted, and \
-                 their yes said such lines run without asking, no prompt"
-                    .to_string()
-            }
-            RunReason::Vouched => {
-                "every step is a command the user vouched for in this tree this session, no prompt"
-                    .to_string()
-            }
-            RunReason::Remembered => {
-                "the user asked at a prompt for this exact line to be remembered past the \
-                 session, no prompt"
-                    .to_string()
-            }
-            RunReason::Unanswered => {
-                "nothing can establish that a program changes nothing, and not every step was \
-                 vouched for, asking"
-                    .to_string()
-            }
-        };
-        self.allow("approval", said);
+        self.allow("approval", run_reason_said(reason, requested, remembered));
         reason.asks()
     }
 

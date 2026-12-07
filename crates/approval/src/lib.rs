@@ -218,6 +218,10 @@ pub struct Confinement {
 }
 
 /// A run, as the lines a person reads before approving it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the line that run_lines words on its own"
+)]
 pub struct Run<'a> {
     /// The agent's one-line description of the run.
     pub summary: &'a str,
