@@ -2324,6 +2324,16 @@ def field_preparation_checks():
     def told(plan):
         return [text for text in plan.texts.values() if "`Holder::hop`" in text]
 
+    def rows(text):
+        """The locations listed under `Holder::hop`, and none listed under another guard."""
+        found, inside = [], False
+        for row in text.splitlines():
+            if row.startswith("- "):
+                inside = row.startswith("- `Holder::hop`")
+            elif inside and row.startswith("    - "):
+                found.append(row)
+        return found
+
     guard_a_field()(root)
     first = told(plan_of({}))
     checks.append(
@@ -2332,10 +2342,18 @@ def field_preparation_checks():
             bool(first) and all("- `Holder::hop`: 2 uses" in text for text in first),
         )
     )
+    library = (root / "crates" / "demo" / "src" / "lib.rs").read_text(encoding="utf-8").splitlines()
+    where = [
+        f"    - crates/demo/src/lib.rs:{number}"
+        for number, line in enumerate(library, 1)
+        if "self.hop = Some(" in line or "self.hop.take()" in line
+    ]
     checks.append(
         (
-            "a prompt lists the lines where a guarded field is used",
-            bool(first) and all("    - crates/demo/src/lib.rs:" in text for text in first),
+            "a prompt lists each line where a guarded field is used, and no other",
+            len(where) == 2
+            and bool(first)
+            and all(rows(text) == where for text in first),
         )
     )
     write_the_inferred_receiver_read(root)
@@ -2344,7 +2362,11 @@ def field_preparation_checks():
         (
             "a prompt counts a use of a guarded field in a file that never names its struct",
             bool(again)
-            and all("- `Holder::hop`: 3 uses" in text and "crates/demo/src/extra.rs:" in text for text in again),
+            and all(
+                "- `Holder::hop`: 3 uses" in text
+                and sorted(rows(text)) == sorted(where + ["    - crates/demo/src/extra.rs:3"])
+                for text in again
+            ),
         )
     )
     return checks
