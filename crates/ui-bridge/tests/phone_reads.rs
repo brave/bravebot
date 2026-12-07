@@ -365,6 +365,56 @@ fn the_questions_about_mcp_servers_read_on_the_phone() {
     );
 }
 
+/// CRED-27: a run and a fetch the bridge marked as carrying a registered value read on the phone
+/// as cards that keep the mark, and the same requests unmarked read as cards that do not. The
+/// regression it rejects is a presenter that drops the field or reads it as false, which shows the
+/// phone a question about the person's address with no mention of it.
+#[test]
+fn a_marked_run_and_fetch_keep_the_mark_on_the_phone() {
+    use bravebot_session_presenter::questions::Question;
+
+    let pipeline = bravebot_core::command::Pipeline::new(vec![bravebot_core::command::Stage::new(
+        "git",
+        vec!["log".into()],
+    )]);
+    let run = |private_value: bool| {
+        let mut request = RunRequest::from_pipeline(&pipeline, &["/usr/bin/git".into()], "/w");
+        request.private_value = private_value;
+        match questions::asked("run", &wire::run_request(1, &request)) {
+            Asked::Card(question) => match *question {
+                Question::Run(card) => card.private_value,
+                other => panic!("a run read as another card: {other:?}"),
+            },
+            other => panic!("the phone could not read the run: {other:?}"),
+        }
+    };
+    assert!(run(true), "a marked run lost the mark on the phone");
+    assert!(!run(false), "an unmarked run gained the mark on the phone");
+
+    let fetch = |private_value: bool| {
+        let request = FetchRequest {
+            private_value,
+            url: "https://example.com/?e=a%40b.test".into(),
+            host: "example.com".into(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        match questions::asked("fetch", &wire::fetch_request(1, &request)) {
+            Asked::Card(question) => match *question {
+                Question::Fetch(card) => card.private_value,
+                other => panic!("a fetch read as another card: {other:?}"),
+            },
+            other => panic!("the phone could not read the fetch: {other:?}"),
+        }
+    };
+    assert!(fetch(true), "a marked fetch lost the mark on the phone");
+    assert!(
+        !fetch(false),
+        "an unmarked fetch gained the mark on the phone"
+    );
+}
+
 fn row(kind: RowKind, event: &str, data: Value) -> Shows {
     rows::shows(&Row {
         id: 1,
