@@ -64,7 +64,8 @@ impl PrivateValues {
         Self { folded }
     }
 
-    /// Whether nothing is registered, which is the state every session starts in.
+    /// Whether nothing is registered, which is the state of a session whose settings register
+    /// nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.folded.is_empty()
