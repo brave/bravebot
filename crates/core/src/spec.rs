@@ -1345,6 +1345,21 @@ pub open spec fn is_hex_digit(byte: u8) -> bool {
     (b'0' <= byte <= b'9') || (b'a' <= byte <= b'f') || (b'A' <= byte <= b'F')
 }
 
+/// Whether `s` starts with every byte of `prefix`, in order, with nothing before it.
+pub open spec fn begins_with(s: Seq<u8>, prefix: Seq<u8>) -> bool {
+    s.len() >= prefix.len() && forall|i: int| 0 <= i < prefix.len() ==> s[i] == prefix[i]
+}
+
+/// The bytes of `https://`, the scheme of a request that is encrypted.
+pub open spec fn https_scheme() -> Seq<u8> {
+    seq![b'h', b't', b't', b'p', b's', b':', b'/', b'/']
+}
+
+/// The bytes of `http://`, the other scheme the egress sends.
+pub open spec fn http_scheme() -> Seq<u8> {
+    seq![b'h', b't', b't', b'p', b':', b'/', b'/']
+}
+
 /// What a capability's output arrives labelled with. Every capability that observes anything
 /// labels it untrusted, since a file, a server, a page or a program's output may hold anything,
 /// and only a capability that observes nothing has no label. A file read, a git read, a language
