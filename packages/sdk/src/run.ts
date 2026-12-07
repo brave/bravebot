@@ -10,8 +10,8 @@ import type { BravebotEvent, Message, RunOptions, RunResult, Turn } from './type
  *
  * A run that ends badly still resolves: `result.ok`, `result.status` and `result.reason` say how it
  * ended, and `result.refusals[].principle` names what refused. The promise rejects only when there
- * is no result to give: the process could not be started, was stopped, or wrote something that is
- * not the stream.
+ * is no result to give: the process could not be started, was stopped, wrote something that is
+ * not the stream, or a callback or sink the caller gave threw.
  *
  * A prompt that starts with `-` is refused with an `ArgumentError`, since the command line would
  * read it as a flag.

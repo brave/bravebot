@@ -31,7 +31,7 @@ pnpm add /path/to/bravebot/packages/sdk
 `run` resolves with the events a run wrote and the result object that ended it. A run that ended
 badly still resolves: `result.status`, `result.reason` and `result.refusals[].principle` say how,
 and are fixed names a program can branch on. It rejects only when there is no result, such as when
-the command cannot be started or the run is aborted. `stream` gives each line as it is written.
+the command cannot be started, the run is aborted, or a callback you gave throws. `stream` gives each line as it is written.
 
 ## A conversation
 
@@ -75,8 +75,7 @@ agent is given a reference to the text and never the words, as it is for piped i
 `trustInputLines: true` only when the lines are the words of the person who started the program.
 
 Without it, a prompt is a turn with no prompt of its own, and the agent is given a reference to the
-words. Until `brave/bravebot#2950` is fixed, the message the agent is sent for that turn can be empty,
-which a provider may refuse. A program that needs the agent to read its words passes
+words, and the turn sends no empty message. A program that needs the agent to read its words passes
 `trustInputLines`.
 
 ## What it does not offer

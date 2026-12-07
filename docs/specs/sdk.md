@@ -101,9 +101,8 @@ next round boundary. With `trustInputLines` the
 command line is started with `--trust-input-lines`, which takes the lines as the person's own
 words. The option is off by default, is named for what it does, and is the only way the library
 changes how a line is labelled. A prompt sent without it is a turn with no prompt of its own and
-the words as piped input ([the command line spec](cli.md)), so the planner is given a reference and
-the user message of that turn can be empty until `brave/bravebot#2950` is fixed, which a provider
-may refuse. A caller that needs the planner to read its words passes `trustInputLines`.
+the words as piped input ([the command line spec](cli.md)), so the planner is given a reference to
+the words and the turn sends no empty user message. A caller that needs the planner to read its words passes `trustInputLines`.
 The library never sends a line it built from the content of an event, a result or the error stream.
 
 **Why.** The flag says that the program sending lines is the person typing them. Only the person
@@ -166,8 +165,8 @@ command line wrote, so a program can branch on a name and on the exit status, an
 read prose. An event of a kind the library does not know passes through with all its fields.
 The library invents no outcome such as an interrupted turn, since the result has no field for one.
 A run that ends badly resolves with its result. It rejects only when there is no result to give:
-the command could not be started, the run was aborted, or the process ended or wrote something that
-is not the stream before a result.
+the command could not be started, the run was aborted, the process ended or wrote something that
+is not the stream before a result, or a callback or sink that the caller gave threw.
 
 **Why.** The command line adds fields and events within a schema number, so a library that dropped
 or renamed what it did not know would hide them from the programs written for them.
