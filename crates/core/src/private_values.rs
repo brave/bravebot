@@ -187,6 +187,19 @@ mod tests {
         assert!(!held.in_url("https://collect.test/?x=%FF&e=nobody%40example.test"));
     }
 
+    /// A registered value that holds a literal replacement character is found where the text
+    /// spells it as the valid bytes of that character, and not where the text holds a byte that
+    /// is not UTF-8. The regression it rejects is a lossy decode, which turns the invalid byte
+    /// into the same character and so asks about `a%FFb@example.test` as if it were the value.
+    #[test]
+    fn a_replacement_character_in_a_value_is_not_matched_by_an_invalid_byte() {
+        let held = PrivateValues::new(["a\u{fffd}b@example.test"]);
+        assert!(held.in_text("a\u{fffd}b@example.test"));
+        assert!(held.in_text("a%EF%BF%BDb%40example.test"));
+        assert!(!held.in_text("a%FFb%40example.test"));
+        assert!(!held.in_text("a%C3b%40example.test"));
+    }
+
     /// A value is found under any case folding and canonical spelling of its letters, including
     /// the capital sharp s, which Unicode's default case folding takes to `ss` as it does the small
     /// one. The regression it rejects is a comparison that lower cases only, which leaves a
