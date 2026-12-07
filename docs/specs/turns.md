@@ -1063,25 +1063,31 @@ where nothing offered to it can show the file.
 `verified-by: bravebot_cli::running::only_a_run_nobody_answers_is_told_to_say_how_to_lift_the_quarantine`
 
 <a id="TURN-17"></a>
-### TURN-17: the paragraphs that tell a person-watched turn when to ask name the request itself as a thing read before asking
+### TURN-17: the paragraph that tells a person-watched turn when to decide names the request itself as a thing read before asking
 
 `FOR_A_PERSON` in [`prompts.rs`](../../crates/agent/src/turn/prompts.rs) tells a turn a person is
-watching when to decide something itself and when to ask. Its paragraph on deciding what the planner
-can decide, and its paragraph on not asking what can be found out, name the request itself as a
-thing the planner reads before asking, not only the workspace.
+watching when to decide something itself and when to ask. Its "Decide what you can decide"
+paragraph names the request itself as a thing the planner reads before asking, not only the
+workspace, in two sentences that both hold regardless of which tools the turn is offered.
 
-**Whether to act is not asked.** The paragraph on deciding what the planner can decide says that
-whether to do what the person asked is not a question either: the request already settled it, and
-the planner starts the work instead of asking for a go-ahead it was already given.
+**Whether to act is not asked.** Whether to do what the person asked is not a question either: the
+request already settled it, and the planner starts the work instead of asking for a go-ahead it
+was already given.
 
-**What the request already said is not asked again.** The paragraph on not asking what can be found
-out says the same of anything the request already told the planner: asking it back costs a round and
-reads as though the request went unread.
+**What the request already said is not asked again.** Anything the request already told the
+planner is not asked again either: asking it back costs a round and reads as though the request
+went unread. This sentence stands on its own ahead of the sentence on not asking what can be found
+out by looking, which only a turn offered `ask_user` reads, so a turn without it still reads this
+one.
 
-Both sentences state in the prompt's own paragraphs what
+Both sentences state in the "Decide what you can decide" paragraph what
 [ASK-12](tools/ask-user.md#ASK-12) already states in the `ask_user` description, so a planner
 reads it once while deciding whether a question exists at all and once more from the tool it
-would call to put one. Neither names a tool, a mode or a classifier, so both are read unchanged
-by every turn a person watches, and by no delegate, which is never given `FOR_A_PERSON`.
+would call to put one. Neither names a tool, a mode or a classifier, so both are read unchanged by
+every turn a person watches. A delegate's own system message is never built by `for_a_person`, so a
+delegate that constructs one of its own does not add either sentence, but a delegate a
+person-watched turn spawns starts from its parent's exact system message, including both
+sentences where the parent has them, as the shared request prefix
+[DELEGATE-35](delegation.md#DELEGATE-35) describes.
 
 `verified-by: bravebot_agent::turn::the_planner_is_told_not_to_ask_what_the_request_already_answered`
