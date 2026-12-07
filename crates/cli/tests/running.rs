@@ -430,7 +430,12 @@ fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
 #[test]
 fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-terminal");
-    let output = in_a_terminal(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[]);
+    let output = in_a_terminal_within(
+        &scratch.path,
+        &BEDROCK_WITHOUT_A_TIER,
+        &[],
+        Duration::from_secs(60),
+    );
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
@@ -452,7 +457,7 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_i
     let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
-    let output = in_a_terminal(&scratch.path, &environment, &[]);
+    let output = in_a_terminal_within(&scratch.path, &environment, &[], Duration::from_secs(60));
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
@@ -506,6 +511,49 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
     assert!(
         stderr.contains("AWS") && stderr.contains("aws sso login"),
         "the run did not end on the AWS sign-in: {stdout}{stderr}"
+    );
+}
+
+/// BACKEND-39, BACKEND-47: a recorded pick nothing serves, with Bedrock on and no tier model, is
+/// set aside for a default that a named AWS account serves. The run names the pick it set aside,
+/// goes on to Bedrock (which ends on the AWS sign-in of the account whose session has lapsed, not
+/// on the missing-model refusal), and leaves the record as it was.
+///
+/// Rejects leaving the empty tier account out of the answers that give way, which refuses the run
+/// for a pick that a configured default could have replaced, and a set-aside that rewrites the
+/// record.
+#[cfg(unix)]
+#[test]
+fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account() {
+    let scratch = Scratch::new("cli-running-pick-set-aside-bedrock-no-tier")
+        .with_settings(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "profile": "lapsed"},
+                "models": {"openai.gpt-5.6-sol": {}}
+            }}, "model": "openai.gpt-5.6-sol"}"#,
+        )
+        .with_state("model", &format!("{A_GONE_PICK}\n"));
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    let output = bravebot_beside_the_stand_in(&scratch, &environment, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(A_GONE_PICK),
+        "the run did not say which pick it set aside: {stdout}{stderr}"
+    );
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        "the run did not go on to the named account: {stdout}{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some(format!("{A_GONE_PICK}\n")),
+        "the record was rewritten"
     );
 }
 
@@ -7185,7 +7233,79 @@ fn in_a_terminal_run(
         .expect("script runs the built binary in a terminal")
 }
 
-/// The same, with `answers` typed at the terminal before the end of the input.
+/// The same as [`in_a_terminal`], with the wait for the run to end bounded. A start that opens a
+/// session that does not end fails at the test with what it had written, where [`in_a_terminal`]
+/// would wait for as long as the suite is allowed to run.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_within(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    limit: Duration,
+) -> Output {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let readers: Vec<_> = [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .map(|stream| {
+        let mut stream = stream.expect("the terminal's output");
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).ok();
+            bytes
+        })
+    })
+    .collect();
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("script can be waited on") {
+            break Some(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut streams = readers
+        .into_iter()
+        .map(|reader| reader.join().unwrap_or_default());
+    let (stdout, stderr) = (
+        streams.next().unwrap_or_default(),
+        streams.next().unwrap_or_default(),
+    );
+    let Some(status) = status else {
+        panic!(
+            "the run did not end within {limit:?} and was stopped:\n{}{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        );
+    };
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
+
+/// Like [`in_a_terminal`], with `answers` typed at the terminal before the end of the input.
 ///
 /// Written whole before the run asks anything. The terminal holds typed lines until something reads
 /// them, which is what a person typing ahead gets too, so each question reads the next line.
