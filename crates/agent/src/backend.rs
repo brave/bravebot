@@ -1092,8 +1092,8 @@ fn serving_with(
         return Serving::BedrockWithoutAModel;
     }
 
-    // Only the Bedrock check above is asked of a blank endpoint. Anything else that names no host
-    // has been answered as it was before: a service was configured and nothing reaches Brave's.
+    // A blank endpoint is asked only the Bedrock check above, and otherwise returns `Configured`:
+    // a service is configured and nothing reaches Brave's endpoint.
     if no_endpoint {
         return Serving::Configured;
     }
@@ -2777,7 +2777,7 @@ mod tests {
     /// so a model that still falls through to Brave is answered as the account that holds none, and
     /// the name of a model the named account lists is served by it. And an endpoint left blank, which
     /// a build with nothing baked in has beside a Bedrock account, reaches the same answer as Brave's
-    /// own, while a blank endpoint with a tier model set is left as it was.
+    /// own, while a blank endpoint with a tier model set is not given that answer.
     ///
     /// Rejects a gateway test that counts any `provider` block, which leaves a named AWS account
     /// suppressing the diagnosis, and a custom-endpoint bypass that reads a blank endpoint as
