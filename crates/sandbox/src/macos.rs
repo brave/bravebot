@@ -851,7 +851,12 @@ mod profile_file {
     }
 
     /// [`directory`], for a test outside this module that checks what is in it.
-    #[cfg(test)]
+    ///
+    /// Its only caller is `super::tests` (macOS's own integration tests, gated to that platform
+    /// since they spawn a real `sandbox-exec`), so this carries the same gate rather than just
+    /// `#[cfg(test)]`: a test build on another unix, where `mod macos` is pulled in to pin the
+    /// argument vector cross-platform, has no caller for it and fails on dead code otherwise.
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn testing_directory() -> std::io::Result<PathBuf> {
         directory()
     }

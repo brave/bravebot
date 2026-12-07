@@ -436,6 +436,12 @@ impl ConfinedChild {
     /// `sandbox-exec` has not opened yet is still allowed to be read by it. A `kill` a caller
     /// means to be final is always followed by a `wait` to reap the process (`crates/agent/src/exec.rs`),
     /// which is where this removes the path once that confirms the process gone.
+    ///
+    /// Only `crates/sandbox/src/macos.rs`'s `spawn()` calls this today, so it is gated the same
+    /// way `lib.rs` gates that module: compiled where Seatbelt runs, and everywhere else only
+    /// under test, so a Linux or Windows build of the plain library does not fail on dead code
+    /// for a method that module gives it no caller for there.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
     pub(crate) fn remove_file_once_the_process_is_gone(&mut self, path: PathBuf) {
         self.remove_once_gone.push(path);
     }
