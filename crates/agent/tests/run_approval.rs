@@ -1330,7 +1330,7 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
         };
         assert!(request.plan.writes.is_empty() && request.feeds_a_reference());
         assert!(
-            !request.can_be_remembered(),
+            !request.can_be_remembered() && !request.may_record(),
             "{pressed:?}: a standing answer was offered for a line fed a reference, with no \
              redirection"
         );
