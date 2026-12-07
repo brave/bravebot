@@ -1916,6 +1916,99 @@ mod tests {
         assert_eq!(heard, Heard::Line("ok".to_string()));
     }
 
+    /// A stream that holds `bytes`, returns them from the start as they are asked for, and accepts
+    /// every wait, so what a read consumed is the position of the cursor less what the buffer holds.
+    #[cfg(unix)]
+    struct Buffered {
+        bytes: std::io::Cursor<Vec<u8>>,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for Buffered {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            self.bytes.read(into)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Waits for Buffered {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `line_before` heard from `bytes` through a buffer of `capacity`, and how many of the
+    /// bytes it took off the stream for good.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn heard_and_consumed(bytes: &[u8], capacity: usize) -> (Heard, usize) {
+        let held = Buffered {
+            bytes: std::io::Cursor::new(bytes.to_vec()),
+        };
+        let mut from = std::io::BufReader::with_capacity(capacity, held);
+        let heard = line_before(&mut from, Instant::now() + Duration::from_secs(20))
+            .expect("a wait that was accepted");
+        let read_from_stream = usize::try_from(from.get_ref().bytes.position()).expect("a size");
+        (heard, read_from_stream - from.buffer().len())
+    }
+
+    /// A line the read takes is consumed up to and including its first newline and no further, and
+    /// the bytes the buffer holds after it stay for the next read, whatever the size of the buffer
+    /// the bytes arrived in. A line with no newline within the budget of [`LONGEST_LINE_BYTES`] is
+    /// consumed up to the budget and no further, and the newline that follows it is not taken.
+    ///
+    /// The `bravebot-cli` crate is not set up for Verus, so this test states the property of the
+    /// count `line_before` consumes from the buffer: at most what the buffer held, at most the budget
+    /// left, and never past the first newline.
+    ///
+    /// It rejects consuming the whole buffer after a whole line, which drops the next line the
+    /// session sent, and consuming past the budget, which takes the bytes after an over-long line.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_consumes_to_the_first_newline_and_within_the_budget_and_no_further() {
+        let line_of = |at: usize| "y".repeat(at);
+        let longest = LONGEST_LINE_BYTES;
+        let cases: Vec<(Vec<u8>, Heard, usize)> = vec![
+            (b"ok\nmore".to_vec(), Heard::Line("ok".to_string()), 3),
+            (b"a\nb\nc\n".to_vec(), Heard::Line("a".to_string()), 2),
+            (b"ok\r\nmore\n".to_vec(), Heard::Line("ok".to_string()), 4),
+            (b"\nrest".to_vec(), Heard::Line(String::new()), 1),
+            (
+                [line_of(longest - 1).as_bytes(), b"\nrest"].concat(),
+                Heard::Line(line_of(longest - 1)),
+                longest,
+            ),
+            (
+                [line_of(longest).as_bytes(), b"\nrest"].concat(),
+                Heard::Closed,
+                longest,
+            ),
+            (
+                [line_of(longest + 10).as_bytes(), b"\n"].concat(),
+                Heard::Closed,
+                longest,
+            ),
+        ];
+        for (bytes, expected, consumed) in cases {
+            for capacity in [1, 7, 8192] {
+                let (heard, took) = heard_and_consumed(&bytes, capacity);
+                let shown = &bytes[..bytes.len().min(16)];
+                assert_eq!(heard, expected, "{shown:?} through {capacity}");
+                assert_eq!(took, consumed, "{shown:?} through {capacity}");
+                assert!(took <= longest, "{took} is past the budget");
+                let first_newline = bytes.iter().position(|byte| *byte == b'\n');
+                assert!(
+                    first_newline.is_none_or(|at| took <= at + 1),
+                    "{shown:?} through {capacity} took past the first newline"
+                );
+            }
+        }
+    }
+
     #[cfg(unix)]
     const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
