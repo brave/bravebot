@@ -381,7 +381,9 @@ and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.
 writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
 program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
 them. A line of this kind that writes `AGENTS.md` leaves bytes the map held untrusted in the file the
-next turn puts in the system prompt as standing text. A project rule file is a file under
+next turn puts in the system prompt as standing text when the loader admits the file: the loader still
+applies the read-deny rules and the trust checks ([SKILL-4](../skills.md#SKILL-4),
+[SKILL-5](../skills.md#SKILL-5)), and a source it refuses is dropped. A project rule file is a file under
 `.bravebot/rules` ([INSTR-16](../instructions.md#INSTR-16)), a protected name that the confinement this
 answer requires holds back from every stage on macOS ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so a
 line of this kind cannot write one, with or without a `paths` key, and the write grant of the workspace
@@ -2966,7 +2968,9 @@ show that a model follows them.
   failed condition or a rule that says ask still makes the line a question. Each program decides
   what it decodes, so the spellings have no end and the check does not list them. A line that writes
   the untrusted bytes into `AGENTS.md` puts them in the system prompt as standing text on the next
-  turn ([instructions.md](../instructions.md)). A project rule file lives under `.bravebot/rules`,
+  turn when the loader admits the file, which still applies the read-deny rules and the trust checks
+  ([instructions.md](../instructions.md), [SKILL-4](../skills.md#SKILL-4),
+  [SKILL-5](../skills.md#SKILL-5)). A project rule file lives under `.bravebot/rules`,
   which the confinement this answer requires holds back from every stage on macOS
   ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so such a line cannot write one. The person who
   wants every line asked adds `Bash(*)` to `permissions.ask`, which makes each line a question; the
