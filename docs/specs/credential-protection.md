@@ -1337,7 +1337,8 @@ starts in is that one.
 
 **Why.** Credential protection covers declared credentials. An address the person authorised the
 agent to know is not one, and a host rule or a remembered run answers for the destination and says
-nothing about what is sent to it. The question puts the value in front of the person once per use.
+nothing about what is sent to it. The question is asked on every use and says the line or URL
+carries a registered value.
 
 **Why the rule is kept.** The register is the person's own words. The other side of the
 comparison is the planner's own arguments and URL, which reach the matcher only after
