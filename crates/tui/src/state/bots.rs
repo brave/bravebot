@@ -64,7 +64,7 @@ impl Session {
         self.bot.as_deref()
     }
 
-    pub fn request_bot(&mut self, slug: String, conversation: Option<String>) {
+    pub fn request_bot(&mut self, slug: String, conversation: Option<ConversationAt>) {
         self.bot_open = Some(BotOpen { slug, conversation });
     }
 
@@ -155,5 +155,12 @@ impl Session {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotOpen {
     pub slug: String,
-    pub conversation: Option<String>,
+    pub conversation: Option<ConversationAt>,
+}
+
+/// The id alone is not the identity, because the same id can be recorded in two directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationAt {
+    pub id: String,
+    pub directory: String,
 }

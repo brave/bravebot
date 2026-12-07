@@ -184,12 +184,14 @@ export async function retireBot(slug: unknown, retired: unknown): Promise<Bot | 
   return answer === null ? null : answer.bot
 }
 
-export async function removeBot(slug: unknown, turnInProgress: boolean): Promise<string | null> {
+export async function removeBot(slug: unknown, turnInProgress: boolean | (() => boolean)): Promise<string | null> {
   if (!isSlug(slug)) return null
-  if (turnInProgress) throw new Error('Stop this bot’s running conversations before deleting it.')
+  const turnIsRunning = () => (typeof turnInProgress === 'function' ? turnInProgress() : turnInProgress)
+  if (turnIsRunning()) throw new Error('Stop this bot’s running conversations before deleting it.')
   const removed = await writeThroughBridge(async () => {
     const held = await bot(slug)
     if (!held) return null
+    if (turnIsRunning()) throw new Error('Stop this bot’s running conversations before deleting it.')
     return { method: 'bot.delete', params: { slug: held.slug } }
   })
   return removed === null ? null : slug
