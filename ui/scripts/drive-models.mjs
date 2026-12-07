@@ -15,7 +15,11 @@ const MINIMUM = { width: 900, height: 560 }
 const LISTING_DELAY = 1500
 
 const profile = mkdtempSync(join(tmpdir(), 'bravebot-model-picker-'))
-const app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000 })
+// The bot steps run the real bridge, which writes a bot's definition under `~/.bravebot`, so the
+// app gets a home of its own inside the profile and leaves the person's untouched.
+const home = join(profile, 'home')
+mkdirSync(home)
+const app = await electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []), '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000, env: { ...process.env, HOME: home } })
 try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
@@ -40,7 +44,7 @@ try {
         // Where the account's models are listed, the warning that they could not be is not sent.
         const warned = !globalThis.modelTest.account
         const picked = globalThis.modelTest.picked
-        return { ok: { defaultModel, recorded: picked, inForce: picked, outranked: false, warnings: warned ? [warning.sentence] : [], warningCommands: warned ? [warning.command] : [], models: [
+        return { ok: { defaultModel, recorded: picked, inForce: picked, outranked: !!globalThis.modelTest.outranked, warnings: warned ? [warning.sentence] : [], warningCommands: warned ? [warning.command] : [], models: [
           { id: defaultModel, name: 'Claude Haiku 4.5', provider: 'OpenRouter', providerKey: 'gateway:openrouter', readsEffort: true, premium: false, contextWindow: 200000, capabilities: ['text', 'vision', 'tools'] },
           { id: 'openrouter/anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5', provider: 'OpenRouter', providerKey: 'gateway:openrouter', readsEffort: true, premium: false, contextWindow: 200000, capabilities: ['text', 'vision', 'tools', 'reasoning'] },
           { id: 'brave-model', name: 'Brave model', provider: 'Brave', providerKey: 'brave', readsEffort: false, premium: false, contextWindow: 24000 },
@@ -79,7 +83,13 @@ try {
         return { ok: { turn: 1 } }
       }
       if (method === 'agent.info') return { ok: { build: 'fixture', version: '1', home: null } }
-      return { ok: {} }
+      if (method === 'trust.reply') return { ok: {} }
+      if (method === 'mentions.named') return { ok: { files: [] } }
+      if (method === 'connectors.list') return { ok: { connectors: [] } }
+      // An empty answer is not the shape the composer's other controls read (loops, the spend
+      // limit, agents), and drawing one of them from it stops the window. Nothing the picker's
+      // checks need is answered here, so the rest are refused as a bridge refuses a method.
+      return { error: { code: 'unsupported', message: `${method} is not in this fixture.` } }
     })
     globalThis.finishModelTurn = () => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', {
       event: 'turn.done', session: 's-new', data: { id: 'A', turn: 1, reply: 'Done', archived: 0 },
@@ -87,7 +97,7 @@ try {
   }, { warning: { sentence: WARNING, command: WARNING_COMMAND }, delay: LISTING_DELAY })
   await page.reload()
   await page.locator('[data-test="new-project"]').click()
-  await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+  await page.getByRole('button', { name: "Don't trust", exact: true }).click({ timeout: 5000 }).catch(async (e) => { console.log('DEBUG', await page.locator('body').evaluate((b) => [...b.querySelectorAll('pre, details, leo-collapse')].map((x) => x.textContent).join('\n').slice(0, 600))); await page.screenshot({ path: '/tmp/bravebot-debug.png' }); throw e })
   const trigger = page.locator('.model-trigger')
   await trigger.waitFor()
   assert.match(await trigger.getAttribute('aria-label'), /claude-haiku-4.5/)
@@ -446,6 +456,72 @@ try {
   await page.screenshot({ path: '/tmp/bravebot-model-picker.png' })
   await search.press('Escape')
 
+  // BACKEND-11: with "Use for new chats" on, a pick is recorded through `model.set` and a New chat
+  // opens on it. With it off, nothing is recorded and a New chat opens on the configured default.
+  const newChats = page.locator('[data-test="model-new-chats-toggle"]')
+  const startNewChat = async () => {
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click()
+    await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  }
+  const triggerSays = (pattern) => page.waitForFunction((source) => new RegExp(source, 'i').test(document.querySelector('.composer .model-trigger')?.getAttribute('aria-label') ?? ''), pattern.source)
+  await app.evaluate(() => { globalThis.modelTest.picked = null; globalThis.modelTest.picks = [] })
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'Use for new chats is on by default')
+  assert.equal(await page.locator('[data-test="model-new-chats-note"]').count(), 0, 'no note where nothing outranks the pick')
+  await page.getByRole('option', { name: /Claude Sonnet/ }).click()
+  await triggerSays(/sonnet/)
+  for (let tries = 0; tries < 50 && !(await app.evaluate(() => globalThis.modelTest.picks.length)); tries++) await page.waitForTimeout(100)
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), ['openrouter/anthropic/claude-sonnet-4.5'], 'a pick with the toggle on is recorded')
+  await search.press('Escape')
+  await startNewChat()
+  await triggerSays(/sonnet/)
+  console.log('PASS: with Use for new chats on, a pick sends model.set and a New chat opens on it')
+
+  await app.evaluate(() => { globalThis.modelTest.picked = null; globalThis.modelTest.picks = [] })
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'each conversation opens the picker with the toggle on')
+  await page.locator('[data-test="model-new-chats"] span').click()
+  await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+  assert.match(await page.locator('.model-footnote').innerText(), /this conversation only/)
+  await page.getByRole('option', { name: /Brave model/ }).click()
+  await triggerSays(/brave/)
+  await search.press('Escape')
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a conversation-only pick records nothing')
+  await startNewChat()
+  await triggerSays(/haiku/)
+  console.log('PASS: with Use for new chats off, no model.set is sent and a New chat opens on the configured default')
+
+  // A settings file that names a model outranks the record, and the toggle says so.
+  await app.evaluate(() => { globalThis.modelTest.outranked = true })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await trigger.click()
+  await page.locator('[data-test="model-new-chats-note"]').waitFor()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  const shoot = async (name) => {
+    // The trigger's tooltip is moved off, and the menu's fade, inside Leo's shadow root where
+    // `getAnimations` does not reach, is waited out.
+    await page.mouse.move(4, 880)
+    await page.waitForTimeout(500)
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
+      await page.screenshot({ path: `/tmp/bravebot-ui/${name}-${scheme}.png` })
+    }
+  }
+  await shoot('model-new-chats-outranked')
+  await page.locator('[data-test="model-new-chats"] span').click()
+  await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+  await shoot('model-new-chats-off')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await search.press('Escape')
+  await page.setViewportSize(normal)
+  await app.evaluate(() => { globalThis.modelTest.outranked = false })
+  console.log('PASS: a settings file naming a model is noted under the toggle')
+
   // Exercise real bot-definition IPC and disk persistence with deterministic inference.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('bravebot:bots:send')
@@ -455,7 +531,7 @@ try {
     })
   })
   await page.locator('[data-test="sidebar-tabs"]').getByText('Bots', { exact: true }).click()
-  await page.getByRole('button', { name: 'New bot', exact: true }).click()
+  await page.getByRole('button', { name: 'New bot', exact: true }).click().catch(async (e) => { await page.screenshot({ path: '/tmp/bravebot-debug.png' }); throw e })
   const form = page.locator('.bot-form')
   await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Web dev model test')
   await form.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Build accessible websites.')
@@ -571,6 +647,9 @@ try {
   await detailsEditor.waitFor({ state: 'hidden' })
   await botRow.locator('[data-avatar^="pixel-chartreuse-teal-"][data-avatar*="-block-"]').waitFor()
   const botTrigger = page.locator('.composer .model-trigger')
+  // Below 1120px the details overlay the conversation, composer and all.
+  if (await contextToggle.getAttribute('aria-expanded') === 'true') await contextToggle.click()
+  await page.locator('#context-column').waitFor({ state: 'hidden' }).catch(() => {})
   await botTrigger.click()
   await search.fill('no-such-model')
   await search.press('Enter')
