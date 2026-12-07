@@ -506,6 +506,7 @@ fn allowing(allow: &[&str]) -> Permissions {
 /// any line containing a vouched stage (the line with `tr alph bmqi` would not ask), and one that
 /// lets a stage's vouch label the whole line (the line with the unvouched stage would print
 /// `(T,priv)`).
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 #[test]
 fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines() {
     let scratch = Scratch::new("run-approval-recombine");
