@@ -1734,7 +1734,6 @@ mod tests {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             let mut child = never.spawn().expect("ping started");
-            let pid = child.id();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::testutil::wait_within(
                     &mut child,
@@ -1742,28 +1741,27 @@ mod tests {
                     "a command that never ends",
                 )
             }));
-            // `child` is still held here, so its process handle is open and the id cannot name
-            // another process. `tasklist` asks the system, not the handle, whether it still runs.
-            let listed = std::process::Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-                .output()
-                .expect("tasklist ran");
-            let still_running =
-                String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""));
-            if still_running {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/PID", &pid.to_string()])
-                    .output();
+            // `child` is still held here, so the same handle that started the program reports
+            // whether it ended. Only `Ok(Some(_))` is proof that it ended: a program still
+            // running (`Ok(None)`) and a failed query (`Err`) both fail the test, and the
+            // program is killed and waited on so that neither leaves it running.
+            let ended = match child.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err("the program was still running after the deadline".to_string()),
+                Err(error) => Err(format!("the state of the program was not read: {error}")),
+            };
+            if ended.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
             }
-            let _ = sender.send((result, still_running));
+            let _ = sender.send((result, ended));
         });
-        let (failed, still_running) = receiver
+        let (failed, ended) = receiver
             .recv_timeout(std::time::Duration::from_secs(60))
             .unwrap_or_else(|_| panic!("a command with a deadline of 500ms was waited on for 60s"));
-        assert!(
-            !still_running,
-            "the program the deadline ended was still running afterwards"
-        );
+        if let Err(problem) = ended {
+            panic!("{problem}");
+        }
         let message = match failed {
             Ok(status) => panic!("a command that never ends returned {status:?}"),
             Err(payload) => payload
