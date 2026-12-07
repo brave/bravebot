@@ -8196,33 +8196,59 @@ under the per-user cache directory, rather than put on the command line as `-p`'
 ([SANDBOX-17](#SANDBOX-17)): the file, like the OpenShell backend's own policy file
 ([SANDBOX-33](#SANDBOX-33)), is in a directory no confined stage can write, so a stage cannot
 replace it before `sandbox-exec` opens it, and holds nothing secret a stage's own command line
-would not have held just as readably as `-p`.
+would not have held just as readably as `-p`. The directory is resolved to an absolute path: a
+relative `HOME` would still be one after joining, and the parent's own working directory need not
+be the one `sandbox-exec` resolves the `-f` argument against, which is the confined program's,
+set by `SandboxPolicy::starting_in`. "No confined stage can write" is a property of the profile
+`wrapping` renders and not only of the directory's own mode: whatever write access a policy grants
+elsewhere, including the near-whole-filesystem grant a bypass `run` stage's
+`writable_without_a_request` builds ([SANDBOX-28](#SANDBOX-28)), `wrapping` adds a `deny_write` row
+naming this directory to the policy it renders the profile from, so the directory is excluded from
+every policy this crate builds no matter how broadly that policy writes elsewhere. An owner-only
+mode alone would not do this: it is an account boundary, not a boundary between a confined stage
+and its same-account parent.
 
-`spawn()` owns the `ConfinedChild` the profile was written for, so it removes the file itself:
-once `wait` or `try_wait` reports the process gone, which is after `sandbox-exec` has either read
-the file or will never run again to, the file is removed. Neither removes it on a mere `kill`: a
-signal queued is not a process stopped, and a profile `sandbox-exec` has not yet opened under it
-is still allowed to be read. `command()` hands the `Command` back to a caller that spawns it at a
-point this crate does not see (`crates/agent/src/confine.rs::wrap`), so nothing here can remove
-that file itself. Every write instead sweeps the directory first, removing any file untouched for
-ten minutes: long enough that no process this crate has ever measured starting takes that long to
-be spawned from the `Command` it was given in, and short enough to bound what a session that never
-collects a `ConfinedChild` leaves behind to ten minutes of writes rather than the life of the
-account.
+`spawn()` owns the `ConfinedChild` the profile was written for, so it removes the file itself, once
+a confirmed exit status is in hand: `wait`'s `Ok` or `try_wait`'s `Ok(Some(_))`, either of which is
+after `sandbox-exec` has either read the file or will never run again to. Neither removes it on an
+`Err`, which reports only that this cannot ask about the process again and not that it has exited,
+nor on a mere `kill`: a signal queued is not a process stopped, and a profile `sandbox-exec` has
+not yet opened under it is still allowed to be read.
 
-A file a signal kills `bravebot` itself before either removal runs is left, the same known cost
+`command()` hands the `Command` back to a caller that spawns it at a point this crate does not see
+(`crates/agent/src/confine.rs::wrap`), so nothing here can remove that file itself, and every write
+instead sweeps the directory first, removing a file that has sat untouched for ten minutes. A
+profile is pending from the moment it is written until `crates/agent/src/exec.rs`'s `launch`, right
+before it spawns a `Command`, confirms it through
+`bravebot_sandbox::process::confined_command_about_to_spawn`, called on every `Command` this crate
+hands back whether or not it names a profile; a backend's own `spawn()` confirms its profile the
+same way as soon as it has attempted to spawn it, whether or not that succeeded. A pending profile
+is swept only past one hour rather than ten minutes: `exec.rs` can spend an unbounded time opening
+a step's own redirections between `wrap` returning and `launch` reaching that confirmation, which
+ten minutes could read as abandonment of a launch still under way. The longer window is still
+finite, so a `Command` a step error keeps from ever reaching a spawn does not sit here for the life
+of the account either. Both windows are far longer than any path that does reach a spawn normally
+takes, so a profile swept under either one was never going to be read.
+
+A file a signal kills `bravebot` itself before any removal runs is left, the same known cost
 [STATE-4](state-directory.md#STATE-4) already accepts for the OpenShell policy file it does not
 sweep, for the same reason: what a profile holds is not secret, so a file this leaves behind costs
-disk and nothing else, until the ten-minute sweep removes it on the next write anyway.
+disk and nothing else, until a later write's sweep removes it anyway.
 
-**Why.** `command()`'s caller has always spawned the `Command` before this function returns in
-every path that exists today, so the ten minutes a sweep waits is not a bound chosen to matter in
-practice; it is chosen wide enough that it never could, so a slow caller added later is not a
-reason to shorten it.
+**Why.** The ten-minute window is not a bound chosen to matter to an ordinary `command()` caller,
+which has always spawned the `Command` before `launch` reaches the confirmation in every path that
+exists today; it is chosen wide enough that it never could, so a slow caller added later is not a
+reason to shorten it. The one-hour window exists only because a step opening a redirection is
+already known to take unbounded time, which the ordinary window is not wide enough to rule out as
+abandonment, so a confirmation this crate can act on, not a wider age alone, is what tells the two
+apart.
 
 `verified-by: bravebot_sandbox::macos::the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument`
+`verified-by: bravebot_sandbox::macos::a_non_utf8_profile_path_and_its_lossy_lookalike_stay_distinct_through_the_f_argument`
 `verified-by: bravebot_sandbox::macos::a_spawned_processs_profile_file_is_removed_once_it_is_waited_for`
 `verified-by: bravebot_sandbox::macos::a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not`
+`verified-by: bravebot_sandbox::macos::a_pending_profile_outlives_the_ordinary_window_but_not_the_pending_one`
+`verified-by: bravebot_sandbox::process::try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited`
 
 ## Programs a person asked for
 

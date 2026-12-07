@@ -20,9 +20,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 #[cfg(not(windows))]
 use std::process::Child;
-#[cfg(unix)]
-use std::process::Command;
-use std::process::{ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 #[cfg(windows)]
 mod job;
@@ -449,6 +447,10 @@ impl ConfinedChild {
     /// Every path [`remove_file_once_the_process_is_gone`](Self::remove_file_once_the_process_is_gone)
     /// was given, removed. Errors are swallowed: a file already gone, or one this account cannot
     /// remove for some other reason, costs that file's disk and nothing else.
+    ///
+    /// Called only once a confirmed exit status is in hand (SANDBOX-35): an `Err` from `wait` or
+    /// `try_wait` means this cannot ask about the process again, not that it has exited, and a
+    /// profile `sandbox-exec` has not yet opened under it is still allowed to be read.
     fn remove_now(&mut self) {
         for path in self.remove_once_gone.drain(..) {
             std::fs::remove_file(path).ok();
@@ -487,9 +489,13 @@ impl ConfinedChild {
             #[cfg(windows)]
             Started::Created(process) => process.wait(),
         };
-        // A `wait` that fails still means this cannot ask about the process again, so the files
-        // left for it are removed either way.
-        self.remove_now();
+        // Removed only on a confirmed exit status: an `Err` here means this cannot ask about the
+        // process again, not that it has exited, and a profile `sandbox-exec` has not yet opened
+        // under it is still allowed to be read (SANDBOX-35). A file left this way is swept once
+        // its own retention window passes.
+        if status.is_ok() {
+            self.remove_now();
+        }
         status
     }
 
@@ -502,9 +508,10 @@ impl ConfinedChild {
             Started::Created(process) => process.try_wait(),
         };
         // `Ok(None)` is still running: removing a file meant for it here would be the same race
-        // as removing it right after `spawn`. `Err` is, like `wait`'s, a process this cannot ask
-        // about again.
-        if !matches!(status, Ok(None)) {
+        // as removing it right after `spawn`. `Err` reports that this cannot ask about the
+        // process again, not that it has exited, so it is left for the same reason `wait`'s `Err`
+        // is (SANDBOX-35): only a confirmed exit status, `Ok(Some(_))`, removes the file.
+        if matches!(status, Ok(Some(_))) {
             self.remove_now();
         }
         status
@@ -598,6 +605,25 @@ pub(crate) fn start(
         stderr,
         remove_once_gone: Vec::new(),
     })
+}
+
+/// Tells a backend that `command`, which it built through [`crate::Sandbox::command`], is about
+/// to be spawned: the caller holds no `ConfinedChild` for it, so this is the only point between
+/// that call returning and the operating system creating the process where a backend can still
+/// act.
+///
+/// Only the Seatbelt backend does anything with this today (SANDBOX-35): `command()`'s caller
+/// can spend an unbounded time opening a step's redirections before reaching this call
+/// (`crates/agent/src/exec.rs`), and an age-based sweep of `bravebot-seatbelt-profiles` must not
+/// read that wait as abandonment. Calling this unconditionally, on every backend's `Command` and
+/// not only a Seatbelt one, keeps this crate's one caller free of backend-specific knowledge; a
+/// `Command` another backend or a plain, unconfined one built is read for nothing this looks for
+/// and the call does nothing.
+pub fn confined_command_about_to_spawn(command: &Command) {
+    #[cfg(target_os = "macos")]
+    crate::macos::confirm_spawned_from(command);
+    #[cfg(not(target_os = "macos"))]
+    let _ = command;
 }
 
 #[cfg(all(test, unix))]
@@ -856,5 +882,56 @@ mod tests {
             Ok(status) => assert!(status.expect("should wait").success()),
             Err(_) => panic!("the process is still reading an input that waiting never closed"),
         }
+    }
+
+    /// SANDBOX-35: `try_wait` keeps a registered file while `Ok(None)` reports the process still
+    /// running, the same race `spawn` itself is protected against, and removes it once a
+    /// confirmed exit status, `Ok(Some(_))`, reports the process gone.
+    ///
+    /// The regression this rejects is a `try_wait` that removes the file on any result, which
+    /// nothing before this test exercised: the one other removal test goes through `wait`.
+    /// Bounded rather than polled forever, for the reason given above `wait`'s own test.
+    #[test]
+    fn try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited() {
+        use std::time::{Duration, Instant};
+
+        let path = std::env::temp_dir().join(format!(
+            "bravebot-process-test-try-wait-{}",
+            crate::private::random_name().expect("a random name")
+        ));
+        std::fs::write(&path, b"placeholder").expect("should write the fixture");
+
+        let mut child = start(
+            shell("sleep 2"),
+            nothing_attached(),
+            &Environment::Inherited,
+        )
+        .expect("/bin/sh runs");
+        child.remove_file_once_the_process_is_gone(path.clone());
+
+        assert!(
+            matches!(child.try_wait(), Ok(None)),
+            "the process should still be running"
+        );
+        assert!(
+            path.exists(),
+            "the file should not be removed while try_wait reports the process still running"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if child.try_wait().expect("should try_wait").is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the process never reported a confirmed exit status"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !path.exists(),
+            "the file should be removed once try_wait reports a confirmed exit status"
+        );
     }
 }
