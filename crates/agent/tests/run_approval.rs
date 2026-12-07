@@ -593,8 +593,8 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             turned.result_of(call)
         );
     }
-    // The vouched lines' output is the planner's to read, and the line with an unvouched stage is
-    // the only one whose output is behind a reference.
+    // The vouched lines' output is the planner's to read, and the lines with an unvouched stage
+    // are the only ones whose output is behind a reference.
     // Only the uppercased text is searched for: the lowercase `alpha` is also in the line the
     // result names, so it would not show that the output itself was handed over.
     assert!(
