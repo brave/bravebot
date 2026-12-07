@@ -581,13 +581,16 @@ fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
     std::fs::write(home.join("model"), "local/picked\n").unwrap();
     let (_directory, workspace, trust) = project();
     let mut bridge = Bridge::new(Box::new(|_| {}));
-    let handle = bridge.mint(Open::opened(
-        workspace.root().to_path_buf(),
-        State::fresh(trust),
-        true,
-        None,
-        false,
-    ));
+    let mut open = || {
+        bridge.mint(Open::opened(
+            workspace.root().to_path_buf(),
+            State::fresh(trust.clone()),
+            true,
+            None,
+            false,
+        ))
+    };
+    let (handle, enhancing, running) = (open(), open(), open());
     // The model of the first request sent after now.
     let asked_for = || -> Value {
         let body = received
@@ -613,6 +616,22 @@ fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
     );
     assert_eq!(asked_for(), "asked");
     call("turn.cancel", json!({"session": handle}));
+    while received.try_recv().is_ok() {}
+
+    // Rewriting a draft and starting a manifest run, each in a session no turn has named a model
+    // for, ask for the pick as a turn does, and not for the configured model.
+    call(
+        "session.enhance",
+        json!({"session": enhancing, "draft": "say hello to the team"}),
+    );
+    assert_eq!(asked_for(), "picked", "the rewrite of a draft");
+    while received.try_recv().is_ok() {}
+    call(
+        "manifest.run",
+        json!({"session": running, "task": "tidy the notes"}),
+    );
+    assert_eq!(asked_for(), "picked", "a manifest run");
+    call("turn.cancel", json!({"session": running}));
 }
 
 /// A conversation reopened with `session.open` reports the model the pick recorded with `/model`
