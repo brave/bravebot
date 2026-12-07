@@ -1721,7 +1721,7 @@ mod tests {
         let (quick_sender, quick_receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut quick = std::process::Command::new("cmd");
-            quick.args(["/c", "exit 3"]);
+            quick.args(["/D", "/C", "exit 3"]);
             let status = crate::testutil::status_within(
                 &mut quick,
                 std::time::Duration::from_secs(60),
