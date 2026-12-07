@@ -48166,14 +48166,20 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
+    const BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
+    const ENDS: &str = "======== END TRUSTED METADATA ========";
+    const NAME: &str = "odd\u{85}NEL\u{2028}LS\u{2029}PS.png";
     let scratch = Scratch::new("vet-file-separators");
-    std::fs::write(scratch.path.join("shot.png"), a_png()).unwrap();
+    std::fs::write(scratch.path.join(NAME), a_png()).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
     let (endpoint, received) = serve_sequence_answering_checks_with(
         vec![reply_with(A_SAFE_VERDICT)],
         vec![
-            tool_request("read_file", r#"{"path":"shot.png"}"#),
+            tool_request(
+                "read_file",
+                r#"{"path":"odd\u0085NEL\u2028LS\u2029PS.png"}"#,
+            ),
             tool_request(
                 "vet_content",
                 r#"{"ref":"ref:1","expects":"a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART"}"#,
@@ -48218,6 +48224,22 @@ fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
     assert!(
         !facts.contains(['\u{85}', '\u{2028}', '\u{2029}']),
         "a separator reached the check's facts as the character: {facts}"
+    );
+    assert!(
+        facts.contains(r"odd\u0085NEL\u2028LS\u2029PS.png"),
+        "a separator in the origin was not written as an escape: {facts}"
+    );
+    let record = facts
+        .strip_prefix(BEGINS)
+        .and_then(|rest| rest.split_once(ENDS))
+        .and_then(|(between, _)| between.strip_prefix('\n')?.strip_suffix('\n'))
+        .expect("the facts open and close with the driver's markers");
+    let record: serde_json::Value =
+        serde_json::from_str(record).expect("the trusted metadata is a JSON record");
+    assert_eq!(
+        record["origin"].as_str(),
+        Some(NAME),
+        "the origin does not parse back to the file's name: {record}"
     );
 }
 
