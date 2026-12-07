@@ -3002,11 +3002,12 @@ mod tests {
             },
             || Xai::Offered(Vec::new()),
         );
-        let Some(Ok(rows)) = &start.chatgpt else {
-            panic!("the ChatGPT account offered no row: {start:?}");
+        let rows = match &start.chatgpt {
+            Some(Ok(rows)) => keys(rows),
+            gave_none => vec![format!("no row: {gave_none:?}")],
         };
         assert_eq!(
-            keys(rows),
+            rows,
             ["chatgpt/z-default", "chatgpt/a", "chatgpt/b"],
             "the default first, the rest by key, the refused one dropped"
         );
@@ -3024,14 +3025,22 @@ mod tests {
             Err(ChatGpt::Compiled(_))
         ));
 
+        let chatgpt_asked = std::cell::Cell::new(false);
         let xai_alone = ToStartOn::asked(
             &config,
             StoredAccounts {
                 chatgpt: false,
                 xai: true,
             },
-            || panic!("an account that was not named was asked"),
+            || {
+                chatgpt_asked.set(true);
+                ChatGpt::Unreadable
+            },
             || Xai::Offered(vec![row("xai/grok", "Grok")]),
+        );
+        assert!(
+            !chatgpt_asked.get(),
+            "an account that was not named was asked"
         );
         assert_eq!(xai_alone.chatgpt, None);
         assert_eq!(xai_alone.heading(), Some(t!(xai_start_heading)));
