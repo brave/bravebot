@@ -1480,8 +1480,8 @@ mod the_attach_answer {
         assert!(!wire.borrow().read_unbounded);
     }
 
-    /// BG-9: where the wait is refused and the stream cannot then be made to read without waiting,
-    /// or cannot be put back to waiting afterwards, the attach fails as unreachable with the problem.
+    /// BG-9: where the stream cannot be changed to read without waiting, or cannot be changed back
+    /// to waiting afterwards, the attach fails as unreachable with the problem.
     /// The stream is not reported as a session that is not running, because it was not seen to end.
     ///
     /// It rejects reading a failure to change the stream's mode as the end of the stream, which would
@@ -1531,10 +1531,11 @@ mod the_attach_answer {
     }
 
     /// BG-9: a session that answered `ok` and whose wait cannot then be moved to the one attached
-    /// traffic runs under fails the attach. The terminal is not joined under the handshake wait,
-    /// which would end a session's output after the time it took to answer.
+    /// traffic runs under fails the attach. The terminal is not joined with no read timeout set,
+    /// which would leave its look at its own input waiting on a silent session.
     ///
-    /// It rejects ignoring the failure of the clear, which joins with the handshake wait left on.
+    /// It rejects ignoring the failure to install the poll wait, which joins with no wait on the
+    /// socket.
     #[test]
     fn a_wait_that_cannot_be_moved_after_ok_fails_the_attach() {
         let (mut from, wire) = scripted("ok\n", true, the_poll_wait);
@@ -1558,8 +1559,8 @@ mod the_attach_answer {
     /// BG-9: after `ok` the only wait set is the one attached traffic polls with, so a session idle
     /// for longer than the deadline is not cut off by it.
     ///
-    /// It rejects leaving the handshake wait on the socket after `ok`, and moving to no wait at
-    /// all, which would stop the terminal looking at its own input.
+    /// It rejects installing no wait after `ok`, which would stop the terminal looking at its own
+    /// input, and a wait other than the poll.
     #[test]
     fn after_ok_the_only_wait_left_is_the_poll_and_idle_time_is_not_bounded_by_the_deadline() {
         let (mut from, wire) = scripted("ok\n", true, none);
