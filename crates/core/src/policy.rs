@@ -19089,7 +19089,9 @@ five
         );
     }
 
-    /// CRED-27: with nothing registered, both questions are decided as they were.
+    /// CRED-27: with nothing registered, a line or URL naming an address is answered only by the
+    /// rules, vouched entries and kept hosts. The regression it rejects is a check that asks about
+    /// every address-shaped string whether or not anything is registered.
     #[test]
     fn with_nothing_registered_a_value_in_a_line_or_url_asks_nothing_extra() {
         let mut sink = RecordingSink::new();

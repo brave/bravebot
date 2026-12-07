@@ -1380,8 +1380,9 @@ We accept these deliberately. Do not "fix" one without changing this spec first.
 - **A registered value is found by its spelling.** CRED-27 compares the text a person registered,
   without regard to case and canonical form, and after one pass of percent decoding. A value the
   line builds when it runs, writes in hex or base64, splits across two arguments or reads from a
-  file is not found, and a line carrying one is decided as it was before. Nothing is refused on
-  the match, so what a miss costs is a question that was not asked.
+  file is not found, and a line carrying one is answered only by the rules, vouched entries and
+  kept hosts. Nothing is refused on the match, so what a miss costs is a question that was not
+  asked.
 
 - **A value inside a longer string counts.** `x-person@example.test` carries `person@example.test`,
   so a line or URL naming another address that ends in the registered one is asked about. The
