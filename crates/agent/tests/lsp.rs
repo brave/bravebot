@@ -2997,6 +2997,44 @@ fn asking_about_reaching(
     (result, refusals, asking.asked, starts(&recorded), told)
 }
 
+/// LSP-4: a link whose landing is a name that is not text is refused before a server is started or
+/// asked, in words that name the path as typed. The lossy rendering of `x-\xff.rs` is
+/// `x-\u{FFFD}.rs`, which is made here as a different file, so an implementation that handed the
+/// server the rendering would start one and tell it of that document. The turn-level test of the
+/// same refusal reads the words the planner is given; this one reads the server's side of it.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_link_landing_on_a_name_that_is_not_text_starts_no_server_and_opens_no_document() {
+    use std::os::unix::ffi::OsStrExt;
+
+    for operation in ["goToDefinition", "diagnostics"] {
+        let (result, _refusals, asked, started, told) = asking_about(
+            &format!("agent-lsp-not-text-name-{operation}"),
+            operation,
+            |beside| {
+                let workspace = beside.join("workspace");
+                let landing = workspace.join(std::ffi::OsStr::from_bytes(b"x-\xff.rs"));
+                std::fs::write(&landing, "fn landed() {}\n").expect("the landing");
+                std::fs::write(workspace.join("x-\u{FFFD}.rs"), "fn lookalike() {}\n")
+                    .expect("its lossy lookalike");
+                std::os::unix::fs::symlink(&landing, workspace.join("src/notext.rs"))
+                    .expect("link");
+                "src/notext.rs".to_string()
+            },
+        );
+        let context = format!("{operation}: {result}");
+        assert!(
+            result.contains("src/notext.rs leads to a file whose name is not text"),
+            "the landing that is not text was not refused by name as typed: {context}"
+        );
+        assert!(!result.contains("x-\u{FFFD}"), "{context}");
+        assert_eq!(asked, 0, "the person was asked about a server: {context}");
+        assert_eq!(started, 0, "a server was started: {context}");
+        assert!(told.is_empty(), "the server was told of {told}: {context}");
+    }
+}
+
 /// LSP-4: a path that lands outside the workspace is refused before a server is started or the
 /// person is asked about one, whichever way it is spelled: absolute, climbing out with `..`, or
 /// through a link inside the root that leads out. The refusal names the cause and the path as

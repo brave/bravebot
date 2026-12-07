@@ -343,6 +343,7 @@ words that name the path as typed. The server is given the landing as text, and 
 of such a name is the name of a different file ([PATH-003](../../best-practices/paths.md#PATH-003)).
 
 `verified-by: bravebot_agent::turn::a_link_landing_on_a_name_that_is_not_text_is_refused_and_its_lookalike_is_not_asked`
+`verified-by: bravebot_agent::lsp::a_link_landing_on_a_name_that_is_not_text_starts_no_server_and_opens_no_document`
 `verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
 `verified-by: bravebot_lsp::server::a_file_that_cannot_be_read_is_reported_without_its_path`
 `verified-by: bravebot_agent::lsp::a_diagnostics_question_about_a_file_that_is_not_text_is_refused_without_the_landing`
