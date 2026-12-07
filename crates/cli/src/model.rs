@@ -199,6 +199,10 @@ pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accoun
 /// (BACKEND-39): nothing serves the model in force, no model was named on the command line, a
 /// Bedrock or gateway block is configured, and no account is stored, since the question over the
 /// accounts' models is asked where one is.
+///
+/// A Bedrock account that holds no tier model asks too: a named AWS account beside it may list
+/// models, and the question offers those. Where none is listed the question offers nothing and the
+/// start goes on to the refusal that names the missing tier model.
 pub(crate) fn asks_which_of_the_configured_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
@@ -206,12 +210,13 @@ pub(crate) fn asks_which_of_the_configured_models(
     named.is_none()
         && matches!(
             serving,
-            bravebot_agent::backend::Serving::NothingConfigured {
-                a_service_is_configured: true,
-                chatgpt: AccountFile::NotStored,
-                xai: AccountFile::NotStored,
-                ..
-            }
+            bravebot_agent::backend::Serving::BedrockWithoutAModel
+                | bravebot_agent::backend::Serving::NothingConfigured {
+                    a_service_is_configured: true,
+                    chatgpt: AccountFile::NotStored,
+                    xai: AccountFile::NotStored,
+                    ..
+                }
         )
 }
 

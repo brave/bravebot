@@ -468,6 +468,38 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_i
     );
 }
 
+/// BACKEND-39: with Bedrock on, a valid region and no tier model, a named `amazon-bedrock` provider
+/// that lists a model is a service whose models the terminal start offers. Declining the question
+/// ends the start with the refusal that names the missing tier model, and records no pick.
+///
+/// Rejects an eligibility check that leaves the empty tier account out of the start that asks, which
+/// refuses the start without offering the model the named account lists.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-picker").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    let output = in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[], "\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(
+        transcript.contains("A model service is configured, and offers these models:")
+            && transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).is_err(),
+        "a declined question recorded a pick"
+    );
+}
+
 /// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
 /// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
 /// which ends the run on the AWS sign-in of an account whose session has lapsed.
@@ -10541,9 +10573,14 @@ fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_th
         .find("Bedrock is turned on, but no model is configured for it")
         .unwrap_or_else(|| panic!("the refusal for a missing tier was not shown: {transcript}"));
     assert!(said_written < refusal, "{transcript}");
+    let refusal_text = &transcript[refusal..];
     assert!(
-        transcript.contains("bravebot auth login import"),
-        "{transcript}"
+        refusal_text.starts_with(NO_BEDROCK_MODEL),
+        "the refusal does not give the whole remedy: {transcript}"
+    );
+    assert!(
+        !refusal_text.contains("AWS_REGION"),
+        "the region is valid, so the refusal does not ask for it: {transcript}"
     );
     assert!(
         !transcript.contains("trust this directory?"),
