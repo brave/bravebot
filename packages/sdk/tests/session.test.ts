@@ -41,7 +41,7 @@ test('two prompts to one session give two results in order, and closing ends the
     assert.equal(second.result.reply, 'Reply 2 to: again')
     const exit = await within(session.close(), 'the process to end')
     assert.equal(exit.code, 0)
-    assert.equal(await session.nextTurn(), undefined, 'a closed session with every turn ended has no more turns')
+    assert.equal(await within(session.nextTurn(), 'the turn stream to end'), undefined, 'a closed session with every turn ended has no more turns')
     assert.deepEqual(stand.argv(), ['--json-stream', '--input-format', 'lines'])
     assert.deepEqual(stand.stdin().map((line) => JSON.parse(line)), [
       { type: 'prompt', text: 'hello' },
@@ -227,7 +227,7 @@ test('a prompt the command line refuses rejects with its reason, and a later pro
     const turn = await within(session.prompt('hello'), 'the turn')
     assert.equal(turn.result.reply, 'Reply 1 to: hello', 'the turn is the one that was asked for, not one a refused prompt was waiting on')
     await within(session.close(), 'the process to end')
-    assert.equal(await session.nextTurn(), undefined)
+    assert.equal(await within(session.nextTurn(), 'the turn stream to end'), undefined)
   })
 })
 
