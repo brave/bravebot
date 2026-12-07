@@ -1588,23 +1588,36 @@ mod the_attach_answer {
         let (idled, heard) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut one = [0u8; 1];
+            let began = Instant::now();
             let idle = from.read(&mut one);
-            idled.send((idle, from)).ok();
+            let waited = began.elapsed();
+            idled.send((idle, waited, from)).ok();
         });
+        // The watchdog only ends the test when the read never returns. The wait itself is the
+        // time the worker measured around the read.
         let heard = heard.recv_timeout(WATCHDOG).ok();
         if heard.is_none() {
             session.shutdown(std::net::Shutdown::Both).ok();
         }
-        let (idle, mut from) =
+        let (idle, waited, mut from) =
             heard.expect("the idle read was left waiting for ever after the answer");
         let idle = idle.expect_err("an idle session has sent nothing");
         assert!(
             matches!(idle.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
             "{idle:?}"
         );
+        // The read waits about `ATTACH_POLL`. A read left nonblocking returns at once, and one
+        // bounded by the 100 ms deadline or left unbounded falls outside this range. The range is
+        // wide on both sides because platforms round and schedule socket timeouts differently.
+        let least = ATTACH_POLL - Duration::from_millis(50);
+        let most = ATTACH_POLL * 8;
         assert!(
-            Instant::now() > deadline,
-            "the poll ended before the deadline"
+            waited >= least,
+            "the idle read returned before the poll: {waited:?}"
+        );
+        assert!(
+            waited <= most,
+            "the idle read waited longer than the poll: {waited:?}"
         );
         std::io::Write::write_all(&mut session, b"x").expect("output after the deadline");
         assert_eq!(from.read(&mut one).expect("output"), 1);
