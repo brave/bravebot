@@ -21,11 +21,14 @@ overrides:
   # Docusaurus's dev server and bundle analyzer reach ws, websocket-driver and http-proxy-middleware
   # versions with advisories: ws GHSA-37g9-w4hg-h9qr (unbounded memory use for automatic pong
   # responses), websocket-driver GHSA-c4gv-fww2-jp3r, GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr,
-  # GHSA-7487-9gcw-9w8w and GHSA-v674-7268-hvqh, and http-proxy-middleware GHSA-hvp5-3mrg-q5hg.
+  # GHSA-7487-9gcw-9w8w, GHSA-v674-7268-hvqh, GHSA-mxfr-rg9v-vp3c (crash when a client sends
+  # message data in the same TCP chunk as the request headers) and GHSA-pgmr-8h6h-x8vv (memory
+  # exhaustion when a client keeps sending data after the server sent a Close frame), and
+  # http-proxy-middleware GHSA-hvp5-3mrg-q5hg.
   # Remove each once Docusaurus depends on the fixed release or later.
   "ws@>=8.0.0 <8.23.0": "^8.23.0"
   "ws@>=7.0.0 <7.5.14": "^7.5.14"
-  "websocket-driver@<0.8.1": "^0.8.1"
+  "websocket-driver@<0.8.3": "^0.8.3"
   "http-proxy-middleware@<2.0.12": "^2.0.12"
 
 # Known high and critical advisories in build-time tooling that is not shipped; braces has no
