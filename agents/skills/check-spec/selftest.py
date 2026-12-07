@@ -2851,6 +2851,8 @@ def field_binding_checks():
         ("a complete pattern in matches! with braces that ends a statement", "let ok = matches!{held, Holder { hop: None }};\n", {1: 1}),
         ("a complete pattern in matches! with a guard", "let ok = matches!(held, Holder { hop } if hop > 0);\n", {1: 1}),
         ("a turbofish with two type arguments in the value of matches!", "let ok = matches!(make::<u8, u16>(x), Holder { hop: None });\n", {1: 1}),
+        ("a rest pattern in a tuple that ends at a semicolon", "let (Holder { hop, .. }, n);\n", {1: 1}),
+        ("a rest pattern on its own line in a tuple that ends at a semicolon", "let (Holder {\n    hop,\n    ..\n}, n);\n", {2: 1}),
         ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
         ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
     ]
@@ -2862,6 +2864,8 @@ def field_binding_checks():
         ("a struct literal that spreads a base", "let held = Holder { hop: 1, ..base };\n"),
         ("a struct literal in the value of matches!", "let ok = matches!(Holder { hop: 1 }, _);\n"),
         ("a struct literal in the value of matches! after a turbofish with two type arguments", "let ok = matches!(make::<u8, u16>(Holder { hop: 1 }), _);\n"),
+        ("a struct literal with an open-ended range in a tuple that ends at a semicolon", "let (Holder { hop: 0.. }, n);\n"),
+        ("a struct literal that spreads a base in a tuple that ends at a semicolon", "let (Holder { hop: 1, ..base }, n);\n"),
         ("a struct literal in matches! with no pattern", "let ok = matches!(Holder { hop: 1 });\n"),
         ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
         ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
