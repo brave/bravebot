@@ -343,6 +343,7 @@ of such a name is the name of a different file ([PATH-003](../../best-practices/
 `verified-by: bravebot_agent::turn::a_link_landing_on_a_name_that_is_not_text_is_refused_and_its_lookalike_is_not_asked`
 `verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
 `verified-by: bravebot_lsp::server::a_file_that_cannot_be_read_is_reported_without_its_path`
+`verified-by: bravebot_agent::lsp::a_diagnostics_question_about_a_file_that_is_not_text_is_refused_without_the_landing`
 `verified-by: bravebot_agent::lsp::a_location_outside_the_workspace_says_so`
 `verified-by: bravebot_agent::lsp::naming_an_outside_location_does_not_make_it_readable`
 `verified-by: bravebot_agent::lsp::a_path_that_lands_outside_the_workspace_is_refused_before_a_server_is_asked`

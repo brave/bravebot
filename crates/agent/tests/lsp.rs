@@ -2289,12 +2289,25 @@ fn diagnosing_turn(
     rules: &[&str],
     replies: Vec<String>,
 ) -> (Vec<String>, usize, usize) {
+    diagnosing_turn_after(name, task, rules, replies, |_| ())
+}
+
+/// [`diagnosing_turn`], with `prepare` run on the workspace's root after the fixture is written and
+/// before the turn starts, so a test can change the tree the planner is asked about.
+fn diagnosing_turn_after(
+    name: &str,
+    task: &str,
+    rules: &[&str],
+    replies: Vec<String>,
+    prepare: impl FnOnce(&Path),
+) -> (Vec<String>, usize, usize) {
     let scratch = Scratch::new(name);
     let (workspace, recorded) = a_workspace_with_a_server(&scratch);
     std::fs::write(scratch.programs.join("rust-analyzer"), DIAGNOSING_SERVER)
         .expect("write the server");
     std::fs::create_dir_all(scratch.path.join("vendor")).expect("create vendor");
     std::fs::write(scratch.path.join("vendor/x.rs"), "pub fn vendored() {}\n").expect("vendor");
+    prepare(&scratch.path);
 
     let mut planner = replies.into_iter();
     let (endpoint, received) = serve(move |body| {
@@ -2769,6 +2782,56 @@ fn diagnostics_messages_are_withheld_while_a_rule_covers_reading_a_path() {
             assert!(!request.contains(THE_SERVERS_SENTENCE), "{request}");
         }
     }
+}
+
+/// LSP-4, LABEL-3: a file the client cannot read as text is refused in the driver's words, and the
+/// planner is not told the name a link landed on. The link `src/link.rs` lands on a file whose name
+/// is a marker and whose bytes are not UTF-8, so the transport's read fails after the server
+/// started. The error reaches the planner through the agent's own error path, which the library
+/// test of the same read does not exercise.
+#[test]
+fn a_diagnostics_question_about_a_file_that_is_not_text_is_refused_without_the_landing() {
+    let _path = PATH_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+    let mut root = None;
+    let (requests, _asked, started) = diagnosing_turn_after(
+        "agent-lsp-diagnostics-unreadable",
+        "check the file",
+        &[],
+        vec![
+            tool_request("lsp", r#"{"operation":"diagnostics","path":"src/link.rs"}"#),
+            reply_with("checked"),
+        ],
+        |at| {
+            std::fs::write(at.join("src/LANDING_MARKER.rs"), [0xffu8, 0xfe, 0xfd])
+                .expect("a file that is not text");
+            std::os::unix::fs::symlink("LANDING_MARKER.rs", at.join("src/link.rs")).expect("link");
+            root = Some(at.to_path_buf());
+        },
+    );
+    let result = result_of("lsp", requests.last().expect("a request"));
+
+    assert_eq!(
+        started, 1,
+        "the read fails after the server started: {result}"
+    );
+    assert!(
+        result.contains("refused: "),
+        "the failure is not a refusal: {result}"
+    );
+    assert!(
+        result.contains("could not read the file to open it"),
+        "the planner is not told which read failed: {result}"
+    );
+    assert!(
+        !result.contains("LANDING_MARKER"),
+        "the name the link landed on reached the planner: {result}"
+    );
+    let root = root.expect("the fixture ran");
+    assert!(
+        !result.contains(root.to_str().expect("a scratch path")),
+        "the workspace path reached the planner: {result}"
+    );
+    assert!(!result.contains("language server:"), "{result}");
 }
 
 /// LSP-13: a file that is not there is reported as such before anything is started. The person is
