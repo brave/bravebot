@@ -405,18 +405,11 @@ pub(crate) fn put_processor_model_in_force(
             bravebot_agent::backend::Serving::Refused { file, why } => {
                 return Err(managed_refusal(&model, file.as_deref(), why));
             }
-            bravebot_agent::backend::Serving::NothingConfigured { .. }
-            | bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::NotServed(model),
-                ));
+            other => {
+                if let Some(refusal) = bravebot_agent::compact::side_model_refusal(other, &model) {
+                    return Err(bravebot_agent::report::processor_model_refusal(&refusal));
+                }
             }
-            bravebot_agent::backend::Serving::Unconfigured { id } => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::Unconfigured { model, id },
-                ));
-            }
-            bravebot_agent::backend::Serving::Configured => {}
         }
     }
     config.processor_model = named;

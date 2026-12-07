@@ -135,19 +135,40 @@ pub fn named_model_or_session<'a>(
     // first (BACKEND-48) and then whether any configured service would answer at all: a key naming
     // a model nothing serves otherwise sends the request anyway, and a judge or a summariser
     // answering without the exchange reads as a verdict rather than as a failure.
-    match crate::backend::serving(config, egress, &named) {
-        crate::backend::Serving::Refused { .. } => Err(SideModelRefusal::Refused(named)),
-        crate::backend::Serving::Unconfigured { id } => {
-            Err(SideModelRefusal::Unconfigured { model: named, id })
+    let serving = crate::backend::serving(config, egress, &named);
+    if let Some(refusal) = side_model_refusal(serving, &named) {
+        return Err(refusal);
+    }
+    match crate::backend::Backend::needs_sign_in(config, &named) {
+        true => Err(SideModelRefusal::NeedsSignIn(named)),
+        false => Ok(std::borrow::Cow::Owned(named)),
+    }
+}
+
+/// Why a model a setting named is not served, from what [`crate::backend::serving`] answered for
+/// it, or `None` where a configured service answers.
+///
+/// The one place an answer becomes a [`SideModelRefusal`], so the runtime resolver and a start that
+/// checks the model before any work begins refuse the same answers. It does not ask whether a
+/// sign-in exists, which is a question for when the call is made.
+#[must_use]
+pub fn side_model_refusal(
+    serving: crate::backend::Serving,
+    named: &str,
+) -> Option<SideModelRefusal> {
+    match serving {
+        crate::backend::Serving::Refused { .. } => {
+            Some(SideModelRefusal::Refused(named.to_string()))
         }
+        crate::backend::Serving::Unconfigured { id } => Some(SideModelRefusal::Unconfigured {
+            model: named.to_string(),
+            id,
+        }),
         crate::backend::Serving::NothingConfigured { .. }
-        | crate::backend::Serving::BedrockWithoutAModel => Err(SideModelRefusal::NotServed(named)),
-        crate::backend::Serving::Configured => {
-            match crate::backend::Backend::needs_sign_in(config, &named) {
-                true => Err(SideModelRefusal::NeedsSignIn(named)),
-                false => Ok(std::borrow::Cow::Owned(named)),
-            }
+        | crate::backend::Serving::BedrockWithoutAModel => {
+            Some(SideModelRefusal::NotServed(named.to_string()))
         }
+        crate::backend::Serving::Configured => None,
     }
 }
 
