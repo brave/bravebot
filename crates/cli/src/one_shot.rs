@@ -456,16 +456,29 @@ mod tests {
     /// and a call that came back refused was never put.
     struct Program {
         stop: Arc<AtomicBool>,
+        expired: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
+
+    /// How long the program waits for the confirmer to put a permission before it closes the
+    /// channel, which releases a confirmer still waiting for an answer, and the test fails.
+    const PROGRAM_DEADLINE: Duration = Duration::from_secs(30);
 
     impl Program {
         fn picking(position: usize, channel: Channel, said: Said) -> Self {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = Arc::clone(&stop);
+            let expired = Arc::new(AtomicBool::new(false));
+            let late = Arc::clone(&expired);
             let thread = std::thread::spawn(move || {
+                let began = std::time::Instant::now();
                 let mut answered = 0;
                 while !flag.load(Ordering::SeqCst) {
+                    if began.elapsed() > PROGRAM_DEADLINE {
+                        late.store(true, Ordering::SeqCst);
+                        channel.close();
+                        return;
+                    }
                     let asked = said.permissions();
                     for event in asked.iter().skip(answered) {
                         let line = format!(
@@ -480,6 +493,7 @@ mod tests {
             });
             Self {
                 stop,
+                expired,
                 thread: Some(thread),
             }
         }
@@ -489,6 +503,11 @@ mod tests {
             if let Some(thread) = self.thread.take() {
                 thread.join().expect("the program thread ends");
             }
+            assert!(
+                !self.expired.load(Ordering::SeqCst),
+                "a permission was not answered within {PROGRAM_DEADLINE:?}, so the channel was closed \
+                 and the confirmer declined it"
+            );
         }
     }
 
