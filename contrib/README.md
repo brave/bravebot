@@ -670,5 +670,19 @@ contrib/terminal-screenshot.py capture.txt --cols 100 --rows 22 --strict
 
 ⏺ Nobody asked it to retry.
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
   aside  ·  kept  ·  q closes
 ```
