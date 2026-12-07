@@ -1073,8 +1073,7 @@ mod tests {
     /// A build that preferred the session's model to the request's would check, or start on, the wrong
     /// one. A build that checked only the requested name would let a refused session model through,
     /// and one that skipped the configured model would let a refused default start a turn. A build
-    /// that ignored the pick would start every turn naming no model on the configured one, which is
-    /// what every desktop turn did before the window read the pick.
+    /// that ignored the pick would start every turn naming no model on the configured one.
     #[expect(clippy::panic, reason = "a test fails by panicking")]
     #[test]
     fn a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one() {
