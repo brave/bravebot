@@ -260,8 +260,10 @@ approval covers without the text changing at all.
 <a id="CMDLINE-4"></a>
 ### CMDLINE-4: globs are expanded by the harness, before the prompt, and bounded
 
-Expansion happens against the workspace at compile time, so the person sees the file list rather
-than the pattern. A pattern matching no file is passed to the program as written, as a shell
+Expansion happens at compile time, so the person sees the file list rather than the pattern. A
+relative pattern is expanded from the directory the line runs in. An absolute pattern, including one
+that begins with the home directory, is expanded from the root of the file system, so the workspace
+does not bound which directory names a pattern can read. A pattern matching no file is passed to the program as written, as a shell
 without `failglob` does, so `find . -name *.md` gives `find` the pattern `*.md` when no `.md` file
 is where it runs, and the plan shows `*.md`. A pattern that matches is replaced by the files it
 matches, so a pattern meant for the program is written quoted, as in `find . -name '*.md'`. The
@@ -271,7 +273,7 @@ that matched, as the paragraph on a word a pattern produced below says.
 
 **Operands from a pattern are the one argv content read from a directory.** The line the planner
 submits is routing derived only from trusted input ([ROUTE-2](../routing.md#ROUTE-2)). The names a
-pattern in it matched are read from the workspace at compile time, and they may be names a person
+pattern in it matched are read from a directory at compile time, and they may be names a person
 never vouched for. They enter the plan only as the expansion of a pattern the line holds, and every
 check on the plan is applied to the expanded argv, a command rule's match included
 ([PERM-1](../permissions.md#PERM-1)). This allows no other argv content to come from a directory, a
