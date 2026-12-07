@@ -9543,7 +9543,6 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 return None;
             }
             let reads = crate::pure::reads(&step.resolved.to_string_lossy(), &step.args)?;
-            let positions = reads.positions;
             // A name a filename pattern matched is text out of a directory listing, which the
             // person reads and the planner does not ([CMDLINE-4]). Where the program reads it as a
             // path, the trust map's answer for that path is the label, as for any other operand.
@@ -9555,9 +9554,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             // bytes, and here for every audited program at once.
             //
             // [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
-            if !step.patterns_are_read(&positions) {
-                return None;
-            }
+            let positions = crate::command::proven_positions(step, reads.positions)?;
             paths.extend(positions.into_iter().map(|at| step.args[at].clone()));
             // The line runs at the root, which was established above, so the directory a call
             // reads without naming it is the root, and `.` is how the map is asked about it.

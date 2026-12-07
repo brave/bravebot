@@ -29,6 +29,7 @@ crates/core/src/command.rs::patterns_are_read: r => ensures r == crate::spec::pa
 crates/core/src/command.rs::patterns_are_read/loop: invariant index <= self.args.len(), forall|before: int| 0 <= before < index && #[trigger] crate::spec::from_a_pattern(*self, before) ==> positions@.contains(before as usize), decreases self.args.len() - index,
 crates/core/src/command.rs::is_its_entry: r => ensures r == crate::spec::step_is_its_entry(*self),
 crates/core/src/command.rs::are_their_entries: r => ensures r == crate::spec::steps_are_their_entries(*self), decreases self,
+crates/core/src/command.rs::proven_positions: r => ensures r is Some <==> crate::spec::patterns_are_read(*step, positions@), r matches Some(proven) ==> proven@ == positions@,
 crates/core/src/command.rs::holds: r => ensures r == positions@.contains(index),
 crates/core/src/command.rs::holds/loop: invariant at <= positions.len(), forall|before: int| 0 <= before < at ==> positions@[before] != index, decreases positions.len() - at,
 crates/core/src/command.rs::every_route_opens_no_file: r => ensures r == (forall|i: int| 0 <= i < routes@.len() ==> crate::spec::opens_no_file(#[trigger] routes@[i])),

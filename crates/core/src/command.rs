@@ -985,6 +985,26 @@ impl Steps {
     }
 }
 
+/// The positions a step proves its read at: `positions`, where every argument a filename pattern
+/// produced is at one of them, and nothing otherwise, so a step whose pattern-produced word the
+/// program does not read as a path proves no read ([CMDLINE-4], [CMDLINE-8]).
+///
+/// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+/// [CMDLINE-8]: ../../../docs/specs/tools/command-line.md
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::patterns_are_read(*step, positions@),
+        r matches Some(proven) ==> proven@ == positions@,
+))]
+pub(crate) fn proven_positions(step: &Step, positions: Vec<usize>) -> Option<Vec<usize>> {
+    // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+    let read = step.patterns_are_read(&positions);
+    if !read {
+        return None;
+    }
+    Some(positions)
+}
+
 /// Whether `positions` lists `index`.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
