@@ -553,12 +553,9 @@ account decides it whatever another account approved, and an approval waits for 
 | pending | some reviewer has not answered, or no account has reviewed yet | request the review (once) from each reviewer that has not answered and is not a user in `reviewRequests`, or from netzenbot-reviewer when no account has reviewed; never from a reviewer that has answered, since that puts it back in `reviewRequests`; do not run `... review <pr>` for this, since it asks every reviewer; then poll |
 | approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
-`... comments <pr>` lists the first 100 review threads and prints
-`more than 100 review threads; only the first 100 are shown` when there are more. Where it prints
-that line, read the remaining pages (`reviewThreads(first: 100, after: <endCursor>)` through
-`gh api graphql`) before deciding that a reviewer has no open thread. Do not give the verdict
-approved from a partial list: where the remaining pages cannot be read, the verdict is
-undetermined, so report that and stop waiting.
+`... comments <pr>` reads every page of review threads. Where it prints
+`the list of review threads is partial: GitHub gave no cursor for its next page`, do not give the
+verdict approved: the verdict is undetermined, so report that and stop waiting.
 
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
 Bash call that reads the verdict fields and runs `sleep 10` inside a loop, recomputing the verdict on

@@ -147,11 +147,11 @@ LOG_LINES = 40
 WIDTH = pr_worktree.WIDTH
 BODY_WIDTH = 1500
 THREADS = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
-        pageInfo { hasNextPage }
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           isResolved isOutdated path line originalLine
           comments(first: 20) { nodes { databaseId author { login } authorAssociation body } }
@@ -399,14 +399,35 @@ def failure_log(link):
 
 
 def review_data(number, timeout=None, check=True):
-    """The review threads and reviews of a pull request, as GitHub's GraphQL API answers."""
+    """The review threads and reviews of a pull request, as GitHub's GraphQL API answers.
+
+    The threads are read a page of 100 at a time until none is left, and returned as one page, so a caller
+    sees every thread. `timeout` bounds all the pages together. A page that has more after it but no
+    cursor to continue from leaves `hasNextPage` true, so `open_comments` still says the list is partial.
+    """
     owner, name = BASE_REPO.split("/")
-    return json.loads(
-        run(
+    ends = None if timeout is None else time.monotonic() + timeout
+    data, cursor = None, None
+    while True:
+        command = [
             "gh", "api", "graphql", "-f", f"query={THREADS}", "-F", f"owner={owner}", "-F", f"name={name}",
-            "-F", f"number={number}", timeout=timeout, check=check,
-        ).stdout
-    )
+            "-F", f"number={number}",
+        ]
+        if cursor is not None:
+            command += ["-f", f"after={cursor}"]
+        left = None if ends is None else max(ends - time.monotonic(), 1)
+        page = json.loads(run(*command, timeout=left, check=check).stdout)
+        threads = page["data"]["repository"]["pullRequest"]["reviewThreads"]
+        if data is None:
+            data = page
+        else:
+            merged = data["data"]["repository"]["pullRequest"]["reviewThreads"]
+            merged["nodes"].extend(threads["nodes"])
+            merged["pageInfo"] = threads["pageInfo"]
+        info = threads["pageInfo"]
+        cursor = info.get("endCursor")
+        if not info["hasNextPage"] or not cursor:
+            return data
 
 
 def feedback_ids(data):
@@ -540,7 +561,7 @@ def open_comments(data):
     lines = []
     threads = request["reviewThreads"]
     if threads["pageInfo"]["hasNextPage"]:
-        lines.append("more than 100 review threads; only the first 100 are shown")
+        lines.append("the list of review threads is partial: GitHub gave no cursor for its next page")
     for thread in threads["nodes"]:
         if thread["isResolved"]:
             continue

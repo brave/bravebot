@@ -129,12 +129,9 @@ The pull request is not finished when it is opened. It is finished when its chec
    - pending: some reviewer has not answered, or no account has reviewed yet. Poll in one `run` call that reads the verdict and sleeps 10 seconds in a loop, recomputing the verdict on each pass, until the verdict is no longer pending or 590 seconds have passed, then read it and call again.
    - approved: every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open. The wait is over.
 
-   `... comments <pr>` lists the first 100 review threads and prints
-   `more than 100 review threads; only the first 100 are shown` when there are more. Where it
-   prints that line, read the remaining pages (`reviewThreads(first: 100, after: <endCursor>)`
-   through `gh api graphql`) before deciding that a reviewer has no open thread. Do not give the
-   verdict approved from a partial list: where the remaining pages cannot be read, the verdict is
-   undetermined, so report that and stop waiting.
+   `... comments <pr>` reads every page of review threads. Where it prints
+   `the list of review threads is partial: GitHub gave no cursor for its next page`, do not give the
+   verdict approved: the verdict is undetermined, so report that and stop waiting.
 4. A fix round follows pr-fix steps 3 to 7 with `... start <pr>`: fix each failing check and make the change each open comment asks for and nothing beside it, commit the fixes as one new commit and never amend, `... push <pr>`, post a reply under each thread with `... reply`, and never resolve a thread. A comment that is mistaken, or that asks for something outside the pull request's changes, gets a reply and no change. Then go back to step 1.
 
 Stop and report what is left when:

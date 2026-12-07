@@ -560,6 +560,51 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
     assert "first thoughts" not in text and "looks good" not in text, "an approval is not a request"
 
 
+def test_review_threads_are_read_page_by_page_until_none_is_left():
+    def page(threads, more, cursor=None):
+        info = {"hasNextPage": more} if cursor is None else {"hasNextPage": more, "endCursor": cursor}
+        data = {"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"pageInfo": info, "nodes": threads}, "reviews": {"nodes": []},
+        }}}}
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    pages = {
+        None: page([thread(100, False, False, "a.rs", 1, ("ann", "first page"))], True, "c1"),
+        "c1": page([thread(200, False, False, "b.rs", 2, ("ann", "second page"))], False, "c2"),
+    }
+    asked = []
+
+    def fake(*args, **kwargs):
+        after = [one.split("=", 1)[1] for one in args if one.startswith("after=")]
+        asked.append(after)
+        return pages[after[0] if after else None]
+
+    with mock.patch.object(pr_fix, "run", fake):
+        data = pr_fix.review_data(7)
+    assert asked == [[], ["c1"]], asked
+    text = "\n".join(pr_fix.open_comments(data))
+    assert "thread 100 on a.rs:1" in text and "thread 200 on b.rs:2" in text, text
+    assert "partial" not in text, "every page was read"
+    assert ("comment", 200) in pr_fix.feedback_ids(data), "a wait sees a comment on a later page"
+
+
+def test_a_next_page_with_no_cursor_leaves_the_list_marked_partial():
+    data = {"data": {"repository": {"pullRequest": {
+        "reviewThreads": {"pageInfo": {"hasNextPage": True, "endCursor": None}, "nodes": []},
+        "reviews": {"nodes": []},
+    }}}}
+    calls = []
+
+    def fake(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    with mock.patch.object(pr_fix, "run", fake):
+        got = pr_fix.review_data(7)
+    assert len(calls) == 1, "no cursor, so no second request"
+    assert "partial" in "\n".join(pr_fix.open_comments(got))
+
+
 def test_all_lists_the_open_pull_requests_of_the_configured_user():
     with tempfile.TemporaryDirectory() as tmp:
         clone = Path(tmp)
