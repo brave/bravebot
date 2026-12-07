@@ -43,17 +43,25 @@ function environment(home: string, endpoint: string): NodeJS.ProcessEnv {
 
 /** The real binary, an empty project directory with nothing trusted, a home of its own and a stub model with `plans`. */
 export async function startRig(plans: Record<string, PlannerStep[]>, stderr: string[] = []): Promise<Rig> {
+  // Resolved before anything is created, so a missing binary fails here and leaves no listener behind.
+  const command = binary()
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'sdk-')))
   const project = join(scratch, 'project')
   const home = join(scratch, 'home')
   mkdirSync(project)
   mkdirSync(join(home, '.bravebot'), { recursive: true })
-  const stub = await ModelStub.start(plans)
+  let stub: ModelStub
+  try {
+    stub = await ModelStub.start(plans)
+  } catch (error) {
+    rmSync(scratch, { recursive: true, force: true })
+    throw error
+  }
   return {
     stub,
     project,
     home,
-    options: { command: binary(), cwd: project, env: environment(home, stub.endpoint), onStderr: (text) => stderr.push(text) },
+    options: { command, cwd: project, env: environment(home, stub.endpoint), onStderr: (text) => stderr.push(text) },
     async stop() {
       await stub.stop()
       rmSync(scratch, { recursive: true, force: true })

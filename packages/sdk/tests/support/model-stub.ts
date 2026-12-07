@@ -33,7 +33,21 @@ export class ModelStub {
   static async start(plans: Record<string, PlannerStep[]>): Promise<ModelStub> {
     const holder: { stub?: ModelStub } = {}
     const server = createServer((request, response) => void holder.stub!.serve(request, response))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    // A listen error is emitted by the server and never reaches the success callback, so it is
+    // what rejects the wait, and a server that did not start is closed rather than left behind.
+    const listening = new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+    try {
+      await within(listening, 'the model stub to listen')
+    } catch (error) {
+      server.close()
+      throw error
+    }
     const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     holder.stub = new ModelStub(server, endpoint, plans)
     return holder.stub
@@ -64,7 +78,7 @@ export class ModelStub {
   async stop(): Promise<void> {
     for (const gate of this.gates.values()) gate.release()
     this.server.closeAllConnections()
-    await new Promise<void>((resolve) => this.server.close(() => resolve()))
+    await within(new Promise<void>((resolve) => this.server.close(() => resolve())), 'the model stub to close')
   }
 
   private async serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
