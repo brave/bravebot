@@ -586,14 +586,18 @@ def test_all_lists_the_open_pull_requests_of_the_configured_user():
 LOOKUP = ("gh", "pr", "view", "12", "--repo", "brave/bravebot", "--json", "author,reviews")
 
 
-def review_runner(view, calls, refuse=()):
-    """A stand-in for `run` that answers the lookup of pull request 12 with `view` and records each
-    requested_reviewers call. Any other `gh pr view` fails the test, and a reviewer named in `refuse` is
-    refused with HTTP 422."""
+def review_runner(view, calls, refuse=(), lookup_error=None):
+    """A stand-in for `subprocess.run`, beneath the real `run`, so a failing command exits the step unless the
+    caller passed `check=False`. It answers the lookup of pull request 12 with `view`, or fails it with
+    `lookup_error`, and records each requested_reviewers call. Any other `gh pr view` fails the test, and a
+    reviewer named in `refuse` is refused with HTTP 422."""
 
-    def fake(*args, **kwargs):
+    def fake(command, **kwargs):
+        args = tuple(command)
         if args[:3] == ("gh", "pr", "view"):
             assert args == LOOKUP, args
+            if lookup_error:
+                return SimpleNamespace(stdout="", stderr=lookup_error, returncode=1)
             return SimpleNamespace(stdout=json.dumps(view), stderr="", returncode=0)
         calls.append(args)
         refused = args[-1].removeprefix("reviewers[]=") in refuse
@@ -602,14 +606,10 @@ def review_runner(view, calls, refuse=()):
     return fake
 
 
-def review_with(view, refuse=()):
+def review_with(view, refuse=(), lookup_error=None):
     calls = []
-    real = pr_fix.run
-    pr_fix.run = review_runner(view, calls, refuse)
-    try:
+    with mock.patch.object(pr_fix.pr_worktree.subprocess, "run", review_runner(view, calls, refuse, lookup_error)):
         code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="https://github.com/brave/bravebot/pull/12"))
-    finally:
-        pr_fix.run = real
     return code, out, [one[-1] for one in calls], calls
 
 
@@ -772,6 +772,12 @@ def test_rerun_takes_one_job_of_one_pull_request_and_only_it_takes_a_job():
             with mock.patch.object(sys, "argv", ["pr-fix.py", *argv]):
                 code, out = quietly(pr_fix.main)
             assert code == 2 and said in out, (argv, out)
+
+
+def test_a_failed_reviewer_lookup_stops_the_step_before_any_request_is_sent():
+    code, out, asked, calls = review_with(None, lookup_error="HTTP 502 Bad Gateway")
+    assert code == 1 and "HTTP 502 Bad Gateway" in out, out
+    assert asked == [] and calls == [], (calls, "a failed lookup must not fall back to the default reviewer")
 
 
 def test_a_refused_review_request_fails_the_step():
