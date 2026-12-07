@@ -309,11 +309,17 @@ impl<'a> ResponsesClient<'a> {
 
     /// The encoded body of one request.
     ///
-    /// The options a model's block carries are merged into the body and never interpreted. They come
-    /// from the settings file, which is the person's own configuration surface, so they are trusted
-    /// exactly as far as a variable they exported would be. A key the request already set wins,
-    /// because a configuration must not rewrite the conversation a turn built, and the fields in
-    /// [`protocol::OWNED`] are the request's whether or not the turn set them.
+    /// The options a model's block carries are merged into the body. The program reads only the
+    /// option keys, the `id` of each `plugins` entry and whether the body already holds a key. They
+    /// come from the settings file, which is the person's own configuration surface, so they are
+    /// trusted exactly as far as a variable they exported would be. A key the request already set
+    /// wins, because a configuration must not rewrite the conversation a turn built, and the fields
+    /// in [`protocol::OWNED`] are the request's whether or not the turn set them. The keys in
+    /// [`crate::protocol::RETRIEVAL_KEYS`] and the web-search entries of `plugins` are not merged
+    /// either, since a service that retrieves puts pages into the context that the reply's label
+    /// does not account for (`crate::protocol::retrieval_option` decides it,
+    /// [LABEL-8](../../../docs/specs/labels.md#LABEL-8)). Every other key reaches the body as
+    /// written, `parallel_tool_calls` included, which this protocol takes.
     fn encode(&self, request: &ChatRequest) -> Result<Vec<u8>, ChatError> {
         let mut body = serde_json::to_value(self.body_for(request))
             .map_err(|error| ChatError::Encode(error.to_string()))?;
@@ -322,7 +328,13 @@ impl<'a> ResponsesClient<'a> {
             .model(&self.model)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
-            crate::merge_options(&mut body, &options, &protocol::OWNED);
+            let merged: serde_json::Map<String, Value> = options
+                .iter()
+                .filter_map(|(key, value)| {
+                    crate::protocol::retrieval_option(key, value).map(|value| (key.clone(), value))
+                })
+                .collect();
+            crate::merge_options(&mut body, &merged, &protocol::OWNED);
         }
         serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))
     }
@@ -821,5 +833,133 @@ impl Reply {
             .filter(|call| call.done)
             .map(|call| protocol::call_from(&call.id, &call.name, &call.arguments))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::Message;
+
+    type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn provider(models: &str) -> Outcome<Provider> {
+        let text = format!(
+            r#"{{"provider": {{"a-responses-gateway": {{
+                "npm": "@ai-sdk/openai",
+                "options": {{"baseURL": "https://responses.example.invalid/v1"}},
+                "models": {models}
+            }}}}}}"#
+        );
+        let Value::Object(root) = serde_json::from_str(&text)? else {
+            return Err("not an object".into());
+        };
+        Provider::all(&root)
+            .pop()
+            .ok_or_else(|| "no provider was read".into())
+    }
+
+    /// The body `encode` makes for a request to model `m` of `provider`, naming `variant`.
+    fn sent(provider: &Provider, variant: Option<&str>) -> Outcome<Value> {
+        let egress = Egress::new();
+        let request = ChatRequest::new("a-responses-gateway/m", vec![Message::user("hello")])
+            .with_variant(variant.map(str::to_string));
+        let bytes = ResponsesClient::new(&egress, provider, "m", None)
+            .encode(&request)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// BACKEND-15 and LABEL-8: a model's options and the variant a request names cannot turn on the
+    /// service's own web retrieval over the Responses route either. `web_search_options` is held
+    /// whole, and `plugins` loses its entries with the id `web` and keeps the others. A key that is
+    /// not a retrieval switch still reaches the body, `parallel_tool_calls` among them, and the
+    /// fields the request owns are still the request's.
+    ///
+    /// The regressions it rejects are a client that merges every option key it does not own, one
+    /// that withholds only `web_search_options`, one that withholds the whole `plugins` list and so
+    /// drops a plugin that retrieves nothing, one that lets the list through whole, one that
+    /// compares the id with case, one that lets a `plugins` value that is not a list through, one
+    /// that does not read the bare name, one that applies the chat-completions tool-key list and so
+    /// drops `parallel_tool_calls`, and one that stops withholding the fields in
+    /// [`protocol::OWNED`], which the options below name with values that differ from the request's,
+    /// so a body that takes one shows it.
+    #[test]
+    fn options_and_a_variant_cannot_switch_on_the_services_web_retrieval() -> Outcome<()> {
+        let provider = provider(
+            r#"{"m": {
+                "options": {
+                    "plugins": [{"id": "web"}, {"id": "file-parser", "pdf": {"engine": "native"}}],
+                    "web_search_options": {"search_context_size": "low"},
+                    "top_k": 5,
+                    "parallel_tool_calls": false,
+                    "tools": [{"type": "web_search"}],
+                    "instructions": "from options",
+                    "tool_choice": "required",
+                    "stream": false,
+                    "store": true,
+                    "previous_response_id": "resp_from_options",
+                    "model": "another-model"
+                },
+                "variants": {
+                    "v": {"web_search_options": {}, "seed": 7},
+                    "all-web": {"plugins": [{"id": "web", "max_results": 1}, {"id": "WEB"}]},
+                    "not-a-list": {"plugins": "web"},
+                    "bare": {"plugins": ["web", "file-parser"]},
+                    "none-web": {"plugins": [{"id": "file-parser"}]}
+                }
+            }}"#,
+        )?;
+        let kept = serde_json::json!([{"id": "file-parser", "pdf": {"engine": "native"}}]);
+
+        for variant in [None, Some("v")] {
+            let body = sent(&provider, variant)?;
+            assert!(
+                body.get("web_search_options").is_none(),
+                "web_search_options reached {body}"
+            );
+            assert_eq!(body.get("plugins"), Some(&kept), "plugins in {body}");
+            assert_eq!(body.get("top_k"), Some(&serde_json::json!(5)));
+            assert_eq!(
+                body.get("parallel_tool_calls"),
+                Some(&serde_json::json!(false)),
+                "a field of this protocol that is not a retrieval switch was withheld: {body}"
+            );
+            for owned in [
+                "tools",
+                "instructions",
+                "tool_choice",
+                "previous_response_id",
+            ] {
+                assert!(
+                    body.get(owned).is_none(),
+                    "an option supplied {owned}: {body}"
+                );
+            }
+            assert_eq!(body.get("stream"), Some(&serde_json::json!(true)), "{body}");
+            assert_eq!(body.get("store"), Some(&serde_json::json!(false)), "{body}");
+            assert_eq!(body.get("model"), Some(&serde_json::json!("m")), "{body}");
+        }
+        assert_eq!(
+            sent(&provider, Some("v"))?.get("seed"),
+            Some(&serde_json::json!(7))
+        );
+
+        for variant in ["all-web", "not-a-list"] {
+            let body = sent(&provider, Some(variant))?;
+            assert!(
+                body.get("plugins").is_none(),
+                "a web plugin reached the body through the variant {variant}: {body}"
+            );
+        }
+        assert_eq!(
+            sent(&provider, Some("bare"))?.get("plugins"),
+            Some(&serde_json::json!(["file-parser"]))
+        );
+        assert_eq!(
+            sent(&provider, Some("none-web"))?.get("plugins"),
+            Some(&serde_json::json!([{"id": "file-parser"}]))
+        );
+        Ok(())
     }
 }
