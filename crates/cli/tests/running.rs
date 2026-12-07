@@ -393,11 +393,18 @@ fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missin
 /// configuration this build cannot use. With a tier model it is not told that.
 ///
 /// Rejects `report_serving` leaving `BedrockWithoutAModel` unreported (no sentence, a passing
-/// status) and one that words it from a copy of the sentence.
+/// status), one that words it from an English copy of the sentence instead of the catalog message
+/// (the French run does not say it in French), and a control that passes only because `doctor`
+/// stopped before reaching the Bedrock account: the control lists the Opus tier and ends on the
+/// sentence for a model in force that is Brave's own.
 #[test]
 fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-doctor");
-    let output = bravebot(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["doctor"]);
+    // Brave's default, which nothing here serves: a build that bakes in another default would take
+    // another path.
+    let mut without_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
+    without_a_tier.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
+    let output = bravebot(&scratch.path, &without_a_tier, &["doctor"]);
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
@@ -411,10 +418,34 @@ fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
         assert!(stdout.contains(tier), "{tier} is not named: {stdout}");
     }
 
-    let mut with_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
+    // The French catalog says the same sentence, so an English copy in the reporting branch fails.
+    let mut in_french = without_a_tier.clone();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (french, french_stderr) = said(&bravebot(&scratch.path, &in_french, &["doctor"]));
+    assert!(
+        french.contains("aucun modèle n'est configuré"),
+        "{french}{french_stderr}"
+    );
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(!french.contains(NO_BEDROCK_MODEL), "{french}");
+
+    // With a tier model, doctor reaches the Bedrock account and lists the tier, and the one thing
+    // left to say is that the model in force is Brave's, which nothing here serves.
+    let mut with_a_tier = without_a_tier.clone();
     with_a_tier.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
     let output = bravebot(&scratch.path, &with_a_tier, &["doctor"]);
     let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("models") && line.contains("Opus")),
+        "the Opus tier is not listed: {stdout}{stderr}"
+    );
+    assert!(
+        stdout.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
     assert!(!stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
 }
