@@ -6,6 +6,8 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 
 const scenario = process.env.FAKE_SCENARIO ?? 'echo'
 if (process.env.FAKE_ARGV_FILE) writeFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(process.argv.slice(2)))
+// Every scenario records its process id, so a test can check that the process ended and cleanup can stop it.
+if (process.env.FAKE_PID_FILE) writeFileSync(process.env.FAKE_PID_FILE, String(process.pid))
 
 const result = (reply, extra = {}) => ({
   schema: 1,
@@ -60,7 +62,6 @@ if (scenario === 'echo') {
   process.stdout.write('[1,2]\n')
   setInterval(() => undefined, 1000)
 } else if (scenario === 'hang') {
-  if (process.env.FAKE_PID_FILE) writeFileSync(process.env.FAKE_PID_FILE, String(process.pid))
   write({ schema: 1, event: 'call', tool: 'list_files', target: '.', refused: false })
   setInterval(() => undefined, 1000)
 } else if (scenario === 'stderr') {
