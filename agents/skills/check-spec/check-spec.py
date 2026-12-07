@@ -1480,12 +1480,13 @@ def check_guards(spec, sources):
         if symbol in allowlists:
             yield from check_allowlist(spec, symbol, allowlists[symbol], sites)
             parts = symbol.split("::")
-            if is_field:
-                continue
             if len(parts) > 1 and parts[-2] not in aliased:
-                aliased.add(parts[-2])
-                owned = owned_definitions(parts[-1], parts[-2], sources)
-                if any(in_impl for _, _, _, in_impl in owned):
+                # A field has no definition in an `impl` to look for: the struct it is declared
+                # in is what the qualifier names, and a binding through a renamed import of it
+                # is a read that no count sees.
+                owned = [] if is_field else owned_definitions(parts[-1], parts[-2], sources)
+                if is_field or any(in_impl for _, _, _, in_impl in owned):
+                    aliased.add(parts[-2])
                     for path, number, text, why in unseen_aliases(parts[-2], sources):
                         yield finding(
                             spec.rel,
@@ -1495,6 +1496,8 @@ def check_guards(spec, sources):
                             evidence=f"{path}:{number}: {text}",
                             fix="a pinned count that does not see a use says the use was reviewed",
                         )
+            if is_field:
+                continue
             if symbol not in spec.every_spelling:
                 continue
             for path, number, text, why in unseen_spellings(symbol, sources):

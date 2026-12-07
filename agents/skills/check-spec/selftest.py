@@ -2709,6 +2709,16 @@ CASES += [
         None,
     ),
     (
+        "a guarded field whose struct is renamed by an import is reported, where only a field is guarded",
+        guard_a_field("\nuse Holder as H;\n\nfn bound(holder: H) {\n    let H { hop, .. } = holder;\n    drop(hop);\n}\n"),
+        "guard-spelling-unseen",
+    ),
+    (
+        "a guarded field whose struct is renamed by a type alias is reported",
+        guard_a_field("\ntype H = Holder;\n"),
+        "guard-spelling-unseen",
+    ),
+    (
         "a guarded field pinned above its accesses",
         guard_a_field(pinned=3),
         "guard-site-count",
