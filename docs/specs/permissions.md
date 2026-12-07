@@ -956,7 +956,7 @@ into routing, which is the whole thing labels exist to prevent.
 `verified-by: bravebot_agent::turn::an_allow_rule_reaches_the_path_it_names_and_no_other`
 
 <a id="PERM-9"></a>
-### PERM-9: five prompts no rule can answer
+### PERM-9: six prompts no rule can answer
 
 A run that would put the user's private data into a program asks whatever the rules say. A write
 whose destination is known only through a reference asks whatever the rules say. A run carrying an
