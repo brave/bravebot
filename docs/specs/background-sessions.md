@@ -376,11 +376,12 @@ terminal closes the connection and `attach` fails with a sentence that names the
 did not answer in time. It does not say the session is not running, it tries nothing again, it
 starts no process, and it changes no record. A process that closes the connection without answering,
 or after part of the first line with no newline, is still reported as not running. A line that
-completes after the deadline has passed is a timeout. A wait that cannot be set fails `attach` with the sentence for a
-session that could not be reached, and no read of the answer is made without a limit. Where macOS
-refuses the wait and the stream cannot be made to read without waiting, or put back to waiting, for
-the one read that tells whether the session closed, `attach` fails the same way and does not say the
-session is not running. After `ok`
+completes after the deadline has passed is a timeout. The answer is read without waiting on the
+socket, pausing for at most ten milliseconds, or what is left of the deadline if that is less,
+between reads, and the deadline is looked at again after each pause, so a terminal that was
+suspended and resumed after the deadline makes no read that waits. A socket that cannot be made to
+read without waiting, or put back to waiting, fails `attach` with the sentence for a session that
+could not be reached, and does not say the session is not running. After `ok`
 only the quarter-second look at the terminal's input applies, so an attached session that sends
 nothing for longer than the deadline does not end the attachment. A wait that cannot be set after
 `ok` fails `attach` in the same way.
@@ -406,7 +407,7 @@ conversation.
 `verified-by: bravebot_cli::background::a_session_that_never_answers_fails_the_attach_at_the_deadline`
 `verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline`
 `verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
-`verified-by: bravebot_cli::background::a_wait_that_cannot_be_set_fails_the_attach_and_makes_no_unbounded_read`
+`verified-by: bravebot_cli::background::a_stream_that_cannot_be_read_without_waiting_fails_the_attach_and_makes_no_read`
 `verified-by: bravebot_cli::background::a_wait_that_cannot_be_moved_after_ok_fails_the_attach`
 `verified-by: bravebot_cli::background::a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable`
 `verified-by: bravebot_cli::background::a_session_that_answers_ok_and_closes_fails_where_no_wait_can_be_set`
@@ -416,6 +417,8 @@ conversation.
 `verified-by: bravebot_cli::host::a_line_written_before_the_peer_closed_is_heard_whole`
 `verified-by: bravebot_cli::host::a_line_cut_short_by_the_peer_closing_is_heard_as_closed`
 `verified-by: bravebot_cli::host::a_line_that_completes_after_the_deadline_is_timed_out`
+`verified-by: bravebot_cli::host::a_trickled_line_is_read_until_the_deadline_and_no_longer`
+`verified-by: bravebot_cli::host::a_pause_that_outlasts_the_deadline_is_followed_by_no_read`
 `verified-by: bravebot_cli::running::an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so`
 
 <a id="BG-10"></a>

@@ -681,41 +681,60 @@ impl Waits for std::os::unix::net::UnixStream {
 
 /// A line off a stream that has to be whole by `deadline`, an instant, however the bytes arrive.
 ///
-/// Each read waits at most what is left of the deadline, and the deadline is looked at again after
-/// every read that returned bytes, so a peer that sends a byte at a time and no newline gets no
-/// more time than one that sends nothing. At most [`LONGEST_LINE`] bytes are read. A stream that
-/// cannot be given a wait is an error and nothing is read, so a read is never left with no bound.
-/// A read that fails for another reason ends as [`Heard::Closed`], as [`bounded_line`] ends it. The
-/// timeout the stream is left with is the last one set, so the caller sets the one it wants next.
+/// The stream is read without waiting, and when nothing has arrived the read pauses for at most
+/// what is left of the deadline, at most [`READ_PAUSE`], and looks at the deadline again. No read
+/// starts a wait of its own, so a pause that runs long, such as a terminal that was suspended, is
+/// followed by a read that returns at once and then by a look at the deadline. A peer that sends a
+/// byte at a time and no newline gets no more time than one that sends nothing. At most
+/// [`LONGEST_LINE`] bytes are read. A stream that cannot be made to return at once is an error and
+/// nothing is read, so a read is never left with no bound. A read that fails for another reason ends
+/// as [`Heard::Closed`], as [`bounded_line`] ends it. The stream waits again, as it did, before this
+/// returns, and a stream that cannot be put back is an error and not a stream that ended.
 ///
 /// A stream that ends before a newline is [`Heard::Closed`], whatever bytes it had sent, so a
-/// line cut short by the close is never taken as a whole answer.
-///
-/// macOS refuses a wait on a socket whose peer has closed. Where a wait is refused the stream is
-/// read once without waiting: a stream that has ended is [`Heard::Closed`] unless a whole line
-/// arrived first, and a stream that is open with nothing to read is the error of the refused
-/// wait. Neither reads with no bound. A stream that cannot be made to return at once, or cannot be
-/// put back to waiting, for that one read is the error of that failure, and not a stream that ended.
+/// line cut short by the close is never taken as a whole answer. A whole line that is found after
+/// the deadline is [`Heard::TimedOut`].
 #[cfg(unix)]
 pub(crate) fn line_before<S: Read + Waits>(
     from: &mut std::io::BufReader<S>,
     deadline: Instant,
 ) -> std::io::Result<Heard> {
+    line_before_by(from, deadline, &Instant::now, &std::thread::sleep)
+}
+
+/// The longest pause between two reads of a line that has not arrived.
+#[cfg(unix)]
+const READ_PAUSE: Duration = Duration::from_millis(10);
+
+/// [`line_before`] with the clock it looks at given as `now` and the pause it takes as `pause`, so a
+/// test can move time by what a read or a pause takes and not by sleeping.
+#[cfg(unix)]
+fn line_before_by<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+    now: &impl Fn() -> Instant,
+    pause: &impl Fn(Duration),
+) -> std::io::Result<Heard> {
+    from.get_ref().set_polling(true)?;
+    let heard = read_line_without_waiting(from, deadline, now, pause);
+    from.get_ref().set_polling(false)?;
+    heard
+}
+
+/// The reads of [`line_before`], made on a stream that returns at once.
+#[cfg(unix)]
+fn read_line_without_waiting<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+    now: &impl Fn() -> Instant,
+    pause: &impl Fn(Duration),
+) -> std::io::Result<Heard> {
     use std::io::ErrorKind;
     let mut bytes: Vec<u8> = Vec::new();
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.saturating_duration_since(now());
         if left.is_zero() {
             return Ok(Heard::TimedOut);
-        }
-        if let Err(refused) = from.get_ref().limit_wait(Some(left)) {
-            match probe(from)? {
-                Ok(0) => return Ok(Heard::Closed),
-                Ok(_) => {}
-                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => return Err(refused),
-                Err(_) => return Ok(Heard::Closed),
-            }
         }
         let room = LONGEST_LINE_BYTES.saturating_sub(bytes.len());
         let (used, ends) = match from.fill_buf() {
@@ -727,16 +746,17 @@ pub(crate) fn line_before<S: Read + Waits>(
                 (used, bytes.ends_with(b"\n"))
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                return Ok(Heard::TimedOut);
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                pause(left.min(READ_PAUSE));
+                continue;
             }
+            Err(err) if err.kind() == ErrorKind::TimedOut => return Ok(Heard::TimedOut),
             Err(_) => return Ok(Heard::Closed),
         };
         from.consume(used);
         if ends {
-            // The wait set above is relative to when it was set, so a read that was delayed can
-            // return a line that arrived after the deadline.
-            if Instant::now() >= deadline {
+            // A read that was delayed can return a line that arrived after the deadline.
+            if now() >= deadline {
                 return Ok(Heard::TimedOut);
             }
             return Ok(line_text(bytes).map_or(Heard::Closed, Heard::Line));
@@ -745,22 +765,6 @@ pub(crate) fn line_before<S: Read + Waits>(
             return Ok(Heard::Closed);
         }
     }
-}
-
-/// How many bytes `from` holds, read without waiting, and the stream waiting again as it did.
-///
-/// The outer result is the change of the stream's mode: a stream that cannot be made to return at
-/// once, or cannot be put back, is an error whatever the read found, so no later read is made on a
-/// stream in a mode the caller did not choose, and a failure to read the stream is never taken for
-/// one to change its mode. The inner result is the read.
-#[cfg(unix)]
-fn probe<S: Read + Waits>(
-    from: &mut std::io::BufReader<S>,
-) -> std::io::Result<std::io::Result<usize>> {
-    from.get_ref().set_polling(true)?;
-    let held = from.fill_buf().map(<[u8]>::len);
-    from.get_ref().set_polling(false)?;
-    Ok(held)
 }
 
 /// The text of a message as the one line the socket carries it on: a backslash, a newline and a
@@ -1888,18 +1892,46 @@ mod tests {
         }
     }
 
-    /// A stream that returns its bytes after `delay`, as a reader that was not scheduled for a while
-    /// does, and accepts every wait.
+    /// A clock a test moves by hand, so a deadline is tested by what a read or a pause takes and not
+    /// by how the runner schedules the test.
+    #[cfg(unix)]
+    #[derive(Clone)]
+    struct Clock {
+        start: Instant,
+        elapsed: std::rc::Rc<std::cell::Cell<Duration>>,
+    }
+
+    #[cfg(unix)]
+    impl Clock {
+        fn new() -> Self {
+            Self {
+                start: Instant::now(),
+                elapsed: std::rc::Rc::default(),
+            }
+        }
+
+        fn now(&self) -> Instant {
+            self.start + self.elapsed.get()
+        }
+
+        fn advance(&self, by: Duration) {
+            self.elapsed.set(self.elapsed.get() + by);
+        }
+    }
+
+    /// A stream that returns its bytes after the clock has moved by `delay`, as a reader that was
+    /// not scheduled for a while does.
     #[cfg(unix)]
     struct Delayed {
         bytes: std::io::Cursor<&'static [u8]>,
         delay: Duration,
+        clock: Clock,
     }
 
     #[cfg(unix)]
     impl std::io::Read for Delayed {
         fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-            std::thread::sleep(self.delay);
+            self.clock.advance(self.delay);
             self.bytes.read(into)
         }
     }
@@ -1916,11 +1948,11 @@ mod tests {
     }
 
     /// BG-9: a whole line that is returned after the deadline has passed is `TimedOut`, not the
-    /// answer. The wait set before a read is relative, so a read that starts late can return a line
-    /// that arrived after the deadline.
+    /// answer. A read that starts late can return a line that arrived after the deadline.
     ///
     /// The read returns `ok\n` whole, so `TimedOut` comes from the look at the clock after the read
-    /// and not from the look before it, which returns without reading.
+    /// and not from the look before it, which returns without reading. The clock is moved by the
+    /// read, so the result does not depend on how the runner schedules the test.
     ///
     /// It rejects accepting a completed line without looking at the clock again, which would join
     /// the session after the deadline.
@@ -1928,13 +1960,18 @@ mod tests {
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_line_that_completes_after_the_deadline_is_timed_out() {
+        let clock = Clock::new();
         let late = Delayed {
             bytes: std::io::Cursor::new(b"ok\n"),
             delay: Duration::from_millis(400),
+            clock: clock.clone(),
         };
         let mut from = std::io::BufReader::new(late);
-        let heard = line_before(&mut from, Instant::now() + Duration::from_millis(200))
-            .expect("a wait that was accepted");
+        let deadline = clock.now() + Duration::from_millis(200);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            clock.advance(by)
+        })
+        .expect("a stream that can be read without waiting");
         assert_eq!(heard, Heard::TimedOut);
         assert_eq!(
             from.get_ref().bytes.position(),
@@ -1942,29 +1979,35 @@ mod tests {
             "the line was not read before the deadline was looked at"
         );
 
+        let clock = Clock::new();
         let prompt = Delayed {
             bytes: std::io::Cursor::new(b"ok\n"),
             delay: Duration::ZERO,
+            clock: clock.clone(),
         };
         let mut from = std::io::BufReader::new(prompt);
-        let heard = line_before(&mut from, Instant::now() + Duration::from_secs(20))
-            .expect("a wait that was accepted");
+        let deadline = clock.now() + Duration::from_secs(20);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            clock.advance(by)
+        })
+        .expect("a stream that can be read without waiting");
         assert_eq!(heard, Heard::Line("ok".to_string()));
     }
 
-    /// A stream that returns one byte of a line with no newline per read, after `gap`, and records
-    /// every wait it is asked to bound a read by.
+    /// A stream that returns one byte of a line with no newline per read, moving the clock by `gap`
+    /// for each, and records every wait it is asked to bound a read by.
     #[cfg(unix)]
     struct Fragments {
         sent: usize,
         gap: Duration,
+        clock: Clock,
         waits: std::rc::Rc<std::cell::RefCell<Vec<Duration>>>,
     }
 
     #[cfg(unix)]
     impl std::io::Read for Fragments {
         fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-            std::thread::sleep(self.gap);
+            self.clock.advance(self.gap);
             self.sent += 1;
             match into.first_mut() {
                 Some(slot) => {
@@ -1988,48 +2031,87 @@ mod tests {
         }
     }
 
-    /// BG-9: the wait a read is bounded by is what is left of the deadline, so the waits asked for
-    /// across the reads of a line that arrives a byte at a time shrink, and none is longer than the
-    /// time that was left when the first was asked.
+    /// BG-9: a line that arrives a byte at a time with no newline is read until the deadline and no
+    /// longer, and no read is given a wait of its own.
+    ///
+    /// The clock moves 40 ms per read and the deadline is 400 ms away, so exactly ten reads are made
+    /// before the look at the clock that ends the read.
     ///
     /// It rejects a read bounded by a fresh wait each time, which the bytes of a peer that never
-    /// sends a newline could renew until the line budget is spent. A socket test cannot tell that
-    /// from the deadline holding unless it controls which fragments are read before the deadline.
+    /// sends a newline could renew until the line budget is spent.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn each_read_of_a_trickled_line_is_bounded_by_less_of_the_deadline() {
+    fn a_trickled_line_is_read_until_the_deadline_and_no_longer() {
+        let clock = Clock::new();
         let waits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let trickle = Fragments {
             sent: 0,
             gap: Duration::from_millis(40),
+            clock: clock.clone(),
             waits: std::rc::Rc::clone(&waits),
         };
-        let total = Duration::from_millis(400);
         let mut from = std::io::BufReader::new(trickle);
-        let heard =
-            line_before(&mut from, Instant::now() + total).expect("a wait that was accepted");
+        let deadline = clock.now() + Duration::from_millis(400);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            clock.advance(by)
+        })
+        .expect("a stream that can be read without waiting");
         assert_eq!(heard, Heard::TimedOut);
-        let asked = waits.borrow();
-        assert!(
-            from.get_ref().sent >= 3,
-            "{} fragments were read before the deadline",
-            from.get_ref().sent
-        );
-        assert!(asked.len() >= 3, "{asked:?}");
-        assert!(asked.iter().all(|wait| *wait <= total), "{asked:?}");
-        for pair in asked.windows(2) {
-            assert!(
-                pair[1] < pair[0],
-                "a read was given as much wait as the one before it: {asked:?}"
-            );
+        assert_eq!(from.get_ref().sent, 10, "reads made before the deadline");
+        assert!(waits.borrow().is_empty(), "{:?}", waits.borrow());
+    }
+
+    /// A stream with nothing to read, which returns `WouldBlock` as a socket read without waiting
+    /// does, and counts the reads.
+    #[cfg(unix)]
+    struct Silent {
+        reads: usize,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for Silent {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            Err(std::io::ErrorKind::WouldBlock.into())
         }
-        let reads_before_last = u32::try_from(from.get_ref().sent - 1).expect("a small count");
-        let last = *asked.last().expect("a wait");
-        assert!(
-            last + from.get_ref().gap * reads_before_last <= total,
-            "the waits did not shrink by what the reads took: {asked:?}"
-        );
+    }
+
+    #[cfg(unix)]
+    impl Waits for Silent {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// BG-9: a pause that runs past the deadline, as when the terminal was suspended, is followed by
+    /// no further read of a silent stream: the read ends as `TimedOut`.
+    ///
+    /// The pause asked for is no longer than what was left of the deadline and no longer than
+    /// [`READ_PAUSE`], and the clock is moved five seconds by it.
+    ///
+    /// It rejects a read that starts after the deadline, which on a blocking socket waits for the
+    /// time it was given before the pause.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pause_that_outlasts_the_deadline_is_followed_by_no_read() {
+        let clock = Clock::new();
+        let pauses = std::cell::RefCell::new(Vec::new());
+        let mut from = std::io::BufReader::new(Silent { reads: 0 });
+        let deadline = clock.now() + Duration::from_millis(200);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            pauses.borrow_mut().push(by);
+            clock.advance(Duration::from_secs(5));
+        })
+        .expect("a stream that can be read without waiting");
+        assert_eq!(heard, Heard::TimedOut);
+        assert_eq!(from.get_ref().reads, 1);
+        assert_eq!(*pauses.borrow(), vec![READ_PAUSE]);
     }
 
     /// A stream that holds `bytes`, returns them from the start as they are asked for, and accepts

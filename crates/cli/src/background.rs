@@ -461,10 +461,10 @@ const ATTACH_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs
 /// say what it comes to. `Ok` is the session taking the terminal, and from then on a read of its
 /// output waits at most `ATTACH_POLL`.
 ///
-/// A failure to bound the wait, or to move it from the deadline to `ATTACH_POLL`, is a failure to
-/// attach: the terminal is never left waiting with no bound, and never attached under the wait of
-/// the handshake. macOS refuses to set a wait on a socket the session already closed, so a session
-/// that answers `ok` and ends at once can fail an attach this way.
+/// A failure to read the answer without waiting, or to move the wait to `ATTACH_POLL`, is a failure to
+/// attach: the terminal is never left waiting with no bound, and never attached under a stream in a
+/// mode the handshake chose. macOS refuses to set a wait on a socket the session already closed, so
+/// a session that answers `ok` and ends at once can fail an attach this way.
 #[cfg(unix)]
 fn hear_the_attach_answer<S: std::io::Read + crate::host::Waits>(
     from: &mut std::io::BufReader<S>,
@@ -1337,11 +1337,6 @@ mod the_attach_answer {
         false
     }
 
-    /// Refuses the wait that holds the deadline, and so the first one asked.
-    fn the_deadline_wait(wait: Option<Duration>) -> bool {
-        wait != Some(ATTACH_POLL)
-    }
-
     /// Refuses the move to the wait attached traffic runs under.
     fn the_poll_wait(wait: Option<Duration>) -> bool {
         wait == Some(ATTACH_POLL)
@@ -1511,20 +1506,28 @@ mod the_attach_answer {
         }
     }
 
-    /// BG-9: a wait that cannot be set fails the attach, naming the problem, and no read is made
-    /// that a silent session could hold for ever.
+    /// BG-9: a stream that cannot be made to return at once fails the attach, naming the problem,
+    /// and no read is made that a silent session could hold for ever.
     ///
-    /// It rejects ignoring the failure of the set, which reads with whatever wait the socket had.
+    /// It rejects ignoring the failure of the change of mode, which reads with whatever mode the
+    /// socket had.
     #[test]
-    fn a_wait_that_cannot_be_set_fails_the_attach_and_makes_no_unbounded_read() {
-        let (mut from, wire) = scripted("", true, the_deadline_wait);
+    fn a_stream_that_cannot_be_read_without_waiting_fails_the_attach_and_makes_no_read() {
+        let (mut from, wire) = scripted_polling("", true, none, entering_polling);
         let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
-        assert_eq!(told, Err(unreachable()));
-        assert!(told.is_err_and(|told| told.contains("the wait was refused")));
+        assert_eq!(
+            told,
+            Err(t!(
+                attach_unreachable,
+                name = "build".to_string(),
+                problem = mode_refused()
+            )
+            .to_string())
+        );
         let wire = wire.borrow();
         assert!(!wire.read_unbounded, "a read had no bound");
         assert!(wire.wait.is_none(), "{:?}", wire.wait);
-        assert_eq!(wire.asked.len(), 1, "{:?}", wire.asked);
+        assert!(wire.asked.is_empty(), "{:?}", wire.asked);
     }
 
     /// BG-9: a session that answered `ok` and whose wait cannot then be moved to the one attached
