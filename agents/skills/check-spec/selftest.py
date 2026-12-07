@@ -2716,6 +2716,55 @@ CASES += [
 ]
 
 
+def lines_of(source):
+    return source.splitlines()
+
+
+def field_scanner_checks():
+    """What the field scanner reads, asked of its functions directly: the exact line a pattern or an
+    access is on, and whether a declaration holds the field, for text a fixture file would only
+    answer as pass or fail against a pin."""
+    declared = lambda source: check.field_declared(lines_of(source), "Holder", "hop")
+    return [
+        (
+            "a field written on the line that opens its struct is declared",
+            declared("pub struct Holder { hop: Option<String> }\n"),
+        ),
+        (
+            "a field after the opener on the same line, closed on a later line, is declared",
+            declared("pub struct Holder { hop: Option<String>,\n    other: u8,\n}\n"),
+        ),
+        (
+            "a field on its own line is declared",
+            declared("pub struct Holder {\n    pub(crate) hop: Option<String>,\n}\n"),
+        ),
+        (
+            "an empty struct declares nothing, whatever the struct after it declares",
+            not declared("struct Holder {}\nstruct Other {\n    hop: u8,\n}\n"),
+        ),
+        (
+            "an empty struct spread over two lines declares nothing",
+            not declared("struct Holder {\n}\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a unit struct declares nothing, whatever follows it",
+            not declared("struct Holder;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a tuple struct declares nothing, whatever follows it",
+            not declared("struct Holder(u8);\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field of another struct is not declared by this one",
+            not declared("struct Holder {\n    other: u8,\n}\nstruct Other {\n    hop: u8,\n}\n"),
+        ),
+        (
+            "a field spelled as a path inside a type is not a declaration",
+            not declared("struct Holder {\n    other: Wrapper<hop::Kind>,\n}\n"),
+        ),
+    ]
+
+
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
 # about all of it.
 SELECTIONS = [
@@ -3034,6 +3083,7 @@ def main():
         + [(c, "the plan was not the one the record calls for") for c in in_fixture(build_incremental, incremental_checks)]
         + [(c, "the scripts did not do what a run needs") for c in in_fixture(build_incremental, record_checks)]
         + [(c, "a prompt did not carry the uses of a guarded field") for c in in_fixture(build_incremental, field_preparation_checks)]
+        + [(c, "the field scanner read the text differently") for c in field_scanner_checks()]
         + [(c, "the run did not exit as a bracket naming a file requires") for c in exit_status_checks()]
     )
     for (name, held), why in repeated:

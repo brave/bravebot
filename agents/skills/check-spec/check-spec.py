@@ -1027,22 +1027,43 @@ def guard_sites(symbol, sources):
     return hits
 
 
+def closing_bracket(text, at):
+    """The index just past the bracket that closes the one at `text[at]`, or `None` where the
+    text ends first. The three kinds are counted together, as `depth_zero_parts` counts them."""
+    depth = 0
+    for index in range(at, len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
 def field_declared(code, qualifier, bare):
-    """Whether `struct qualifier` declares a field named `bare`, read from the indentation: the
-    struct ends at the first line at or before its own indent that starts with `}`."""
-    opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b(?!\s*[;(])")
-    declares = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)")
-    indent = None
-    for raw in code:
-        if indent is None:
-            if opens.search(raw):
-                indent = len(raw) - len(raw.lstrip())
+    """Whether a `struct qualifier` declares a field named `bare`.
+
+    Only the text between the braces of the declaration is read, split at the commas outside any
+    bracket, so a field written on the line that opens the struct is found, a struct closed on
+    its own opening line ends there, and an empty one takes no field from the struct after it. A
+    struct whose name is followed by `;` before any brace (`struct Type<T>(T);`) has no body."""
+    text = "\n".join(code)
+    opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b")
+    declares = re.compile(
+        rf"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)"
+    )
+    for opened in opens.finditer(text):
+        brace = re.compile(r"[{;]").search(text, opened.end())
+        if brace is None or brace.group() != "{":
             continue
-        body = raw.lstrip()
-        if body.startswith("}") and len(raw) - len(body) <= indent:
-            indent = None
-        elif declares.match(raw):
-            return True
+        end = closing_bracket(text, brace.start())
+        if end is None:
+            continue
+        for _, part in depth_zero_parts(text[brace.end() : end - 1]):
+            if declares.match(part):
+                return True
     return False
 
 
