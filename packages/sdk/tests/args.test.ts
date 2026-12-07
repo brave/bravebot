@@ -74,6 +74,14 @@ test('a value that starts with a dash is refused before anything is started, so 
       assert.throws(() => sessionArguments(bad), ArgumentError, JSON.stringify(bad))
     }
     assert.throws(() => startSession({ command: stand.command, env: stand.env, model: '-m' }), ArgumentError)
+    // The working directory is handed to the process start and not to the command line, and is held to the same rule.
+    await assert.rejects(run('ok', { command: stand.command, env: stand.env, cwd: '-project' }), ArgumentError)
+    await assert.rejects(run('ok', { command: stand.command, env: stand.env, cwd: '' }), ArgumentError)
+    await assert.rejects(run('ok', { command: stand.command, env: stand.env, cwd: 5 as never }), ArgumentError)
+    assert.throws(() => startSession({ command: stand.command, env: stand.env, cwd: '--project' }), ArgumentError)
+    assert.throws(() => runArguments('ok', { cwd: '-x' }), ArgumentError)
+    assert.throws(() => sessionArguments({ cwd: '-x' }), ArgumentError)
+    assert.deepEqual(runArguments('ok', { cwd: '/path/to/project' }), ['--json-stream', '-p', 'ok'], 'a valid cwd adds no flag')
     assert.throws(() => runArguments('', {}), ArgumentError)
     assert.throws(() => runArguments('ok', { maxRounds: 0 }), ArgumentError)
     assert.throws(() => runArguments('ok', { maxTokens: 1.5 }), ArgumentError)

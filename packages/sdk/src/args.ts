@@ -49,7 +49,16 @@ function refuseUnknown(options: object, allowed: readonly string[]): void {
   }
 }
 
+/**
+ * The working directory is no flag, but it is an option value like the others: one that is not a
+ * non-empty string, or that starts with `-`, is refused before any process is started.
+ */
+function checkWorkingDirectory(options: CommonOptions): void {
+  if (options.cwd !== undefined) text('cwd', options.cwd)
+}
+
 function flagsOf(options: CommonOptions): string[] {
+  checkWorkingDirectory(options)
   const flags: string[] = []
   if (options.model !== undefined) flags.push('--model', text('model', options.model))
   if (options.effort !== undefined) flags.push('--effort', text('effort', options.effort))

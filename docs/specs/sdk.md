@@ -80,8 +80,8 @@ library option for one would let a program grant it for every run on the person'
 <a id="SDK-3"></a>
 ### SDK-3: a value that begins with a dash is refused before the command is started
 
-A prompt or an option value that begins with `-` is refused with an error and nothing is started,
-because the command line would read it as a flag. A number option that is not a positive integer,
+A prompt or an option value that begins with `-`, the working directory included, is refused with
+an error and nothing is started, because the command line would read it as a flag. A number option that is not a positive integer,
 a tool name that holds a comma, and an empty string are refused the same way. The library does not
 rewrite a value to make it acceptable.
 
