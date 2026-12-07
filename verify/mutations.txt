@@ -379,11 +379,11 @@ replace: if each.is_empty() { => if false {
 
 mutation: starts_under copies a grant beneath a place spelled in another Unicode form, which grants a place nobody approved
 file: crates/core/src/permissions.rs
-replace: let equivalent = restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = same_form(&segments[at], &from[at], folds_case);
+replace: let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = !same && same_form(&segments[at], &from[at], folds_case);
 
 mutation: starts_under compares a deny or ask rule's segments byte for byte, so a rule written under one Unicode form of a directory is not copied for a checkout of the other
 file: crates/core/src/permissions.rs
-replace: let equivalent = restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = false;
+replace: let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = false;
 
 mutation: starts_under reads the first segment of a place as matching whatever it is
 file: crates/core/src/permissions.rs

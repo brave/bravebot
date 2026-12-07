@@ -2063,8 +2063,9 @@ fn starts_under(segments: &[String], from: &[String], restricting: bool, folds_c
     ))]
     while at < from.len() {
         let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str());
-        // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
-        let equivalent = restricting && same_form(&segments[at], &from[at], folds_case);
+        // A line of its own, so the mutations in verify/mutations.txt can rewrite it. Asked only
+        // where the bytes differ, since the canonical form allocates and folds both spellings.
+        let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case);
         if !same && !equivalent {
             return false;
         }
