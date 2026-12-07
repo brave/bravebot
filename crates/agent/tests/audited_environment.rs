@@ -303,7 +303,6 @@ fn is_the_child_for(scenario: &str, grep_options: Option<&str>) -> bool {
         && std::env::var_os("GREP_OPTIONS").as_deref() == grep_options.map(std::ffi::OsStr::new)
 }
 
-/// The control, in the child the driver starts for it. See the driver.
 #[test]
 #[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_no_listed_variable_is_inherited() {
@@ -330,7 +329,6 @@ fn child_where_the_settings_withhold_grep_options() {
     println!("{}", ran("withheld"));
 }
 
-/// The case, in the child the driver starts for it. See the driver.
 #[test]
 #[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_grep_inherits_grep_options() {
