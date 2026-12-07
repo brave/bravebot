@@ -325,7 +325,7 @@ part of the line made is written through as the name itself would be.
 A line whose compiled arguments, environment assignments, program word or written line carry a value the
 person registered as private is asked about as well, whatever any of the five answers says, and the trust of
 the directory does not answer it ([CRED-27](../credential-protection.md#CRED-27)). A line that carries no
-registered value is answered as before.
+registered value is answered by the five answers above alone.
 
 `verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_though_the_directory_is_trusted`
 
