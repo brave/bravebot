@@ -81,8 +81,10 @@ read-proven plan classifies an expanded file operand through the trust map
 ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). What is said to the planner about the line is said in
 the words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
 expanded to and for nothing else. A word the planner did not write, a name taken from a file's
-contents or a program's output, and a reference are still untrusted routing and are refused as this
-clause says.
+contents or a program's output, and a reference used as a word of the command's argv are still
+untrusted routing and are refused as this clause says. This sentence is about the argv alone: the
+context a reference was named in is still checked as above, and a file-backed reference that names a
+write destination still reaches a person for approval as [ROUTE-6](#ROUTE-6) says.
 
 `verified-by: bravebot_core::policy::routing_refuses_untrusted_values`
 `verified-by: bravebot_core::policy::routing_refuses_private_values`
