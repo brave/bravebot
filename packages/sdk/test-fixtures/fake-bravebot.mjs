@@ -60,6 +60,7 @@ if (scenario === 'echo') {
   process.stdout.write('[1,2]\n')
   setInterval(() => undefined, 1000)
 } else if (scenario === 'hang') {
+  if (process.env.FAKE_PID_FILE) writeFileSync(process.env.FAKE_PID_FILE, String(process.pid))
   write({ schema: 1, event: 'call', tool: 'list_files', target: '.', refused: false })
   setInterval(() => undefined, 1000)
 } else if (scenario === 'stderr') {
@@ -74,12 +75,19 @@ if (scenario === 'echo') {
     at += 3
     if (at >= bytes.length) clearInterval(timer)
   }, 2)
+} else if (scenario === 'signal-on-close') {
+  // Ends on a signal when its input closes, as a process killed while it drains its turns does.
+  process.stdin.resume()
+  process.stdin.on('end', () => process.kill(process.pid, 'SIGTERM'))
+  setInterval(() => undefined, 1000)
 } else if (scenario === 'lines') {
   // Reads the lines of CLI-36: a prompt gets a result, a prompt naming ASK asks a question first.
   let turn = 0
   let questionId = 0
   const waiting = []
   const pending = []
+  let lineNumber = 0
+  const refuse = (reason) => write({ schema: 1, event: 'input_refused', line: lineNumber, reason })
   // Lines end at \n only, as in CLI-36: readline would also split at U+2028.
   let buffered = ''
   process.stdin.setEncoding('utf8')
@@ -91,20 +99,34 @@ if (scenario === 'echo') {
   })
   const onLine = (line) => {
     if (process.env.FAKE_STDIN_FILE) appendFileSync(process.env.FAKE_STDIN_FILE, `${line}\n`)
+    lineNumber += 1
     let object
     try {
       object = JSON.parse(line)
     } catch {
-      write({ schema: 1, event: 'input_refused', line: 0, reason: 'not_json' })
+      refuse('not_json')
       return
     }
     if (object.type === 'prompt') {
+      // As the command line does, an empty text is no turn.
+      if (typeof object.text !== 'string' || object.text === '') {
+        refuse('bad_field')
+        return
+      }
+      if (object.text.includes('REFUSE-QUEUE')) {
+        refuse('too_much_waiting')
+        return
+      }
       pending.push(object.text)
       if (pending.length === 1) next()
     } else if (object.type === 'answer') {
       const at = waiting.findIndex((one) => one === object.id)
       if (at < 0) {
-        write({ schema: 1, event: 'input_refused', line: 0, reason: 'no_such_question' })
+        refuse('no_such_question')
+        return
+      }
+      if (!Array.isArray(object.choices) || object.choices.some((one) => !Array.isArray(one))) {
+        refuse('bad_field')
         return
       }
       waiting.splice(at, 1)
@@ -115,7 +137,7 @@ if (scenario === 'echo') {
     } else if (object.type === 'stop') {
       write(result('', { ok: false, status: 1, reason: 'stopped' }))
     } else {
-      write({ schema: 1, event: 'input_refused', line: 0, reason: 'unknown_type' })
+      refuse('unknown_type')
     }
   }
   const next = () => {

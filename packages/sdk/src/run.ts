@@ -57,6 +57,7 @@ export function stream(prompt: string, options: RunOptions = {}): AsyncIterable<
   const running = start(args, options, {
     message(message) {
       if (message.type === 'result') sawResult = true
+      else options.onEvent?.(message.event)
       mailbox.push(message)
     },
     failed: (error) => mailbox.fail(error),

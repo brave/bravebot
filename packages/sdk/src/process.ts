@@ -14,8 +14,8 @@ export interface Handlers {
 }
 
 export interface Running {
-  /** Writes one line to stdin. A line is one JSON object, so it holds no raw newline. */
-  write(line: string): void
+  /** Writes one line to stdin and says whether it could. A line is one JSON object, so it holds no raw newline. */
+  write(line: string): boolean
   endInput(): void
   /** Marks the run as stopped, so the close is reported to `failed` as a `ProcessError`, not to `ended`. */
   kill(): void
@@ -43,19 +43,29 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
   let broken = false
   let number = 0
 
+  // Whatever a caller's callback throws, and a line that is not the stream, fail the operation
+  // that is waiting and stop the process, since a listener's exception would otherwise be thrown
+  // where nothing awaits it.
+  const guarded = (body: () => void): void => {
+    if (broken) return
+    try {
+      body()
+    } catch (error) {
+      broken = true
+      child.kill()
+      handlers.failed(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+
   const splitter = new LineSplitter()
   const deliver = (lines: string[]): void => {
     for (const line of lines) {
       if (broken) return
       number += 1
-      try {
+      guarded(() => {
         const message = parseLine(line, number)
         if (message) handlers.message(message)
-      } catch (error) {
-        broken = true
-        child.kill()
-        handlers.failed(error as Error)
-      }
+      })
     }
   }
   stdout.on('data', (chunk: Buffer) => deliver(splitter.push(chunk)))
@@ -63,14 +73,18 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
   if (options.onStderr && child.stderr) {
     const decoder = new StringDecoder('utf8')
     const sink = options.onStderr
-    child.stderr.on('data', (chunk: Buffer) => {
-      const text = decoder.write(chunk)
-      if (text !== '') sink(text)
-    })
-    child.stderr.on('end', () => {
-      const text = decoder.end()
-      if (text !== '') sink(text)
-    })
+    child.stderr.on('data', (chunk: Buffer) =>
+      guarded(() => {
+        const text = decoder.write(chunk)
+        if (text !== '') sink(text)
+      }),
+    )
+    child.stderr.on('end', () =>
+      guarded(() => {
+        const text = decoder.end()
+        if (text !== '') sink(text)
+      }),
+    )
   }
 
   // A write to a process that has ended is reported by the stream's error event, which would
@@ -109,7 +123,9 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
 
   return {
     write(line) {
-      if (stdin.writable) stdin.write(`${line}\n`)
+      if (!stdin.writable) return false
+      stdin.write(`${line}\n`)
+      return true
     },
     endInput() {
       if (stdin.writable) stdin.end()

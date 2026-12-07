@@ -12,6 +12,11 @@ governs:
   - packages/sdk/src/run.ts
   - packages/sdk/src/session.ts
   - packages/sdk/src/types.ts
+  - packages/sdk/tests/args.test.ts
+  - packages/sdk/tests/public-surface.test.ts
+  - packages/sdk/tests/real-binary.test.ts
+  - packages/sdk/tests/run.test.ts
+  - packages/sdk/tests/session.test.ts
 documented-by:
   - docs/website/docs/using/sdk.md
 ---
@@ -89,7 +94,10 @@ rewrite a value to make it acceptable.
 
 A session sends each prompt and steer as one JSON line. Unless the caller started the session
 with `trustInputLines`, the command line treats the line as untrusted and private: the planner is
-given a reference to the text and never its words, as for piped input. With `trustInputLines` the
+given a reference to the text and never its words, as for piped input. Without it a steer is not
+taken into the turn that is running: the command line queues its text as a turn of its own, as it
+does a prompt, and only a session started with `trustInputLines` reaches the running turn at its
+next round boundary. With `trustInputLines` the
 command line is started with `--trust-input-lines`, which takes the lines as the person's own
 words. The option is off by default, is named for what it does, and is the only way the library
 changes how a line is labelled. A prompt sent without it is a turn with no prompt of its own and
@@ -110,7 +118,8 @@ not default to it.
 Each line of standard output is one JSON object. A line with an `event` field is an event, and the
 field must be a string. A line without one is the result object that ends a run or a turn, and its
 `ok` must be a boolean and its `status` a number. For an event named `question` the
-library also reads its number, which an answer must name. It reads nothing else to decide anything:
+library also reads its number, which an answer must name, and for an event named `input_refused` its
+line number, which says which line the session sent was not taken. It reads nothing else to decide anything:
 `reply`, `message`, `target`, `reason`, the words of a question, a refusal's text and every
 field it does not know are handed to the caller whole, as the strings the command line wrote.
 The `target` of a call, the `reply` of a result and a question's words can hold text from outside
@@ -132,8 +141,9 @@ it returns as an `answer` line for that event's number: one array of positions f
 and an empty array to decline one. The library does not turn words into positions, check the
 positions against the choices, or send a typed answer, so the command line enforces its own limits
 and reports a refused answer as an `input_refused` event. A handler that throws, or returns
-anything but arrays of integers, declines every question in the event and the failure goes to the
-caller's failure callback. A session with no handler sends no answer, and the command line declines
+anything but arrays of integers with every slot of both arrays present, declines every question in
+the event and the failure goes to the caller's failure callback. The decline is sent whether or not
+that callback throws. A session with no handler sends no answer, and the command line declines
 the question when the turn is stopped or the input closes. The library has no handler, option or
 method for a question that asks whether to allow an effect, and the command line writes no such
 question to a session: it refuses an effect that would ask. The line input
@@ -169,8 +179,11 @@ or renamed what it did not know would hide them from the programs written for th
 The standard error of the process is passed to the caller's sink as text, or inherited when there is
 no sink. The library does not parse it, because it holds progress, messages and trails that are
 prose and are localized. A one-shot run closes the process's standard input at once, so the command
-line never waits for input, and a session closes it only when the caller closes the session. A
-session whose process ends while it is open rejects its next turn.
+line never waits for input, and a session closes it only when the caller closes the session. A session whose process ends while it is open, or on a signal while the session drains after it is
+closed, rejects its next turn. A sink that throws rejects the run or the turn and stops the process.
+The command line, and not the library, decides whether a prompt or steer line is acceptable, an
+empty one for example: it writes an `input_refused` event numbered by the line, and `prompt()`
+rejects with an `InputRefusedError` for that line and leaves the session usable.
 
 `verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open and a kill in the middle of a turn)`
 

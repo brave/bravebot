@@ -12,6 +12,8 @@ export interface Fake {
   env: NodeJS.ProcessEnv
   argv(): string[]
   stdin(): string[]
+  /** The process id the stand-in recorded, once it has started. */
+  pid(): number | undefined
   dispose(): void
 }
 
@@ -23,9 +25,17 @@ export function fake(scenario: string): Fake {
   writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" "$@"\n`, { mode: 0o755 })
   const argvFile = join(scratch, 'argv.json')
   const stdinFile = join(scratch, 'stdin.txt')
+  const pidFile = join(scratch, 'pid.txt')
   return {
     command,
-    env: { PATH: process.env.PATH, FAKE_SCENARIO: scenario, FAKE_ARGV_FILE: argvFile, FAKE_STDIN_FILE: stdinFile },
+    env: { PATH: process.env.PATH, FAKE_SCENARIO: scenario, FAKE_ARGV_FILE: argvFile, FAKE_STDIN_FILE: stdinFile, FAKE_PID_FILE: pidFile },
+    pid: () => {
+      try {
+        return Number(readFileSync(pidFile, 'utf8'))
+      } catch {
+        return undefined
+      }
+    },
     argv: () => JSON.parse(readFileSync(argvFile, 'utf8')) as string[],
     stdin: () => {
       try {

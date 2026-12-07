@@ -144,7 +144,7 @@ export type Positions = readonly (readonly number[])[]
 export interface CommonOptions {
   /** The command to start. Defaults to `bravebot`, found on the PATH. */
   command?: string
-  /** The working directory of the process. */
+  /** Where the command resolves relative paths, such as `outputSchema` and `resume`. */
   cwd?: string
   /** The environment of the process. When given it replaces the environment of this process. */
   env?: NodeJS.ProcessEnv
@@ -166,7 +166,7 @@ export interface CommonOptions {
   signal?: AbortSignal
   /** Receives what the process writes to stderr, as text. It is not parsed. When absent stderr is inherited. */
   onStderr?: (text: string) => void
-  /** Called with each event as it is read. */
+  /** Called for each event before `stream` yields it. A throw fails the operation and stops the process. */
   onEvent?: (event: BravebotEvent) => void
 }
 

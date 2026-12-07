@@ -1,23 +1,28 @@
 import { sessionArguments } from './args.js'
-import { ArgumentError, ProcessError } from './errors.js'
+import { ArgumentError, InputRefusedError, ProcessError } from './errors.js'
+import { isEvent } from './lines.js'
 import { Mailbox } from './mailbox.js'
 import { start } from './process.js'
-import type { BravebotEvent, ExitInfo, Positions, QuestionEvent, SessionOptions, Turn } from './types.js'
+import type { BravebotEvent, ExitInfo, InputRefusedEvent, Positions, QuestionEvent, SessionOptions, Turn } from './types.js'
 
 /**
  * One `bravebot --json-stream --input-format lines` process and the conversation it carries
  * (CLI-36). Turns run one after another over one session record.
  *
  * The session sends lines and reads lines. It decides nothing from what the process writes except
- * the envelope: whether a line is an event or a result, and, for an event named `question`, its
- * `id`, which an answer must name.
+ * the envelope: whether a line is an event or a result, for an event named `question` its `id`,
+ * which an answer must name, and for an event named `input_refused` its line number, which says
+ * which line it sent was not taken.
  */
 export class Session {
   readonly #running: ReturnType<typeof start>
   readonly #turns = new Mailbox<Turn>()
   readonly #options: SessionOptions
+  /** For each line sent that a `prompt` call is waiting on, how that call is told the line was refused. */
+  readonly #refusals = new Map<number, (error: InputRefusedError) => void>()
   #events: BravebotEvent[] = []
   #inputClosed = false
+  #lines = 0
 
   constructor(options: SessionOptions) {
     this.#options = options
@@ -30,35 +35,62 @@ export class Session {
         }
         this.#events.push(message.event)
         options.onEvent?.(message.event)
-        if (message.event.event === 'question') this.#questioned(message.event as QuestionEvent)
+        if (isEvent(message.event, 'question')) this.#questioned(message.event)
+        else if (isEvent(message.event, 'input_refused')) this.#refused(message.event)
       },
       failed: (error) => this.#turns.fail(error),
       ended: (info) => {
-        if (this.#inputClosed) this.#turns.end()
-        else this.#turns.fail(new ProcessError('bravebot ended while the session was open', info))
+        if (!this.#inputClosed) this.#turns.fail(new ProcessError('bravebot ended while the session was open', info))
+        // A signal is not the process's own status: the turns that were still to end did not.
+        else if (info.signal !== null) this.#turns.fail(new ProcessError('bravebot was ended by a signal while the session closed', info))
+        else this.#turns.end()
       },
     })
   }
 
-  #send(line: Record<string, unknown>): void {
+  /**
+   * Writes one line and gives its number among the lines sent, which is the `line` of the
+   * `input_refused` event the command line writes if it does not take it. `undefined` when the
+   * process could no longer be written to.
+   */
+  #send(line: Record<string, unknown>): number | undefined {
     if (this.#inputClosed) throw new ProcessError('the session is closed')
-    this.#running.write(JSON.stringify(line))
+    if (!this.#running.write(JSON.stringify(line))) return undefined
+    this.#lines += 1
+    return this.#lines
+  }
+
+  #refused(event: InputRefusedEvent): void {
+    const reject = this.#refusals.get(event.line)
+    if (!reject) return
+    this.#refusals.delete(event.line)
+    reject(new InputRefusedError(event.line, String(event.reason)))
   }
 
   /**
    * Starts a turn with `text`. A prompt sent while a turn runs waits and runs after it. Unless the
    * session was started with `trustInputLines`, the planner is given a reference to `text` and
-   * never the words.
+   * never the words. Text that is not a string is refused here; whether a string is acceptable, an
+   * empty one for example, is for the command line to say, and it says so with an `input_refused`
+   * event.
    */
   send(text: string): void {
-    if (typeof text !== 'string' || text === '') throw new ArgumentError('the prompt must be a non-empty string')
-    this.#send({ type: 'prompt', text })
+    this.#submit('prompt', text)
   }
 
-  /** Delivers `text` to the turn that is running at its next round boundary. If no turn runs, or the turn ended without taking it, it starts a turn of its own. */
+  /**
+   * Delivers `text` to the turn that is running at its next round boundary, when the session was
+   * started with `trustInputLines`. Without it the command line does not take a steer into the
+   * running turn: `text` waits and runs as a turn of its own, as a prompt does. With no turn running it
+   * also starts a turn of its own.
+   */
   steer(text: string): void {
-    if (typeof text !== 'string' || text === '') throw new ArgumentError('the text must be a non-empty string')
-    this.#send({ type: 'steer', text })
+    this.#submit('steer', text)
+  }
+
+  #submit(type: 'prompt' | 'steer', text: string): number | undefined {
+    if (typeof text !== 'string') throw new ArgumentError(`the ${type} must be a string`)
+    return this.#send({ type, text })
   }
 
   /** Ends the turn that is running. Prompts waiting behind it still run. */
@@ -82,13 +114,25 @@ export class Session {
   /**
    * Sends `text` and resolves with the next turn to end. This is the turn of `text` only while no
    * other turn is running or waiting, since turns end in order and a `steer` may start a turn of
-   * its own.
+   * its own. Rejects with an `InputRefusedError`, and leaves the session usable, when the command
+   * line does not take the line.
    */
   async prompt(text: string): Promise<Turn> {
-    this.send(text)
-    const turn = await this.nextTurn()
-    if (!turn) throw new ProcessError('the session ended before the turn did')
-    return turn
+    const number = this.#submit('prompt', text)
+    const waiting = this.#turns.take()
+    let refused: Promise<never> | undefined
+    if (number !== undefined) refused = new Promise<never>((_, reject) => this.#refusals.set(number, reject))
+    try {
+      const step = await (refused ? Promise.race([waiting.result, refused]) : waiting.result)
+      if (step.done) throw new ProcessError('the session ended before the turn did')
+      return step.value
+    } catch (error) {
+      // A refused line makes no turn, so the wait is withdrawn: a later turn is not this one's.
+      waiting.cancel()
+      throw error
+    } finally {
+      if (number !== undefined) this.#refusals.delete(number)
+    }
   }
 
   /** Closes stdin, which ends the process once every turn has ended. Resolves with how it ended. */
@@ -110,30 +154,51 @@ export class Session {
   #questioned(event: QuestionEvent): void {
     const handler = this.#options.onQuestion
     if (!handler) return
-    const report = (error: unknown): void => this.#options.onError?.(error instanceof Error ? error : new Error(String(error)))
+    // The failure callback is an observer: one that throws leaves the question as it was handled.
+    const report = (error: unknown): void => {
+      try {
+        this.#options.onError?.(error instanceof Error ? error : new Error(String(error)))
+      } catch {
+        // Nothing is left to tell.
+      }
+    }
     // A handler that fails, or returns something that is not positions, declines each question.
     const decline = (): Positions => event.questions.map(() => [])
-    void (async () => {
+    const answer = async (): Promise<void> => {
       let choices: Positions
       try {
         const given = await handler(event)
-        choices = isPositions(given) ? given : decline()
-        if (choices !== given) report(new ArgumentError('onQuestion must return an array of arrays of integers'))
+        if (isPositions(given)) {
+          choices = given
+        } else {
+          choices = decline()
+          report(new ArgumentError('onQuestion must return an array of arrays of integers'))
+        }
       } catch (error) {
-        report(error)
         choices = decline()
+        report(error)
       }
       try {
         if (!this.#inputClosed) this.answer(event.id, choices)
       } catch (error) {
         report(error)
       }
-    })()
+    }
+    void answer().catch(report)
   }
 }
 
+/** Every slot of both arrays holds what a position needs. A hole is no slot, and is not positions. */
 function isPositions(value: unknown): value is Positions {
-  return Array.isArray(value) && value.every((one) => Array.isArray(one) && one.every((at) => Number.isInteger(at)))
+  if (!Array.isArray(value)) return false
+  for (let at = 0; at < value.length; at += 1) {
+    const one: unknown = value[at]
+    if (!Array.isArray(one)) return false
+    for (let slot = 0; slot < one.length; slot += 1) {
+      if (!Number.isInteger(one[slot])) return false
+    }
+  }
+  return true
 }
 
 /** Starts a session. Throws an `ArgumentError`, and starts nothing, for an option the library does not offer. */

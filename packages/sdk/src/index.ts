@@ -1,6 +1,7 @@
 export { run, stream } from './run.js'
 export { startSession, Session } from './session.js'
-export { ArgumentError, ProcessError, ProtocolError } from './errors.js'
+export { isEvent } from './lines.js'
+export { ArgumentError, InputRefusedError, ProcessError, ProtocolError } from './errors.js'
 export type {
   BravebotEvent,
   CallEvent,

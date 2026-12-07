@@ -5,7 +5,7 @@ import * as sdk from '../src/index.js'
 // What a caller can reach through the package's entry point. A new export has to be added here on
 // purpose. There is no permission handler, no approval option, no trust-map or path-vouching
 // function, and no function that sends a line of the caller's own.
-const RUNTIME = ['ArgumentError', 'ProcessError', 'ProtocolError', 'Session', 'run', 'startSession', 'stream']
+const RUNTIME = ['ArgumentError', 'InputRefusedError', 'ProcessError', 'ProtocolError', 'Session', 'isEvent', 'run', 'startSession', 'stream']
 
 test('the package entry point exports only the intended names', () => {
   assert.deepEqual(Object.keys(sdk).sort(), [...RUNTIME].sort())

@@ -32,9 +32,28 @@ export class Mailbox<T> {
   }
 
   next(): Promise<IteratorResult<T, undefined>> {
-    if (this.items.length > 0) return Promise.resolve({ value: this.items.shift() as T, done: false })
-    if (this.failure) return Promise.reject(this.failure)
-    if (this.ended) return Promise.resolve({ value: undefined, done: true })
-    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }))
+    return this.take().result
+  }
+
+  /**
+   * Like `next`, and `cancel` withdraws the wait if nothing has settled it yet, so an item that
+   * arrives later goes to the next reader and not to this one.
+   */
+  take(): { result: Promise<IteratorResult<T, undefined>>; cancel(): void } {
+    if (this.items.length > 0) return { result: Promise.resolve({ value: this.items.shift() as T, done: false }), cancel: () => undefined }
+    if (this.failure) return { result: Promise.reject(this.failure), cancel: () => undefined }
+    if (this.ended) return { result: Promise.resolve({ value: undefined, done: true }), cancel: () => undefined }
+    let waiter: Waiter<T> | undefined
+    const result = new Promise<IteratorResult<T, undefined>>((resolve, reject) => {
+      waiter = { resolve, reject }
+      this.waiting.push(waiter)
+    })
+    return {
+      result,
+      cancel: () => {
+        const at = waiter === undefined ? -1 : this.waiting.indexOf(waiter)
+        if (at >= 0) this.waiting.splice(at, 1)
+      },
+    }
   }
 }

@@ -18,6 +18,16 @@ const { events, result } = await run('summarise what src/ does', { cwd: '/path/t
 console.log(result.status, result.reply)
 ```
 
+The package is not published, so a program uses a build of it. Build it once from a checkout of
+this repository and add it to the program as a local dependency. It starts the `bravebot` that is on
+the `PATH`, or the one named by the `command` option, so no build of bravebot is needed here.
+
+```sh
+pnpm --dir /path/to/bravebot/packages/sdk install --frozen-lockfile --ignore-scripts
+pnpm --dir /path/to/bravebot/packages/sdk run build
+pnpm add /path/to/bravebot/packages/sdk
+```
+
 `run` resolves with the events a run wrote and the result object that ended it. A run that ended
 badly still resolves: `result.status`, `result.reason` and `result.refusals[].principle` say how,
 and are fixed names a program can branch on. It rejects only when there is no result, such as when
@@ -33,8 +43,14 @@ await session.close()
 ```
 
 A session is one process with `--input-format lines`. Each `prompt` is a turn over the conversation
-the last one left, `steer` reaches the turn that is running, and `stop` ends it. `nextTurn` gives
-turns in the order they end.
+the last one left, and `stop` ends it. `nextTurn` gives turns in the order they end. `steer` reaches
+the turn that is running only when the session was started with `trustInputLines`. Without it the
+command line queues the text of a steer as a turn of its own, as it does a prompt, so `nextTurn`
+gives that turn after the one that was running.
+
+The command line decides whether a line is acceptable, an empty prompt for example. It writes an
+`input_refused` event for the line, and `prompt` rejects with an `InputRefusedError` that names the
+line and the reason. The session stays usable.
 
 ## Questions
 
@@ -82,5 +98,6 @@ pnpm. A Python package would add a toolchain, a lockfile policy and a CI job, an
 follow-up. The name `@brave/bravebot-sdk` and the directory `packages/sdk` follow the repository's
 other package, `packages/agent-client`.
 
-To build and test the package, run `make check-sdk` from the repository root. The behaviour is
+To build and test the package as a contributor, run `make check-sdk` from the repository root, which
+also builds `bravebot`. The behaviour is
 specified in [the SDK spec](https://github.com/brave/bravebot/blob/main/docs/specs/sdk.md).

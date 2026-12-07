@@ -1,6 +1,15 @@
 import { StringDecoder } from 'node:string_decoder'
 import { ProtocolError } from './errors.js'
-import type { BravebotEvent, Message, RunResult } from './types.js'
+import type { BravebotEvent, KnownEvent, KnownEventKind, Message, RunResult } from './types.js'
+
+/**
+ * Whether `event` is the known event named `kind`, and narrows it to that event's type. Checking
+ * `event.event` alone does not narrow, since an event of a kind this version does not know also has
+ * a string name. An unknown event is still passed on whole, and this guard is false for it.
+ */
+export function isEvent<K extends KnownEventKind>(event: BravebotEvent, kind: K): event is Extract<KnownEvent, { event: K }> {
+  return event.event === kind
+}
 
 /**
  * Splits bytes into lines at `\n` only, keeping a character that arrives in two chunks whole.

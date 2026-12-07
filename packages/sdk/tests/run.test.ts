@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ProcessError, ProtocolError, run, stream, type BravebotEvent, type Message } from '../src/index.js'
+import { ProcessError, ProtocolError, run, stream, type BravebotEvent } from '../src/index.js'
 import { fake } from './support/fake.js'
-import { within } from './support/wait.js'
+import { processGone, within } from './support/wait.js'
 
 // A literal built from the characters that would break a careless reader: quotes and braces that
 // close a JSON object, a newline, U+2028, a backslash, an escape sequence, and multi-byte text.
@@ -65,21 +65,47 @@ test('a result object split into three-byte chunks, with multi-byte characters c
   })
 })
 
-test('stream gives each event as it is written and then the result, and stops the process when the loop is left early', async () => {
+test('stream gives each event as it is written and then the result, and calls onEvent with the same events in the same order', async () => {
   await withFake('echo', async (stand) => {
     const kinds: string[] = []
-    const lines: Message[] = []
-    for await (const message of stream('go', { command: stand.command, env: stand.env })) {
-      lines.push(message)
+    const events: BravebotEvent[] = []
+    const called: BravebotEvent[] = []
+    for await (const message of stream('go', { command: stand.command, env: stand.env, onEvent: (event) => called.push(event) })) {
+      if (message.type === 'event') events.push(message.event)
       kinds.push(message.type === 'event' ? message.event.event : 'result')
     }
     assert.deepEqual(kinds, ['call', 'future_kind', 'usage', 'result'])
+    assert.deepEqual(called, events, 'onEvent saw the events the iterator gave, in order')
   })
+})
+
+test('leaving a stream early stops the process, which then ends', async () => {
   await withFake('hang', async (stand) => {
     for await (const message of stream('go', { command: stand.command, env: stand.env })) {
       assert.equal(message.type, 'event')
       break
     }
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a stderr sink that throws rejects the run, and the error is not left to escape the process stream', async () => {
+  await withFake('stderr', async (stand) => {
+    await assert.rejects(
+      within(
+        run('x', {
+          command: stand.command,
+          env: stand.env,
+          onStderr: () => {
+            throw new Error('the sink failed')
+          },
+        }),
+        'the rejection',
+      ),
+      /the sink failed/,
+    )
   })
 })
 

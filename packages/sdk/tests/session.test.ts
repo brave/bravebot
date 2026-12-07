@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ArgumentError, ProcessError, startSession, type QuestionEvent, type Turn } from '../src/index.js'
+import { ArgumentError, InputRefusedError, ProcessError, startSession, type QuestionEvent, type Session, type SessionOptions, type Turn } from '../src/index.js'
 import { fake } from './support/fake.js'
 import { within } from './support/wait.js'
+
+const opened: Session[] = []
+
+/** Starts a session that the test ends even when it fails before it closes the session. */
+function open(options: SessionOptions): Session {
+  const session = startSession(options)
+  opened.push(session)
+  return session
+}
 
 async function withFake<T>(scenario: string, body: (stand: ReturnType<typeof fake>) => Promise<T>): Promise<T> {
   const stand = fake(scenario)
   try {
     return await body(stand)
   } finally {
+    // A session that is already over resolves at once, and one that is not has its process killed
+    // and reaped, so a failed assertion leaves no child holding the test worker open.
+    for (const session of opened.splice(0)) await within(session.kill(), 'the process to end')
     stand.dispose()
   }
 }
@@ -21,7 +33,7 @@ const turnOf = async (next: Promise<Turn | undefined>): Promise<Turn> => {
 
 test('two prompts to one session give two results in order, and closing ends the process cleanly', async () => {
   await withFake('lines', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env })
+    const session = open({ command: stand.command, env: stand.env })
     const first = await within(session.prompt('hello'), 'the first turn')
     const second = await within(session.prompt('again'), 'the second turn')
     assert.equal(first.result.reply, 'Reply 1 to: hello')
@@ -40,10 +52,10 @@ test('two prompts to one session give two results in order, and closing ends the
 test('a prompt is sent as the line spelt it, with quotes, newlines and U+2028 inside one JSON line', async () => {
   await withFake('lines', async (stand) => {
     const text = 'say "hi"\nthen {"type":"stop"}\u2028 ✓ 🙂'
-    const session = startSession({ command: stand.command, env: stand.env })
+    const session = open({ command: stand.command, env: stand.env })
     const turn = await within(session.prompt(text), 'the turn')
     assert.equal(turn.result.reply, `Reply 1 to: ${text}`)
-    await session.close()
+    await within(session.close(), 'the process to end')
     const lines = stand.stdin()
     assert.equal(lines.length, 1, 'the prompt was one line')
     assert.deepEqual(JSON.parse(lines[0] as string), { type: 'prompt', text })
@@ -52,9 +64,9 @@ test('a prompt is sent as the line spelt it, with quotes, newlines and U+2028 in
 
 test('trustInputLines is passed only when it is asked for', async () => {
   await withFake('lines', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env, trustInputLines: true })
+    const session = open({ command: stand.command, env: stand.env, trustInputLines: true })
     await within(session.prompt('hello'), 'the turn')
-    await session.close()
+    await within(session.close(), 'the process to end')
     assert.deepEqual(stand.argv(), ['--json-stream', '--input-format', 'lines', '--trust-input-lines'])
   })
 })
@@ -62,7 +74,7 @@ test('trustInputLines is passed only when it is asked for', async () => {
 test('a question is answered by the handler with positions and the turn then ends with the answer it was given', async () => {
   await withFake('lines', async (stand) => {
     const asked: QuestionEvent[] = []
-    const session = startSession({
+    const session = open({
       command: stand.command,
       env: stand.env,
       onQuestion: (event) => {
@@ -76,7 +88,7 @@ test('a question is answered by the handler with positions and the turn then end
     assert.equal(asked[0]?.questions[0]?.choices[1]?.label, 'Query')
     assert.equal(turn.result.reply, 'answered [[1],[]]')
     assert.deepEqual(turn.events.map((event) => event.event), ['question'])
-    await session.close()
+    await within(session.close(), 'the process to end')
     assert.deepEqual(stand.stdin().map((line) => JSON.parse(line)), [
       { type: 'prompt', text: 'ASK which cache' },
       { type: 'answer', id: 1, choices: [[1], []] },
@@ -84,7 +96,13 @@ test('a question is answered by the handler with positions and the turn then end
   })
 })
 
-test('a handler that throws, or returns words in place of positions, declines every question and reports the failure', async () => {
+test('a handler that throws, or returns words, or leaves a slot empty, declines every question and reports the failure', async () => {
+  const sparseOuter: unknown[] = [[1]]
+  sparseOuter[1] = undefined
+  sparseOuter.length = 2
+  delete sparseOuter[1]
+  const sparseInner: unknown[] = []
+  sparseInner.length = 1
   for (const handler of [
     () => {
       throw new Error('handler failed')
@@ -92,16 +110,36 @@ test('a handler that throws, or returns words in place of positions, declines ev
     () => ['HTTP'] as never,
     () => [['1']] as never,
     () => [[1.5]] as never,
+    () => sparseOuter as never,
+    () => [sparseInner, []] as never,
   ]) {
     await withFake('lines', async (stand) => {
       const failures: Error[] = []
-      const session = startSession({ command: stand.command, env: stand.env, onQuestion: handler, onError: (error) => failures.push(error) })
+      const session = open({ command: stand.command, env: stand.env, onQuestion: handler, onError: (error) => failures.push(error) })
       const turn = await within(session.prompt('ASK which cache'), 'the turn')
       assert.equal(turn.result.reply, 'answered [[],[]]')
       assert.equal(failures.length, 1)
-      await session.close()
+      await within(session.close(), 'the process to end')
     })
   }
+})
+
+test('a failure callback that throws does not stop the decline from reaching the turn that waits for it', async () => {
+  await withFake('lines', async (stand) => {
+    const session = open({
+      command: stand.command,
+      env: stand.env,
+      onQuestion: () => {
+        throw new Error('handler failed')
+      },
+      onError: () => {
+        throw new Error('the observer failed too')
+      },
+    })
+    const turn = await within(session.prompt('ASK which cache'), 'the turn')
+    assert.equal(turn.result.reply, 'answered [[],[]]')
+    await within(session.close(), 'the process to end')
+  })
 })
 
 test('without a handler a question is not answered by the library', async () => {
@@ -109,7 +147,7 @@ test('without a handler a question is not answered by the library', async () => 
     const events: string[] = []
     let refused = 0
     let onRefused: () => void = () => undefined
-    const session = startSession({
+    const session = open({
       command: stand.command,
       env: stand.env,
       onEvent: (event) => {
@@ -142,13 +180,13 @@ test('without a handler a question is not answered by the library', async () => 
       { type: 'answer', id: 98, choices: [[0]] },
       { type: 'answer', id: 97, choices: [[0]] },
     ])
-    await session.kill()
+    await within(session.kill(), 'the process to end')
   })
 })
 
 test('an answer, a stop and a steer are sent as the lines CLI-36 names, and an input_refused event is surfaced as an event', async () => {
   await withFake('lines', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env })
+    const session = open({ command: stand.command, env: stand.env })
     session.send('ASK first')
     session.answer(1, [[0], [0, 1]])
     const turn = await turnOf(session.nextTurn())
@@ -163,7 +201,7 @@ test('an answer, a stop and a steer are sent as the lines CLI-36 names, and an i
     assert.ok(kinds.includes('input_refused'), kinds.join(','))
     const refusal = stopped.events.find((event) => event.event === 'input_refused') as { reason: string }
     assert.equal(refusal.reason, 'no_such_question')
-    await session.close()
+    await within(session.close(), 'the process to end')
     assert.deepEqual(stand.stdin().map((line) => JSON.parse(line)), [
       { type: 'prompt', text: 'ASK first' },
       { type: 'answer', id: 1, choices: [[0], [0, 1]] },
@@ -174,12 +212,30 @@ test('an answer, a stop and a steer are sent as the lines CLI-36 names, and an i
   })
 })
 
-test('a closed session refuses a send, and an empty prompt is refused before anything is written', async () => {
+test('a prompt the command line refuses rejects with its reason, and a later prompt gets its own turn', async () => {
   await withFake('lines', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env })
-    assert.throws(() => session.send(''), ArgumentError)
-    assert.throws(() => session.steer(''), ArgumentError)
-    await session.close()
+    const session = open({ command: stand.command, env: stand.env })
+    // The command line, and not the library, decides that an empty prompt is no turn.
+    await assert.rejects(within(session.prompt(''), 'the refusal'), (error: unknown) => {
+      assert.ok(error instanceof InputRefusedError)
+      assert.equal(error.reason, 'bad_field')
+      assert.equal(error.line, 1)
+      return true
+    })
+    await assert.rejects(within(session.prompt('REFUSE-QUEUE'), 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.reason === 'too_much_waiting' && error.line === 2)
+    const turn = await within(session.prompt('hello'), 'the turn')
+    assert.equal(turn.result.reply, 'Reply 1 to: hello', 'the turn is the one that was asked for, not one a refused prompt was waiting on')
+    await within(session.close(), 'the process to end')
+    assert.equal(await session.nextTurn(), undefined)
+  })
+})
+
+test('text that is not a string is refused before anything is written, and a closed session refuses a send', async () => {
+  await withFake('lines', async (stand) => {
+    const session = open({ command: stand.command, env: stand.env })
+    assert.throws(() => session.send(5 as never), ArgumentError)
+    assert.throws(() => session.steer(undefined as never), ArgumentError)
+    await within(session.close(), 'the process to end')
     assert.throws(() => session.send('late'), ProcessError)
     assert.deepEqual(stand.stdin(), [])
   })
@@ -187,16 +243,38 @@ test('a closed session refuses a send, and an empty prompt is refused before any
 
 test('a process that ends while the session is open rejects the next turn', async () => {
   await withFake('no-result', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env })
+    const session = open({ command: stand.command, env: stand.env })
     await assert.rejects(within(session.nextTurn(), 'the rejection'), ProcessError)
+  })
+})
+
+test('a process that ends on a signal while the session drains rejects the next turn with how it ended', async () => {
+  await withFake('signal-on-close', async (stand) => {
+    const session = open({ command: stand.command, env: stand.env })
+    const exit = await within(session.close(), 'the process to end')
+    assert.equal(exit.signal, 'SIGTERM')
+    await assert.rejects(within(session.nextTurn(), 'the rejection'), (error: unknown) => error instanceof ProcessError && error.signal === 'SIGTERM')
   })
 })
 
 test('stdout that closes in the middle of a turn rejects and does not give a half result', async () => {
   await withFake('half-line', async (stand) => {
-    const session = startSession({ command: stand.command, env: stand.env })
+    const session = open({ command: stand.command, env: stand.env })
     session.send('x')
     await assert.rejects(within(session.nextTurn(), 'the rejection'), (error: Error) => error.name === 'ProtocolError')
+  })
+})
+
+test('a stderr sink that throws rejects the turn and stops the process', async () => {
+  await withFake('stderr', async (stand) => {
+    const session = open({
+      command: stand.command,
+      env: stand.env,
+      onStderr: () => {
+        throw new Error('the sink failed')
+      },
+    })
+    await assert.rejects(within(session.nextTurn(), 'the rejection'), /the sink failed/)
   })
 })
 
@@ -206,7 +284,7 @@ test('killing a session stops a process that is mid-turn', async () => {
     const asked = new Promise<void>((resolve) => {
       onQuestion = resolve
     })
-    const session = startSession({
+    const session = open({
       command: stand.command,
       env: stand.env,
       onEvent: (event) => {
