@@ -17788,6 +17788,30 @@ five
         );
     }
 
+    /// RUN-5, CRED-27: the person's trust of the directory answers a plain line, and does not
+    /// answer the same line carrying a registered value. The regression it rejects is the check
+    /// placed after the directory's trust, which would let a held line carrying the person's
+    /// address run unasked in a trusted directory. The paired line carries no value and is
+    /// answered, so the question is added by the value and by nothing else.
+    #[test]
+    fn a_line_carrying_a_registered_value_is_asked_though_the_directory_is_trusted() {
+        let carrying = plan_of(vec![step_named("make", &["test", "person@example.test"])]);
+        let mut sink = RecordingSink::new();
+        let mut policy = held_line_policy(&mut sink, trusting_and_allowing_confined_lines(&[]))
+            .with_permissions(
+                crate::permissions::Permissions::new()
+                    .with_private_values(registering(&["person@example.test"])),
+            );
+        assert!(
+            !policy.plan_needs_approval_held(&a_plain_line(), &[], Containment::Held),
+            "the directory's trust does not answer the line this test contrasts with"
+        );
+        assert!(
+            policy.plan_needs_approval_held(&carrying, &[], Containment::Held),
+            "the trust of the directory answered a line carrying a registered value"
+        );
+    }
+
     /// RUN-5: the caller closes the network for a line the person's trust of the directory let
     /// through, so the policy says when that was the road: not for a line a rule let through
     /// first, not for a line that asked, and not left over from the line before.

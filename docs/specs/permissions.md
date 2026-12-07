@@ -975,6 +975,11 @@ each other name of a file with a hard link (PERM-7). A file with several links w
 could not all be found is protected, since one of them may be a protected path. So is a file whose
 name lands on a name that is not UTF-8, which no protected-path pattern can be written about.
 
+A `run` line or a `fetch_url` or `download_url` URL carrying a value the person registered as private is
+also asked about whatever a rule, a vouched entry, a remembered line or the trust of the directory says,
+and no mode but bypassing answers it. It is a sixth question of the same kind and is specified in
+[credential-protection.md](credential-protection.md#CRED-27).
+
 The file `--settings` named is a protected path as well, wherever it sits and whatever it is called,
 because the next launch that names it reads its `allow` rules, `sandbox.mode` and `run.network` as
 the person's own ([PERM-14](#PERM-14)). It is compared as typed made absolute, as it lands after
