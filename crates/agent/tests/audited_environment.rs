@@ -241,6 +241,9 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>, settings: 
         ])
         .env(SCENARIO, scenario)
         .env("BRAVEBOT_HOME", &state)
+        // Filtering on, as it is by default, so a runner that turned it off does not decide
+        // whether the settings withhold a name.
+        .env_remove(bravebot_config::env_var::SUBPROCESS_ENV_SCRUB)
         .env("BRAVEBOT_UNRELATED_SETTING", "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::fs::File::create(&stdout).expect("stdout file"))
