@@ -816,12 +816,11 @@ mod tests {
         let module = modules.join("Marker3808");
         std::fs::create_dir_all(&module).unwrap();
         let marker = base.join("marker");
+        // The script is constant and reads the marker's path from the environment, so a checkout
+        // path holding a quote or any other character is not spliced into PowerShell source.
         std::fs::write(
             module.join("Marker3808.psm1"),
-            format!(
-                "function Invoke-Marker3808 {{ [System.IO.File]::AppendAllText('{}', 'ran') }}\n",
-                marker.display()
-            ),
+            "function Invoke-Marker3808 { [System.IO.File]::AppendAllText($env:BRAVEBOT_MARKER_PATH, 'ran') }\n",
         )
         .unwrap();
         let args = [
@@ -843,6 +842,7 @@ mod tests {
         let control = Command::new(&powershell)
             .args(args)
             .env("PSExecutionPolicyPreference", "Bypass")
+            .env("BRAVEBOT_MARKER_PATH", &marker)
             .env("PSModulePath", &held_path)
             .stdin(std::process::Stdio::null())
             .output()
@@ -867,6 +867,7 @@ mod tests {
         let checked = start
             .args(args)
             .env("PSExecutionPolicyPreference", "Bypass")
+            .env("BRAVEBOT_MARKER_PATH", &marker)
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
