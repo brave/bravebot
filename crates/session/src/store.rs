@@ -715,7 +715,47 @@ pub fn pick_in_force(
     config: &bravebot_config::Config,
     settings: &bravebot_config::Settings,
 ) -> bravebot_agent::backend::Pick {
-    model_picks(config, None, load_model(), settings).into_deciding()
+    pick_of(config, settings, load_model())
+}
+
+/// [`pick_in_force`] for a pick already read, so a caller that also reports the recorded name ranks
+/// the same reading it reports, rather than one a concurrent write may have changed.
+pub fn pick_of(
+    config: &bravebot_config::Config,
+    settings: &bravebot_config::Settings,
+    recorded: Option<String>,
+) -> bravebot_agent::backend::Pick {
+    model_picks(config, None, recorded, settings).into_deciding()
+}
+
+/// The sentence saying a recorded pick was set aside or refused, or `None` where it is absent or in
+/// force ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11),
+/// [BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+///
+/// The one choice of sentence and arguments every front end gives. The recorded name and the reason
+/// come from a file and a configuration, so each front end passes how it draws them where it shows
+/// them: `name` for the name, `reason` for the reason, which may run over several lines.
+pub fn pick_said(
+    pick: &bravebot_agent::backend::Pick,
+    name: impl Fn(&str) -> String,
+    reason: impl Fn(&str) -> String,
+) -> Option<String> {
+    use bravebot_agent::backend::Pick;
+    match pick {
+        Pick::SetAside(recorded) => Some(bravebot_i18n::t!(
+            session_model_pick_set_aside,
+            model = name(recorded)
+        )),
+        Pick::Refused {
+            recorded,
+            reason: why,
+        } => Some(bravebot_i18n::t!(
+            session_model_pick_refused,
+            model = name(recorded),
+            reason = reason(why)
+        )),
+        Pick::Absent | Pick::InForce(_) => None,
+    }
 }
 
 /// The level in force, given the pick that was recorded and the settings in force.

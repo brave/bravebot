@@ -309,25 +309,26 @@ pub fn unconfigured(config: &Config, model: Option<&str>) -> Option<String> {
 /// cannot rank it differently. No model where nothing was picked, where `settings` outrank the pick,
 /// or where it was set aside, and the configured model answers in each of those.
 pub fn in_force(config: &Config, settings: &Settings) -> (Option<String>, Option<String>) {
+    in_force_of(config, settings, bravebot_session::store::load_model())
+}
+
+/// [`in_force`] for the pick `recorded`, already read, so an answer that also names the recorded
+/// pick ranks the reading it names.
+///
+/// The sentence is [`bravebot_session::store::pick_said`]'s, with the name and the reason as they
+/// are: the window draws them as text, not into a terminal.
+fn in_force_of(
+    config: &Config,
+    settings: &Settings,
+    recorded: Option<String>,
+) -> (Option<String>, Option<String>) {
     use bravebot_agent::backend::Pick;
-    match bravebot_session::store::pick_in_force(config, settings) {
-        Pick::Absent => (None, None),
-        Pick::InForce(model) => (Some(model), None),
-        Pick::SetAside(recorded) => (
-            None,
-            Some(bravebot_i18n::t!(
-                session_model_pick_set_aside,
-                model = recorded.as_str()
-            )),
-        ),
-        Pick::Refused { recorded, reason } => (
-            None,
-            Some(bravebot_i18n::t!(
-                session_model_pick_refused,
-                model = recorded.as_str(),
-                reason = reason.as_str()
-            )),
-        ),
+    use bravebot_session::store;
+    let pick = store::pick_of(config, settings, recorded);
+    let said = store::pick_said(&pick, str::to_string, str::to_string);
+    match pick {
+        Pick::InForce(model) => (Some(model), said),
+        Pick::Absent | Pick::SetAside(_) | Pick::Refused { .. } => (None, said),
     }
 }
 
@@ -335,10 +336,15 @@ pub fn in_force(config: &Config, settings: &Settings) -> (Option<String>, Option
 /// recorded, the model it puts in force, whether the settings in force outrank it, and the sentence
 /// of [`in_force`] as a warning with no command where the pick was set aside.
 ///
+/// The record is read once, and the model, the warning and the name all come from that reading, so
+/// a write by the terminal between two reads cannot leave the answer naming one pick and ranking
+/// another.
+///
 /// `defaultModel` stays the configured model, which answers wherever the pick puts none in force.
 pub fn report_pick(catalogue: &mut Value, config: &Config, settings: &Settings) {
-    let (model, said) = in_force(config, settings);
-    catalogue["recorded"] = json!(bravebot_session::store::load_model());
+    let recorded = bravebot_session::store::load_model();
+    let (model, said) = in_force_of(config, settings, recorded.clone());
+    catalogue["recorded"] = json!(recorded);
     catalogue["inForce"] = json!(model);
     catalogue["outranked"] = json!(settings.model_outranks_a_pick());
     if let Some(said) = said {
@@ -441,9 +447,11 @@ pub fn record(
             "The model could not be saved. Check that ~/.bravebot can be written.",
         ));
     }
+    // The model in force is ranked from the record just read back, not read again, so the answer
+    // cannot name one pick and put another in force.
     Ok(json!({
+        "inForce": in_force_of(config, settings, recorded.clone()).0,
         "recorded": recorded,
-        "inForce": in_force(config, settings).0,
         "outranked": settings.model_outranks_a_pick(),
     }))
 }

@@ -1583,18 +1583,7 @@ fn settle_the_definition(
 /// The recorded name and the reason come from a file, so both are drawn through
 /// [`progress::printable`] (LAYER-3).
 fn the_model_pick_said(pick: &bravebot_agent::backend::Pick) -> Option<String> {
-    match pick {
-        bravebot_agent::backend::Pick::SetAside(model) => Some(t!(
-            session_model_pick_set_aside,
-            model = progress::printable(model)
-        )),
-        bravebot_agent::backend::Pick::Refused { recorded, reason } => Some(t!(
-            session_model_pick_refused,
-            model = progress::printable(recorded),
-            reason = progress::printable_lines(reason)
-        )),
-        bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => None,
-    }
+    bravebot_session::store::pick_said(pick, progress::printable, progress::printable_lines)
 }
 
 /// Reaches the servers a one-shot run may use. Nobody is asked here, so a server no answer of the
