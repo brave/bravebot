@@ -820,18 +820,10 @@ impl Session {
     /// Say what became of a recorded pick that [`bravebot_agent::backend::pick`] set aside or
     /// refused (BACKEND-47).
     fn note_pick(&mut self, pick: &bravebot_agent::backend::Pick) {
-        match pick {
-            bravebot_agent::backend::Pick::SetAside(model) => {
-                self.note(t!(session_model_pick_set_aside, model = model.as_str()));
-            }
-            bravebot_agent::backend::Pick::Refused { recorded, reason } => {
-                self.note(t!(
-                    session_model_pick_refused,
-                    model = recorded.as_str(),
-                    reason = reason.as_str()
-                ));
-            }
-            bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => {}
+        if let Some(said) =
+            bravebot_session::store::pick_said(pick, str::to_string, str::to_string)
+        {
+            self.note(said);
         }
     }
 
