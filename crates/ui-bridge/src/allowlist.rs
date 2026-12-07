@@ -306,6 +306,8 @@ pub const DENIED: &[&str] = &[
     // The machine's recorded effort level, which the terminal shares.
     "effort.get",
     "effort.set",
+    // The machine's recorded model pick, which the terminal's `/model` shares.
+    "model.set",
     "connectors.list",
     "connectors.preview",
     "connectors.connect",

@@ -403,6 +403,46 @@ fn choose(
     Ok(model)
 }
 
+/// Record the model `model` names as the pick every later session opens on, as `/model` records it
+/// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)), and answer the name recorded, the
+/// model the pick puts in force under `settings`, and whether `settings` outrank it.
+///
+/// A name `selection` does not accept, a null one, and a name a turn would be refused on (the
+/// sentences of [`refused`] and [`unconfigured`]) are a `bad_request`, and nothing is written. The
+/// name is written by `store::record_model`, so a tier's model is recorded as the tier word
+/// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)). Writing is best-effort, so the record
+/// is read back and a record that does not hold the name asked for is a failure, which the picker
+/// takes as not saved.
+pub fn record(
+    request: &crate::protocol::Request,
+    config: &Config,
+    settings: &Settings,
+) -> Result<Value, crate::protocol::Failure> {
+    use crate::protocol::{ErrorCode, Failure};
+    use bravebot_session::store;
+    let model = selection(request.params.get("model"))?
+        .ok_or_else(|| Failure::bad_request("model must be a non-empty model ID"))?;
+    if let Some(refused) = refused(config, Some(&model)) {
+        return Err(Failure::bad_request(refused));
+    }
+    if let Some(said) = unconfigured(config, Some(&model)) {
+        return Err(Failure::bad_request(said));
+    }
+    store::record_model(config, &model);
+    let recorded = store::load_model();
+    if recorded.is_none() || recorded != store::parse_model(config.name_to_record(&model)) {
+        return Err(Failure::new(
+            ErrorCode::Internal,
+            "The model could not be saved. Check that ~/.bravebot can be written.",
+        ));
+    }
+    Ok(json!({
+        "recorded": recorded,
+        "inForce": in_force(config, settings).0,
+        "outranked": settings.model_outranks_a_pick(),
+    }))
+}
+
 fn catalogue(config: &Config, rows: Vec<Model>, warnings: Vec<Said>, origins: &Origins) -> Value {
     let default = config.default_model.as_str();
     // Dropped before the default is put back, so a refused configured model is not offered either: a
@@ -1082,6 +1122,42 @@ mod tests {
                 refused(&config, Some("denied-model")).expect("refused")
             );
         }
+    }
+
+    /// `model.set` refuses a model the machine's managed file refuses with the sentence of
+    /// `refused`, and leaves the record as it was, so the window cannot record a pick that no turn
+    /// would be allowed to ask for (BACKEND-48). An allowed one is recorded.
+    ///
+    /// In this file rather than in `tests/model_pick.rs` because the managed file is read from a
+    /// fixed path a process cannot be pointed away from.
+    #[test]
+    fn the_window_does_not_record_a_model_this_machine_refuses() {
+        if !crate::bridge::test_profile::in_isolated_profile() {
+            return;
+        }
+        let managed = r#"{"models": {"deny": ["denied-model"]}}"#;
+        let config = configured("the-configured-model", Some(managed));
+        let settings = Settings::default();
+        let set = |model: &str| {
+            let line = json!({"id": 1, "method": "model.set", "params": {"model": model}});
+            record(
+                &crate::protocol::Request::parse(&line.to_string()).unwrap(),
+                &config,
+                &settings,
+            )
+        };
+
+        set("an-allowed-model").expect("an allowed model was not recorded");
+        let failure = set("denied-model").expect_err("a denied model was recorded");
+        assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
+        assert_eq!(
+            failure.message,
+            refused(&config, Some("denied-model")).expect("refused")
+        );
+        assert_eq!(
+            bravebot_session::store::load_model().as_deref(),
+            Some("an-allowed-model")
+        );
     }
 
     /// BACKEND-3 in the window: a turn naming a model for a service bravebot recognises that has no

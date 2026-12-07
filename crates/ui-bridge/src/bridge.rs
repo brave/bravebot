@@ -539,6 +539,16 @@ impl Bridge {
                 );
                 Ok(listed)
             }
+            "model.set" => {
+                let directory = request.optional_string("directory").map(PathBuf::from);
+                let config =
+                    crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
+                crate::models::record(
+                    request,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                )
+            }
             "session.list" => self.list(request),
             "background.list" => Ok(crate::background::list(
                 &mut self.background_reader,

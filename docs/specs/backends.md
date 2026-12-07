@@ -503,6 +503,9 @@ and the pick is the later of the two.
 `verified-by: bravebot_ui_bridge::model_pick::a_pick_the_terminal_recorded_opens_a_new_window_chat`
 `verified-by: bravebot_ui_bridge::model_pick::a_named_settings_files_model_outranks_the_windows_record_and_a_checkouts_does_not`
 `verified-by: bravebot_ui_bridge::model_pick::a_recorded_pick_nothing_serves_is_set_aside_in_the_window`
+`verified-by: bravebot_ui_bridge::model_pick::a_model_the_window_records_is_the_file_model_writes`
+`verified-by: bravebot_ui_bridge::model_pick::a_refused_or_malformed_pick_is_not_recorded`
+`verified-by: bravebot_ui_bridge::models::the_window_does_not_record_a_model_this_machine_refuses`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_naming_no_model_asks_for_the_recorded_pick`
 `verified-by: bravebot_ui_bridge::models::a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one`
 
@@ -4222,6 +4225,7 @@ as an `.envrc` that exports the tier variables in one checkout only.
 `verified-by: bravebot_agent::backend::a_pick_is_set_aside_only_for_a_default_that_is_served`
 `verified-by: bravebot_agent::backend::a_pick_refused_for_a_bedrock_account_with_no_model_gives_way_to_a_served_default`
 `verified-by: bravebot_tui::persist::a_picked_tier_is_recorded_as_its_word_and_follows_the_variable`
+`verified-by: bravebot_ui_bridge::model_pick::a_tier_the_window_records_is_written_as_its_word`
 `verified-by: bravebot_tui::persist::a_pick_nothing_serves_is_set_aside_and_named`
 `verified-by: bravebot_cli::running::a_recorded_pick_nothing_serves_is_set_aside_for_the_configured_model`
 `verified-by: bravebot_cli::running::a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account`

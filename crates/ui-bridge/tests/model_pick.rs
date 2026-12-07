@@ -51,12 +51,18 @@ fn home(name: &str, settings: &str, pick: &str) -> (PathBuf, PathBuf) {
 
 /// Answers to `requests`, in order, from one `bravebot-rpc` with `home`.
 fn ask(home: &Path, requests: &[(&str, Value)]) -> Vec<Value> {
+    ask_with(home, &[], requests)
+}
+
+/// [`ask`], with `variables` set in the program's environment as well.
+fn ask_with(home: &Path, variables: &[(&str, &str)], requests: &[(&str, Value)]) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-rpc"))
         .current_dir(home)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("OPENROUTER_API_KEY", "a-token")
+        .envs(variables.iter().copied())
         .env_remove("BRAVEBOT_HOME")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -186,5 +192,112 @@ fn a_recorded_pick_nothing_serves_is_set_aside_in_the_window() {
         Some(format!("{A_GONE_PICK}\n")),
         "the record was rewritten"
     );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The record `/model` writes and reads, as the file holds it.
+fn the_record(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join(".bravebot/model")).ok()
+}
+
+/// `model.set` writes the name to the file `/model` writes, as `store::save_model` writes it, and a
+/// later process reads it back as the pick: a new chat there opens on it and its catalogue reports
+/// it in force. The regression it rejects is a window pick kept only by the window, which a later
+/// `bravebot` would not read.
+#[test]
+fn a_model_the_window_records_is_the_file_model_writes() {
+    let (home, project) = home("recorded", A_GATEWAY_AND_ITS_MODEL, CONFIGURED);
+    let answers = ask(
+        &home,
+        &[("model.set", json!({"directory": project, "model": PICKED}))],
+    );
+    let answer = &answers[0]["ok"];
+    assert_eq!(answer["recorded"], PICKED, "{}", answers[0]);
+    assert_eq!(answer["inForce"], PICKED);
+    assert_eq!(answer["outranked"], false);
+    let file = the_record(&home).expect("the record");
+    assert_eq!(file, format!("{PICKED}\n"));
+    assert_eq!(
+        bravebot_session::store::parse_model(&file).as_deref(),
+        Some(PICKED)
+    );
+
+    let later = ask(
+        &home,
+        &[
+            ("session.new", json!({"directory": project})),
+            ("models.list", json!({"directory": project})),
+        ],
+    );
+    assert_eq!(later[0]["ok"]["model"], PICKED, "{}", later[0]);
+    assert_eq!(later[1]["ok"]["inForce"], PICKED, "{}", later[1]);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A model a tier variable names is recorded as the tier word, as the terminal's picker records it,
+/// so the next session opens on whatever the variable names by then (BACKEND-47). A model no tier
+/// names is recorded as it is.
+#[test]
+fn a_tier_the_window_records_is_written_as_its_word() {
+    let (home, project) = home("tier", "{}", "");
+    let bedrock = [
+        ("BRAVEBOT_USE_BEDROCK", "1"),
+        ("AWS_REGION", "us-west-2"),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet-arn-1"),
+    ];
+    let answers = ask_with(
+        &home,
+        &bedrock,
+        &[(
+            "model.set",
+            json!({"directory": project, "model": "sonnet-arn-1"}),
+        )],
+    );
+    assert_eq!(answers[0]["ok"]["recorded"], "sonnet", "{}", answers[0]);
+    assert_eq!(the_record(&home).as_deref(), Some("sonnet\n"));
+
+    let answers = ask_with(
+        &home,
+        &bedrock,
+        &[(
+            "model.set",
+            json!({"directory": project, "model": "claude-3-haiku"}),
+        )],
+    );
+    assert_eq!(
+        answers[0]["ok"]["recorded"], "claude-3-haiku",
+        "{}",
+        answers[0]
+    );
+    assert_eq!(the_record(&home).as_deref(), Some("claude-3-haiku\n"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A model that is not a string, a blank or missing name, and a name written for a service no
+/// `provider` block configures (BACKEND-3) are each a `bad_request`, and the record is left as it
+/// was. A model the machine's managed file refuses is checked in `models.rs`, because that file is
+/// at a fixed path a test cannot redirect.
+#[test]
+fn a_refused_or_malformed_pick_is_not_recorded() {
+    let (home, project) = home("refused", A_GATEWAY_AND_ITS_MODEL, PICKED);
+    let answers = ask(
+        &home,
+        &[
+            ("model.set", json!({"directory": project, "model": 3})),
+            ("model.set", json!({"directory": project, "model": "   "})),
+            ("model.set", json!({"directory": project, "model": null})),
+            ("model.set", json!({"directory": project})),
+            (
+                "model.set",
+                json!({"directory": project, "model": A_GONE_PICK}),
+            ),
+        ],
+    );
+    for answer in &answers {
+        assert_eq!(answer["error"]["code"], "bad_request", "{answer}");
+    }
+    let said = answers[4]["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains(A_GONE_PICK), "{}", answers[4]);
+    assert_eq!(the_record(&home), Some(format!("{PICKED}\n")));
     let _ = std::fs::remove_dir_all(&home);
 }
