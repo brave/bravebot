@@ -85,7 +85,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   onChoose: (model: string, scope: 'every' | 'conversation') => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  /** Whether a pick here is also recorded for new chats. On for each conversation the picker opens in. */
+  /** Whether a pick here is also recorded for new chats. On each time the picker opens. */
   const [forNewChats, setForNewChats] = useState(true)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
@@ -350,6 +350,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           setQuery('')
           setRailState(lastRail())
           setZone('models')
+          setForNewChats(true)
           setOpen(true)
           return
         }
@@ -460,20 +461,27 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(levelForNew)} applies to new conversations and to other models.
         </p>}
         <Hr />
-        {/* On the footnote's ground, so the choice costs the lists one line at the minimum window. */}
-        {scope === 'conversation' && <div className="model-new-chats" data-test="model-new-chats">
-          <div className="model-new-chats-row">
-            <Toggle size="small" checked={forNewChats} aria-label="Use for new chats" data-test="model-new-chats-toggle"
-              onChange={({ checked }) => setForNewChats(checked)} />
-            <span aria-hidden="true" onClick={() => setForNewChats((on) => !on)}>Use for new chats</span>
-          </div>
-          {catalogue?.outranked && <p className="model-new-chats-note" data-test="model-new-chats-note">
-            A settings file names a model, so new chats open on that one.
-          </p>}
-        </div>}
-        <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.'
-          : forNewChats ? 'Applies here and to new chats.'
-            : 'Applies to this conversation only.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>
+        {/* One left text edge with the search field. A sentence in `model-foot-more` is dropped
+            where the window is short, so the lists keep their rows at the minimum window. */}
+        <div className="model-foot">
+          {scope === 'conversation' && <div className="model-new-chats" data-test="model-new-chats">
+            <div className="model-new-chats-row">
+              <span aria-hidden="true" onClick={() => setForNewChats((on) => !on)}>Use for new chats</span>
+              <Toggle size="small" checked={forNewChats} aria-label="Use for new chats" data-test="model-new-chats-toggle"
+                onChange={({ checked }) => setForNewChats(checked)} />
+            </div>
+            {/* Only the file the window was started with may name a model (BACKEND-11), so the note
+                names that file and not the folder. A conversation-only pick records nothing, so
+                there is nothing for the file to outrank. */}
+            {catalogue?.outranked && forNewChats && <p className="model-new-chats-note" data-test="model-new-chats-note">
+              The settings file this window uses names a model, so new chats open on that one.<span className="model-foot-more"> Your pick still applies here and is saved.</span>
+            </p>}
+          </div>}
+          <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message. The reasoning level applies to every chat.'
+            : forNewChats ? 'The reasoning level applies to every chat.'
+              : <>The model applies to this chat only; the reasoning level applies to every chat.<span className="model-foot-more"> The switch turns back on the next time you open this menu.</span></>}
+            <span className="model-foot-more"> Brave Bot uses text and tools; pricing is not supplied by this catalogue.</span></p>
+        </div>
       </div>
     </ButtonMenu>
   </div>

@@ -395,7 +395,8 @@ export function App(): React.JSX.Element {
         context: opened.context,
         rewind: opened.rewind ?? [],
       }))
-      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, opened.modelSetAside].filter(Boolean) as string[]
+      // A bot's own model outranks the pick, so a pick set aside says nothing about a bot's chat.
+      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, bot?.model ? null : opened.modelSetAside].filter(Boolean) as string[]
       setProblem(notes.length ? notes.join(' · ') : null)
     } catch (error) {
       setProblem(String(error))

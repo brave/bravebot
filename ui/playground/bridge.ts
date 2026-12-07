@@ -349,7 +349,7 @@ const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 's
 function opened(session: Held, record: SessionSummary | undefined): OpenedSession {
   const everything = session.id === IDS.everything
   return {
-    session: session.handle, model: 'sample/fast', said: session.said, context: 'trusted', contextTokens: everything ? 64_000 : 8_000,
+    session: session.handle, model: picked ?? 'sample/fast', modelSetAside: null, said: session.said, context: 'trusted', contextTokens: everything ? 64_000 : 8_000,
     record: {
       id: session.id ?? '', directory: session.directory, branch: record?.branch ?? 'main', title: session.title, started: Math.floor(Date.now() / 1000) - 86400,
       updated: record?.updated ?? 0, turns: session.prompts, tokens: 48_000, build: 'playground', front: 'desktop',
