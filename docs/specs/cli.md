@@ -2549,8 +2549,8 @@ run nobody can ask. A write to a protected path or to which the credential scan 
 a protected path, and a run that asks for credential scopes or to run unconfined, are not put: the
 program's yes does not
 stand in for what accepting edits also leaves refused. A run line or a fetch URL that carries a value
-the person registered as private ([CRED-27](credential-protection.md#CRED-27)) is not put either:
-it is refused as a line asking for a scope is, since the question CRED-27 requires cannot be
+the person registered as private ([credential protection](credential-protection.md#CRED-27)) is not put either:
+it is refused as a line asking for a scope is, since the question that spec requires cannot be
 answered by a program that approves by position. An `answer` to a `permission` holds
 positions and no words.
 
