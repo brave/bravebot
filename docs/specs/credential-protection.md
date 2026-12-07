@@ -1337,9 +1337,9 @@ through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program a
 (see [cli.md](cli.md)) is not put the question: a one-shot run refuses it as it refuses a
 line asking for a scope.
 
-Only the person's own file registers a value: a project or local file naming `privateValues` is
-not obeyed and is reported. A register with no entries decides nothing. A session starts with an
-empty register when the person's settings register nothing, and with the registered values when they
+Only the person's own file and the file `--settings` names register a value ([CLI-13](cli.md#CLI-13)): a
+project or local file naming `privateValues` is not obeyed and is reported. A register with no entries decides nothing. A session starts with an
+empty register when those files register nothing, and with the registered values when they
 do.
 
 **Why.** Credential protection covers declared credentials. An address the person authorised the
