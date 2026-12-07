@@ -621,12 +621,28 @@ fn last_prompt_of(record: &bravebot_session::sessions::Record) -> Option<String>
 
 /// A line off a socket, bounded, without its newline; `None` at the end of the stream.
 pub(crate) fn bounded_line(from: &mut impl BufRead) -> Option<String> {
-    let mut line = String::new();
-    let read = from.by_ref().take(LONGEST_LINE).read_line(&mut line).ok()?;
-    if read == 0 || (read as u64 >= LONGEST_LINE && !line.ends_with('\n')) {
+    let mut bytes = Vec::new();
+    let read = from
+        .by_ref()
+        .take(LONGEST_LINE)
+        .read_until(b'\n', &mut bytes)
+        .ok()?;
+    if read == 0 || budget_spent_without_newline(&bytes) {
         return None;
     }
-    Some(line.trim_end_matches(['\n', '\r']).to_string())
+    line_text(bytes)
+}
+
+/// Whether `bytes` fill the whole budget of a line and do not end it, so the line is longer than
+/// [`LONGEST_LINE`] and is refused whole.
+fn budget_spent_without_newline(bytes: &[u8]) -> bool {
+    bytes.len() >= LONGEST_LINE_BYTES && !bytes.ends_with(b"\n")
+}
+
+/// The text of the line in `bytes` without its newline and return, or `None` where it is not text.
+fn line_text(bytes: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.trim_end_matches(['\n', '\r']).to_string())
 }
 
 /// How a read of one line with a deadline ended.
@@ -723,9 +739,9 @@ pub(crate) fn line_before<S: Read + Waits>(
             if Instant::now() >= deadline {
                 return Ok(Heard::TimedOut);
             }
-            return Ok(whole_line(bytes));
+            return Ok(line_text(bytes).map_or(Heard::Closed, Heard::Line));
         }
-        if bytes.len() >= LONGEST_LINE_BYTES {
+        if budget_spent_without_newline(&bytes) {
             return Ok(Heard::Closed);
         }
     }
@@ -745,16 +761,6 @@ fn probe<S: Read + Waits>(
     let held = from.fill_buf().map(<[u8]>::len);
     from.get_ref().set_polling(false)?;
     Ok(held)
-}
-
-/// The line in `bytes`, which ends with a newline, without it, or [`Heard::Closed`] where it is not
-/// text, as [`bounded_line`] ends a read of bytes that are not.
-#[cfg(unix)]
-fn whole_line(bytes: Vec<u8>) -> Heard {
-    match String::from_utf8(bytes) {
-        Ok(text) => Heard::Line(text.trim_end_matches(['\n', '\r']).to_string()),
-        Err(_) => Heard::Closed,
-    }
 }
 
 /// The text of a message as the one line the socket carries it on: a backslash, a newline and a
@@ -1793,6 +1799,28 @@ mod tests {
             Some("ok")
         );
         assert_eq!(bounded_line(&mut "".as_bytes()), None);
+    }
+
+    /// A line that is not text, and a line that fills the budget without a newline, are refused by
+    /// the read with no deadline and by the read with one through the same framing, and a line
+    /// that is text has its newline and return taken off by both.
+    #[cfg(unix)]
+    #[test]
+    fn both_readers_frame_a_line_the_same_way() {
+        let cases: Vec<Vec<u8>> = vec![
+            b"ok\n".to_vec(),
+            b"ok\r\nmore\n".to_vec(),
+            b"\xff\xfe\n".to_vec(),
+            b"caf\xc3\xa9\r\n".to_vec(),
+            [vec![b'y'; LONGEST_LINE_BYTES], b"\n".to_vec()].concat(),
+            [vec![b'y'; LONGEST_LINE_BYTES - 1], b"\n".to_vec()].concat(),
+        ];
+        for bytes in cases {
+            let shown = &bytes[..bytes.len().min(8)];
+            let (heard, _) = heard_and_consumed(&bytes, 8192);
+            let expected = bounded_line(&mut bytes.as_slice()).map_or(Heard::Closed, Heard::Line);
+            assert_eq!(heard, expected, "{shown:?}");
+        }
     }
 
     /// BG-9: a session that closes its socket without answering is a stream that ended, not a
