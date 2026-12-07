@@ -61,6 +61,16 @@ if (scenario === 'echo') {
 } else if (scenario === 'not-an-object') {
   process.stdout.write('[1,2]\n')
   setInterval(() => undefined, 1000)
+} else if (scenario === 'event-not-a-name') {
+  process.stdout.write('{"schema":1,"event":1}\n')
+  setInterval(() => undefined, 1000)
+} else if (scenario === 'result-ok-not-boolean') {
+  process.stdout.write(`${JSON.stringify(result('x', { ok: 'yes' }))}\n`)
+  setInterval(() => undefined, 1000)
+} else if (scenario === 'result-status-missing') {
+  const { status: _status, ...rest } = result('x')
+  process.stdout.write(`${JSON.stringify(rest)}\n`)
+  setInterval(() => undefined, 1000)
 } else if (scenario === 'blank-line') {
   // A blank line before a valid result: the line is not the stream, so the run is to fail and stop the process.
   process.stdout.write(`\n${JSON.stringify(result('after the blank line'))}\n`)

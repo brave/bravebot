@@ -180,6 +180,17 @@ test('a line that is not JSON rejects without repeating the line, and the proces
   })
 })
 
+test('a line whose event is not a name, or a result whose ok is not a boolean or whose status is missing, rejects and stops the process', async () => {
+  for (const scenario of ['event-not-a-name', 'result-ok-not-boolean', 'result-status-missing']) {
+    await withFake(scenario, async (stand) => {
+      await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError, scenario)
+      const pid = stand.pid()
+      assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+      await processGone(pid, 'the process to end')
+    })
+  }
+})
+
 test('a blank line before a valid result rejects and stops the process, and the result after it is not given', async () => {
   await withFake('blank-line', async (stand) => {
     await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError)
