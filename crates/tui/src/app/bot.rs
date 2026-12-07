@@ -258,10 +258,13 @@ fn recorded_directory(root: &Path, row: &bots::Row) -> Option<PathBuf> {
 }
 
 fn is_clean_absolute(path: &str) -> bool {
-    if !bots::is_absolute_path(path) || path.ends_with('/') || path.ends_with('\\') {
+    let separates = |character: char| {
+        character == '/' || (bravebot_agent::workspace::BACKSLASH_SEPARATES && character == '\\')
+    };
+    if !bots::is_absolute_path(path) || path.ends_with(separates) {
         return false;
     }
-    path.split(['/', '\\'])
+    path.split(separates)
         .all(|part| part != "." && part != "..")
 }
 
@@ -382,6 +385,17 @@ mod tests {
         let dotted = root.join("link").join(".").join("..").join("real");
         let dotted = dotted.to_str().expect("utf-8");
         assert_eq!(super::spelling_of_this_directory(&canonical, dotted), None);
+        let names = ["link\\name", "trail\\", "foo\\.."];
+        let dropped: Vec<&str> = names
+            .into_iter()
+            .filter(|name| {
+                let path = root.join(name);
+                std::os::unix::fs::symlink(&real, &path).expect("symlink");
+                let spelling = path.to_str().expect("utf-8");
+                super::spelling_of_this_directory(&canonical, spelling).as_deref() != Some(spelling)
+            })
+            .collect();
+        assert_eq!(dropped, Vec::<&str>::new());
         let _ = std::fs::remove_dir_all(&root);
     }
 
