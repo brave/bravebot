@@ -1042,26 +1042,44 @@ def closing_bracket(text, at):
     return None
 
 
+def header_opener(text, at):
+    """The index of the `{` that opens an item body, or of the `;` that ends an item with none,
+    reading from `at` in the item's header. Only a `{` or `;` outside every `()`, `[]` and `<>`
+    group counts, so the `;` of an array type in a bound (`where T: AsRef<[u8; 4]>`) is not the
+    end of the item. The `>` of `->` closes nothing. `None` where the text ends first."""
+    depth = 0
+    for index in range(at, len(text)):
+        char = text[index]
+        if char in "([<":
+            depth += 1
+        elif char in ")]" or (char == ">" and text[index - 1] != "-"):
+            depth = max(depth - 1, 0)
+        elif char in "{;" and depth == 0:
+            return index
+    return None
+
+
 def field_declared(code, qualifier, bare):
     """Whether a `struct qualifier` declares a field named `bare`.
 
     Only the text between the braces of the declaration is read, split at the commas outside any
     bracket, so a field written on the line that opens the struct is found, a struct closed on
     its own opening line ends there, and an empty one takes no field from the struct after it. A
-    struct whose name is followed by `;` before any brace (`struct Type<T>(T);`) has no body."""
+    struct whose name is followed by `;` before any brace (`struct Type<T>(T);`) has no body. The
+    brace and the `;` are looked for outside the brackets of the header (`header_opener`)."""
     text = "\n".join(code)
     opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b")
     declares = re.compile(
         rf"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)"
     )
     for opened in opens.finditer(text):
-        brace = re.compile(r"[{;]").search(text, opened.end())
-        if brace is None or brace.group() != "{":
+        brace = header_opener(text, opened.end())
+        if brace is None or text[brace] != "{":
             continue
-        end = closing_bracket(text, brace.start())
+        end = closing_bracket(text, brace)
         if end is None:
             continue
-        for _, part in depth_zero_parts(text[brace.end() : end - 1]):
+        for _, part in depth_zero_parts(text[brace + 1 : end - 1]):
             if declares.match(part):
                 return True
     return False
@@ -1114,13 +1132,57 @@ def pattern_context_ends(text, at):
     return False
 
 
+def in_matches_pattern(text, at):
+    """Whether `text[at]` is inside the pattern argument of a `matches!(value, pattern)` call: past
+    the first comma outside any bracket of the invocation, and before an `if` guard at that level.
+    The value argument before the comma and the guard after it are expressions, so a braced group
+    there is a struct literal."""
+    depth = 0
+    for index in range(at - 1, -1, -1):
+        char = text[index]
+        if char in ")}]":
+            depth += 1
+        elif char in "({[":
+            if depth:
+                depth -= 1
+            elif char == "(" and re.search(r"\bmatches\s*!\s*$", text[:index]):
+                if invocation_position(text, index + 1, at) == "pattern":
+                    return True
+    return False
+
+
+def invocation_position(text, start, at):
+    """Where `text[at]` sits in the arguments that begin at `start`: `value` before the first
+    comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket."""
+    depth, seen_comma = 0, False
+    for index in range(start, at):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+        elif depth == 0 and char == "," and not seen_comma:
+            seen_comma = True
+        elif depth == 0 and seen_comma and re.compile(r"(?<![\w])if\b").match(text, index):
+            return "guard"
+    return "pattern" if seen_comma else "value"
+
+
+def has_rest_pattern(body):
+    """Whether a struct pattern's body has `..` as a whole field slot, between the commas outside
+    any bracket. A literal's `hop: 0..` and `..base` fill part of a slot and are not one."""
+    return any(part.strip() == ".." for _, part in depth_zero_parts(body))
+
+
 def field_bindings(text, qualifier, bare):
     """The lines where a struct pattern of `qualifier` binds the field `bare`, as `{line: count}`.
 
     `let Type { name, .. } = value`, `Type { name: Some(x), .. } => ...`, `Self { name, .. }`,
     `for Type { name, .. } in values` and `Some(Type { name })` read the field without a `.name`.
-    A braced group after the type is a pattern, and not a struct literal, where it ends in a rest
-    pattern `..` or is followed by a pattern's end (`pattern_context_ends`); a literal's `name:`
+    A braced group after the type is a pattern, and not a struct literal, where a rest pattern `..`
+    is a whole field slot of it (`has_rest_pattern`), where it is followed by a pattern's end
+    (`pattern_context_ends`) or where it is in the pattern argument of `matches!`
+    (`in_matches_pattern`); a literal's `name:`
     or `name,` is not a read and is not counted. A group after `struct`, `enum`, `union`, `trait`,
     inside the header of an `impl` (so `impl Trait for Type {` is a body) and after `->` (a
     function body) is not a pattern. A group after `for` is a pattern only where `in` follows
@@ -1147,7 +1209,11 @@ def field_bindings(text, qualifier, bare):
         if looping.search(before):
             if not loop_ends.match(text, at):
                 continue
-        elif not (re.search(r"\.\.\s*$", body) or pattern_context_ends(text, at)):
+        elif not (
+            has_rest_pattern(body)
+            or pattern_context_ends(text, at)
+            or in_matches_pattern(text, opened.start())
+        ):
             continue
         for offset, part in depth_zero_parts(body):
             named = field.match(part.lstrip())

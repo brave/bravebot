@@ -2807,6 +2807,18 @@ def field_scanner_checks():
             "a field spelled as a path inside a type is not a declaration",
             not declared("struct Holder {\n    other: Wrapper<hop::Kind>,\n}\n"),
         ),
+        (
+            "a field is declared after a where bound that holds an array type with a semicolon",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 4]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a tuple struct whose where bound holds an array type declares nothing, whatever follows it",
+            not declared("struct Holder<T>(T) where T: AsRef<[u8; 4]>;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field is declared after a function type bound with an arrow in the header",
+            declared("struct Holder<F: Fn() -> u8> {\n    hop: F,\n}\n"),
+        ),
     ]
 
 
@@ -2831,10 +2843,22 @@ def field_binding_checks():
         ("a typed parameter", "fn read(Holder { hop }: Holder) {\n}\n", {1: 1}),
         ("two bindings of the field in two arms", "match held {\n    Holder { hop: None } => 0,\n    Holder { hop: Some(_), .. } => 1,\n}\n", {2: 1, 3: 1}),
         ("another field of the type beside it", "let Holder { other, hop } = held;\n", {1: 1}),
+        ("a rest pattern alone on its own line", "let Holder {\n    hop,\n    ..\n} = held;\n", {2: 1}),
+        ("a rest pattern after a field with a trailing comma", "let Holder { hop, .. , } = held;\n", {1: 1}),
+        ("a complete pattern in the pattern argument of matches!", "if matches!(held, Holder { hop: None }) {\n}\n", {1: 1}),
+        ("a complete pattern in matches! that ends a statement", "let ok = matches!(held, Holder { hop: None });\n", {1: 1}),
+        ("a complete pattern in matches! with a guard", "let ok = matches!(held, Holder { hop } if hop > 0);\n", {1: 1}),
+        ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
+        ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
     ]
     skipped = [
         ("a struct literal bound to a name", "let held = Holder { hop };\n"),
         ("a struct literal that names the field", "let held = Holder { hop: None };\n"),
+        ("a struct literal whose last field is an open-ended range", "let held = Holder { hop: 0.. };\n"),
+        ("a struct literal whose last field after another is an open-ended range", "let held = Holder { other: 1, hop: 0.. };\n"),
+        ("a struct literal that spreads a base", "let held = Holder { hop: 1, ..base };\n"),
+        ("a struct literal in the value of matches!", "let ok = matches!(Holder { hop: 1 }, _);\n"),
+        ("a struct literal in matches! with no pattern", "let ok = matches!(Holder { hop: 1 });\n"),
         ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
         ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
         ("a struct literal that is a field of another literal", "let x = Outer { inner: Holder { hop }, other: 1 };\n"),
