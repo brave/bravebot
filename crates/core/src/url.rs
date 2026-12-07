@@ -480,6 +480,11 @@ mod tests {
         assert_eq!(host_of("file:///etc/passwd"), None);
     }
 
+    /// `fetch_url` and `download_url` refuse a URL the egress cannot send before anybody is asked
+    /// about it, so the person is never asked to approve a request that cannot go out. The fault it
+    /// rejects is a test that admits a scheme the egress refuses, such as a prefix test on `ht` or a
+    /// test that lets `ftp://` or `file://` through, which would put a question to the person for a
+    /// URL that then fails.
     #[test]
     fn only_an_http_or_https_url_is_one_the_egress_sends() {
         assert!(is_http("http://a.example/"));
