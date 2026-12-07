@@ -373,6 +373,9 @@ fn a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_priv
     let scratch = Scratch::new("run-approval-skeleton");
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
+    // The destination exists before the turn, so a run that appended to it and one that truncated
+    // it leave different bytes.
+    std::fs::write(work.join("upper.txt"), "stale\n").expect("seed upper.txt");
     let workspace = Workspace::new(&work).expect("workspace");
     let line = "echo alpha | tr alph ALPH > upper.txt";
 
