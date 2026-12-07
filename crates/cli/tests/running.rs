@@ -7447,9 +7447,8 @@ fn in_a_terminal_within(
             Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
         }
     }
-    while let Ok(chunk) = received.try_recv() {
-        keep(chunk);
-    }
+    // A run that ended in time has read the channel to its disconnection above, so nothing is left
+    // to collect. A timeout reports the transcript collected before the deadline.
     let status = match status {
         Some(status) if output_complete => status,
         _ => panic!(
