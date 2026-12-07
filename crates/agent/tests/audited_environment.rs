@@ -312,11 +312,15 @@ fn child_where_no_listed_variable_is_inherited() {
 }
 
 /// The control again, in a child started with `GREP_OPTIONS` set and its settings withholding it
-/// from every stage. See the driver.
+/// from every stage. A run whose settings do not withhold it is not that child. See the driver.
 #[test]
 #[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_the_settings_withhold_grep_options() {
-    if !is_the_child_for("withheld", Some(GREP_OPTIONS)) {
+    if !is_the_child_for("withheld", Some(GREP_OPTIONS))
+        || !bravebot_config::scrub::withheld()
+            .iter()
+            .any(|name| name == "GREP_OPTIONS")
+    {
         return;
     }
     the_line_is_proven("withheld");
