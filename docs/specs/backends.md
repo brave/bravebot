@@ -454,12 +454,17 @@ the session that made it.
 The desktop app reads and records the same pick. Its model picker, in a conversation, records a
 pick through the bridge's `model.set`, which writes it as `/model` does, so a later terminal session
 and a later desktop conversation both open on it. Turning the picker's "Use for new chats" off is
-`/model session`: the pick is put in force for the open conversation and recorded nowhere. A
+`/model session`: the pick is put in force for the open conversation and recorded nowhere. The
+switch stays where the person left it while that conversation is open, and is on in any other. A
 conversation-only pick is not kept per conversation, so a reopened conversation opens on the
-recorded pick, as a resumed session does, unless a bot's definition names a model. `session.new`
-opens a conversation on the model in force by this ranking, and a turn that names no model asks for
-it. Where a pick nothing serves was set aside, the window says so with the sentence the terminal
-prints. A pick this machine's managed settings refuse is not recorded.
+recorded pick, as a resumed session does, unless a bot's definition names a model. A pick an earlier
+desktop build stored for one conversation is still read for that conversation alone, and is never
+written again nor taken for the pick for new chats. `session.new` opens a conversation on the model
+in force by this ranking, a turn, a draft's rewrite and a manifest run that name no model ask for
+it, and the window's `/status` names the model the conversation's next turn sends. Where a pick
+nothing serves was set aside, the window says so with the sentence the terminal prints. A pick this
+machine's managed settings refuse is not recorded, and a client of the host cannot record one.
+`models.list` and `model.set` rank the pick from the one reading of the record they report.
 
 **Why.** A build made with a default model bakes it in, so this value ranked like the rest of the file would
 lose on every binary made that way: the key would parse, `doctor` would report it, and nothing
@@ -522,7 +527,16 @@ and the pick is the later of the two.
 `verified-by: bravebot_ui_bridge::account_session_tests::a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside`
 `verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_naming_no_model_names_the_recorded_pick`
 `verified-by: bravebot_ui_bridge::model_pick::a_pick_that_could_not_be_saved_is_reported_and_not_claimed`
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/picked-model.test.mjs holds that a reopened conversation shows the model in force session.open reported, that a bot's model wins over it, and that no pick is stored or read per conversation; ui/scripts/drive-models.mjs reopens a conversation after a pick made for it and holds that it opens on the recorded pick; make check-ui runs them)`
+`verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_names_the_model_the_window_says_it_is_on`
+`verified-by: bravebot_ui_bridge::allowlist::recording_a_model_pick_is_denied_to_a_client_of_the_host`
+`verified-by: none`
+
+The bridge's part of this clause is pinned by the Rust tests above. What the desktop renderer does
+with those answers (the model a reopened conversation shows, the pick an earlier build stored for one
+conversation, the "Use for new chats" switch, the notice when a pick cannot be saved, and the model
+`/status` is asked about) runs only in the renderer, which no Rust test observes, so that part is
+`none`. `ui/scripts/picked-model.test.mjs` and `ui/scripts/drive-models.mjs` exercise it, and
+`make check-ui` runs them.
 
 <a id="BACKEND-12"></a>
 ### BACKEND-12: a tier word names a model some reachable service serves
