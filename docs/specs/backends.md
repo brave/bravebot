@@ -3577,7 +3577,8 @@ listing found ended is said to have ended, with the routes, and is not said to b
 
 **The desktop window asks the same question per conversation.** Where a stored sign-in is all that is
 configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
-in it and none recorded by its session), the window lists the rows above, from the same test and with the
+in it, and none recorded by its session other than the configured default, which a session that ran on the
+default records without a model being named), the window lists the rows above, from the same test and with the
 same sentences for an account that offered none, in a dialog with no row chosen. It asks when such a
 conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
 a bot's conversation, whose model the bot names, or while a turn runs. Use applies the chosen row to that
