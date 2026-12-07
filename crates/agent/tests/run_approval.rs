@@ -602,6 +602,16 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         "what the vouched line printed was not handed to the planner as text: {}",
         turned.result_of(2)
     );
+    // The reversed line prints the lowercase `alpha`, which the call also spells, so only the text
+    // after the exit sentence is searched, and a reference in it is the output not delivered.
+    let reversed = turned.result_of(3);
+    let printed = reversed
+        .split_once("It exited 0.")
+        .map_or("", |(_, rest)| rest);
+    assert!(
+        printed.contains("alpha") && !printed.contains("ref:"),
+        "what the vouched reversed line printed was not handed to the planner as text: {reversed}"
+    );
     let newest = turned.result_of(4);
     assert!(
         newest.contains("It exited 0.") && newest.contains("ref:"),
