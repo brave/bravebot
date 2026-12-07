@@ -71,6 +71,10 @@ if (scenario === 'echo') {
   const { status: _status, ...rest } = result('x')
   process.stdout.write(`${JSON.stringify(rest)}\n`)
   setInterval(() => undefined, 1000)
+} else if (scenario === 'result-then-garbage') {
+  // A valid result followed by a line that is not the stream: the whole stream is held to SDK-5, so the run is to fail and stop the process.
+  process.stdout.write(`${JSON.stringify(result('before the bad line'))}\nthis is not json\n`)
+  setInterval(() => undefined, 1000)
 } else if (scenario === 'blank-line') {
   // A blank line before a valid result: the line is not the stream, so the run is to fail and stop the process.
   process.stdout.write(`\n${JSON.stringify(result('after the blank line'))}\n`)

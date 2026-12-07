@@ -200,6 +200,15 @@ test('a blank line before a valid result rejects and stops the process, and the 
   })
 })
 
+test('a line that is not the stream after a valid result rejects the run, the result is not given, and the process is stopped', async () => {
+  await withFake('result-then-garbage', async (stand) => {
+    await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
 test('a command that does not exist rejects with a ProcessError', async () => {
   await assert.rejects(within(run('x', { command: '/nonexistent/bravebot-for-test' }), 'the rejection'), ProcessError)
 })
