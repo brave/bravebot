@@ -1183,7 +1183,8 @@ def field_sites(symbol, sources):
     if len(parts) != 2:
         return []
     qualifier, bare = parts
-    access = re.compile(rf"\.\s*{re.escape(bare)}\b(?!\s*[(:])")
+    # The dot is not the second dot of a range token (`..`, `..=`), so `0..hop` is not an access.
+    access = re.compile(rf"(?<!\.)\.\s*{re.escape(bare)}\b(?!\s*[(:])")
     declared = False
     hits = []
     for path, lines in sources.items():

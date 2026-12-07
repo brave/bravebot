@@ -2874,6 +2874,9 @@ def field_access_checks():
         ("a raw identifier access beside a plain one", "fn a(h: &Holder) {\n    h.r#hop == h.hop;\n}\n", [(5, 2)]),
         ("a raw identifier access split by a line break", "fn a(h: &Holder) {\n    h.\n        r#hop\n        .take();\n}\n", [(6, 1)]),
         ("a struct pattern binding a raw identifier", "fn a(h: Holder) {\n    let Holder { r#hop, .. } = h;\n}\n", [(5, 1)]),
+        ("an exclusive range ending in a local with the field's name", "fn a(hop: usize) {\n    for _ in 0..hop {}\n    let _ = 0..hop;\n}\n", []),
+        ("an inclusive range ending in a local with the field's name", "fn a(hop: usize) {\n    let _ = 0..=hop;\n}\n", []),
+        ("a range beside a real access", "fn a(h: &Holder, hop: usize) {\n    let _ = 0..hop;\n    h.hop.take();\n}\n", [(6, 1)]),
         ("a raw string literal is not a raw identifier", "fn a() -> &'static str {\n    r#\"hop\"#\n}\n", []),
     ]
     raw_declared = {Path("demo.rs"): lines_of("struct Holder {\n    r#hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n")}
