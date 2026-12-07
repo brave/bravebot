@@ -1585,9 +1585,19 @@ mod the_attach_answer {
         let deadline = Instant::now() + Duration::from_millis(100);
         assert_eq!(hear_the_attach_answer(&mut from, "build", deadline), Ok(()));
         let mut one = [0u8; 1];
-        let idle = from
-            .read(&mut one)
-            .expect_err("an idle session has sent nothing");
+        let (idled, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut one = [0u8; 1];
+            let idle = from.read(&mut one);
+            idled.send((idle, from)).ok();
+        });
+        let heard = heard.recv_timeout(WATCHDOG).ok();
+        if heard.is_none() {
+            session.shutdown(std::net::Shutdown::Both).ok();
+        }
+        let (idle, mut from) =
+            heard.expect("the idle read was left waiting for ever after the answer");
+        let idle = idle.expect_err("an idle session has sent nothing");
         assert!(
             matches!(idle.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
             "{idle:?}"
