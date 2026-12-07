@@ -525,6 +525,8 @@ mod tests {
         assert!(!is_http("ftp://a.example/"));
         assert!(!is_http("file:///etc/passwd"));
         assert!(!is_http("a.example/path"));
+        assert!(!is_http("htx://a.example/"));
+        assert!(!is_http("httpx://a.example/"));
         assert!(!is_http(""));
     }
 
