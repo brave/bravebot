@@ -3,6 +3,17 @@ import { attachmentPaths } from './files'
 import { withPastes } from './pastes'
 
 /**
+ * What the request handler forwards for `model.set`: the model the window picked, and the folder of
+ * the session it names, which `rootOf` answers. A recorded pick is outranked by settings naming a
+ * model (BACKEND-11), so the bridge ranks it against that folder, and a folder the window states
+ * itself never crosses.
+ */
+export function modelSetParams(params: unknown, rootOf: (session: string) => string | undefined): Record<string, unknown> {
+  const session = (params as { session?: unknown } | null)?.session
+  return { ...sanitised('model.set', params), directory: rootOf(typeof session === 'string' ? session : '') }
+}
+
+/**
  * The params a method is allowed to have arrived with.
  *
  * `turn.send` takes three lists of file paths, and all of them are admitted to the planner as
