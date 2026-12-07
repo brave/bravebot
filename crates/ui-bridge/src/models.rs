@@ -375,12 +375,11 @@ fn catalogue(config: &Config, rows: Vec<Model>, warnings: Vec<Said>, origins: &O
         .into_iter()
         .filter(|row| seen.insert(row.key.clone()))
         .map(|row| {
-            let from = origins.get(&row.key).map_or("default", String::as_str);
-            json!({ "id": row.key, "name": row.display_name,
-            "provider": row.provider.unwrap_or_else(|| "Brave".into()),
-            "providerKey": from, "readsEffort": row.reads_effort,
-            "premium": row.premium, "contextWindow": row.conversation_tokens,
-            "capabilities": badges(&row.advertised) })
+            let from = origins
+                .get(&row.key)
+                .map_or("default", String::as_str)
+                .to_string();
+            row_json(row, &from)
         })
         .collect();
     // The sentences, and beside them the command each names, in the same order, so a window draws
@@ -388,6 +387,90 @@ fn catalogue(config: &Config, rows: Vec<Model>, warnings: Vec<Said>, origins: &O
     let commands: Vec<Option<&str>> = warnings.iter().map(|said| said.command).collect();
     let warnings: Vec<&str> = warnings.iter().map(|said| said.sentence.as_str()).collect();
     json!({ "models": rows, "defaultModel": default, "warnings": warnings,
+        "warningCommands": commands })
+}
+
+/// One row as a window reads it, with `origin` the service it came from (see [`Origins`]).
+fn row_json(row: Model, origin: &str) -> Value {
+    json!({ "id": row.key, "name": row.display_name,
+    "provider": row.provider.unwrap_or_else(|| "Brave".into()),
+    "providerKey": origin, "readsEffort": row.reads_effort,
+    "premium": row.premium, "contextWindow": row.conversation_tokens,
+    "capabilities": badges(&row.advertised) })
+}
+
+/// The models of the stored accounts that a conversation nothing serves offers to choose from
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)), as the terminal's start lists them.
+///
+/// Only the accounts `accounts` names are asked. Only rows a listing offered are kept, without the
+/// models the machine-level layer refuses (BACKEND-48): a compiled list could offer a model the
+/// account does not serve to a person who has not yet seen a turn on it. The ChatGPT account's rows
+/// come first. Each account that gave no row adds the window's sentence for why, with the command it
+/// names beside it, as `models.list` does.
+///
+/// The answer `asks` where any account offered a row, with the heading that names the accounts that
+/// did.
+pub fn to_start_on(config: &Config, accounts: bravebot_agent::backend::StoredAccounts) -> Value {
+    use bravebot_aichat::{AccountFailure, XaiFailure};
+    let offered = |models: Vec<Model>| -> Vec<Model> {
+        let mut rows: Vec<Model> = models
+            .into_iter()
+            .filter(|row| config.model_refused(&row.key).is_none())
+            .collect();
+        rows.sort_by(|a, b| {
+            a.display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase())
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        rows
+    };
+    let mut rows = Vec::new();
+    let mut warnings = Vec::new();
+    let (mut chatgpt, mut xai) = (false, false);
+    if accounts.chatgpt {
+        use bravebot_agent::chatgpt::AccountModels;
+        match ask_the_account(config) {
+            AccountModels::Offered(models) => {
+                let models = offered(models);
+                chatgpt = !models.is_empty();
+                rows.extend(models.into_iter().map(|row| row_json(row, "chatgpt")));
+            }
+            // A sign-in that was stored when the question was decided and is absent now was found
+            // to have ended while its listing was asked for.
+            AccountModels::Absent => {
+                warnings.push(account_words::of_failure(AccountFailure::Ended));
+            }
+            listing => warnings.extend(account_words::of_listing(&listing)),
+        }
+    }
+    if accounts.xai {
+        use bravebot_agent::xai::AccountModels;
+        match ask_the_xai_account(config) {
+            AccountModels::Offered(models) => {
+                let models = offered(models);
+                xai = !models.is_empty();
+                rows.extend(models.into_iter().map(|row| row_json(row, "xai")));
+            }
+            AccountModels::Absent => {
+                warnings.push(account_words::of_failure(AccountFailure::Xai(
+                    XaiFailure::Ended,
+                )));
+            }
+            listing => warnings.extend(account_words::of_xai_listing(&listing)),
+        }
+    }
+    let commands: Vec<Option<&str>> = warnings.iter().map(|said| said.command).collect();
+    let warnings: Vec<&str> = warnings.iter().map(|said| said.sentence.as_str()).collect();
+    let heading = match (chatgpt, xai) {
+        (false, false) => {
+            return json!({ "asks": false, "warnings": warnings, "warningCommands": commands });
+        }
+        (true, true) => bravebot_i18n::t!(accounts_start_heading),
+        (true, false) => bravebot_i18n::t!(chatgpt_start_heading),
+        (false, true) => bravebot_i18n::t!(xai_start_heading),
+    };
+    json!({ "asks": true, "heading": heading, "rows": rows, "warnings": warnings,
         "warningCommands": commands })
 }
 
@@ -417,7 +500,14 @@ mod scripted_xai {
 
     thread_local! {
         static OFFERED: RefCell<Option<Vec<Model>>> = const { RefCell::new(None) };
+        static ANSWER: RefCell<Option<AccountModels>> = const { RefCell::new(None) };
         static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Answer the next ask on this thread with `listing`, and forget how often it was asked.
+    pub(super) fn answer(listing: AccountModels) {
+        ANSWER.with(|answer| *answer.borrow_mut() = Some(listing));
+        ASKED.with(|asked| asked.set(0));
     }
 
     /// Offer `models` to whatever asks on this thread, and forget how often it was asked.
@@ -433,6 +523,9 @@ mod scripted_xai {
 
     pub(super) fn ask() -> AccountModels {
         ASKED.with(|asked| asked.set(asked.get() + 1));
+        if let Some(listing) = ANSWER.with(|answer| answer.borrow_mut().take()) {
+            return listing;
+        }
         OFFERED.with(|offered| match offered.borrow().as_ref() {
             Some(models) => AccountModels::Offered(models.clone()),
             None => AccountModels::Absent,
@@ -449,7 +542,14 @@ mod scripted_account {
 
     thread_local! {
         static OFFERED: RefCell<Option<Vec<Model>>> = const { RefCell::new(None) };
+        static ANSWER: RefCell<Option<AccountModels>> = const { RefCell::new(None) };
         static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Answer the next ask on this thread with `listing`, and forget how often it was asked.
+    pub(super) fn answer(listing: AccountModels) {
+        ANSWER.with(|answer| *answer.borrow_mut() = Some(listing));
+        ASKED.with(|asked| asked.set(0));
     }
 
     /// Offer `models` to whatever asks on this thread, and forget how often it was asked.
@@ -465,6 +565,9 @@ mod scripted_account {
 
     pub(super) fn ask() -> AccountModels {
         ASKED.with(|asked| asked.set(asked.get() + 1));
+        if let Some(listing) = ANSWER.with(|answer| answer.borrow_mut().take()) {
+            return listing;
+        }
         OFFERED.with(|offered| match offered.borrow().as_ref() {
             Some(models) => AccountModels::Offered(models.clone()),
             None => AccountModels::Absent,
@@ -1825,5 +1928,169 @@ mod tests {
         ] {
             assert!(selection(Some(&value)).is_err());
         }
+    }
+
+    const CHATGPT_ONLY: bravebot_agent::backend::StoredAccounts =
+        bravebot_agent::backend::StoredAccounts {
+            chatgpt: true,
+            xai: false,
+        };
+
+    fn ids(answer: &Value) -> Vec<&str> {
+        answer["rows"]
+            .as_array()
+            .map(|rows| rows.iter().filter_map(|row| row["id"].as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    /// BACKEND-39 in the window: an offered listing gives its rows under the ChatGPT heading, in the
+    /// shape `models.list` draws them, without a model the machine-level layer refuses.
+    #[test]
+    fn a_start_offers_the_accounts_listed_models_without_a_refused_one() {
+        let managed = r#"{"models": {"deny": ["denied-model", "the-configured-model"]}}"#;
+        let config = configured("the-configured-model", Some(managed));
+        scripted_account::offer(vec![
+            account_row("chatgpt/gpt-b"),
+            account_row("denied-model"),
+            account_row("chatgpt/gpt-a"),
+        ]);
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(scripted_account::asked(), 1);
+        assert_eq!(answer["asks"], true);
+        assert_eq!(
+            answer["heading"],
+            bravebot_i18n::t!(chatgpt_start_heading).to_string()
+        );
+        assert_eq!(ids(&answer), ["chatgpt/gpt-a", "chatgpt/gpt-b"]);
+        let row = &answer["rows"][0];
+        assert_eq!(row["provider"], "ChatGPT");
+        assert_eq!(row["providerKey"], "chatgpt");
+        assert_eq!(row["contextWindow"], 272_000);
+        assert_eq!(answer["warnings"], json!([]));
+
+        // Every row refused is no row at all, and nothing is asked.
+        scripted_account::offer(vec![account_row("denied-model")]);
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(answer["asks"], false);
+        assert!(answer.get("rows").is_none());
+    }
+
+    /// A compiled list is not offered, as the terminal's start does not offer it: it may name a model
+    /// the account cannot reach. The picker's warning says why.
+    #[test]
+    fn a_start_offers_no_compiled_row_and_says_the_listing_failed() {
+        use bravebot_agent::chatgpt::AccountModels;
+        scripted_account::answer(AccountModels::Compiled(vec![account_row("chatgpt/gpt-a")]));
+        let answer = to_start_on(&configured("the-configured-model", None), CHATGPT_ONLY);
+        assert_eq!(answer["asks"], false);
+        assert_eq!(
+            answer["warnings"],
+            json!([
+                "Could not load models from ChatGPT, so the list shown is built in and may name a model the account cannot reach; try again, or run bravebot auth login chatgpt in a terminal to sign in again."
+            ])
+        );
+        assert_eq!(
+            answer["warningCommands"],
+            json!(["bravebot auth login chatgpt"])
+        );
+    }
+
+    /// A refused listing gives no row and the refusal's sentence, and a sign-in that ended while the
+    /// listing was asked for says it ended with the command that signs in again.
+    #[test]
+    fn a_refused_or_ended_account_offers_nothing_and_says_why() {
+        use bravebot_agent::chatgpt::AccountModels;
+        use bravebot_aichat::responses::protocol::Refusal;
+        let config = configured("the-configured-model", None);
+
+        scripted_account::answer(AccountModels::Refused(Refusal::UsageLimit));
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(answer["asks"], false);
+        assert_eq!(
+            answer["warnings"],
+            json!([
+                "Could not load models from ChatGPT because the account has reached its usage limit, so try again later."
+            ])
+        );
+        assert_eq!(answer["warningCommands"], json!([null]));
+
+        scripted_account::answer(AccountModels::Absent);
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(answer["asks"], false);
+        assert_eq!(
+            answer["warnings"],
+            json!([
+                "The ChatGPT sign-in has ended, so run bravebot auth login chatgpt in a terminal to sign in again."
+            ])
+        );
+        assert_eq!(
+            answer["warningCommands"],
+            json!(["bravebot auth login chatgpt"])
+        );
+    }
+
+    /// An account that is not stored is not asked: where only ChatGPT's sign-in is, the xAI listing is
+    /// never requested, and where neither is, nothing is.
+    #[test]
+    fn a_start_asks_only_the_stored_accounts() {
+        let config = configured("the-configured-model", None);
+        scripted_account::offer(vec![account_row("chatgpt/gpt-a")]);
+        scripted_xai::offer(vec![xai_row("xai/grok-4.5")]);
+        let answer = to_start_on(&config, CHATGPT_ONLY);
+        assert_eq!(ids(&answer), ["chatgpt/gpt-a"]);
+        assert_eq!(scripted_account::asked(), 1);
+        assert_eq!(scripted_xai::asked(), 0);
+
+        scripted_account::offer(vec![account_row("chatgpt/gpt-a")]);
+        let answer = to_start_on(
+            &config,
+            bravebot_agent::backend::StoredAccounts {
+                chatgpt: false,
+                xai: true,
+            },
+        );
+        assert_eq!(scripted_account::asked(), 0);
+        assert_eq!(scripted_xai::asked(), 1);
+        assert_eq!(ids(&answer), ["xai/grok-4.5"]);
+        assert_eq!(
+            answer["heading"],
+            bravebot_i18n::t!(xai_start_heading).to_string()
+        );
+    }
+
+    /// Both accounts' rows are offered under the heading that names both, ChatGPT's first, and an
+    /// account that gave none says why above the other's rows.
+    #[test]
+    fn the_chatgpt_rows_come_before_the_xai_rows() {
+        let config = configured("the-configured-model", None);
+        let both = bravebot_agent::backend::StoredAccounts {
+            chatgpt: true,
+            xai: true,
+        };
+        scripted_account::offer(vec![account_row("chatgpt/zz-last-by-name")]);
+        scripted_xai::offer(vec![xai_row("xai/aa-first-by-name")]);
+        let answer = to_start_on(&config, both);
+        assert_eq!(
+            ids(&answer),
+            ["chatgpt/zz-last-by-name", "xai/aa-first-by-name"]
+        );
+        assert_eq!(answer["rows"][1]["providerKey"], "xai");
+        assert_eq!(
+            answer["heading"],
+            bravebot_i18n::t!(accounts_start_heading).to_string()
+        );
+
+        scripted_xai::answer(bravebot_agent::xai::AccountModels::Unlisted);
+        let answer = to_start_on(&config, both);
+        assert_eq!(answer["asks"], true);
+        assert_eq!(ids(&answer), ["chatgpt/zz-last-by-name"]);
+        assert_eq!(
+            answer["heading"],
+            bravebot_i18n::t!(chatgpt_start_heading).to_string()
+        );
+        assert_eq!(
+            answer["warningCommands"],
+            json!(["bravebot auth login xai"])
+        );
     }
 }
