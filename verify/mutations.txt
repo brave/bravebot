@@ -401,6 +401,14 @@ mutation: names_it_or_above lets a granting pattern cover what is below the plac
 file: crates/core/src/permissions.rs
 replace: let grants = !restricting; => let grants = false;
 
+mutation: names_it_or_above asks the pattern about each prefix one segment longer, so the empty prefix, the root the path is held under, is never asked
+file: crates/core/src/permissions.rs
+replace: if names_prefix(pattern, path, end, restricting, case) { => if names_prefix(pattern, path, end + 1, restricting, case) {
+
+mutation: names_it_or_above asks the pattern about the empty prefix in place of the whole path, so a grant covers every path when it names the root
+file: crates/core/src/permissions.rs
+replace: if names_prefix(pattern, path, path.len(), restricting, case) { => if names_prefix(pattern, path, 0, restricting, case) {
+
 mutation: pipeline_decision reads a denied stage as an ask
 file: crates/core/src/permissions.rs
 replace: return Decision::Ruled(Ruling::Deny); => return Decision::Ruled(Ruling::Ask);

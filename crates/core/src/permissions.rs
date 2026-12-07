@@ -1377,24 +1377,29 @@ fn ruling_of(denied: bool, asked: bool, allowed: bool) -> Option<Ruling> {
     None
 }
 
-/// Whether a pattern covers a path of `len` segments, given `names`, which says whether it names
-/// the path's first `end` segments.
-///
-/// A pattern covers the path it names. A pattern that restricts covers every path below one it
-/// names too, starting from the empty prefix, which is the root the path is held under, so
-/// `Read(./)` in `deny` covers every path under the workspace (PERM-3).
+/// Whether `pattern` covers `path`: it names the path, or it restricts and names one of the path's
+/// prefixes, starting from the empty prefix, which is the root the path is held under, so
+/// `Read(./)` in `deny` covers every path under the workspace (PERM-3). A pattern that grants
+/// covers the place it names and no more.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires
-        forall|end: usize| end <= len ==> names.requires((end,)),
     ensures
-        r ==> names.ensures((len,), true) || (restricting && exists|end: usize|
-            end < len && #[trigger] names.ensures((end,), true)),
-        !r ==> names.ensures((len,), false),
-        !r && restricting ==> forall|end: usize|
-            end < len ==> #[trigger] names.ensures((end,), false),
+        r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || (
+        restricting && exists|end: int|
+            0 <= end < path@.len() && #[trigger] spec_names_prefix(
+                *pattern,
+                path@,
+                end,
+                restricting,
+                *case,
+            ))),
 ))]
-fn names_it_or_above<F: Fn(usize) -> bool>(len: usize, restricting: bool, names: F) -> bool {
-    if names(len) {
+fn names_it_or_above(
+    pattern: &PathPattern,
+    path: &[&str],
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    if names_prefix(pattern, path, path.len(), restricting, case) {
         return true;
     }
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
@@ -1405,20 +1410,65 @@ fn names_it_or_above<F: Fn(usize) -> bool>(len: usize, restricting: bool, names:
     let mut end = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            end <= len,
+            end <= path.len(),
             restricting,
-            names.ensures((len,), false),
-            forall|at: usize| at <= len ==> names.requires((at,)),
-            forall|at: usize| at < end ==> #[trigger] names.ensures((at,), false),
-        decreases len - end,
+            forall|at: int|
+                0 <= at < end ==> !#[trigger] spec_names_prefix(
+                    *pattern,
+                    path@,
+                    at,
+                    restricting,
+                    *case,
+                ),
+        decreases path.len() - end,
     ))]
-    while end < len {
-        if names(end) {
+    while end < path.len() {
+        if names_prefix(pattern, path, end, restricting, case) {
             return true;
         }
         end += 1;
     }
     false
+}
+
+// A path pattern and how its segments are compared, which Verus reads as opaque, and whether the
+// pattern names a path's first `end` segments. `PathPattern::names` matches wildcards and case,
+// which Verus does not read, so that is uninterpreted and `names_prefix` is assumed to answer it.
+#[cfg(verus_keep_ghost)]
+verus! {
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPathPattern(PathPattern);
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExSegmentCase<'a>(SegmentCase<'a>);
+
+uninterp spec fn spec_names_prefix(
+    pattern: PathPattern,
+    path: Seq<&str>,
+    end: int,
+    restricting: bool,
+    case: SegmentCase,
+) -> bool;
+}
+
+/// Whether `pattern` names the first `end` segments of `path`, which it slices to them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        end <= path.len(),
+    ensures
+        r == spec_names_prefix(*pattern, path@, end as int, restricting, *case),
+))]
+fn names_prefix(
+    pattern: &PathPattern,
+    path: &[&str],
+    end: usize,
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    pattern.names(&path[..end], restricting, case)
 }
 
 /// What the rules say about a pipeline, from what they say about each stage.
@@ -1776,9 +1826,7 @@ impl PathPattern {
     /// held under. A pattern with no segments names that root, so `Read(./)` and `Read(//)` cover
     /// every path under it and not the root alone.
     fn matches(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
-        names_it_or_above(path.len(), restricting, |end: usize| {
-            self.names(&path[..end], restricting, case)
-        })
+        names_it_or_above(self, path, restricting, case)
     }
 
     /// The patterns, spelled relative to the workspace, that cover the part of the workspace this
