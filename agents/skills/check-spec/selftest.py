@@ -2850,6 +2850,7 @@ def field_binding_checks():
         ("a complete pattern in matches! with square brackets that ends a statement", "let ok = matches![held, Holder { hop: None }];\n", {1: 1}),
         ("a complete pattern in matches! with braces that ends a statement", "let ok = matches!{held, Holder { hop: None }};\n", {1: 1}),
         ("a complete pattern in matches! with a guard", "let ok = matches!(held, Holder { hop } if hop > 0);\n", {1: 1}),
+        ("a turbofish with two type arguments in the value of matches!", "let ok = matches!(make::<u8, u16>(x), Holder { hop: None });\n", {1: 1}),
         ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
         ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
     ]
@@ -2860,6 +2861,7 @@ def field_binding_checks():
         ("a struct literal whose last field after another is an open-ended range", "let held = Holder { other: 1, hop: 0.. };\n"),
         ("a struct literal that spreads a base", "let held = Holder { hop: 1, ..base };\n"),
         ("a struct literal in the value of matches!", "let ok = matches!(Holder { hop: 1 }, _);\n"),
+        ("a struct literal in the value of matches! after a turbofish with two type arguments", "let ok = matches!(make::<u8, u16>(Holder { hop: 1 }), _);\n"),
         ("a struct literal in matches! with no pattern", "let ok = matches!(Holder { hop: 1 });\n"),
         ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
         ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),

@@ -1154,13 +1154,21 @@ def in_matches_pattern(text, at):
 def invocation_position(text, start, at):
     """Where `text[at]` sits in the arguments that begin at `start`: `value` before the first
     comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket."""
-    depth, seen_comma = 0, False
+    depth, angle, seen_comma = 0, 0, False
     for index in range(start, at):
         char = text[index]
         if char in "({[":
             depth += 1
         elif char in ")}]":
             depth -= 1
+        elif char == "<" and (angle or re.search(r"::\s*$", text[:index])):
+            # The `<` of a turbofish `::<A, B>` opens a generic argument list, whose commas
+            # separate type arguments and not the value from the pattern.
+            angle += 1
+        elif char == ">" and angle and text[index - 1] != "-":
+            angle -= 1
+        elif angle:
+            continue
         elif depth == 0 and char == "," and not seen_comma:
             seen_comma = True
         elif depth == 0 and seen_comma and re.compile(r"(?<![\w])if\b").match(text, index):
