@@ -554,8 +554,8 @@ account decides it whatever another account approved, and an approval waits for 
 | approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
 
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
-Bash call that reads the verdict fields and runs `sleep 10` inside a loop until every reviewer has
-answered or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
+Bash call that reads the verdict fields and runs `sleep 10` inside a loop, recomputing the verdict on
+each pass, until the verdict is no longer pending or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
 dozen turns and not one a minute. The reviewers answer on their own schedule and this skill does not
 run the review. When 120 minutes pass with a reviewer that has not answered,
 stop waiting, leave the items `done`, and report which reviewer is still pending at that head.
