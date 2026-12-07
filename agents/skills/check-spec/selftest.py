@@ -20,7 +20,7 @@ import shutil
 import subprocess  # nosemgrep: gitlab.bandit.B404
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -2923,7 +2923,10 @@ def field_access_checks():
     ]
     raw_declared = {Path("demo.rs"): lines_of("struct Holder {\n    r#hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n")}
     declared_raw = [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", raw_declared)]
+    windows = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n")}
+    windows_keys = [path for path, _number, _text, _count in check.field_sites("Holder::hop", windows)]
     return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
+        ("a field site on a Windows path is keyed by its slash-separated path", windows_keys == ["crates/demo/lib.rs"]),
         ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
     ]
 

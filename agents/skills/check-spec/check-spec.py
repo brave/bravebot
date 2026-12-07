@@ -960,7 +960,7 @@ def unseen_aliases(qualifier, sources):
         for number, name in qualifier_aliases(code, qualifier):
             found.append(
                 (
-                    str(path),
+                    path.as_posix(),
                     number,
                     code[number - 1].strip(),
                     f"as `{name}`, a name for `{qualifier}` that no count reads; "
@@ -1023,7 +1023,7 @@ def guard_sites(symbol, sources):
                 if owns:
                     count += len(definition.findall(raw))
             if count:
-                hits.append((str(path), number, raw.strip(), count))
+                hits.append((path.as_posix(), number, raw.strip(), count))
     return hits
 
 
@@ -1315,7 +1315,7 @@ def field_sites(symbol, sources):
         for number, raw in enumerate(shown, start=1):
             count = counts.get(number, 0)
             if count:
-                hits.append((str(path), number, raw.strip(), count))
+                hits.append((path.as_posix(), number, raw.strip(), count))
     return hits if declared else []
 
 
@@ -1375,7 +1375,7 @@ def unseen_spellings(symbol, sources):
                     continue
                 else:
                     why = f"spelled in a form the count does not read; write `.{bare}(` or `{qualifier}::{bare}`"
-                found.append((str(path), number, raw.strip(), why))
+                found.append((path.as_posix(), number, raw.strip(), why))
     return found
 
 
