@@ -88,7 +88,8 @@ never anything else a turn observed. The one exception is a command rule, which 
 against the words a pattern in the planner's line expanded to. A stage's argv is routing except for
 those words, which are names read out of a directory, and a directory nobody vouched for may hold
 names its author chose. The exception adds no other input: a rule cannot inspect contents, output or
-arguments. A `deny` or `ask`
+arguments. [ROUTE-2](routing.md#ROUTE-2) and [CMDLINE-4](tools/command-line.md#CMDLINE-4) say that
+it covers operands a pattern expanded to and no other routing. A `deny` or `ask`
 command rule is matched against each stage's program word and complete expanded argv, so which names a pattern
 matches can decide whether a line is refused or requires approval. A `deny` or `ask` rule is also matched against what is left of that argv after each leading wrapper ([PERM-20](#PERM-20)). A line a rule asks about goes to
 the permission mode and then the confirmer: where the mode answers it, no question is put, and

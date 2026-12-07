@@ -64,10 +64,27 @@ about that choice rather than making it.
 Confidentiality stays the value's own. A private name is refused, since a name derived from the
 user's data is that data.
 
+The argument vector of a command line is routing, and the line the planner submits meets this clause
+like any other routing field: it is derived only from trusted input, and a line written in a context
+that has met untrusted content is refused. The compile then expands each unquoted pattern in the line
+against the workspace ([CMDLINE-4](tools/command-line.md#CMDLINE-4)), and the operands it yields are
+names read out of a directory that nobody may have vouched for. Those operands are the expansion of a
+pattern the submitted line holds, so they are not a second routing input: the line is still the only
+thing the planner chose, and the compiled plan is the routing field a person endorses and the one
+the existing checks (deny, ask and allow rules, the trust map, the proof of
+[CMDLINE-8](tools/command-line.md#CMDLINE-8)) are applied to. A command rule is matched against the
+complete expanded argv, which is the one place a name read from a directory is compared
+([PERM-1](permissions.md#PERM-1)), and what is said to the planner about the line is said in the
+words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
+expanded to and for nothing else. A word the planner did not write, a name taken from a file's
+contents or a program's output, and a reference are still untrusted routing and are refused as this
+clause says.
+
 `verified-by: bravebot_core::policy::routing_refuses_untrusted_values`
 `verified-by: bravebot_core::policy::routing_refuses_private_values`
 `verified-by: bravebot_core::policy::a_reference_cannot_be_named_once_the_context_has_met_something_untrusted`
 `verified-by: bravebot_core::value::trusted_private_values_are_not_routing_safe`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
 
 <a id="ROUTE-3"></a>
 ### ROUTE-3: content may be untrusted, but must not be private at release

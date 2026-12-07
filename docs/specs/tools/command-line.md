@@ -88,7 +88,10 @@ to the binary it resolved to, through the same process plumbing as today. So:
 - **The routing field exists again.** It is the compiled plan: a list of stages with resolved
   binaries and literal argv, plus every file the plan would write. That is a thing a person can
   read and endorse, which is the property [run.md](run.md) protects by having a person endorse
-  argv, and the property a raw string lacked.
+  argv, and the property a raw string lacked. The submitted line is derived only from trusted input
+  ([ROUTE-2](../routing.md#ROUTE-2)). The operands that an unquoted pattern in it expands to are
+  names read out of a directory, and the checks on the plan, including a command rule's match against
+  the expanded argv, are applied to them ([CMDLINE-4](#CMDLINE-4), [PERM-1](../permissions.md#PERM-1)).
 - **The parser is not racing anything.** It is not predicting what a shell will do with a string,
   because no shell will ever see the string. It is the only thing that reads it, and its output is
   the whole of what happens.
@@ -265,6 +268,14 @@ matches, so a pattern meant for the program is written quoted, as in `find . -na
 word a pattern left as written is still a word an unquoted pattern produced. Where the program does
 not read it as a file, the proof of [CMDLINE-8](#CMDLINE-8) is refused for it as it is for a name
 that matched, as the paragraph on a word a pattern produced below says.
+
+**Operands from a pattern are the one argv content read from a directory.** The line the planner
+submits is routing derived only from trusted input ([ROUTE-2](../routing.md#ROUTE-2)). The names a
+pattern in it matched are read from the workspace at compile time, and they may be names a person
+never vouched for. They enter the plan only as the expansion of a pattern the line holds, and every
+check on the plan is applied to the expanded argv, a command rule's match included
+([PERM-1](../permissions.md#PERM-1)). This allows no other argv content to come from a directory, a
+file's contents or a program's output.
 
 **An option carrying a value is not a file pattern.** A word that starts with a dash and names the
 option before an `=` that comes ahead of any pattern, such as `--include=*.md`, stands for itself.
