@@ -489,29 +489,7 @@ pub(super) fn bedrock_models(
 pub(super) fn provider_models(
     provider: &bravebot_config::provider::Provider,
 ) -> Vec<bravebot_aichat::models::Model> {
-    provider
-        .models
-        .iter()
-        .map(|model| bravebot_aichat::models::Model {
-            // Qualified by the provider's own id, because the key is what a choice is remembered as
-            // and what later selects a backend. The same slug may be reachable through more than one
-            // service, and the bare name says nothing about which was picked.
-            key: format!("{}/{}", provider.id, model.key),
-            // Unqualified, since the gateway is said over the section rather than on every row under it.
-            display_name: model.name.clone(),
-            premium: false,
-            provider: Some(provider.display_name().to_string()),
-            // Stated or assumed, never absent: a window is what the budget is taken from, and
-            // reporting nothing would leave the session on a default chosen for a different service.
-            conversation_tokens: Some(provider.budget_of(model)),
-            // A block names models and never their parameters, so the level goes out to be judged
-            // at the far end and the judgment is the only description there is: read one where
-            // this service has already refused the field for this model.
-            reads_effort: bravebot_aichat::reads_effort(&provider.completion_url(), &model.id),
-            // A block names models and describes none of them, so there is nothing to carry.
-            advertised: bravebot_aichat::models::Advertised::default(),
-        })
-        .collect()
+    bravebot_aichat::models::rows_for_named_models(provider)
 }
 
 /// Ask for the budget of the model already in force, without asking anyone to choose it again, on

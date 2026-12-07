@@ -723,6 +723,27 @@ fn offered_by_account(
         .collect()
 }
 
+/// The picker rows a gateway block's `models` map becomes, in the file's order
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+///
+/// The row key is the gateway id, a slash, and the map key. The label is the entry's `name`. The
+/// window is that entry's budget. Whether a level is read is asked of the sent id.
+pub fn rows_for_named_models(provider: &bravebot_config::provider::Provider) -> Vec<Model> {
+    provider
+        .models
+        .iter()
+        .map(|model| Model {
+            key: format!("{}/{}", provider.id, model.key),
+            display_name: model.name.clone(),
+            premium: false,
+            provider: Some(provider.display_name().to_string()),
+            conversation_tokens: Some(provider.budget_of(model)),
+            reads_effort: crate::reads_effort(&provider.completion_url(), &model.id),
+            advertised: Advertised::default(),
+        })
+        .collect()
+}
+
 /// The picker rows a `chatgpt` entry's models become, one for each
 /// ([CHATGPT-9](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-9)).
 ///

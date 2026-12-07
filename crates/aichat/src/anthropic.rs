@@ -915,4 +915,49 @@ mod tests {
             Some(Duration::from_millis(4000))
         );
     }
+
+    /// BACKEND-76: a Messages request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_messages_request_sends_the_sent_id_and_the_keys_options() {
+        let config = config();
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "claude-sonnet", "options": {"top_k": 3}},
+                "review-default": {"id": "claude-sonnet", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("anthropic/coding-default", vec![Message::user("hello")]);
+        let sent = |key: &str| {
+            let http = AnthropicClient::new(&config, &egress, &provider, "claude-sonnet", None)
+                .with_model_key(key)
+                .build(&request, false)
+                .expect("built");
+            serde_json::from_slice::<serde_json::Value>(http.body.as_ref().expect("a body"))
+                .expect("json")
+        };
+        let coding = sent("coding-default");
+        let review = sent("review-default");
+        assert_eq!(coding["model"], "claude-sonnet");
+        assert_eq!(review["model"], "claude-sonnet");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"anthropic": {{"options": {{"baseURL": "https://proxy.example.invalid/v1"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
+    }
 }

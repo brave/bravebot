@@ -2379,7 +2379,8 @@ impl Config {
     /// A turn needs the row of its own model, for its window and for what it takes. Asking the
     /// others as well made a start wait on every gateway a person had configured, one after the
     /// next, before it drew anything. An AWS account is asked nothing, since its rows come from the
-    /// configuration, so a turn on a model it serves waits on no one.
+    /// configuration, so a turn on a model it serves waits on no one. Which service that is comes
+    /// from [`Config::serves`], the same order a request is routed in.
     pub fn roster_scope_for_a_turn<'a>(&'a self, model: Option<&str>) -> RosterScope<'a> {
         let name = model.unwrap_or(self.default_model.as_str());
         let nothing = RosterScope {
@@ -2390,24 +2391,20 @@ impl Config {
             gateways: Gateways::Nothing,
             brave: false,
         };
-        if self.bedrock_for(name).is_some() {
-            return nothing;
-        }
-        if let Some(provider) = self.gateway_of(name) {
-            return RosterScope {
-                gateways: Gateways::Only(provider.id.as_str()),
+        match self.serves(name) {
+            Serves::Bedrock(_) => nothing,
+            Serves::Gateway(route) => RosterScope {
+                gateways: Gateways::Only(route.provider.id.as_str()),
                 ..nothing
-            };
-        }
-        if self.chatgpt_model(name).is_some() || self.xai_model(name).is_some() {
-            return RosterScope {
+            },
+            Serves::Chatgpt(_) | Serves::Xai(_) => RosterScope {
                 accounts: self.roster_accounts_for_a_turn(model),
                 ..nothing
-            };
-        }
-        RosterScope {
-            brave: true,
-            ..nothing
+            },
+            Serves::Aichat => RosterScope {
+                brave: true,
+                ..nothing
+            },
         }
     }
 
@@ -2640,24 +2637,31 @@ impl Config {
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
         let name = self.model_named(name);
-        // A gateway model has two spellings, the qualified one and the one the gateway is sent, and
-        // an entry may name either whichever the model was asked for as. So does an account model,
-        // `chatgpt/gpt-5` being sent to the account as `gpt-5`.
+        // An entry may name the map key or the id a request sends, bare or joined to the gateway
+        // id, and either form answers however the model was asked for. An account model is the
+        // same, `chatgpt/gpt-5` and the `gpt-5` the account is sent.
         let Some(route) = self.provider_for(&name) else {
             return match self.chatgpt_model(&name).or_else(|| self.xai_model(&name)) {
                 Some(wire) => self.managed_refusal_of(&[&name, wire]),
                 None => self.managed_refusal_of(&[&name]),
             };
         };
-        let qualified = format!("{}/{}", route.provider.id, route.key);
+        let qualified_key = format!("{}/{}", route.provider.id, route.key);
+        let qualified_sent = format!("{}/{}", route.provider.id, route.sent);
         // The machine-level layer answers first, since it names a file somebody can act on.
-        self.managed_refusal_of(&[&name, route.sent.as_ref(), route.key.as_ref(), &qualified])
-            .or_else(|| {
-                route
-                    .provider
-                    .retrieves(route.sent.as_ref())
-                    .then_some((None, managed::ModelRefusal::Retrieves))
-            })
+        self.managed_refusal_of(&[
+            &name,
+            route.sent.as_ref(),
+            route.key.as_ref(),
+            &qualified_key,
+            &qualified_sent,
+        ])
+        .or_else(|| {
+            route
+                .provider
+                .retrieves(route.sent.as_ref())
+                .then_some((None, managed::ModelRefusal::Retrieves))
+        })
     }
 
     /// [`Models::refuses_any`] for `spellings`, with the file that refused as a path that is there.
@@ -4040,6 +4044,32 @@ mod tests {
         assert!(config.variants_offered("gw/bare").is_empty());
         assert!(config.variants_offered("nowhere/m").is_empty());
         assert!(config.variants_offered("unknown").is_empty());
+    }
+
+    /// BACKEND-76: variants are the map key's. A sent id that is not a key offers none, including
+    /// the qualified form of that id.
+    ///
+    /// Looking the entry up by the sent id would offer nothing for `gw/coding-default` and would
+    /// offer `high` for `gw/gpt-4o`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn variants_are_the_map_keys_and_a_sent_id_that_is_not_a_key_offers_none() {
+        let settings = Settings::parse(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "variants": {"high": {"top_k": 1}}},
+                    "review-default": {"id": "gpt-4o", "variants": {"terse": {"top_k": 2}}}
+                }
+            }}}"#,
+        );
+        let config =
+            Config::from_lookup_with_providers(complete_env, settings.providers().to_vec())
+                .expect("configured");
+        assert_eq!(config.variants_offered("gw/coding-default"), ["high"]);
+        assert_eq!(config.variants_offered("gw/review-default"), ["terse"]);
+        assert!(config.variants_offered("gw/gpt-4o").is_empty());
+        assert!(config.variants_offered("gpt-4o").is_empty());
     }
 
     /// BACKEND-66: `off` drops under any model, an empty word reads, an offered name is picked,
@@ -5843,6 +5873,49 @@ mod tests {
                 config
                     .model_refused("openrouter/z-ai/other")
                     .map(|(_, why)| why),
+                Some(ModelRefusal::NotAllowed),
+                "allow {entry}"
+            );
+        }
+    }
+
+    /// BACKEND-48: an entry whose map key is not the id it sends is still the model a managed list
+    /// names by either of those, bare or joined to the gateway id.
+    ///
+    /// The regression is a list that still qualifies only the map key. A deny entry
+    /// `openrouter/gpt-4o` then lets `openrouter/mine` through, and an allow entry written that way
+    /// refuses it. A neighbouring entry that no spelling names stays outside an allow list, so one
+    /// entry does not open the gateway.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_sent_id_that_differs_from_the_key_is_matched_by_either_qualified_spelling() {
+        let settings = Settings::parse(
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "test-token"},
+                "models": {"mine": {"modelID": "gpt-4o"}, "other": {}}}}}"#,
+        );
+        let resolved = |name: &str, list: &str| {
+            let managed = managed::scratch(name, &format!(r#"{{"models": {{{list}}}}}"#));
+            resolved_under(&managed, &settings, |_| None, complete_env).expect("configured")
+        };
+        for entry in ["gpt-4o", "openrouter/gpt-4o", "mine", "openrouter/mine"] {
+            let config = resolved("alias-spelling-deny", &format!(r#""deny": ["{entry}"]"#));
+            for asked in ["openrouter/mine", "mine"] {
+                assert_eq!(
+                    config.model_refused(asked).map(|(_, why)| why),
+                    Some(ModelRefusal::Denied),
+                    "deny {entry}, asked {asked}"
+                );
+            }
+            let config = resolved("alias-spelling-allow", &format!(r#""allow": ["{entry}"]"#));
+            for asked in ["openrouter/mine", "mine"] {
+                assert_eq!(
+                    config.model_refused(asked),
+                    None,
+                    "allow {entry}, asked {asked}"
+                );
+            }
+            assert_eq!(
+                config.model_refused("openrouter/other").map(|(_, why)| why),
                 Some(ModelRefusal::NotAllowed),
                 "allow {entry}"
             );

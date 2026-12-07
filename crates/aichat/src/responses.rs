@@ -972,4 +972,47 @@ mod tests {
         );
         Ok(())
     }
+
+    /// BACKEND-76: a Responses request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_responses_request_sends_the_sent_id_and_the_keys_options() {
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "gpt-4o", "options": {"top_k": 3}},
+                "review-default": {"id": "gpt-4o", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("openai/coding-default", vec![Message::user("hello")]);
+        let body = |key: &str| {
+            let bytes = ResponsesClient::new(&egress, &provider, "gpt-4o", None)
+                .with_model_key(key)
+                .encode(&request)
+                .expect("encoded");
+            serde_json::from_slice::<Value>(&bytes).expect("json")
+        };
+        let coding = body("coding-default");
+        let review = body("review-default");
+        assert_eq!(coding["model"], "gpt-4o");
+        assert_eq!(review["model"], "gpt-4o");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"openai": {{"npm": "@ai-sdk/openai", "options": {{"baseURL": "https://proxy.example.invalid/v1"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
+    }
 }

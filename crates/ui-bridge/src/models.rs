@@ -135,19 +135,7 @@ fn roster(config: &Config, scope: RosterScope<'_>) -> (Vec<Model>, Vec<Said>, Or
 
 /// The rows of the models a gateway's block names, which it describes none of.
 fn named_rows(provider: &bravebot_config::provider::Provider) -> Vec<Model> {
-    provider
-        .models
-        .iter()
-        .map(|model| Model {
-            key: format!("{}/{}", provider.id, model.key),
-            display_name: model.name.clone(),
-            premium: false,
-            reads_effort: bravebot_aichat::reads_effort(&provider.completion_url(), &model.id),
-            provider: Some(provider.display_name().to_string()),
-            conversation_tokens: Some(provider.budget_of(model)),
-            advertised: Advertised::default(),
-        })
-        .collect()
+    bravebot_aichat::models::rows_for_named_models(provider)
 }
 
 /// What the ChatGPT account offers, asked of the serving host with the stored sign-in

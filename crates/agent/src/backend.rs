@@ -4777,7 +4777,7 @@ mod tests {
     }
 
     /// The request line and the headers one request carried, names in lower case.
-    type Received = (String, Vec<(String, String)>);
+    type Received = (String, Vec<(String, String)>, Vec<u8>);
 
     /// A reply that filled the model's window part way through is answered by a shorter conversation,
     /// as a prompt the service refused as too long is, so the turn is told to cut it. The service's
@@ -4840,7 +4840,7 @@ mod tests {
             }
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).expect("body");
-            let _ = sender.send((line.trim().to_string(), headers));
+            let _ = sender.send((line.trim().to_string(), headers, body));
             let _ = stream.write_all(
                 format!(
                     "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
@@ -4872,22 +4872,45 @@ mod tests {
         content_type: &'static str,
         streamed: bool,
     ) -> (Result<Completion, BackendError>, Received) {
+        call_asked(
+            provider,
+            extra_options,
+            r#""a-model": {}"#,
+            "a-model",
+            reply,
+            content_type,
+            streamed,
+        )
+    }
+
+    /// `call_once_with_options` for a `models` object of `models`, asking for `key`.
+    fn call_asked(
+        provider: &str,
+        extra_options: &str,
+        models: &str,
+        key: &str,
+        reply: &'static str,
+        content_type: &'static str,
+        streamed: bool,
+    ) -> (Result<Completion, BackendError>, Received) {
         let (endpoint, received) = answer_once(reply, content_type);
         // A Vertex entry states an endpoint and no project, and says by its SDK that the endpoint
-        // takes Vertex's own API.
+        // takes Vertex's own API. An Ollama entry is the SDK, since the id alone is not.
         let sdk = if provider == "google-vertex" {
             r#""npm": "@ai-sdk/google-vertex","#
         } else if provider == "responses-gw" {
             r#""npm": "@ai-sdk/openai","#
         } else if provider == "claude-proxy" {
             r#""npm": "@ai-sdk/anthropic","#
+        } else if provider == "local" {
+            r#""npm": "ollama-ai-provider-v2","#
         } else {
             ""
         };
         let block = format!(
             r#"{{"provider": {{"{provider}": {{{sdk}
                 "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"{extra_options}}},
-                "models": {{"a-model": {{}}}}
+                "models": {{{models}}}
             }}}}}}"#
         );
         let config = with_providers(&block);
@@ -4906,7 +4929,7 @@ mod tests {
             &mut sink,
         )
         .expect("policy");
-        let model = format!("{provider}/a-model");
+        let model = format!("{provider}/{key}");
         let request = ChatRequest::new(
             model.as_str(),
             vec![bravebot_aichat::protocol::Message::user("hi")],
@@ -5970,6 +5993,84 @@ mod tests {
                 matches!(**cause, BackendError::Aichat(ChatError::NoContent)),
                 "{said}"
             );
+        }
+    }
+
+    /// BACKEND-76: `Backend::select` stores the sent id as the name the gateway is asked for and the
+    /// map key as the entry options are read from. Swapping the two would send the key.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn selecting_an_alias_keeps_the_sent_id_and_the_map_key_apart() {
+        let config = with_providers(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o"},
+                    "review-default": {"id": "gpt-4o"},
+                    "plain": {}
+                }
+            }}}"#,
+        );
+        let egress = Egress::new();
+        let selected = |name: &str| {
+            let Backend::Gateway {
+                wire_model,
+                model_key,
+                ..
+            } = Backend::select(&config, &egress, name)
+            else {
+                panic!("{name} was not a gateway");
+            };
+            (wire_model, model_key)
+        };
+        assert_eq!(
+            selected("gw/coding-default"),
+            ("gpt-4o".to_string(), "coding-default".to_string())
+        );
+        assert_eq!(
+            selected("gw/review-default"),
+            ("gpt-4o".to_string(), "review-default".to_string())
+        );
+        assert_eq!(
+            selected("gw/plain"),
+            ("plain".to_string(), "plain".to_string())
+        );
+    }
+
+    /// BACKEND-76: `Backend::select` and `gateway_client` send the sent id and the map key's options.
+    ///
+    /// Each protocol is asked through the same dispatch a turn uses. Two keys share `served` and
+    /// carry different `top_k`. A client built with the sent id as its key would send neither
+    /// value, and one that looked the entry up by the sent id would send `3` for both keys.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_backend_sends_an_alias_id_and_the_keys_options() {
+        const MODELS: &str = r#""coding-default": {"modelID": "served", "options": {"top_k": 3}},
+            "review-default": {"id": "served", "options": {"top_k": 9}}"#;
+        const OLLAMA: &str = r#"{"message":{"role":"assistant","content":"hi"},"done":true,"prompt_eval_count":3,"eval_count":1}"#;
+        for (provider, reply, content_type) in [
+            ("elsewhere", OPENAI_WHOLE, "application/json"),
+            ("anthropic", ANTHROPIC_WHOLE, "application/json"),
+            ("google-vertex", GOOGLE_WHOLE, "application/json"),
+            ("responses-gw", RESPONSES_STREAM, "text/event-stream"),
+            ("local", OLLAMA, "application/json"),
+        ] {
+            for (key, top_k) in [("coding-default", 3), ("review-default", 9)] {
+                let (outcome, received) =
+                    call_asked(provider, "", MODELS, key, reply, content_type, false);
+                let said = format!("{provider} {key}: {outcome:?}");
+                outcome.expect("the reply was read");
+                let body: serde_json::Value = serde_json::from_slice(&received.2).expect("json");
+                assert_eq!(body["top_k"], top_k, "{said}");
+                if provider == "google-vertex" {
+                    assert!(
+                        received.0.contains("/models/served:"),
+                        "the path did not name the sent id: {said}"
+                    );
+                } else {
+                    assert_eq!(body["model"], "served", "{said}");
+                }
+            }
         }
     }
 
