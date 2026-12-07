@@ -1555,6 +1555,11 @@ and this?
     ///
     /// The fault it rejects: a pick read without ranking it against the settings, or not read.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a scratch directory left by no earlier run needs no cleaning"
+    )]
     fn pick_in_force_is_the_record_unless_the_settings_outrank_it() {
         if !crate::test_profile::in_isolated_profile() {
             return;
