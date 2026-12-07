@@ -10578,7 +10578,9 @@ fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_th
         .find("Bedrock is turned on, but no model is configured for it")
         .unwrap_or_else(|| panic!("the refusal for a missing tier was not shown: {transcript}"));
     assert!(said_written < refusal, "{transcript}");
-    let refusal_text = &transcript[refusal..];
+    let refusal_text = transcript
+        .get(refusal..)
+        .unwrap_or_else(|| panic!("the refusal is not at a character boundary: {transcript}"));
     assert!(
         refusal_text.starts_with(NO_BEDROCK_MODEL),
         "the refusal does not give the whole remedy: {transcript}"
