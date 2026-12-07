@@ -5451,8 +5451,9 @@ is a regular file for a variable that names a file:
   names, so one a stage can write is taken off.
 - `CLOUDSDK_PYTHON_ARGS` holds options for the interpreter, such as `-c <code>`, and is always taken off.
 
-A relative path, and a path to something that does not exist, are taken off. A variable that neither the table
-nor the generic names list is left as it is. A person whose credential file or interpreter lives in a directory a
+A relative path, and a path to something that does not exist, are taken off. The selector pass changes no
+variable that neither the table nor the generic names list names; the start may still set `PYTHONNOUSERSITE=1`
+after that pass ([SANDBOX-30](sandboxing.md#SANDBOX-30)). A person whose credential file or interpreter lives in a directory a
 stage may write has it taken off, and `gcloud` then signs in as it would with none set.
 
 The sign-in is asked for before work starts, and only for a model this service answers
