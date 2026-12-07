@@ -94,18 +94,18 @@ matches can decide whether a line is refused or requires approval. A `deny` or `
 the permission mode and then the confirmer: where the mode answers it, no question is put, and
 otherwise the person is shown the expanded plan. Where the request needs an interactive answer and
 nobody can be asked, it is declined automatically with no note and the planner is told so. A person
-who declines instead gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)),
+who declines instead gives an answer that may carry a note (see [prompting.md](prompting.md)),
 which changes how the refusal ends. What the planner observes depends
 on the permission mode as well as on the names. A configured `allow` rule is matched against the same expanded argv as written, with no wrapper looked through, so the names also decide whether an `allow` rule supplies approval. A line is
 granted only when every stage is granted ([PERM-6](#PERM-6)), and private input, a requested scope, a
 write, a line that runs outside the workspace root without every stage vouched for, and an
 assignment come before an `allow` rule in the choice of the approval reason, so they prevent an `allow`
 rule from answering the approval question, and a `deny` rule is applied at compile time, before any
-approval question ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no
+approval question (see [permission-modes.md](permission-modes.md)). Where an `allow` rule grants the line, no
 question is put, so the names decide whether the question is put, with the same limits. Where an
 `allow` rule takes precedence over directory-trust approval, both run the line unasked, but only
 directory-trust approval applies the per-line closed network profile to an otherwise open session
-([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The names
+(see [run.md](tools/run.md)), and a line granted by a rule keeps the network the session had. The names
 that decide whether a rule matches therefore also decide which network profile the line runs with.
 That is recorded under Known costs in
 [labels.md](labels.md#known-costs), and a change that spells such a name to the planner is a
@@ -1848,7 +1848,7 @@ against them whole. A wrapper added to the table is a decision about both questi
   the confirmer: where the mode answers it, no question is put, and otherwise a person is shown the
   expanded plan. Where the request needs an interactive answer and nobody can be asked, it is
   declined automatically with no note and the planner is told so. A person who declines instead
-  gives an answer that may carry a note ([PROMPT-12](prompting.md#PROMPT-12)), which changes how the
+  gives an answer that may carry a note (see [prompting.md](prompting.md)), which changes how the
   refusal ends. What the planner observes depends on the permission mode.
   A configured `allow` rule is matched against the same expanded argv as written, with no wrapper looked through, so the names also decide
   whether an `allow` rule supplies approval. A line is granted only when every stage is granted
@@ -1856,11 +1856,11 @@ against them whole. A wrapper added to the table is a decision about both questi
   workspace root without every stage vouched for, and an assignment come before an `allow` rule in the
   choice of the approval reason, so they prevent an `allow` rule from answering the approval
   question, and a `deny` rule is applied at compile time, before any approval question
-  ([MODE-6](permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+  (see [permission-modes.md](permission-modes.md)). Where an `allow` rule grants the line, no question is put,
   so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
   precedence over directory-trust approval, both run the line unasked, but only directory-trust
   approval applies the per-line closed network profile to an otherwise open session
-  ([RUN-5](tools/run.md#RUN-5)), and a line granted by a rule keeps the network the session had. The
+  (see [run.md](tools/run.md)), and a line granted by a rule keeps the network the session had. The
   names that decide whether a rule matches therefore also decide which network profile the line runs
   with.
   A refusal by a `deny` rule names the program of the
