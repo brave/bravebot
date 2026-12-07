@@ -503,6 +503,47 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_
     );
 }
 
+/// BACKEND-39: in the same state, answering with the number of the listed row records that model
+/// and the session in lines opens on it. The input ends at the trust question, so no turn is sent
+/// and no model request is made.
+///
+/// Rejects an accepted pick that is not recorded, and one that is recorded while the start still
+/// ends on the refusal that names the missing tier model.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_accounts_pick() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-pick").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    let output =
+        in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["--plain"], "1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    assert!(
+        transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        transcript.contains("in lines, openai.gpt-5.6-sol."),
+        "the session did not open on the pick: {transcript}"
+    );
+    assert!(
+        transcript.contains("trust this directory?"),
+        "the session did not open: {transcript}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some("openai.gpt-5.6-sol\n".to_string()),
+        "the pick was not recorded"
+    );
+}
+
 /// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
 /// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
 /// which ends the run on the AWS sign-in of an account whose session has lapsed.
