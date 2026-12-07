@@ -381,10 +381,13 @@ and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.
 writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
 program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
 them. A line of this kind that writes `AGENTS.md` leaves bytes the map held untrusted in the file the
-next turn puts in the system prompt as standing text. The same holds for a rule file with no `paths`
-key. A rule file with a `paths` list is added only once a file one of its globs matches is touched, and a
-skill's body is read only when the skill is loaded, so a line that writes either makes text available and
-does not put it in force ([instructions.md](../instructions.md) says what is standing text). The cost is
+next turn puts in the system prompt as standing text. A project rule file is a file under
+`.bravebot/rules` ([INSTR-16](../instructions.md#INSTR-16)), a protected name that the confinement this
+answer requires holds back from every stage on macOS ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so a
+line of this kind cannot write one, with or without a `paths` key, and the write grant of the workspace
+does not change that. `AGENTS.md` is not a protected name and the grant reaches it. A skill's body is read
+only when the skill is loaded, so a line that writes one makes text available and does not put it in force
+([instructions.md](../instructions.md) says what is standing text). The cost is
 recorded under Known costs below. The rule `Bash(*)` in `permissions.ask` makes every line a question. The
 active permission mode still decides whether that question reaches a person ([permission-modes.md](../permission-modes.md)),
 so a person who wants to review every line uses the rule with a mode that puts run decisions to them.
@@ -2962,8 +2965,10 @@ show that a model follows them.
   confined lines when every other condition holds. Another word naming an untrusted path, another
   failed condition or a rule that says ask still makes the line a question. Each program decides
   what it decodes, so the spellings have no end and the check does not list them. A line that writes
-  the untrusted bytes into `AGENTS.md` or a rule file with no `paths` key puts them in the system
-  prompt as standing text on the next turn ([instructions.md](../instructions.md)). The person who
+  the untrusted bytes into `AGENTS.md` puts them in the system prompt as standing text on the next
+  turn ([instructions.md](../instructions.md)). A project rule file lives under `.bravebot/rules`,
+  which the confinement this answer requires holds back from every stage on macOS
+  ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so such a line cannot write one. The person who
   wants every line asked adds `Bash(*)` to `permissions.ask`, which makes each line a question; the
   active permission mode still decides whether the question reaches a person, so it is used with a
   mode that puts run decisions to them. No test pins the cost, since the behaviour it records is a
