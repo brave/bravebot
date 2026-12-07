@@ -1739,6 +1739,32 @@ def load_sources():
     }
 
 
+def check_source_identity():
+    """A finding for every `.rs` file under `crates/` that is a link or resolves outside the
+    checkout.
+
+    The pinned counts are keyed by path. A link to another file reads the same text under a second
+    path, which counts every use in it twice, and a link out of the tree reads a file nobody
+    reviewed in this change. Containment is checked on the resolved path by its components."""
+    root = Path.cwd().resolve()
+    for path in sorted(Path("crates").rglob("*.rs")):
+        inside = True
+        try:
+            Path(path).resolve().relative_to(root)
+        except ValueError:
+            inside = False
+        if path.is_symlink() or not inside:
+            yield finding(
+                path.as_posix(),
+                ERROR,
+                "source-identity",
+                f"`{path.as_posix()}` is a link or resolves outside the checkout, so a count "
+                "keyed by its path is not a count of one file",
+                evidence=path.as_posix(),
+                fix="replace the link with the file, or take it out of crates/",
+            )
+
+
 def changed_files(base):
     for command in (
         ["git", "diff", "--name-only", f"{base}...HEAD"],
@@ -2639,6 +2665,7 @@ def main():
     findings.extend(malformed)
 
     sources = load_sources()
+    findings.extend(check_source_identity())
     index = TestIndex()
     prefixes = {spec.id for spec in specs if spec.id}
 

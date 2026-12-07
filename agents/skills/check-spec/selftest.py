@@ -183,6 +183,7 @@ def run_checks():
     index = TestIndex()
     prefixes = {s.id for s in specs if s.id}
     declared, findings = check.declared_renumbers()
+    findings.extend(check.check_source_identity())
     for one in specs:
         findings.extend(check.check_front_matter(one))
         findings.extend(check.check_clause_numbering(one))
@@ -2761,6 +2762,11 @@ CASES += [
             edit_spec(root, "      - crates/demo/src/lib.rs: 2\n", "      - crates/demo/src/lib.rs: 2\n      - crates\\demo\\src\\lib.rs: 2\n"),
         ),
         "guard-sites-malformed",
+    ),
+    (
+        "a source file under crates that is a link to another file",
+        lambda root: (root / "crates" / "demo" / "src" / "linked.rs").symlink_to(root / "crates" / "demo" / "src" / "lib.rs"),
+        "source-identity",
     ),
     (
         "a guarded field that no struct declares",
