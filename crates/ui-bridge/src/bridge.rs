@@ -1255,12 +1255,16 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        // The definition's own model is what its turns ask for, so it goes before the session's,
-        // and a session that names none reports the model a turn would be asked on (BACKEND-11).
+        // The definition's own model is what its turns ask for, so it goes before the rest. Then
+        // the model the window's chat is on, which its next turn sends, so a pick made for that chat
+        // alone, or a pick recorded elsewhere since it opened, does not part the two; then the
+        // session's, and a session that names none reports the model a turn would be asked on
+        // (BACKEND-11).
         let model = open
             .standing
             .model()
             .map(str::to_string)
+            .or_else(|| request.optional_string("model"))
             .or_else(|| open.model.clone())
             .or_else(|| self.model_in_force(&open.project).0);
         let mut status = json!({

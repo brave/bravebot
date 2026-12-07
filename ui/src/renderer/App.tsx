@@ -759,9 +759,12 @@ export function App(): React.JSX.Element {
   const status = useCallback(async () => {
     const session = liveRef.current?.handle
     if (!session) return
+    // The model the chat's next turn sends, so the report names that one, including a pick made for
+    // this chat alone, rather than whatever is recorded for new chats now.
+    const model = liveRef.current?.model ?? undefined
     try {
       const [report, loops] = await Promise.all([
-        call<StatusReport>('session.report.status', { session }),
+        call<StatusReport>('session.report.status', { session, model }),
         call<LoopList>('loops.list', { session }),
       ])
       setNotice(statusNotice(report, loops.loops))
