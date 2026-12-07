@@ -526,6 +526,90 @@ fn a_session_opens_with_the_level_recorded_for_its_project() {
     assert_eq!(level(&plain), Some(Effort::Low));
 }
 
+/// A turn the window sends naming no model asks the service for the pick `/model` recorded, over the
+/// `model` key of the person's own file, and a turn naming a model asks for that one (BACKEND-11).
+/// The regression it rejects is a handler that falls back from the request to the configured model,
+/// which is what every desktop turn naming no model did before the bridge read the pick.
+#[test]
+fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    // A gateway that needs no credential and records the body of every request it is sent, then
+    // answers with a 500. `maxRetries` of zero sends each request once.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").expect("a port on this machine");
+    let port = service.local_addr().unwrap().port();
+    let (bodies, received) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Read, Write};
+        for connection in service.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(connection);
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let _ = bodies.send(String::from_utf8_lossy(&body).into_owned());
+            let _ = reader.get_mut().write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let home = bravebot_agent::home::directory().expect("the profile's state directory");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        format!(
+            r#"{{"provider":{{"local":{{"options":{{"baseURL":"http://127.0.0.1:{port}/v1","maxRetries":0}},"models":{{"configured":{{}},"picked":{{}},"asked":{{}}}}}}}},"model":"local/configured"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(home.join("model"), "local/picked\n").unwrap();
+    let (_directory, workspace, trust) = project();
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let handle = bridge.mint(Open::opened(
+        workspace.root().to_path_buf(),
+        State::fresh(trust),
+        true,
+        None,
+        false,
+    ));
+    // The model of the first request sent after now.
+    let asked_for = || -> Value {
+        let body = received
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the turn sent no request");
+        serde_json::from_str::<Value>(&body).expect("a JSON body")["model"].clone()
+    };
+    let mut call = |method: &str, params: Value| dispatch_when_idle(&mut bridge, method, params);
+
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": handle, "prompt": "say hello"})),
+    );
+    assert_eq!(asked_for(), "picked");
+    call("turn.cancel", json!({"session": handle}));
+    while received.try_recv().is_ok() {}
+
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(
+            json!({"session": handle, "prompt": "say hello", "model": "local/asked"}),
+        ),
+    );
+    assert_eq!(asked_for(), "asked");
+    call("turn.cancel", json!({"session": handle}));
+}
+
 /// The ChatGPT account is sent one level for a whole session (BACKEND-22), so a session opened in a
 /// project whose own settings name a level begins with that level, and not with the pick the
 /// picker reports as outranked. The regression it rejects is a session that begins with the record

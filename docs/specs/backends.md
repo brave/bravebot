@@ -500,6 +500,11 @@ and the pick is the later of the two.
 `verified-by: bravebot_tui::app::tests::backends_models::the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force`
 `verified-by: bravebot_tui::app::tests::backends_effort::the_refusal_of_a_level_is_asked_of_the_model_in_force_and_its_answer_is_returned`
 `verified-by: bravebot_tui::app::tests::backends_models::the_inputs_the_roster_lists_are_those_of_the_model_in_force_which_is_the_default_unpicked`
+`verified-by: bravebot_ui_bridge::model_pick::a_pick_the_terminal_recorded_opens_a_new_window_chat`
+`verified-by: bravebot_ui_bridge::model_pick::a_named_settings_files_model_outranks_the_windows_record_and_a_checkouts_does_not`
+`verified-by: bravebot_ui_bridge::model_pick::a_recorded_pick_nothing_serves_is_set_aside_in_the_window`
+`verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_naming_no_model_asks_for_the_recorded_pick`
+`verified-by: bravebot_ui_bridge::models::a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one`
 
 <a id="BACKEND-12"></a>
 ### BACKEND-12: a tier word names a model some reachable service serves

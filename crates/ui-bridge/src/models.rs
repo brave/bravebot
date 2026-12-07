@@ -2,7 +2,7 @@
 
 use crate::account_words::{self, Said};
 use bravebot_aichat::models::{Advertised, Model};
-use bravebot_config::{Config, ModelRefusal, RosterScope};
+use bravebot_config::{Config, ModelRefusal, RosterScope, Settings};
 use serde_json::{Value, json};
 
 pub fn list(config: &Config) -> Value {
@@ -300,10 +300,67 @@ pub fn unconfigured(config: &Config, model: Option<&str>) -> Option<String> {
     ))
 }
 
+/// The model the pick recorded with `/model` puts in force under `settings`, and the sentence the
+/// terminal prints where the pick was set aside or refused
+/// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11),
+/// [BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+///
+/// Ranked by [`bravebot_session::store::pick_in_force`], the ranking the terminal reads, so the two
+/// cannot rank it differently. No model where nothing was picked, where `settings` outrank the pick,
+/// or where it was set aside, and the configured model answers in each of those.
+pub fn in_force(config: &Config, settings: &Settings) -> (Option<String>, Option<String>) {
+    use bravebot_agent::backend::Pick;
+    match bravebot_session::store::pick_in_force(config, settings) {
+        Pick::Absent => (None, None),
+        Pick::InForce(model) => (Some(model), None),
+        Pick::SetAside(recorded) => (
+            None,
+            Some(bravebot_i18n::t!(
+                session_model_pick_set_aside,
+                model = recorded.as_str()
+            )),
+        ),
+        Pick::Refused { recorded, reason } => (
+            None,
+            Some(bravebot_i18n::t!(
+                session_model_pick_refused,
+                model = recorded.as_str(),
+                reason = reason.as_str()
+            )),
+        ),
+    }
+}
+
+/// Add to a `models.list` answer what it says about the pick recorded with `/model`: the name
+/// recorded, the model it puts in force, whether the settings in force outrank it, and the sentence
+/// of [`in_force`] as a warning with no command where the pick was set aside.
+///
+/// `defaultModel` stays the configured model, which answers wherever the pick puts none in force.
+pub fn report_pick(catalogue: &mut Value, config: &Config, settings: &Settings) {
+    let (model, said) = in_force(config, settings);
+    catalogue["recorded"] = json!(bravebot_session::store::load_model());
+    catalogue["inForce"] = json!(model);
+    catalogue["outranked"] = json!(settings.model_outranks_a_pick());
+    if let Some(said) = said {
+        if let Some(warnings) = catalogue["warnings"].as_array_mut() {
+            warnings.push(json!(said));
+        }
+        if let Some(commands) = catalogue["warningCommands"].as_array_mut() {
+            commands.push(Value::Null);
+        }
+    }
+}
+
 /// The model a turn, an enhancement or a manifest run is asked on, and the configuration it runs under,
 /// or the refusal of that model.
 ///
-/// The request's model wins over the one the session recorded. When neither names one, the configured model is the one checked.
+/// The request's model wins over the one the session recorded. When neither names one, the pick
+/// recorded with `/model` is asked for where the settings do not outrank it and something serves it
+/// ([`in_force`]), and otherwise the configured model is the one checked
+/// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). A bot's model reaches here as the
+/// request's, and a definition's model is put over this answer when the turn is built, so both
+/// still outrank the pick.
+///
 /// The configuration is loaded for the session's project and the settings file the window selected,
 /// and a failure to load it is `ErrorCode::Config`. The model is checked against that configuration
 /// after it loads, and a refused one is a `bad_request` carrying the sentence of [`refused`], or of
@@ -315,17 +372,23 @@ pub fn chosen(
     selected: Option<&std::path::Path>,
 ) -> Result<(Option<String>, Config), crate::protocol::Failure> {
     let config = crate::settings::config(Some(project), selected)?;
-    let model = choose(&config, requested, session_model)?;
+    let model = choose(&config, requested, session_model, || {
+        in_force(&config, &crate::settings::layers(Some(project), selected)).0
+    })?;
     Ok((model, config))
 }
 
-/// `chosen` with the configuration already loaded.
+/// `chosen` with the configuration already loaded. `pick` answers the pick in force, and is asked
+/// only where neither the request nor the session names a model.
 fn choose(
     config: &Config,
     requested: Option<String>,
     session_model: Option<&str>,
+    pick: impl FnOnce() -> Option<String>,
 ) -> Result<Option<String>, crate::protocol::Failure> {
-    let model = requested.or_else(|| session_model.map(str::to_string));
+    let model = requested
+        .or_else(|| session_model.map(str::to_string))
+        .or_else(pick);
     // A model the machine-level layer refuses is not requested, whichever service would have
     // answered for it and whoever asked. The roster this window draws leaves such a model out, so
     // reaching here means the name came from somewhere else (BACKEND-48).
@@ -958,44 +1021,61 @@ mod tests {
     }
 
     /// A turn, an enhancement and a manifest run all take their model from `choose`: the request's own
-    /// name over the session's, the session's over the configured one, and a refusal that is the
-    /// `bad_request` of `refused` for whichever name won.
+    /// name over the session's, the session's over the pick in force, the pick over the configured
+    /// one, and a refusal that is the `bad_request` of `refused` for whichever name won
+    /// (BACKEND-11).
     ///
     /// A build that preferred the session's model to the request's would check, or start on, the wrong
     /// one. A build that checked only the requested name would let a refused session model through,
-    /// and one that skipped the configured model would let a refused default start a turn.
+    /// and one that skipped the configured model would let a refused default start a turn. A build
+    /// that ignored the pick would start every turn naming no model on the configured one, which is
+    /// what every desktop turn did before the window read the pick.
     #[test]
-    fn a_turn_takes_the_requests_model_then_the_sessions_and_refuses_a_denied_one() {
+    fn a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one() {
         let managed = r#"{"models": {"deny": ["denied-model", "the-configured-model"]}}"#;
         let config = configured("the-configured-model", Some(managed));
         let open = configured("the-configured-model", None);
+        let not_asked = || -> Option<String> { panic!("the pick was asked for") };
 
-        // The request wins, and the session's model is not looked at when it is.
+        // The request wins, and neither the session's model nor the pick is looked at when it is.
         assert_eq!(
             choose(
                 &config,
                 Some("an-allowed-model".into()),
-                Some("denied-model")
+                Some("denied-model"),
+                not_asked
             )
             .unwrap(),
             Some("an-allowed-model".to_string())
         );
-        // The session's model stands in for a request that names none.
+        // The session's model stands in for a request that names none, over the pick.
         assert_eq!(
-            choose(&open, None, Some("a-session-model")).unwrap(),
+            choose(&open, None, Some("a-session-model"), not_asked).unwrap(),
             Some("a-session-model".to_string())
         );
-        // Neither names one: the configured model is what is asked for, and it is checked.
-        assert_eq!(choose(&open, None, None).unwrap(), None);
+        // Neither names one: the pick in force is asked for.
+        assert_eq!(
+            choose(&open, None, None, || Some("a-picked-model".into())).unwrap(),
+            Some("a-picked-model".to_string())
+        );
+        // No pick in force: the configured model is what is asked for, and it is checked.
+        assert_eq!(choose(&open, None, None, || None).unwrap(), None);
         let failure =
-            choose(&config, None, None).expect_err("the configured model was not refused");
+            choose(&config, None, None, || None).expect_err("the configured model was not refused");
         assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
         assert_eq!(failure.message, refused(&config, None).expect("refused"));
 
-        // A refused name is refused whether the request or the session gave it, with `refused`'s text.
-        for (requested, session) in [(Some("denied-model"), None), (None, Some("denied-model"))] {
-            let failure = choose(&config, requested.map(str::to_string), session)
-                .expect_err("a refused model was chosen");
+        // A refused name is refused whether the request, the session or the pick gave it, with
+        // `refused`'s text.
+        for (requested, session, pick) in [
+            (Some("denied-model"), None, None),
+            (None, Some("denied-model"), None),
+            (None, None, Some("denied-model")),
+        ] {
+            let failure = choose(&config, requested.map(str::to_string), session, || {
+                pick.map(str::to_string)
+            })
+            .expect_err("a refused model was chosen");
             assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
             assert_eq!(
                 failure.message,
@@ -1024,25 +1104,26 @@ mod tests {
         );
 
         for (requested, session) in [(Some("ollama/x"), None), (None, Some("ollama/x"))] {
-            let failure = choose(&open, requested.map(str::to_string), session).unwrap_err();
+            let failure =
+                choose(&open, requested.map(str::to_string), session, || None).unwrap_err();
             assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
             assert_eq!(failure.message, sentence);
         }
         // Neither names one: the configured default is the one checked.
         let by_default = configured("ollama/x", None);
-        let failure = choose(&by_default, None, None).unwrap_err();
+        let failure = choose(&by_default, None, None, || None).unwrap_err();
         assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
         assert_eq!(failure.message, sentence);
 
         // A block with the id keeps the name, and a name no service recognises is not refused.
         let with_block = a_config_with_a_gateway_stating_a_window(8_192);
         assert_eq!(
-            choose(&with_block, Some("ollama/tiny".into()), None).unwrap(),
+            choose(&with_block, Some("ollama/tiny".into()), None, || None).unwrap(),
             Some("ollama/tiny".to_string())
         );
         for name in ["z-ai/glm-4.6", "the-configured-model"] {
             assert_eq!(
-                choose(&open, Some(name.into()), None).unwrap(),
+                choose(&open, Some(name.into()), None, || None).unwrap(),
                 Some(name.to_string())
             );
         }
@@ -1098,13 +1179,13 @@ mod tests {
             (Some("openai/gpt-5-search-api"), None),
             (None, Some("openai/gpt-5-search-api")),
         ] {
-            let failure = choose(&config, requested.map(str::to_string), session)
+            let failure = choose(&config, requested.map(str::to_string), session, || None)
                 .expect_err("a model that searches the web was chosen");
             assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
             assert_eq!(failure.message, refusal);
         }
         assert_eq!(
-            choose(&config, Some("openai/gpt-5.5".into()), None).unwrap(),
+            choose(&config, Some("openai/gpt-5.5".into()), None, || None).unwrap(),
             Some("openai/gpt-5.5".to_string())
         );
 
