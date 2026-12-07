@@ -986,6 +986,33 @@ def test_a_passing_run_leaves_a_file_that_replaced_its_log_path():
             assert (Path(scratch) / "decoy.log").read_text() == "another file\n", out
 
 
+def test_a_log_that_cannot_be_removed_changes_neither_the_result_nor_the_launch_error():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        passing = [sys.executable, "-c", "print('fine')"]
+        missing = ["bravebot-no-such-program-4891"]
+
+        def denied(self, *args, **kwargs):
+            raise PermissionError(13, "denied", str(self))
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(Path, "unlink", denied):
+                code, out = quietly(pr_worktree.run_commands, tree, [passing], "x.log")
+            assert code == 0, out
+            assert len(list(Path(scratch).iterdir())) == 1, "the log whose removal was denied is left"
+            for one in Path(scratch).iterdir():
+                one.unlink()
+            with mock.patch.object(Path, "unlink", denied):
+                try:
+                    quietly(pr_worktree.run_commands, tree, [missing], "x.log")
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("a program that does not exist is not reported")
+            assert len(list(Path(scratch).iterdir())) == 1, "the log whose removal was denied is left"
+
+
 def test_a_failure_whose_log_path_is_gone_prints_its_tail_and_no_log():
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve()
