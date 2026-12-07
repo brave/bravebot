@@ -1129,7 +1129,7 @@ def pattern_context_ends(text, at):
     their closing brackets: a closing bracket is skipped, and so is a comma with the elements
     that follow it up to the bracket that closes their group. A `;` first means the group was a
     value, as does anything else that is not one of those words."""
-    ends = re.compile(r"(?:=(?!=)|\|(?!\|)|if\b|in\b|:(?!:))")
+    ends = re.compile(r"(?:=(?!=)|if\b|in\b|:(?!:))")
     pos = at
     while pos < len(text):
         if text[pos].isspace() or text[pos] in ")]}":
@@ -1147,8 +1147,35 @@ def pattern_context_ends(text, at):
                     if depth == 0:
                         break
                     depth -= 1
+        elif text[pos] == "|":
+            return alternatives_end_pattern(text, pos)
         else:
             return ends.match(text, pos) is not None
+    return False
+
+
+def alternatives_end_pattern(text, at):
+    """Whether the single `|` at `text[at]` joins alternatives of a pattern, and not the operands
+    of a bitwise or. `||` and `|=` are never alternatives. Reading on from the bar, the alternatives
+    have to be followed by what ends a pattern (`pattern_context_ends`) before a `;` or the end of
+    the text, so `(Type { name }) | flags;` is a value and `A | Type { name } => 1` is a pattern."""
+    if text.startswith("||", at) or text.startswith("|=", at):
+        return False
+    depth, pos = 0, at + 1
+    word = re.compile(r"(?:=(?!=)|(?<!\w)(?:if|in)\b)")
+    while pos < len(text):
+        char = text[pos]
+        if char == ";" and depth == 0:
+            return False
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            if depth == 0:
+                return pattern_context_ends(text, pos)
+            depth -= 1
+        elif depth == 0 and text[pos - 1] not in "=!<>|" and word.match(text, pos):
+            return True
+        pos += 1
     return False
 
 

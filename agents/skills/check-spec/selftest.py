@@ -2871,9 +2871,15 @@ def field_binding_checks():
         ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
         ("a pattern in matches! after a closure value with two parameters", "let ok = matches!(|a, b| a, Holder { hop: 2 });\n", {1: 1}),
         ("a pattern in matches! after a turbofish with a braced const shift", "let ok = matches!(make::<{ 1 << 2 }>(x), Holder { hop: None });\n", {1: 1}),
+        ("a pattern followed by an alternative", "match held {\n    Holder { hop } | Other => 1,\n}\n", {2: 1}),
+        ("a pattern followed by an alternative and a guard", "match held {\n    Holder { hop: None } | Other if ready => 1,\n}\n", {2: 1}),
         ("a pattern in matches! after a turbofish with a braced const comparison", "let ok = matches!(make::<u8, { A > B }>(x), Holder { hop: None });\n", {1: 1}),
+        ("a pattern in matches! after a turbofish with a braced const comparison and a following generic argument", "let ok = matches!(make::<{ A > B }, u8>(x), Holder { hop: None });\n", {1: 1}),
     ]
     skipped = [
+        ("a struct literal that is the left operand of a bitwise or", "let flags = (Holder { hop }) | other;\n"),
+        ("a struct literal in parentheses that is the left operand of a bitwise or", "let flags = Some(Holder { hop: None }) | other;\n"),
+        ("a struct literal that is the left operand of a bitwise or in a call argument", "keep((Holder { hop }) | other, 1);\n"),
         ("a struct literal bound to a name", "let held = Holder { hop };\n"),
         ("a struct literal that names the field", "let held = Holder { hop: None };\n"),
         ("a struct literal whose last field is an open-ended range", "let held = Holder { hop: 0.. };\n"),
