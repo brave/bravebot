@@ -630,6 +630,23 @@ mod tests {
         assert_eq!(failure.code, ErrorCode::NotAllowed);
     }
 
+    /// Rejects `model.set` for a client of the host, with a model the window could record: the pick
+    /// is the machine's, which the terminal's `/model` shares (BACKEND-11), so only the person at
+    /// the host changes it. Asked of `check` itself rather than of the denied list, so moving the
+    /// method off that list and into the offer fails here.
+    #[test]
+    fn recording_a_model_pick_is_denied_to_a_client_of_the_host() {
+        for params in [
+            json!({"model": "openrouter/z-ai/glm-4.5"}),
+            json!({"model": "openrouter/z-ai/glm-4.5", "directory": "/tmp/project"}),
+        ] {
+            let refused = check(&request("model.set", params.clone()))
+                .err()
+                .map(|failure| failure.code);
+            assert_eq!(refused, Some(ErrorCode::NotAllowed), "{params}");
+        }
+    }
+
     /// Rejects `session.goal` for a client of the host: the condition is a line a person typed
     /// (CMD-1, GOAL-1), so no program may set, pause or clear it.
     #[test]
