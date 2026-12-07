@@ -47,7 +47,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
 import { CrashReportsNotice } from './components/CrashReportsNotice'
 import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/update'
-import { nameModel, pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
+import { nameModel, pickModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
 import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
@@ -209,11 +209,6 @@ export function App(): React.JSX.Element {
     const folded = foldedIn(current.staging, text)
     setConversation(liveKey(current), { draft: text, folded: folded.length > 0 ? folded : undefined })
   }, [])
-  useEffect(() => {
-    // Only a pick: a default the backend supplied is not the person's choice, and storing it
-    // would keep requesting that model after the settings that named it stopped applying.
-    if (live?.summary.id) rememberPickedModel(live.summary.directory, live.summary.id, live)
-  }, [live?.summary.id, live?.summary.directory, live?.model, live?.modelPicked])
   const [forks, setForks] = useState<Fork[]>([])
   const { bots, botsRef, readBots, saveBot, removeBot } = useBots({ openedLives, updateSession, setLive, setProblem })
   // Chats whose queued prompt is on its way to the bridge. The queue waits on it, and so does the
@@ -363,11 +358,10 @@ export function App(): React.JSX.Element {
         id: summary.id,
       })
       if (bot) setConversation(conversationKey(summary.directory, summary.id), { botSlug: bot.slug })
-      const picked = bot ? null : pickedModel(summary.directory, summary.id)
       setLive(newLive({
         handle: opened.session,
         staging: restaged(undefined, conversationPreferences(conversationKey(summary.directory, summary.id)).folded),
-        ...reopenedModel(bot?.model, picked, opened.model),
+        ...reopenedModel(bot?.model, opened.model),
         summary: {
           id: summary.id,
           title: opened.record.title,

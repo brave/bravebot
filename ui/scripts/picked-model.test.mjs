@@ -10,7 +10,6 @@ const load = (entry) => {
   new Function('require', 'module', 'exports', source)(require, module, module.exports)
   return module.exports
 }
-const { modelKey, pickedModel, rememberModel, rememberPickedModel, reopenedModel, pickModel } = load('src/renderer/models.ts')
 
 const memory = () => {
   const held = new Map()
@@ -22,69 +21,36 @@ const memory = () => {
   return held
 }
 
-test('a model the person picked is read back for that conversation and for no other', () => {
-  memory()
-  rememberModel('/work', 'a', 'picked/model')
-  assert.equal(pickedModel('/work', 'a'), 'picked/model')
-  assert.equal(pickedModel('/work', 'b'), null)
-  assert.equal(pickedModel('/elsewhere', 'a'), null)
+const models = load('src/renderer/models.ts')
+const { reopenedModel, pickModel } = models
+
+// BACKEND-11: a resumed session opens on the recorded pick and not on a conversation-only one, so
+// the model `session.open` reports is the one a reopened conversation shows.
+test('a reopened conversation shows the model in force that session.open reported', () => {
+  assert.equal(reopenedModel(undefined, 'recorded/pick').model, 'recorded/pick')
+  assert.equal(reopenedModel(null, 'recorded/pick').model, 'recorded/pick')
+  assert.equal(reopenedModel(undefined, null).model, null)
 })
 
-test('clearing the pick leaves a conversation with none', () => {
-  memory()
-  rememberModel('/work', 'a', 'picked/model')
-  rememberModel('/work', 'a', null)
-  assert.equal(pickedModel('/work', 'a'), null)
+// A definition's model outranks a recorded pick, so a bot's chat shows the bot's model.
+test('a bot\'s model wins over the model in force', () => {
+  assert.equal(reopenedModel('bot/model', 'recorded/pick').model, 'bot/model')
+  assert.equal(reopenedModel('bot/model', null).model, 'bot/model')
 })
 
-// BACKEND-33: before a checkout's default model was refused, the window recorded every model a
-// conversation showed, so an entry under the old key may be a default a checkout chose. Reading it
-// back would go on sending that model after the checkout stopped deciding it.
-test('an entry written under the key that recorded defaults too is not read as a pick', () => {
+test('a pick changes the model the open conversation shows and keeps the rest', () => {
+  const shown = { model: 'recorded/pick', handle: 's-1' }
+  assert.deepEqual(pickModel(shown, 'picked/model'), { model: 'picked/model', handle: 's-1' })
+})
+
+// A conversation-only pick lasts while the conversation is open. Nothing is stored for it, so a
+// pick left under `bravebot.picked-model:` by an earlier build is not read either.
+test('no pick is stored for a conversation and an old stored pick is not read', () => {
   const held = memory()
-  held.set(`bravebot.conversation-model:${JSON.stringify(['/work', 'a'])}`, 'checkout/model')
-  assert.equal(pickedModel('/work', 'a'), null)
-  assert.ok(!modelKey('/work', 'a').startsWith('bravebot.conversation-model:'))
-})
-
-test('an unavailable store reads as no pick and a write does not throw', () => {
-  globalThis.localStorage = {
-    getItem: () => { throw new Error('unavailable') },
-    setItem: () => { throw new Error('full') },
-    removeItem: () => { throw new Error('unavailable') },
-  }
-  assert.equal(pickedModel('/work', 'a'), null)
-  assert.doesNotThrow(() => rememberModel('/work', 'a', 'm'))
-})
-
-// BACKEND-33: a conversation opened with the default the backend supplied shows that model, and
-// storing it would go on requesting it after the settings that named it stopped applying. Only a
-// pick is stored: this is the decision App.tsx makes when it opens, reopens and picks.
-test('a default the backend supplied is shown and not stored', () => {
-  const held = memory()
-  const shown = reopenedModel(undefined, null, 'backend/default')
-  assert.equal(shown.model, 'backend/default')
-  assert.equal(shown.modelPicked, false)
-  rememberPickedModel('/work', 'a', shown)
-  assert.equal(held.size, 0)
-  assert.equal(pickedModel('/work', 'a'), null)
-})
-
-test('the model a bot names is shown and not stored as a pick', () => {
-  const held = memory()
-  const shown = reopenedModel('bot/model', null, 'backend/default')
-  assert.equal(shown.model, 'bot/model')
-  rememberPickedModel('/work', 'a', shown)
-  assert.equal(held.size, 0)
-})
-
-test('a model the person picked is stored, and a reopened conversation shows it over the default', () => {
-  memory()
-  const picked = pickModel(reopenedModel(undefined, null, 'backend/default'), 'picked/model')
-  assert.equal(picked.modelPicked, true)
-  rememberPickedModel('/work', 'a', picked)
-  assert.equal(pickedModel('/work', 'a'), 'picked/model')
-  const reopened = reopenedModel(undefined, pickedModel('/work', 'a'), 'backend/changed')
-  assert.equal(reopened.model, 'picked/model')
-  assert.equal(reopened.modelPicked, true)
+  held.set(`bravebot.picked-model:${JSON.stringify(['/work', 'a'])}`, 'stored/pick')
+  const picked = pickModel(reopenedModel(undefined, 'recorded/pick'), 'picked/model')
+  assert.equal(picked.model, 'picked/model')
+  assert.deepEqual([...held.keys()], [`bravebot.picked-model:${JSON.stringify(['/work', 'a'])}`])
+  assert.equal(reopenedModel(undefined, 'recorded/pick').model, 'recorded/pick')
+  assert.deepEqual(Object.keys(models).sort(), ['pickModel', 'reopenedModel'])
 })
