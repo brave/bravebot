@@ -7,7 +7,7 @@ import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
 import { afterPick, effortNote } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
-import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
+import { Alert, Button, ButtonMenu, Hr, Icon, Input, Toggle, type IconName } from '../nala'
 import { IconButton } from './IconButton'
 import { ModelWarnings } from './ModelWarnings'
 import { Skeleton } from './Skeleton'
@@ -63,6 +63,8 @@ const searchable = (row: ModelOption) =>
  * Choosing a model or a level keeps the menu open, so both can be chosen in one visit; Enter on a
  * model chooses it and closes. The level is the machine's, recorded where `/effort` records it, so
  * it applies to every conversation, and a checkout whose settings name one outranks it there.
+ * A conversation's model is recorded the same way, where `/model` records it, unless "Use for new
+ * chats" is off (BACKEND-11).
  *
  * The keyboard stays in the search field. ArrowUp and ArrowDown move within the zone the
  * highlight is in, and with the field empty ArrowLeft and ArrowRight move between the rail, the
@@ -75,9 +77,16 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   /** Text and caret only, for the control that sits inside the composer. */
   compact?: boolean
   disabled: boolean
-  onChoose: (model: string) => void
+  /**
+   * `every` records the pick where `/model` records it, so new chats here and in the terminal open
+   * on it; `conversation` keeps it to this conversation, as `/model session` does (BACKEND-11). A
+   * bot's pick is saved with the bot and is always `conversation`.
+   */
+  onChoose: (model: string, scope: 'every' | 'conversation') => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  /** Whether a pick here is also recorded for new chats. On for each conversation the picker opens in. */
+  const [forNewChats, setForNewChats] = useState(true)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
   const [loading, setLoading] = useState(false)
@@ -246,7 +255,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
 
   const choose = (row: ModelOption, then: 'stay' | 'close') => {
     setExperience('recentModels', [row.id, ...preferences.recentModels.filter((id) => id !== row.id)].slice(0, 8))
-    onChoose(row.id)
+    onChoose(row.id, scope === 'conversation' && forNewChats ? 'every' : 'conversation')
     if (then === 'close') close()
   }
 
@@ -451,7 +460,20 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(levelForNew)} applies to new conversations and to other models.
         </p>}
         <Hr />
-        <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.' : 'Applies to the next message in this conversation.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>
+        {/* On the footnote's ground, so the choice costs the lists one line at the minimum window. */}
+        {scope === 'conversation' && <div className="model-new-chats" data-test="model-new-chats">
+          <div className="model-new-chats-row">
+            <Toggle size="small" checked={forNewChats} aria-label="Use for new chats" data-test="model-new-chats-toggle"
+              onChange={({ checked }) => setForNewChats(checked)} />
+            <span aria-hidden="true" onClick={() => setForNewChats((on) => !on)}>Use for new chats</span>
+          </div>
+          {catalogue?.outranked && <p className="model-new-chats-note" data-test="model-new-chats-note">
+            A settings file names a model, so new chats open on that one.
+          </p>}
+        </div>}
+        <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.'
+          : forNewChats ? 'Applies here and to new chats.'
+            : 'Applies to this conversation only.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>
       </div>
     </ButtonMenu>
   </div>

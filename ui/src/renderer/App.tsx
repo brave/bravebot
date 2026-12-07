@@ -12,6 +12,7 @@ import type {
   RenamedSession,
   BackgroundedSession,
   StoppedBackground,
+  ModelRecorded,
   OpenedSession,
   PermissionMode,
   SandboxMode,
@@ -400,7 +401,7 @@ export function App(): React.JSX.Element {
         context: opened.context,
         rewind: opened.rewind ?? [],
       }))
-      const notes = [opened.branchNote, opened.buildNote, opened.frontNote].filter(Boolean) as string[]
+      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, opened.modelSetAside].filter(Boolean) as string[]
       setProblem(notes.length ? notes.join(' · ') : null)
     } catch (error) {
       setProblem(String(error))
@@ -422,6 +423,7 @@ export function App(): React.JSX.Element {
         session: string
         branch: string | null
         model: string | null
+        modelSetAside?: string | null
         shownDirectory: string
       }>('session.new', {
         directory: chosen,
@@ -452,7 +454,9 @@ export function App(): React.JSX.Element {
         bot: bot ? { slug: bot.slug, grounded: false } : null,
         archived: 0,
       }))
-      setProblem(null)
+      // Why the model `/model` recorded was set aside for the configured one (BACKEND-11). A bot's
+      // own model is not the recorded pick, so nothing was set aside for it.
+      setProblem(bot?.model ? null : made.modelSetAside ?? null)
       return made.session
     } catch (error) {
       setProblem(String(error))
@@ -530,7 +534,13 @@ export function App(): React.JSX.Element {
       ? 'failed'
       : 'open'
 
-  const chooseModel = useCallback(async (model: string) => {
+  /**
+   * A bot's pick is saved with the bot. Any other pick applies to the open conversation, and with
+   * scope `every` is also recorded where `/model` records it, so new chats here and in the terminal
+   * open on it (BACKEND-11). Where recording fails the problem is shown and the conversation keeps
+   * the pick, as the terminal keeps a pick it could not write.
+   */
+  const chooseModel = useCallback(async (model: string, scope: 'every' | 'conversation' = 'conversation') => {
     const current = liveRef.current
     if (!current || current.running) return
     try {
@@ -540,6 +550,10 @@ export function App(): React.JSX.Element {
         await readBots()
       }
       setLive((old) => old?.handle === current.handle && !old.running ? pickModel(old, model) : old)
+    } catch (error) { setProblem(String(error)); return }
+    if (current.bot || scope !== 'every') return
+    try {
+      await call<ModelRecorded>('model.set', { session: current.handle, model })
     } catch (error) { setProblem(String(error)) }
   }, [readBots])
 
@@ -1417,7 +1431,7 @@ export function App(): React.JSX.Element {
         attention={attention}
         draft={draft}
         onDraft={setDraft}
-        onModel={(model) => void chooseModel(model)}
+        onModel={(model, scope) => void chooseModel(model, scope)}
         onMode={(mode) => void chooseMode(mode)}
         onSandbox={(mode) => void chooseSandbox(mode)}
         onSubmit={submitOrHandOff}

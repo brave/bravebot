@@ -121,6 +121,12 @@
 .model-effort-note { cursor: default; margin: 0; padding: var(--leo-spacing-s) var(--leo-spacing-l); font: var(--type-caption); color: var(--ink-tertiary); text-wrap: pretty; }
 .model-kept-note { padding: var(--leo-spacing-m) var(--leo-spacing-l); border-top: 1px solid var(--border-subtle); }
 
+/* Whether a conversation's pick is also recorded for new chats, centred above the footnote on its ground. */
+.model-new-chats { flex: none; display: flex; flex-direction: column; align-items: center; padding: var(--leo-spacing-s) var(--leo-spacing-m) 0; background: var(--surface-app); }
+.model-new-chats-row { display: flex; align-items: center; gap: var(--leo-spacing-m); min-height: var(--hit); font: var(--type-meta); color: var(--ink-secondary); }
+.model-new-chats-note { cursor: default; margin: 0; font: var(--type-caption); color: var(--ink-tertiary); text-align: center; text-wrap: pretty; }
+.model-new-chats + .model-footnote { padding-top: 0; }
+
 .model-footnote {
   margin: 0;
   padding: var(--leo-spacing-m);

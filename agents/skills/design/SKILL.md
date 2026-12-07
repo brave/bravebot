@@ -261,7 +261,9 @@ Compose from these before inventing a new pattern.
   list. It stacks into one column on a narrow page.
 - **Model picker** (`ModelPicker.tsx`, `models.css`): search and Refresh across the top, then a rail
   of service marks as `IconButton`s, the list, and a second column of choices, with a footnote on
-  `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists.
+  `--surface-app`. It sizes itself to the room beside its trigger and scrolls only its lists. In a
+  conversation the footnote's ground starts with a small "Use for new chats" `Toggle`, on each time
+  the picker opens, with a caption note under it where a settings file outranks the pick.
 - **Agent control** (`AgentPicker.tsx`, `composer.css`): in a project chat's composer toolbar, a
   `ButtonMenu` with a `robot` icon whose first row is Default, with the default under it and a
   hairline divider below. Once a turn runs it is the icon and the name in `--type-meta-strong` and
