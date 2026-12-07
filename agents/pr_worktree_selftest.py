@@ -879,7 +879,7 @@ def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_
         before = sorted(one.name for one in gitdir.iterdir())
         failing = ["sh", "-c", "echo broken; exit 3"]
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            code, out = quietly(pr_worktree.run_commands, tree, [["true"]], "x.log")
+            code, out = quietly(pr_worktree.run_commands, tree, [[sys.executable, "-c", "pass"]], "x.log")
             assert code == 0, out
             assert list(Path(scratch).iterdir()) == [], "a passing run leaves no log"
             code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
@@ -984,6 +984,38 @@ def test_a_passing_run_leaves_a_file_that_replaced_its_log_path():
             assert code == 0, out
             # The log path names a file this run did not make, so the cleanup leaves it.
             assert (Path(scratch) / "decoy.log").read_text() == "another file\n", out
+
+
+def test_a_passing_run_removes_its_log_only_after_closing_the_descriptor():
+    # Windows refuses to remove a file while a descriptor of it is open, so the removal must follow the close.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        opened = []
+        made = tempfile.mkstemp
+        unlink = Path.unlink
+        still_open = []
+
+        def recording(*args, **kwargs):
+            descriptor, path = made(*args, **kwargs)
+            opened.append(descriptor)
+            return descriptor, path
+
+        def checking(self, *args, **kwargs):
+            for descriptor in opened:
+                try:
+                    os.fstat(descriptor)
+                except OSError:
+                    continue
+                still_open.append(descriptor)
+            return unlink(self, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", recording), mock.patch.object(Path, "unlink", checking):
+                code, out = quietly(pr_worktree.run_commands, tree, [[sys.executable, "-c", "pass"]], "x.log")
+            assert code == 0, out
+            assert opened and still_open == [], "the log is removed while its descriptor is open"
+            assert list(Path(scratch).iterdir()) == [], "a passing run leaves no log"
 
 
 def test_a_log_that_cannot_be_removed_changes_neither_the_result_nor_the_launch_error():

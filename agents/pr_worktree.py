@@ -490,7 +490,9 @@ def run_commands(tree, commands, log_name):
     The log is a new file named from `log_name`, in the directory `BRAVEBOT_SCRATCH_DIR` names when
     that is an existing directory, where the session's file tools reach it, and in the temp directory
     otherwise. It is removed when every command passed, since no line names it then, but only while its
-    path still names the file the descriptor holds; otherwise, or if the removal fails, it is left. It is
+    path still names the file the descriptor held, compared by device and inode; otherwise, or if the
+    removal fails, it is left. The removal runs after the descriptor is closed, since Windows refuses to
+    remove a file that is open. It is
     not in the git directory because on macOS the sandbox refuses a write under .git from any program but
     git, so a `check` that logged there could not run confined. A confined stage may write either
     directory, so `mkstemp` creates the file with O_EXCL and O_NOFOLLOW, which no link or file planted at
@@ -507,8 +509,10 @@ def run_commands(tree, commands, log_name):
     descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix, dir=directory)
     log = Path(made)
     failed = False
-    with os.fdopen(descriptor, "w+b", buffering=0) as out:
-        try:
+    held = None
+    try:
+        with os.fdopen(descriptor, "w+b", buffering=0) as out:
+            held = os.fstat(out.fileno())
             for command in commands:
                 shown = " ".join(command)
                 out.write(f"$ {shown}\n".encode())
@@ -520,29 +524,29 @@ def run_commands(tree, commands, log_name):
                 failed = True
                 out.seek(begin)
                 lines = out.read().decode(errors="replace").splitlines()
-                if names_the_open_file(log, out):
+                if names_the_file(log, held):
                     print(f"failed: {shown} (full log {log})")
                 else:
                     print(f"failed: {shown} (the full log is unavailable: its path no longer names it)")
                 print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
-        finally:
-            # A cleanup error leaves the log and does not replace the result or the launch error.
-            if not failed:
-                try:
-                    if names_the_open_file(log, out):
-                        log.unlink()
-                except OSError:
-                    pass
+    finally:
+        # The descriptor is closed here, so Windows can remove the file. A cleanup error leaves the log
+        # and does not replace the result or the launch error.
+        if not failed and held is not None:
+            try:
+                if names_the_file(log, held):
+                    log.unlink()
+            except OSError:
+                pass
     return 1 if failed else 0
 
 
-def names_the_open_file(path, out):
-    """Whether `path` is not a link and names the file `out` holds open, by device and inode."""
+def names_the_file(path, held):
+    """Whether `path` is not a link and names the file whose `os.fstat` result is `held`, by device and inode."""
     try:
         named = os.lstat(path)
     except OSError:
         return False
-    held = os.fstat(out.fileno())
     return not stat.S_ISLNK(named.st_mode) and (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
 
 
