@@ -2644,15 +2644,18 @@ CASES += [
     ),
     (
         "a guarded field bound by a let pattern is an access of it",
-        guard_a_field("\nfn bound(holder: Holder) {\n    let Holder { hop, .. } = holder;\n    drop(hop);\n}\n"),
-        "guard-site-count",
+        guard_a_field(
+            "\nfn bound(holder: Holder) {\n    let Holder { hop, .. } = holder;\n    drop(hop);\n}\n", pinned=3
+        ),
+        None,
     ),
     (
-        "a guarded field bound by a match arm with its own pattern is an access of it",
+        "a guarded field bound by two match arms with their own patterns counts both arms",
         guard_a_field(
-            "\nfn arm(holder: Holder) -> bool {\n    match holder {\n        Holder { hop: Some(_), .. } => true,\n        Holder { hop: None } => false,\n    }\n}\n"
+            "\nfn arm(holder: Holder) -> bool {\n    match holder {\n        Holder { hop: Some(_), .. } => true,\n        Holder { hop: None } => false,\n    }\n}\n",
+            pinned=4,
         ),
-        "guard-site-count",
+        None,
     ),
     (
         "a struct literal that names the guarded field is not an access of it",
