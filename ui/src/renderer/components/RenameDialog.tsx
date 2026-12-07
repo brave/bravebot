@@ -32,8 +32,8 @@ export function RenameDialog({ title, running, onCancel, onRename }: {
     void rename()
   }
   return (
-    <Modal title="Rename conversation" size="sm" compact className="rename-dialog"
-      subtitle={running ? 'A turn is running. The new name is written when it ends.' : undefined}
+    <Modal title="Rename conversation" size="sm" compact snug className="rename-dialog"
+      subtitle={running ? 'The new name is saved when this turn ends.' : undefined}
       onClose={busy ? undefined : onCancel} actions={<>
         <Button kind="plain-faint" size="small" isDisabled={busy} onClick={onCancel} data-test="rename-cancel">
           Cancel

@@ -75,17 +75,17 @@ test('Rename is disabled while the name is blank', async () => {
 test('during a turn the dialog says the name is written when the turn ends, and still renames', async () => {
   const { RenameDialog } = await components()
   const busy = dialog(RenameDialog, { title: 'Parser work', running: true })
-  assert.ok(busy.includes('data-subtitle="A turn is running. The new name is written when it ends."'), busy)
+  assert.ok(busy.includes('data-subtitle="The new name is saved when this turn ends."'), busy)
   assert.equal(disabled(tagged(busy, 'rename-confirm')), false)
   assert.ok(!dialog(RenameDialog, { title: 'Parser work' }).includes('data-subtitle'), 'no such line between turns')
 })
 
-test('a row offers Rename conversation between Pin and Archive, archived or not, and choosing it asks to rename', async () => {
+test('a row offers Rename conversation… between Pin and Archive, archived or not, and choosing it asks to rename', async () => {
   const { SessionActions } = await components()
   for (const archived of [false, true]) {
     const markup = renderToStaticMarkup(React.createElement(SessionActions, { pinned: false, archived, choose() {} }))
     const pin = markup.indexOf('Pin conversation')
-    const rename = markup.indexOf('Rename conversation')
+    const rename = markup.indexOf('Rename conversation…')
     const archive = markup.indexOf(archived ? 'Restore conversation' : 'Archive conversation')
     assert.ok(pin >= 0 && pin < rename && rename < archive, markup)
   }

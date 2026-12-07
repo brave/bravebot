@@ -466,7 +466,7 @@ export function SessionActions({ pinned, archived, choose }: {
       <span className="menu-icon-row"><Icon name="pin" />{pinned ? 'Unpin conversation' : 'Pin conversation'}</span>
     </leo-menu-item>
     <leo-menu-item data-test="session-rename" onClick={() => choose('rename')}>
-      <span className="menu-icon-row"><Icon name="edit-pencil" />Rename conversation</span>
+      <span className="menu-icon-row"><Icon name="edit-pencil" />Rename conversation…</span>
     </leo-menu-item>
     <leo-menu-item onClick={() => choose('archive')}>
       <span className="menu-icon-row"><Icon name="inbox" />{archived ? 'Restore conversation' : 'Archive conversation'}</span>
