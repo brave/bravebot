@@ -33404,6 +33404,62 @@ fn a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the
     );
 }
 
+/// LSP-4, PATH-003: a link whose landing is a name that is not text is refused before a server is
+/// asked. The lossy rendering of `x-\xff.rs` is `x-\u{FFFD}.rs`, which exists here as a different
+/// file, so an implementation that handed the server the rendering would ask about that file.
+/// The refusal is not the one a request that got as far as the server is given.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_landing_on_a_name_that_is_not_text_is_refused_and_its_lookalike_is_not_asked() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("lsp-linked-not-text");
+    std::fs::create_dir_all(scratch.path.join("src")).unwrap();
+    let landing = scratch.path.join(std::ffi::OsStr::from_bytes(b"x-\xff.rs"));
+    std::fs::write(&landing, "fn landed() {}\n").unwrap();
+    std::fs::write(scratch.path.join("x-\u{FFFD}.rs"), "fn lookalike() {}\n").unwrap();
+    std::os::unix::fs::symlink(&landing, scratch.path.join("src/lib.rs")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request(
+            "lsp",
+            r#"{"operation":"goToDefinition","path":"src/lib.rs","line":1,"character":1}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find the definition at the start of src/lib.rs").offering_every_tool_in_full(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    let requests = every_request(&received);
+    assert!(
+        requests.len() >= 2,
+        "the turn returned without sending the refusal back to the planner: {} request(s) queued",
+        requests.len()
+    );
+    let second = &requests[1];
+    assert!(
+        second.contains("src/lib.rs leads to a file whose name is not text"),
+        "the landing that is not text was not refused by name as typed: {second}"
+    );
+    assert!(
+        !second.contains("no language server") && !second.contains("x-\u{FFFD}"),
+        "the request went on to a server, or the lookalike file was asked about: {second}"
+    );
+}
+
 /// The property the feature rests on. AGENTS.md is instructions, and instructions from a
 /// directory nobody vouched for are exactly what this design refuses to put in front of the
 /// planner. There is no wrapper that makes it safe, so it is left out.

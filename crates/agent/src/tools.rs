@@ -16486,7 +16486,16 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
             Ok(landed) => landed,
             Err(e) => return file_tool_problem(policy, "lsp", "path", &e, &named),
         };
-        (named, Some(landed))
+        // The server is given the landing as text, and the lossy rendering of a name that is not
+        // UTF-8 is the name of a different file (PATH-003), so such a landing is refused here
+        // and no server is asked about its lookalike.
+        let Some(text) = landed.to_str().map(str::to_owned) else {
+            return Produced::problem(format!(
+                "refused: {named} leads to a file whose name is not text, so a language server \
+                 cannot be asked about it."
+            ));
+        };
+        (named, Some((landed, text)))
     } else {
         (String::new(), None)
     };
@@ -16509,11 +16518,9 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
     // The server is given the path it can open, which is the one the workspace resolved. What the
     // planner is shown is rendered back against the root by the lsp module.
     let root = servers.root().to_path_buf();
-    let file = landed.unwrap_or_else(|| root.join(&relative));
-    let absolute = if relative.is_empty() {
-        String::new()
-    } else {
-        file.to_string_lossy().into_owned()
+    let (file, absolute) = match landed {
+        Some(landed) => landed,
+        None => (root.join(&relative), String::new()),
     };
 
     // A file that is not there has nothing to check, and the person should not be asked to start a
