@@ -1352,6 +1352,11 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_core::private_values::a_blank_entry_is_dropped_and_the_rest_are_compared_without_case`
 `verified-by: bravebot_core::private_values::a_value_is_found_inside_a_string_and_through_a_percent_escape`
 `verified-by: bravebot_core::private_values::a_value_is_found_beside_a_byte_that_is_not_text_and_not_across_one`
+`verified-by: bravebot_core::private_values::a_value_is_found_under_unicode_case_folding_and_canonical_equivalence`
+`verified-by: bravebot_cli::plain::a_run_or_fetch_carrying_a_registered_value_is_asked_with_the_notice_and_another_is_not`
+`verified-by: bravebot_ui_bridge::acp::a_run_or_fetch_question_without_a_boolean_private_value_is_not_shown`
+`verified-by: bravebot_agent::tools::tests::private_values::a_url_that_cannot_be_sent_is_refused_before_the_person_is_asked`
+`verified-by: bravebot_agent::turn::auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value`
 `verified-by: bravebot_approval::lib::the_lines_say_when_a_fetch_or_a_run_carries_a_registered_value`
 `verified-by: bravebot_cli::one_shot::a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything`
 `verified-by: bravebot_ui_bridge::phone_reads::a_marked_run_and_fetch_keep_the_mark_on_the_phone`

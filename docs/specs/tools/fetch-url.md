@@ -70,7 +70,10 @@ without a further question about confidentiality, and there is nothing of theirs
 
 A URL nobody has ruled on is put to a person, who is shown the URL and, separately, the host it
 will reach. An `allow` rule matching the host answers the prompt; a `deny` rule refuses without
-asking.
+asking. A URL carrying a value the person registered as private is the exception
+([CRED-27](../credential-protection.md#CRED-27)): a `deny` rule still refuses it first, and an
+`allow` rule or a kept host does not answer it, so it is put to the person. A URL that is not
+`http` or `https` is refused before anybody is asked.
 
 ```
 ╭ fetch this? ─────────────────────────────────────────────╮
