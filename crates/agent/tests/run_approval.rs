@@ -781,19 +781,23 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
 /// RUN-2 through a turn: the same two stages in the other order are another plan. The pair has no
 /// redirection, so no stage carries a route that the swap moves, and the two plans are asserted to
 /// hold the same stages once sorted, so the order is the only difference between them and the
-/// canonical forms are asserted to differ by it. `tr -d a` makes the two orders print different
-/// sizes (`lph\n`, 4 bytes, and `alpha\n`, 6 bytes), which the quarantined results report.
+/// canonical forms are asserted to differ by it. `tee copy.txt` writes a file of its own, and `echo`
+/// ignores its standard input, so each stage leaves a trace of its own: `echo alpha | tee copy.txt`
+/// leaves `alpha\n` in `copy.txt`, and `tee copy.txt | echo alpha` has `tee` read nothing and leave
+/// `copy.txt` empty while `echo` prints `alpha\n`.
 ///
-/// The control is a yes to both, which runs both and shows each size, so the refusal is the
-/// person's and the sizes tell which plan ran.
+/// The control is a yes to both. The second line starts after the first has written `alpha\n`, so
+/// an empty `copy.txt` at the end shows that `tee` started in the reversed order, and `echo`'s six
+/// bytes in the planner's result show that it started too. The refusal of the second is then the
+/// person's, and the file still holding `alpha\n` after it shows the reversed line did not run.
 #[test]
 fn a_yes_to_a_line_is_not_a_yes_to_the_same_stages_in_another_order() {
     let scratch = Scratch::new("run-approval-order");
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
     let calls = [
-        run_of("echo alpha | tr -d a"),
-        run_of("tr -d a | echo alpha"),
+        run_of("echo alpha | tee copy.txt"),
+        run_of("tee copy.txt | echo alpha"),
     ];
 
     let mut person = Scripted::new([RunDecision::approve()], RunDecision::reject());
@@ -826,21 +830,31 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_stages_in_another_order() {
         "the reordered line was not refused: {}",
         turned.result_of(1)
     );
+    assert_eq!(
+        std::fs::read_to_string(work.join("copy.txt")).expect("the approved line ran"),
+        "alpha\n",
+        "the approved line did not run, or the refused line ran and emptied the file"
+    );
     assert_eq!(turned.endorsements(), (1, 1));
     assert_eq!(turned.labels(), [untrusted_private()]);
 
-    // The control: a yes to both runs both, each printing the size of its own order.
+    // The control: a yes to both runs both, and the second leaves the file empty.
+    let _ = std::fs::remove_file(work.join("copy.txt"));
     let mut person = Scripted::new([], RunDecision::approve());
     let turned = turn_making(&work, &calls, &mut person, Settings::none());
     assert_eq!(turned.asked.len(), 2);
-    for (call, bytes, other) in [(0, "4 bytes", "6 bytes"), (1, "6 bytes", "4 bytes")] {
+    for call in [0, 1] {
         let told = turned.result_of(call);
-        assert!(told.contains("It exited 0."), "call {call}: {told}");
         assert!(
-            told.contains(bytes) && !told.contains(other),
-            "call {call} did not print what its own order prints: {told}"
+            told.contains("It exited 0.") && told.contains("6 bytes"),
+            "call {call}: {told}"
         );
     }
+    assert_eq!(
+        std::fs::read_to_string(work.join("copy.txt")).expect("the control ran tee"),
+        "",
+        "the reversed line did not start `tee` after the first line wrote the file"
+    );
     assert_eq!(turned.endorsements(), (2, 2));
     assert_eq!(turned.labels(), [untrusted_private(), untrusted_private()]);
 }
