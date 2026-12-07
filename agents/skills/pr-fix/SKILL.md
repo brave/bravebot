@@ -82,7 +82,7 @@ the steps for all of them at once.
 The first argument may be `fast`, as in `/pr-fix fast 12,13`. With it, CI does the checking: do not
 run `... check` (step 6) and do not run a failing command locally to reproduce it (step 3). Fix
 from what the log and the comments show, push, and let step 7 report whether CI passes. The commit
-hook still runs on each commit. Without `fast`, follow the steps as written. Do not pass `fast` to
+hook runs nothing on a commit; fmt and clippy run before a push, from `.githooks/pre-push-checks`, which a pre-push hook has to call (this repository tracks none). Without `fast`, follow the steps as written. Do not pass `fast` to
 `pr-fix.py`, which takes only the step and the pull requests.
 
 Where the `run` tool takes `scopes` and `unconfined` arguments, give each step the ones below on its
@@ -209,7 +209,7 @@ of its commits unsigned than it has now.
    [commits.md](../../../docs/development/commits.md): one change per commit with its tests, and
    a message that states what is true about the code, not that a review or a failure prompted it.
    Never amend or rewrite the pull request's own commits, and never pass `--no-verify`. If
-   the pre-commit hook fails, fix what it reports.
+   the pre-push hook of the clone fails on `.githooks/pre-push-checks`, fix what it reports.
 6. With `fast`, skip this step. Otherwise `... check <pr>` runs only what the files resolved or changed call for: for Rust, `cargo fmt
    --check`, clippy on the crates touched and any changed test binary; `check-spec`,
    `check-locales`, `check-security` or `check-versions` where a spec, catalog, workflow or

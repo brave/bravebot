@@ -11,13 +11,18 @@ Run `make check-spec` before committing changes to spec clauses, their reference
 symbols or call sites, or `agents/unverified-clauses.txt`. This catches stale verification metadata while
 the change is still local. The broader before-push requirements below still apply.
 
-## Before a commit
+## Before a commit and before a push
 
 **fmt and clippy.** Both take seconds and have no exemption for a change that only touched a
-comment or a name: they fail on those as readily as on anything else, and `make init` installs a
-pre-commit hook that refuses a commit failing either. The hook skips a commit that stages nothing
-but files under `docs/` or `agents/`, Markdown, `LICENSE` or `CODEOWNERS`, which nothing compiled
-reads; a commit that stages anything else, or nothing, runs both.
+comment or a name: they fail on those as readily as on anything else. Run them before a push. The
+commit hook runs neither, so a commit costs no build. The checks are in
+[.githooks/pre-push-checks](../../.githooks/pre-push-checks), which a pre-push hook has to call with
+the hook's standard input (`"$(dirname "$0")/pre-push-checks"`). This repository tracks no pre-push
+hook, so `make hooks` installs the script beside the other hooks and nothing runs it until the
+pre-push hook of your clone calls it. Without that call, only CI runs fmt and clippy. The script
+reads the refs being pushed and skips both checks when the push changes nothing but files under
+`docs/` or `agents/`, Markdown, `LICENSE` or `CODEOWNERS`, which nothing compiled reads; a push that
+changes anything else, or names no ref, runs both.
 
 The workspace manifest holds a `[workspace.lints.clippy]` table of lints that code in this tree has no
 violation of: `unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unused_async`, `large_futures`,
@@ -422,7 +427,7 @@ binary (from cargo-nextest's JUnit output, or from `cargo test -- --report-time`
 installed), the median of a cold `bravebot --version` and of the terminal client's first screen, the
 slowest compile units of a cold `cargo build --release --timings` and the ones on its critical path, the
 size of each release binary and, where cargo-bloat is installed, the crates behind it, and the wall time
-of each script `check-scripts` and the commit hook run. A lane whose tool is missing says so and has no
+of each script `check-scripts` and CI run. A lane whose tool is missing says so and has no
 candidates. It then samples the tests and starts that came out over their threshold with `perf` (the
 `functions` lane), and ranks the functions in them by the samples they hold themselves and by the samples
 they are on the stack for, with the file and line of each. On a machine where `perf` is missing or the

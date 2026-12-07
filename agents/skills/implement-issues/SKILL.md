@@ -397,8 +397,9 @@ while the work waits.
 
 1. `git fetch upstream`, then `git rebase upstream/main` in the integration worktree. Note
    `git rev-parse upstream/main` as the gated base.
-2. `cargo fmt --all`. The commit hook, which runs fmt and clippy on a commit, does not run for a
-   cherry-pick, a rebase or a conflict resolution, so nothing has checked this tree's formatting.
+2. `cargo fmt --all`. Neither the commit hook nor `.githooks/pre-push-checks`, which runs fmt and
+   clippy before a push, has run on a cherry-pick, a rebase or a conflict resolution, so nothing has
+   checked this tree's formatting.
    Fold what it changes into the commit that wrote those lines, since nothing is pushed yet:
    `git commit --fixup=<sha>`, then `GIT_SEQUENCE_EDITOR=true git rebase --autosquash upstream/main`.
    Then compare `git log --oneline upstream/main..HEAD` with the commits planned in step 3 and fold
