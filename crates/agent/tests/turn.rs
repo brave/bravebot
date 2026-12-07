@@ -112882,6 +112882,75 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
     );
 }
 
+/// FETCH-3, FETCH-4, DOWNLOAD-2, #2984: the host a yes allows is that one hop alone. If the retry
+/// it starts is itself redirected again, to a host nobody approved, the gate refuses that second
+/// hop the same way it refused the first, and nothing asks about it a second time: the approval
+/// `download_followed_to` obtained is spent on the one request it was given to, not kept for
+/// whatever that request does next.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again() {
+    let scratch = Scratch::new("download-redirect-second-hop");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, _landed)) =
+        serve_a_page_on_the_second_loopback(moved_to("https://sentinel-second-hop.test/further"))
+    else {
+        eprintln!(
+            "skipping a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again: \
+             127.0.0.2 did not bind on this machine"
+        );
+        return;
+    };
+    let (site, _count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/asset","path":"data.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save it").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.hops,
+        vec![("127.0.0.2".to_string(), "127.0.0.1".to_string())],
+        "the retry's own further hop was put to the person, or the first hop was not asked about at all"
+    );
+    assert!(
+        !scratch.path.join("data.bin").exists(),
+        "a hop refused on the retry still wrote something"
+    );
+
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains(&format!("error: downloading {site}/asset failed")),
+        "the planner was not told which download was refused: {second}"
+    );
+    assert!(
+        second.contains("approved for 127.0.0.1"),
+        "the refusal did not say which host the download was for: {second}"
+    );
+    assert!(
+        !second.contains("sentinel-second-hop"),
+        "the host the retry's own redirect chose reached the planner's context: {second}"
+    );
+}
+
 /// FETCH-3, FETCH-4, DOWNLOAD-2, #2984: the redirect approval a yes gave one download is spent
 /// once (FETCH-3) and does not answer a later download's redirect to the same host. A fix that
 /// kept the host approved past the request it was drawn for would let the second download's
