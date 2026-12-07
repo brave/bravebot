@@ -419,88 +419,68 @@ fn row_json(row: Model, origin: &str) -> Value {
 /// The models of the stored accounts that a conversation nothing serves offers to choose from
 /// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)), as the terminal's start lists them.
 ///
-/// Only the accounts `accounts` names are asked. Only rows a listing offered are kept, without the
-/// models the machine-level layer refuses (BACKEND-48): a compiled list could offer a model the
-/// account does not serve to a person who has not yet seen a turn on it. The ChatGPT account's rows
-/// come first. Each account that gave no row adds the window's sentence for why, with the command it
-/// names beside it, as `models.list` does.
+/// Which rows, in what order, and the heading are [`bravebot_agent::backend::ToStartOn`]'s, which the
+/// terminal's start reads too; only the JSON and the window's words are this function's. Only the
+/// accounts `accounts` names are asked. The ChatGPT account's rows come first. Each account that gave
+/// no row adds the window's sentence for why, with the command it names beside it, as `models.list`
+/// does.
 ///
 /// The answer `asks` where any account offered a row, with the heading that names the accounts that
 /// did.
 pub fn to_start_on(config: &Config, accounts: bravebot_agent::backend::StoredAccounts) -> Value {
     use bravebot_aichat::{AccountFailure, XaiFailure};
-    let offered = |models: Vec<Model>| -> Vec<Model> {
-        let mut rows: Vec<Model> = models
-            .into_iter()
-            .filter(|row| config.model_refused(&row.key).is_none())
-            .collect();
-        rows.sort_by(|a, b| {
-            a.display_name
-                .to_lowercase()
-                .cmp(&b.display_name.to_lowercase())
-                .then_with(|| a.key.cmp(&b.key))
-        });
-        rows
-    };
+    let start = bravebot_agent::backend::ToStartOn::asked(
+        config,
+        accounts,
+        || ask_the_account(config),
+        || ask_the_xai_account(config),
+    );
+    let heading = start.heading();
     let mut rows = Vec::new();
     let mut warnings = Vec::new();
-    let (mut chatgpt, mut xai) = (false, false);
-    if accounts.chatgpt {
+    {
         use bravebot_agent::chatgpt::AccountModels;
-        match ask_the_account(config) {
-            AccountModels::Offered(models) => {
-                let models = offered(models);
-                chatgpt = !models.is_empty();
-                if !chatgpt {
-                    warnings.push(account_words::Said::plain(bravebot_i18n::t!(
-                        desktop_chatgpt_models_empty
-                    )));
-                }
+        match start.chatgpt {
+            Some(Ok(models)) => {
                 rows.extend(models.into_iter().map(|row| row_json(row, "chatgpt")));
             }
+            Some(Err(AccountModels::Offered(_))) => warnings.push(account_words::Said::plain(
+                bravebot_i18n::t!(desktop_chatgpt_models_empty),
+            )),
             // A sign-in that was stored when the question was decided and is absent now was found
             // to have ended while its listing was asked for.
-            AccountModels::Absent => {
+            Some(Err(AccountModels::Absent)) => {
                 warnings.push(account_words::of_failure(AccountFailure::Ended));
             }
-            // The question shows no built-in list, so a listing that fell back to one is said as a
-            // listing that could not be read.
-            AccountModels::Compiled(_) => {
+            // The question shows no built-in list, so a listing that fell back to one is said in the
+            // window's words for a listing that could not be read.
+            Some(Err(AccountModels::Compiled(_))) => {
                 warnings.extend(account_words::of_listing(&AccountModels::Unreadable));
             }
-            listing => warnings.extend(account_words::of_listing(&listing)),
+            Some(Err(listing)) => warnings.extend(account_words::of_listing(&listing)),
+            None => {}
         }
     }
-    if accounts.xai {
+    {
         use bravebot_agent::xai::AccountModels;
-        match ask_the_xai_account(config) {
-            AccountModels::Offered(models) => {
-                let models = offered(models);
-                xai = !models.is_empty();
-                if !xai {
-                    warnings.push(account_words::Said::plain(bravebot_i18n::t!(
-                        desktop_xai_models_empty
-                    )));
-                }
-                rows.extend(models.into_iter().map(|row| row_json(row, "xai")));
-            }
-            AccountModels::Absent => {
+        match start.xai {
+            Some(Ok(models)) => rows.extend(models.into_iter().map(|row| row_json(row, "xai"))),
+            Some(Err(AccountModels::Offered(_))) => warnings.push(account_words::Said::plain(
+                bravebot_i18n::t!(desktop_xai_models_empty),
+            )),
+            Some(Err(AccountModels::Absent)) => {
                 warnings.push(account_words::of_failure(AccountFailure::Xai(
                     XaiFailure::Ended,
                 )));
             }
-            listing => warnings.extend(account_words::of_xai_listing(&listing)),
+            Some(Err(listing)) => warnings.extend(account_words::of_xai_listing(&listing)),
+            None => {}
         }
     }
     let commands: Vec<Option<&str>> = warnings.iter().map(|said| said.command).collect();
     let warnings: Vec<&str> = warnings.iter().map(|said| said.sentence.as_str()).collect();
-    let heading = match (chatgpt, xai) {
-        (false, false) => {
-            return json!({ "asks": false, "warnings": warnings, "warningCommands": commands });
-        }
-        (true, true) => bravebot_i18n::t!(accounts_start_heading),
-        (true, false) => bravebot_i18n::t!(chatgpt_start_heading),
-        (false, true) => bravebot_i18n::t!(xai_start_heading),
+    let Some(heading) = heading else {
+        return json!({ "asks": false, "warnings": warnings, "warningCommands": commands });
     };
     json!({ "asks": true, "heading": heading, "rows": rows, "warnings": warnings,
         "warningCommands": commands })

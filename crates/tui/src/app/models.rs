@@ -338,17 +338,7 @@ pub(super) fn xai_problem_said(account: &bravebot_agent::xai::AccountModels) -> 
 pub fn account_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::chatgpt::AccountModels> {
-    match ask_the_account(config) {
-        listed @ bravebot_agent::chatgpt::AccountModels::Offered(_) => {
-            match requestable(config, account_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::chatgpt::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::chatgpt_rows_to_start_on(config, ask_the_account(config))
 }
 
 /// The rows of the Bedrock account and the gateways a start nothing serves offers to choose a model
@@ -374,17 +364,7 @@ pub fn configured_models_to_start_on(config: &Config) -> Vec<bravebot_aichat::mo
 pub fn xai_models_to_start_on(
     config: &Config,
 ) -> Result<Vec<bravebot_aichat::models::Model>, bravebot_agent::xai::AccountModels> {
-    match ask_the_xai_account(config) {
-        listed @ bravebot_agent::xai::AccountModels::Offered(_) => {
-            match requestable(config, xai_rows(listed, &config.default_model)) {
-                rows if rows.is_empty() => {
-                    Err(bravebot_agent::xai::AccountModels::Offered(Vec::new()))
-                }
-                rows => Ok(rows),
-            }
-        }
-        none => Err(none),
-    }
+    bravebot_agent::backend::xai_rows_to_start_on(config, ask_the_xai_account(config))
 }
 
 /// The roster without the models the machine-level layer refuses (BACKEND-48).
@@ -436,16 +416,10 @@ pub(super) fn combined(
 /// where they would look for it. Sorted rather than capped, because a picker filters as it is typed
 /// and dropping rows would decide somebody may not choose a model their gateway serves.
 pub(super) fn in_reading_order(
-    mut models: Vec<bravebot_aichat::models::Model>,
+    models: Vec<bravebot_aichat::models::Model>,
     chosen: &str,
 ) -> Vec<bravebot_aichat::models::Model> {
-    models.sort_by(|left, right| {
-        let ranked = |model: &bravebot_aichat::models::Model| model.key != chosen;
-        ranked(left)
-            .cmp(&ranked(right))
-            .then_with(|| left.key.cmp(&right.key))
-    });
-    models
+    bravebot_agent::backend::in_reading_order(models, chosen)
 }
 
 /// The models a Bedrock configuration offers, strongest tier first.
