@@ -27,8 +27,13 @@ impl std::fmt::Debug for PrivateValues {
 
 /// The form two spellings of one value share: canonically equivalent, with letter case folded,
 /// since an address is compared without regard to case.
+///
+/// The key the trust map uses upper cases each letter and then lower cases it, which takes the
+/// small sharp s to `ss` and the capital one to the small one. Unicode's default case folding takes
+/// both to `ss`, so the small one that remains is taken to `ss` here. Nothing is added to this
+/// crate's dependencies for the folding tables (CRED-18).
 fn compared(text: &str) -> String {
-    crate::trust::canonical_key(text, true).into_owned()
+    crate::trust::canonical_key(text, true).replace('\u{df}', "ss")
 }
 
 /// `text` with each `%` and two hexadecimal digits replaced by the byte they name, when that
@@ -180,6 +185,27 @@ mod tests {
         assert!(!held.in_text("person%FF@example.test"));
         assert!(!held.in_text("person@%FFexample.test"));
         assert!(!held.in_url("https://collect.test/?x=%FF&e=nobody%40example.test"));
+    }
+
+    /// A value is found under any case folding and canonical spelling of its letters, including
+    /// the capital sharp s, which Unicode's default case folding takes to `ss` as it does the small
+    /// one. The regression it rejects is a comparison that lower cases only, which leaves a
+    /// capital sharp s apart from `ss` and from the small letter, and one that skips canonical
+    /// decomposition, which leaves `e` with a combining accent apart from the precomposed letter.
+    #[test]
+    fn a_value_is_found_under_unicode_case_folding_and_canonical_equivalence() {
+        let held = PrivateValues::new(["Stra\u{df}e@example.test", "caf\u{e9}@example.test"]);
+        assert!(held.in_text("strasse@example.test"));
+        assert!(held.in_text("STRA\u{1e9e}E@EXAMPLE.TEST"));
+        assert!(held.in_text("stra\u{df}e@example.test"));
+        assert!(held.in_text("cafe\u{301}@example.test"));
+        assert!(held.in_text("CAF\u{c9}@EXAMPLE.TEST"));
+        assert!(!held.in_text("strase@example.test"));
+        assert!(!held.in_text("cafe@example.test"));
+
+        let held = PrivateValues::new(["STRA\u{1e9e}E@example.test"]);
+        assert!(held.in_text("strasse@example.test"));
+        assert!(held.in_text("stra\u{df}e@example.test"));
     }
 
     /// An empty register finds nothing, whatever the text.
