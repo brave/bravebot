@@ -457,6 +457,9 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_i
     let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    // Brave's default, which nothing here serves: a build that bakes in another default would take
+    // another path.
+    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
     let output = in_a_terminal_within(&scratch.path, &environment, &[], Duration::from_secs(60));
 
     let (transcript, _) = said(&output);
@@ -513,6 +516,8 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
     let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");
     let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
     environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    // Brave's default, which nothing here serves, for the unnamed run; the named run gives its own.
+    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
     let path = aws_stand_in(&scratch);
     let mut environment_with_aws = environment.clone();
     environment_with_aws.extend([("PATH", path.as_str()), ("AWS_PROFILE", "lapsed")]);
