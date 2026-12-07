@@ -7354,6 +7354,10 @@ fn in_a_terminal_run(
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one helper that spawns, reads and bounds a run, kept together so the deadline is in one place"
+)]
 fn in_a_terminal_within(
     home: &Path,
     environment: &[(&str, &str)],
