@@ -52,6 +52,17 @@ pub(crate) fn status_within(
     let mut child = command
         .spawn()
         .unwrap_or_else(|error| panic!("{what}: the program did not start: {error}"));
+    wait_within(&mut child, deadline, what)
+}
+
+/// The wait and the kill of [`status_within`] on a child the caller started and keeps, so a test
+/// can ask the same child whether it ended after the call panicked. On Unix the child must have
+/// been started in a process group of its own (`process_group(0)`).
+pub(crate) fn wait_within(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+    what: &str,
+) -> std::process::ExitStatus {
     let until = std::time::Instant::now() + deadline;
     loop {
         if let Some(status) = child.try_wait().expect("the wait on the program") {
@@ -64,7 +75,7 @@ pub(crate) fn status_within(
     }
     #[cfg(unix)]
     {
-        let group = rustix::process::Pid::from_child(&child);
+        let group = rustix::process::Pid::from_child(child);
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
     let _ = child.kill();

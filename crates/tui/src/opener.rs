@@ -1706,10 +1706,15 @@ mod tests {
     }
 
     /// The same bound on Windows, where only the program the command started is ended. The
-    /// regression it rejects: the deadline path of [`crate::testutil::status_within`] not
-    /// returning on Windows, so a `powershell` that never exits stalls the run, or not naming the
-    /// run that timed out. A command that ends in time returns its exit code, and `ping` with a
-    /// count far above the deadline is killed at it and fails with the name the caller gave.
+    /// regression it rejects: the deadline path of [`crate::testutil::wait_within`] not
+    /// returning on Windows, so a `powershell` that never exits stalls the run, not naming the
+    /// run that timed out, or leaving the program it started running. A command that ends in time
+    /// returns its exit code. `ping` with a count far above the deadline is started by the test and
+    /// waited on with the deadline: the call fails with the name the caller gave, and `tasklist`
+    /// then reports whether that process id still runs, which the test fails on and ends with
+    /// `taskkill`. Not run on a Windows host when this was written: that the test fails with the
+    /// `kill` and `wait` removed from `wait_within` follows from reading it (the panic still comes,
+    /// and `tasklist` then lists the process) and was not run.
     #[cfg(windows)]
     #[test]
     fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
@@ -1725,22 +1730,45 @@ mod tests {
         let started = std::time::Instant::now();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(|| {
-                let mut never = std::process::Command::new("ping");
-                never.args(["-n", "600", "127.0.0.1"]);
-                crate::testutil::output_within(
-                    &mut never,
+            let mut never = std::process::Command::new("ping");
+            never
+                .args(["-n", "600", "127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let mut child = never.spawn().expect("ping started");
+            let pid = child.id();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::testutil::wait_within(
+                    &mut child,
                     std::time::Duration::from_millis(500),
                     "a command that never ends",
                 )
-            });
-            let _ = sender.send(result);
+            }));
+            // `child` is still held here, so its process handle is open and the id cannot name
+            // another process. `tasklist` asks the system, not the handle, whether it still runs.
+            let listed = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output()
+                .expect("tasklist ran");
+            let still_running =
+                String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""));
+            if still_running {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .output();
+            }
+            let _ = sender.send((result, still_running));
         });
-        let failed = receiver
+        let (failed, still_running) = receiver
             .recv_timeout(std::time::Duration::from_secs(60))
             .unwrap_or_else(|_| panic!("a command with a deadline of 500ms was waited on for 60s"));
+        assert!(
+            !still_running,
+            "the program the deadline ended was still running afterwards"
+        );
         let message = match failed {
-            Ok(output) => panic!("a command that never ends returned {:?}", output.status),
+            Ok(status) => panic!("a command that never ends returned {status:?}"),
             Err(payload) => payload
                 .downcast_ref::<String>()
                 .cloned()
