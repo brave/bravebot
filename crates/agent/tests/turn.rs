@@ -112831,7 +112831,7 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
         );
         return;
     };
-    let (site, _count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
+    let (site, count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
     let (endpoint, received) = serve_sequence(vec![
         tool_request_2(
             "download_url",
@@ -112863,6 +112863,12 @@ fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
         confirmer.hop_urls,
         vec![format!("{site}/asset")],
         "the redirect question carried something other than the URL that was approved"
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "a yes did not restart the transfer at the origin URL that was approved: the retry must \
+         reach the origin a second time rather than going straight to where the redirect led"
     );
     assert_eq!(
         std::fs::read(scratch.path.join("data.bin")).expect("the file was saved"),
@@ -112902,7 +112908,7 @@ fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again()
         );
         return;
     };
-    let (site, _count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
+    let (site, count) = serve_raw(moved_to(&format!("{landing}/asset")).into_bytes());
     let (endpoint, received) = serve_sequence(vec![
         tool_request_2(
             "download_url",
@@ -112929,6 +112935,11 @@ fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again()
         confirmer.hops,
         vec![("127.0.0.2".to_string(), "127.0.0.1".to_string())],
         "the retry's own further hop was put to the person, or the first hop was not asked about at all"
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "the retry did not restart at the origin URL the first hop was approved from"
     );
     assert!(
         !scratch.path.join("data.bin").exists(),
@@ -112980,8 +112991,8 @@ fn a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes() {
         );
         return;
     };
-    let (first_site, _first_count) = serve_raw(moved_to(&format!("{landing}/first")).into_bytes());
-    let (second_site, _second_count) =
+    let (first_site, first_count) = serve_raw(moved_to(&format!("{landing}/first")).into_bytes());
+    let (second_site, second_count) =
         serve_raw(moved_to(&format!("{landing}/second")).into_bytes());
     let (endpoint, _received) = serve_sequence(vec![
         tool_request_2(
@@ -113024,6 +113035,16 @@ fn a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes() {
             format!("{second_site}/second")
         ],
         "a redirect question carried something other than the URL it was asked about"
+    );
+    assert_eq!(
+        first_count.load(Ordering::SeqCst),
+        2,
+        "the first download's retry did not restart at its own origin URL"
+    );
+    assert_eq!(
+        second_count.load(Ordering::SeqCst),
+        2,
+        "the second download's retry did not restart at its own origin URL"
     );
     assert_eq!(
         std::fs::read(scratch.path.join("first.bin")).expect("the first file was saved"),
