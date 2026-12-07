@@ -161,6 +161,9 @@ struct Open {
     /// The state's spend limit, the same shared handle, so `session.limit` sets it while a turn
     /// holds the state and that turn's next request is held to it (TURN-8).
     spend_limit: bravebot_agent::SpendLimit,
+    /// The state's pending name, the same shared handle, so `session.rename` keeps a name typed
+    /// while a turn holds the state and that turn's save writes it.
+    renaming: Arc<Mutex<Option<String>>>,
     /// The state's token total when its current turn began, which `session.limit` reports while
     /// that turn holds the state.
     tokens_at_turn: u64,
@@ -186,6 +189,7 @@ impl Open {
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
             spend_limit: state.spend_limit.clone(),
+            renaming: Arc::clone(&state.renaming),
             tokens_at_turn: state.tokens,
             account: state.account.clone(),
             standing: StandingDefinition::recorded(state.agent.clone()),
@@ -3509,13 +3513,21 @@ impl Bridge {
         if name.trim().is_empty() {
             return Err(Failure::bad_request("Give the chat a name."));
         }
+        let title = bravebot_session::sessions::title_from(name.trim());
+        let pending = |name: String| {
+            *open
+                .renaming
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name);
+        };
         let mut guard = match open.state.try_lock() {
             Ok(guard) => guard,
+            // A turn or a compaction holds the state. `/rename` is carried out as it is typed
+            // (CMD's mid-turn table), so the name is kept and that turn's save writes it, under
+            // whatever name was typed last.
             Err(std::sync::TryLockError::WouldBlock) => {
-                return Err(Failure::new(
-                    ErrorCode::TurnInFlight,
-                    "Wait for the current turn to finish before renaming the chat.",
-                ));
+                pending(name);
+                return Ok(json!({ "renamed": "afterTurn", "title": title }));
             }
             Err(std::sync::TryLockError::Poisoned(_)) => {
                 return Err(Failure::new(
@@ -3526,10 +3538,12 @@ impl Bridge {
         };
         let state = &mut *guard;
         let Some(stored) = state.handle.as_mut() else {
-            return Err(Failure::bad_request(
-                "Send a message first. The name is kept on the chat's record, and it has none yet.",
-            ));
+            // No record yet: the first turn's save makes the handle and gives it this name.
+            pending(name);
+            return Ok(json!({ "renamed": "now", "title": title }));
         };
+        // A name kept for a save that has not happened is replaced by this one.
+        pending_name(&state.renaming);
         stored.rename(&name);
         // Every point holds the name the chat had before (SESSION-19), as in the terminal.
         state.rewind.close();
@@ -7269,6 +7283,15 @@ fn record_turn(
     });
 }
 
+/// Take the name a rename left for the next save, if one did. Read as it stands if a holder
+/// panicked, since the slot only ever holds a whole name or none.
+fn pending_name(renaming: &Mutex<Option<String>>) -> Option<String> {
+    renaming
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
 /// Write the session down, in the agent's own format.
 ///
 /// The same `Handle` the terminal uses, so a session written here is one `bravebot --resume`
@@ -7285,6 +7308,13 @@ pub(crate) fn save(
     let handle = state
         .handle
         .get_or_insert_with(|| crate::running::begin_named(named, handed_off_from, project));
+    // A name given while a turn held the state, or before there was a record. Applied before the
+    // rewind points are read below, so the record keeps none of them, the running turn's included
+    // (SESSION-19).
+    if let Some(name) = pending_name(&state.renaming) {
+        handle.rename(&name);
+        state.rewind.close();
+    }
     if let Some(service) = state.service {
         handle.set_service(service);
     }

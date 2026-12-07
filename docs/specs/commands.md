@@ -778,6 +778,9 @@ carried out or queued as above.
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_session_renamed_mid_turn_is_renamed_as_it_is_typed`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_session_renamed_mid_turn_gives_up_the_running_turns_rewind_point`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_rename_with_no_name_mid_turn_keeps_the_running_turns_rewind_point`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_mid_turn_is_renamed_when_the_turn_saves`
+`verified-by: bravebot_ui_bridge::renaming::the_last_name_typed_mid_turn_wins`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_during_a_compaction_keeps_the_name`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_link_set_mid_turn_is_set_as_it_is_typed`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_command_that_changes_something_waits_behind_what_was_typed_first`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_note_typed_behind_a_waiting_sandbox_off_is_carried_out_when_typed`

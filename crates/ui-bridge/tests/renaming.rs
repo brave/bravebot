@@ -17,7 +17,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(300);
@@ -58,22 +59,59 @@ impl Drop for Scratch {
 /// The prompt the stub service never answers.
 const HELD: &str = "wait for the stop";
 
-/// A model service that answers "done", except to a conversation holding [`HELD`], which it never
-/// answers. The receiver hears of each request it is holding.
-fn stub_service() -> (String, mpsc::Receiver<()>) {
+/// A model service that answers "done". While `hold` is set, a request whose conversation holds
+/// [`HELD`] is answered only once the test sends on `release`, and `holding` hears of it first.
+struct Stub {
+    endpoint: String,
+    holding: mpsc::Receiver<()>,
+    hold: Arc<AtomicBool>,
+    release: mpsc::Sender<()>,
+}
+
+impl Stub {
+    /// Wait until the service is holding a request.
+    fn held(&self) {
+        self.holding
+            .recv_timeout(PATIENCE)
+            .expect("the service never received the held request");
+    }
+
+    /// Let the request being held be answered.
+    fn release(&self) {
+        self.release.send(()).expect("the service is running");
+    }
+}
+
+fn stub_service() -> Stub {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let (held, holding) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let released = Arc::new(Mutex::new(released));
+    let hold = Arc::new(AtomicBool::new(true));
+    let holds = Arc::clone(&hold);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let held = held.clone();
-            std::thread::spawn(move || answer(stream, &held));
+            let released = Arc::clone(&released);
+            let holds = Arc::clone(&holds);
+            std::thread::spawn(move || answer(stream, &held, &released, &holds));
         }
     });
-    (endpoint, holding)
+    Stub {
+        endpoint,
+        holding,
+        hold,
+        release,
+    }
 }
 
-fn answer(mut stream: std::net::TcpStream, held: &mpsc::Sender<()>) {
+fn answer(
+    mut stream: std::net::TcpStream,
+    held: &mpsc::Sender<()>,
+    released: &Mutex<mpsc::Receiver<()>>,
+    holds: &AtomicBool,
+) {
     let mut reader = BufReader::new(stream.try_clone().expect("the stream clones"));
     let mut start = String::new();
     if reader.read_line(&mut start).unwrap_or(0) == 0 {
@@ -103,12 +141,13 @@ fn answer(mut stream: std::net::TcpStream, held: &mpsc::Sender<()>) {
                                 "long_conversation_warning_character_limit": 400_000}}])
             .to_string(),
         )
-    } else if String::from_utf8_lossy(&body).contains(HELD) {
-        let _ = held.send(());
-        // Held until the front end is gone, which closes the connection.
-        let _ = stream.read(&mut [0u8; 1]);
-        return;
     } else {
+        if holds.load(Ordering::SeqCst) && String::from_utf8_lossy(&body).contains(HELD) {
+            let _ = held.send(());
+            if released.lock().unwrap().recv_timeout(PATIENCE).is_err() {
+                return;
+            }
+        }
         let chunk = json!({"id": "c1", "object": "chat.completion.chunk",
             "model": "stub-model",
             "choices": [{"index": 0, "delta": {"role": "assistant", "content": "done"},
@@ -295,7 +334,7 @@ fn rewind_points(record: &Value) -> usize {
 #[test]
 fn an_open_chat_is_renamed_at_once() {
     let scratch = Scratch::new("bridge-rename-idle");
-    let (endpoint, _) = stub_service();
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let mut window = Window::open(&home, &project, &endpoint);
@@ -337,7 +376,7 @@ fn an_open_chat_is_renamed_at_once() {
 #[test]
 fn an_empty_name_renames_nothing_and_keeps_the_rewind_points() {
     let scratch = Scratch::new("bridge-rename-empty");
-    let (endpoint, _) = stub_service();
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let mut window = Window::open(&home, &project, &endpoint);
@@ -367,7 +406,7 @@ fn an_empty_name_renames_nothing_and_keeps_the_rewind_points() {
 #[test]
 fn a_stored_chat_not_open_here_is_renamed() {
     let scratch = Scratch::new("bridge-rename-stored");
-    let (endpoint, _) = stub_service();
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let id = Window::open(&home, &project, &endpoint).turn("an earlier question");
@@ -388,7 +427,7 @@ fn a_stored_chat_not_open_here_is_renamed() {
 #[test]
 fn a_chat_this_window_holds_is_not_renamed_by_id() {
     let scratch = Scratch::new("bridge-rename-held");
-    let (endpoint, _) = stub_service();
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let mut window = Window::open(&home, &project, &endpoint);
@@ -401,32 +440,131 @@ fn a_chat_this_window_holds_is_not_renamed_by_id() {
     assert_eq!(record(&home, &id), before, "a held record was rewritten");
 }
 
-/// While a turn holds the chat, a rename is refused as a turn in flight, and the record waits.
+/// Wait for the turn running in `window` to end, and say that it answered.
+fn turn_done(window: &mut Window) {
+    let ended =
+        window.until(|message| message["event"] == "turn.done" || message["event"] == "turn.error");
+    assert_eq!(ended["event"], "turn.done", "the turn failed: {ended}");
+}
+
+/// A rename typed while a turn holds the chat is carried out as it is typed (CMD's mid-turn
+/// table): answered `afterTurn`, and written when that turn saves, with no rewind point kept,
+/// the running turn's included (SESSION-19).
+///
+/// The faults this rejects: refusing the rename as a turn in flight, a name kept and never
+/// written, and a save that keeps the point the running turn opened.
 #[test]
-fn a_chat_with_a_turn_running_is_not_renamed_yet() {
-    let scratch = Scratch::new("bridge-rename-running");
-    let (endpoint, holding) = stub_service();
+fn a_chat_renamed_mid_turn_is_renamed_when_the_turn_saves() {
+    let scratch = Scratch::new("bridge-rename-mid-turn");
+    let stub = stub_service();
+    let home = scratch.home();
+    let project = scratch.project();
+    let mut window = Window::open(&home, &project, &stub.endpoint);
+    let id = window.turn("a question");
+    let before = record(&home, &id);
+    assert!(rewind_points(&before) > 0, "{before}");
+
+    window.start(HELD);
+    stub.held();
+    let renamed = window.rename("  Mid-turn name ");
+
+    assert_eq!(renamed["ok"]["renamed"], "afterTurn", "{renamed}");
+    assert_eq!(renamed["ok"]["title"], "Mid-turn name", "{renamed}");
+    assert_eq!(
+        record(&home, &id),
+        before,
+        "the record changed before the turn saved"
+    );
+
+    stub.release();
+    turn_done(&mut window);
+    let saved = record(&home, &id);
+    assert_eq!(saved["title"], "Mid-turn name");
+    assert_eq!(rewind_points(&saved), 0, "{saved}");
+    let undo = window.call(
+        "session.rewind",
+        json!({"session": window.session.clone(), "steps": 1}),
+    );
+    assert_eq!(undo["error"]["code"], "bad_request", "{undo}");
+}
+
+/// Two renames during one turn leave the second.
+#[test]
+fn the_last_name_typed_mid_turn_wins() {
+    let scratch = Scratch::new("bridge-rename-last-wins");
+    let stub = stub_service();
+    let home = scratch.home();
+    let project = scratch.project();
+    let mut window = Window::open(&home, &project, &stub.endpoint);
+    let id = window.turn("a question");
+
+    window.start(HELD);
+    stub.held();
+    assert_eq!(window.rename("First name")["ok"]["renamed"], "afterTurn");
+    assert_eq!(window.rename("Second name")["ok"]["renamed"], "afterTurn");
+    stub.release();
+    turn_done(&mut window);
+
+    assert_eq!(record(&home, &id)["title"], "Second name");
+}
+
+/// A fresh chat renamed before its first turn has no record to rewrite, and the first record
+/// written has the name.
+#[test]
+fn a_chat_renamed_before_its_first_turn_keeps_the_name() {
+    let scratch = Scratch::new("bridge-rename-before-first-turn");
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let mut window = Window::open(&home, &project, &endpoint);
-    let id = window.turn("a question");
-    let before = record(&home, &id);
 
-    window.start(HELD);
-    holding
-        .recv_timeout(PATIENCE)
-        .expect("the service never received the held request");
-    let refused = window.rename("Mid-turn name");
+    let renamed = window.rename(" Planned work ");
+    assert_eq!(renamed["ok"]["renamed"], "now", "{renamed}");
+    assert_eq!(renamed["ok"]["title"], "Planned work", "{renamed}");
 
-    assert_eq!(refused["error"]["code"], "turn_in_flight", "{refused}");
-    assert_eq!(record(&home, &id), before);
+    let id = window.turn("a question that would title the chat otherwise");
+    assert_eq!(record(&home, &id)["title"], "Planned work");
+}
+
+/// A compaction does not hold the chat while its request runs, so a rename during `/compact` is
+/// written at once, and the record the compaction saves keeps it.
+///
+/// The fault this rejects: the compaction's save writing the old title back.
+#[test]
+fn a_chat_renamed_during_a_compaction_keeps_the_name() {
+    let scratch = Scratch::new("bridge-rename-compacting");
+    let stub = stub_service();
+    let home = scratch.home();
+    let project = scratch.project();
+    let mut window = Window::open(&home, &project, &stub.endpoint);
+    stub.hold.store(false, Ordering::SeqCst);
+    let long = format!("{HELD}: {}", "the parser drops a token. ".repeat(200));
+    let id = window.turn(&long);
+    window.turn(&long);
+    window.turn("how does fetch_page handle errors?");
+    window.turn("and the tests?");
+
+    stub.hold.store(true, Ordering::SeqCst);
+    let session = window.session.clone();
+    let started = window.call("session.compact", json!({"session": session}));
+    assert_eq!(started["ok"]["started"], true, "{started}");
+    stub.held();
+    let renamed = window.rename("Compacted work");
+    assert_eq!(renamed["ok"]["renamed"], "now", "{renamed}");
+    assert_eq!(record(&home, &id)["title"], "Compacted work");
+
+    stub.release();
+    window.until(|message| message["event"] == "compact.done");
+    let saved = record(&home, &id);
+    assert_eq!(saved["title"], "Compacted work", "{saved}");
+    assert_eq!(rewind_points(&saved), 0, "{saved}");
 }
 
 /// A name that is not a session's, or a session that is not there, reaches nothing on disk.
 #[test]
 fn a_name_that_could_leave_the_store_is_a_bad_request() {
     let scratch = Scratch::new("bridge-rename-traversal");
-    let (endpoint, _) = stub_service();
+    let endpoint = stub_service().endpoint;
     let home = scratch.home();
     let project = scratch.project();
     let id = Window::open(&home, &project, &endpoint).turn("a question");
