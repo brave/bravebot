@@ -1705,6 +1705,58 @@ mod tests {
         );
     }
 
+    /// The same bound on Windows, where only the program the command started is ended. The
+    /// regression it rejects: the deadline path of [`crate::testutil::status_within`] not
+    /// returning on Windows, so a `powershell` that never exits stalls the run, or not naming the
+    /// run that timed out. A command that ends in time returns its exit code, and `ping` with a
+    /// count far above the deadline is killed at it and fails with the name the caller gave.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
+        let mut quick = std::process::Command::new("cmd");
+        quick.args(["/c", "exit 3"]);
+        let status = crate::testutil::status_within(
+            &mut quick,
+            std::time::Duration::from_secs(60),
+            "a quick command",
+        );
+        assert_eq!(status.code(), Some(3));
+
+        let started = std::time::Instant::now();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(|| {
+                let mut never = std::process::Command::new("ping");
+                never.args(["-n", "600", "127.0.0.1"]);
+                crate::testutil::output_within(
+                    &mut never,
+                    std::time::Duration::from_millis(500),
+                    "a command that never ends",
+                )
+            });
+            let _ = sender.send(result);
+        });
+        let failed = receiver
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("a command with a deadline of 500ms was waited on for 60s"));
+        let message = match failed {
+            Ok(output) => panic!("a command that never ends returned {:?}", output.status),
+            Err(payload) => payload
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the wait took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            message.contains("a command that never ends did not end within 500ms"),
+            "{message}"
+        );
+    }
+
     /// SANDBOX-30, through the installed `xdg-open` under KDE (`XDG_CURRENT_DESKTOP=KDE` and
     /// `KDE_FULL_SESSION=true`), which hands the address to `kde-open` (package `kde-cli-tools`),
     /// or to `kde-open5` when `KDE_SESSION_VERSION` is `5`. The regression it rejects: the opener
