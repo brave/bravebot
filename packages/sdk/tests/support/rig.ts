@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { CommonOptions } from '../../src/index.js'
 import { ModelStub, type PlannerStep } from './model-stub.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-/** The built `bravebot`: BRAVEBOT_BIN, or the workspace's debug build. It is never built implicitly. */
+/**
+ * The built `bravebot`: BRAVEBOT_BIN, or the workspace's debug build. It is never built implicitly.
+ * A relative BRAVEBOT_BIN is resolved here, since the command runs with the test project as its
+ * working directory, where the same relative path names nothing.
+ */
 export function binary(): string {
-  const path = process.env.BRAVEBOT_BIN ?? join(here, `../../../../../target/debug/bravebot${process.platform === 'win32' ? '.exe' : ''}`)
+  const path = resolve(process.env.BRAVEBOT_BIN ?? join(here, `../../../../../target/debug/bravebot${process.platform === 'win32' ? '.exe' : ''}`))
   assert.ok(existsSync(path), `bravebot is not built at ${path}; run \`make check-sdk\` or set BRAVEBOT_BIN`)
   return path
 }
