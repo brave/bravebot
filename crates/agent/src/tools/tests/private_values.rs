@@ -140,17 +140,27 @@ impl Confirmer for Watching {
 /// resolver or a host outside the machine. The address is the host those tests write their rules
 /// and kept-host checks against.
 fn local_site() -> String {
+    recording_site().0
+}
+
+/// [`local_site`], and the count of requests the server has received, so a test observes that a
+/// request was or was not sent and does not infer it from the text a refusal returned.
+fn recording_site() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
     let site = format!(
         "http://127.0.0.1:{}",
         listener.local_addr().expect("an address").port()
     );
+    let received = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = std::sync::Arc::clone(&received);
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             let mut head = [0u8; 2048];
             let _read = stream.read(&mut head);
+            counting.fetch_add(1, Ordering::SeqCst);
             stream
                 .write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
@@ -158,19 +168,23 @@ fn local_site() -> String {
                 .ok();
         }
     });
-    site
+    (site, received)
 }
 
 /// A fetch of a URL carrying a registered value reaches the front end although an allow rule
 /// covers its host, and the question says so and offers no kept host. The regression it rejects is
 /// the fetch path asking the policy after the allow rule has answered, which sends the URL out
-/// with the person never shown it. The paired URL carries no value, so the allow rule answers it
-/// and the front end is not asked.
+/// with the person never shown it. The server the fetch goes to counts the requests it receives:
+/// none for the declined marked URL, and one for the paired URL carrying no value, which the
+/// allow rule answers with no question, so a refusal after egress or a control that never
+/// fetched is not taken for the intended outcome.
 #[test]
 fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host() {
+    use std::sync::atomic::Ordering;
+
     let scratch = Scratch::new("private-value-fetch");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let site = local_site();
+    let (site, received) = recording_site();
     let allow = ["WebFetch(domain:127.0.0.1)"];
     let registered = ["person@example.test"];
 
@@ -194,11 +208,16 @@ fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows
         super::arguments::told(&mut policy, &produced.text).starts_with("refused:"),
         "a no did not refuse the fetch"
     );
+    assert_eq!(
+        received.load(Ordering::SeqCst),
+        0,
+        "the server received a request for a URL the person refused"
+    );
 
     let mut sink = RecordingSink::new();
     let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
     let mut watching = Watching::default();
-    with_tools(&workspace, |tools| {
+    let produced = with_tools(&workspace, |tools| {
         fetch_url(
             &mut policy,
             tools,
@@ -206,9 +225,15 @@ fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows
             &json!({"url": format!("{site}/find?e=nobody")}),
         )
     });
+    let said = super::arguments::told(&mut policy, &produced.text);
     assert!(
         watching.fetches.is_empty(),
-        "the allow rule does not answer the URL this test contrasts with"
+        "the allow rule does not answer the URL this test contrasts with: {said}"
+    );
+    assert_eq!(
+        received.load(Ordering::SeqCst),
+        1,
+        "the URL this test contrasts with was not fetched, so the first half proves nothing: {said}"
     );
 }
 
