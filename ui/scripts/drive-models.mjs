@@ -14,12 +14,37 @@ const MINIMUM = { width: 900, height: 560 }
 // How long `modelTest.loading` holds `models.list` back, in milliseconds.
 const LISTING_DELAY = 1500
 
+// How long a wait the driver makes for a condition lasts before it fails, in milliseconds.
+const PATIENCE = 5000
+
+/**
+ * `promise`, or a failure naming `what` once `ms` have passed, so a wait on something that never
+ * answers (an evaluation that stalls, an animation that never ends) still ends.
+ */
+function within(promise, ms, what) {
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms waiting for ${what}`)), ms) })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+/** Ask `check` every 100 ms until it answers true, failing with `what` once `ms` have passed. */
+async function until(check, what, ms = PATIENCE) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const left = deadline - Date.now()
+    if (left <= 0) throw new Error(`timed out after ${ms} ms waiting for ${what}`)
+    if (await within(check(), left, what)) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
 const profile = mkdtempSync(join(tmpdir(), 'bravebot-model-picker-'))
 // The bot steps run the real bridge, which writes a bot's definition under `~/.bravebot`, so the
-// app gets a home of its own inside the profile and leaves the person's untouched.
+// app gets a home of its own inside the profile and leaves the person's untouched. The state
+// directory is named outright as well, since a `BRAVEBOT_HOME` the person exports outranks `HOME`.
 const home = join(profile, 'home')
-mkdirSync(home)
-const app = await electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []), '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000, env: { ...process.env, HOME: home } })
+mkdirSync(join(home, '.bravebot'), { recursive: true })
+const app = await electron.launch({ args: ['.', ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []), '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--user-data-dir=${profile}`], cwd: process.cwd(), timeout: 40000, env: { ...process.env, HOME: home, BRAVEBOT_HOME: join(home, '.bravebot') } })
 try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
@@ -64,6 +89,8 @@ try {
       if (method === 'model.set') {
         globalThis.modelTest.picks.push(params?.model)
         if (typeof params?.model !== 'string' || !params.model.trim()) return { error: { code: 'bad_request', message: 'model.set needs a model' } }
+        // A valid pick the record could not hold, as the bridge answers one it could not write.
+        if (globalThis.modelTest.refuseSave) return { error: { code: 'internal', message: 'The model could not be saved. Check that ~/.bravebot can be written.' } }
         globalThis.modelTest.picked = params.model
         return { ok: { recorded: params.model, inForce: params.model, outranked: false } }
       }
@@ -92,8 +119,8 @@ try {
       // checks need is answered here, so the rest are refused as a bridge refuses a method.
       return { error: { code: 'unsupported', message: `${method} is not in this fixture.` } }
     })
-    globalThis.finishModelTurn = () => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', {
-      event: 'turn.done', session: 's-new', data: { id: 'A', turn: 1, reply: 'Done', archived: 0 },
+    globalThis.finishModelTurn = (session = 's-new') => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', {
+      event: 'turn.done', session, data: { id: 'A', turn: 1, reply: 'Done', archived: 0 },
     })
   }, { warning: { sentence: WARNING, command: WARNING_COMMAND }, delay: LISTING_DELAY })
   await page.reload()
@@ -483,7 +510,7 @@ try {
   assert.equal(await page.locator('[data-test="model-new-chats-note"]').count(), 0, 'no note where nothing outranks the pick')
   await page.getByRole('option', { name: /Claude Sonnet/ }).click()
   await triggerSays(/sonnet/)
-  for (let tries = 0; tries < 50 && !(await app.evaluate(() => globalThis.modelTest.picks.length)); tries++) await page.waitForTimeout(100)
+  await until(() => app.evaluate(() => globalThis.modelTest.picks.length > 0), 'the fixture to receive model.set for the pick')
   assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), ['openrouter/anthropic/claude-sonnet-4.5'], 'a pick with the toggle on is recorded')
   await search.press('Escape')
   await startNewChat()
@@ -493,41 +520,89 @@ try {
   await app.evaluate(() => { globalThis.modelTest.picked = null; globalThis.modelTest.picks = [] })
   await trigger.click()
   await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
-  assert.equal(await newChats.evaluate((element) => element.checked), true, 'each conversation opens the picker with the toggle on')
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'a new chat opens the picker with the toggle on')
   await page.locator('.model-new-chats-row > span').click()
   await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
   assert.match(await page.locator('.model-footnote').innerText(), /this chat only/)
   await page.getByRole('option', { name: /Brave model/ }).click()
   await triggerSays(/brave/)
   await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
   assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a conversation-only pick records nothing')
-  // The switch is not kept between opens, as the footnote says, even in the same conversation.
+  // The switch stays where it was left while this chat is open, so a second chat-only pick here
+  // needs no second turn of it.
   await trigger.click()
-  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
-  assert.equal(await newChats.evaluate((element) => element.checked), true, 'reopening the picker in the same conversation turns Use for new chats back on')
+  await page.getByRole('option', { name: /Claude Sonnet/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), false, 'reopening the picker in the same chat keeps Use for new chats off')
+  await page.getByRole('option', { name: /Claude Sonnet/ }).click()
+  await triggerSays(/sonnet/)
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a second conversation-only pick records nothing either')
   await startNewChat()
   await triggerSays(/haiku/)
-  console.log('PASS: with Use for new chats off, no model.set is sent and a New chat opens on the configured default')
+  // Another chat opens the picker with the switch on.
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'another chat opens the picker with Use for new chats on')
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  console.log('PASS: with Use for new chats off, no model.set is sent, the switch stays off in that chat, and a New chat opens on the configured default with it on')
+
+  // A pick the bridge could not save is shown as a problem; the open chat still sends on the new
+  // pick, and a new chat opens on the pick recorded before it.
+  await app.evaluate(() => Object.assign(globalThis.modelTest, { picked: 'openrouter/anthropic/claude-sonnet-4.5', picks: [], sent: [], refuseSave: true }))
+  await trigger.click()
+  await page.getByRole('option', { name: /Brave model/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true)
+  await page.getByRole('option', { name: /Brave model/ }).click()
+  await triggerSays(/brave/)
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  await page.getByText(/The model could not be saved/).first().waitFor({ timeout: PATIENCE })
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), ['brave-model'], 'the pick was asked to be recorded')
+  await entry.fill('Send on the unsaved pick')
+  await entry.press('Enter')
+  await until(() => app.evaluate(() => globalThis.modelTest.sent.length > 0), 'the fixture to receive turn.send after a refused save')
+  const unsaved = await app.evaluate(() => globalThis.modelTest.sent[0])
+  assert.equal(unsaved.model, 'brave-model', 'the open chat sends on the pick it could not save')
+  await app.evaluate((_, session) => globalThis.finishModelTurn(session), unsaved.session)
+  await page.waitForFunction(() => !document.querySelector('.model-trigger')?.shadowRoot?.querySelector('button')?.disabled, null, { timeout: PATIENCE })
+  await startNewChat()
+  await triggerSays(/sonnet/)
+  await app.evaluate(() => Object.assign(globalThis.modelTest, { picked: null, picks: [], sent: [], refuseSave: false }))
+  console.log('PASS: a pick that could not be saved is shown, the open chat sends on it, and a new chat opens on the earlier recorded pick')
+
+  // Every finite animation in the document and in each shadow root under it, which
+  // `document.getAnimations` does not reach, run to its end, or a failure after PATIENCE.
+  const settled = () => within(page.evaluate(() => {
+    const roots = [document]
+    for (let at = 0; at < roots.length; at++) {
+      for (const element of roots[at].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
+    }
+    const running = new Set(roots.flatMap((root) => root.getAnimations()))
+    return Promise.all([...running]
+      .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+      .map((animation) => animation.finished.catch(() => {})))
+  }).then(() => true), PATIENCE, 'the picker\'s animations to finish')
 
   // A settings file that names a model outranks the record, and the toggle says so.
   const shoot = async (name) => {
-    // The trigger's tooltip is moved off, and the menu's fade, inside Leo's shadow root where
-    // `getAnimations` does not reach, is waited out.
+    // The pointer is moved off the trigger and its tooltip is waited out, and so is every finite
+    // animation, the menu's fade inside Leo's shadow roots included, each wait with a deadline.
     const height = await page.evaluate(() => window.innerHeight)
     await page.mouse.move(4, height - 4)
-    await page.waitForTimeout(500)
+    await page.locator('.tooltip-anchor').waitFor({ state: 'detached', timeout: PATIENCE })
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme })
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
+      await settled()
       await page.screenshot({ path: `/tmp/bravebot-ui/${name}-${scheme}.png` })
     }
   }
-  const switchOff = async () => {
+  const turnSwitch = async (on) => {
     await page.locator('.model-new-chats-row > span').click()
-    await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+    await page.waitForFunction((want) => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === want, on)
   }
   // The model rows wholly inside the list's frame, which is what a person sees without scrolling.
   const rowsInView = () => page.locator('.model-menu leo-menu-section').evaluate((frame) => {
@@ -559,11 +634,13 @@ try {
   assert.equal(await page.locator('[data-test="model-new-chats-note"]').innerText(), 'The settings file this window uses names a model, so new chats open on that one. Your pick still applies here and is saved.')
   assert(Math.abs((await edges()).note - at.search) <= 1, 'the note is on the foot\'s left edge')
   await shoot('model-new-chats-outranked')
-  await switchOff()
+  await turnSwitch(false)
   assert.equal(await page.locator('[data-test="model-new-chats-note"]').count(), 0, 'a conversation-only pick has no settings-file note')
-  assert.match(await page.locator('.model-footnote').innerText(), /^The model applies to this chat only; the reasoning level applies to every chat\. The switch turns back on the next time you open this menu\./)
+  assert.match(await page.locator('.model-footnote').innerText(), /^The model applies to this chat only; the reasoning level applies to every chat\. The switch stays off for this chat and is on in other chats\./)
   await shoot('model-new-chats-off')
   await page.emulateMedia({ colorScheme: 'light' })
+  // The switch stays where it is left in this chat, so it is put back on for the steps below.
+  await turnSwitch(true)
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
 
@@ -587,7 +664,7 @@ try {
     } else {
       assert.deepEqual(await drawn('.model-footnote'), [true], 'the footnote\'s first sentence stays')
     }
-    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
+    await settled()
     await shoot(name)
     const rows = await rowsInView()
     assert(rows >= 2, `${name}: at least two model rows show at the minimum window, not ${rows}`)
