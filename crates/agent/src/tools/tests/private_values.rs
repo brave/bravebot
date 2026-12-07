@@ -227,25 +227,33 @@ fn keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing() {
 }
 
 /// A line carrying a registered value reaches the front end although an allow rule covers it, the
-/// request says so, and no entry or remembered line is offered. The paired line carries no value
-/// and the allow rule answers it.
+/// request says so, no entry or remembered line is offered, and a no refuses the line before its
+/// program starts. The paired line carries no value, the allow rule answers it, and its program
+/// starts. The program is a script the test writes, which leaves a file when it starts, so
+/// "started" is observed and does not depend on a program the host happens to have.
+#[cfg(unix)]
 #[test]
 fn a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it() {
+    use std::os::unix::fs::PermissionsExt;
+
     let scratch = Scratch::new("private-value-run");
+    let program = scratch.path.join("probe.sh");
+    std::fs::write(&program, "#!/bin/sh\ntouch ran\n").expect("a program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("executable");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let allow = ["Bash(echo *)"];
+    let allow = ["Bash(./probe.sh *)"];
     let registered = ["person@example.test"];
 
     let mut sink = RecordingSink::new();
     let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
     let mut watching = Watching::default();
-    with_tools(&workspace, |tools| {
+    let produced = with_tools(&workspace, |tools| {
         run(
             &mut policy,
             tools,
             &mut watching,
             &mut crate::report::IgnoreReports,
-            &json!({"command": "echo person@example.test"}),
+            &json!({"command": "./probe.sh person@example.test"}),
         )
     });
     assert_eq!(
@@ -254,21 +262,34 @@ fn a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_i
         "the person was not asked about the line carrying the value, or was offered a key that \
          records it"
     );
+    assert!(
+        super::arguments::told(&mut policy, &produced.text).starts_with("refused:"),
+        "a no did not refuse the line"
+    );
+    assert!(
+        !scratch.path.join("ran").exists(),
+        "the program started after the person said no"
+    );
 
     let mut sink = RecordingSink::new();
     let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
     let mut watching = Watching::default();
-    with_tools(&workspace, |tools| {
+    let produced = with_tools(&workspace, |tools| {
         run(
             &mut policy,
             tools,
             &mut watching,
             &mut crate::report::IgnoreReports,
-            &json!({"command": "echo nobody"}),
+            &json!({"command": "./probe.sh nobody"}),
         )
     });
+    let said = super::arguments::told(&mut policy, &produced.text);
     assert!(
         watching.runs.is_empty(),
-        "the allow rule does not answer the line this test contrasts with"
+        "the allow rule does not answer the line this test contrasts with: {said}"
+    );
+    assert!(
+        scratch.path.join("ran").exists(),
+        "the line this test contrasts with did not run, so the first half proves nothing: {said}"
     );
 }
