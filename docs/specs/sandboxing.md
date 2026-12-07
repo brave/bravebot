@@ -5566,7 +5566,7 @@ file. A new spawn that looks a name up through
     `CORECLR_PROFILER` and then `CORECLR_PROFILER_PATH_64`, `_32` or `CORECLR_PROFILER_PATH`
     (lines 631 to 661 of `src/coreclr/vm/profilinghelper.cpp` in
     <https://raw.githubusercontent.com/dotnet/runtime/main/src/coreclr/vm/profilinghelper.cpp>).
-    The six `CORECLR_` names stay listed as a precaution from that source. No `pwsh` and no CoreCLR
+    The five `CORECLR_` names stay listed as a precaution from that source. No `pwsh` and no CoreCLR
     host was run, and `CORECLR_PROFILER_PATH_32` was not run on any host.
   - `APPDATA`, `USERPROFILE`, `HOME` and `LOCALAPPDATA`: none moved `$env:PSModulePath` or the
     Documents folder; a planted `USERPROFILE` moved the application data folder and emptied the
@@ -5702,8 +5702,11 @@ shown by running the program, or not entirely:
 
 - The Windows `powershell` starts of the clipboard tool (`crates/tui/src/clipboard.rs`) and of the
   inhibitor (`crates/tui/src/caffeinate.rs`) are given the generic table and the list in
-  `crates/tui/src/powershell.rs`. Each name was run on Windows PowerShell 5.1.26100.9818 with both
-  starts' arguments (the paragraph above lists the result per variable). Not covered: no `pwsh`
+  `crates/tui/src/powershell.rs`. The `PSModulePath` and `COR_` names were run on Windows PowerShell
+  5.1.26100.9818 with both starts' arguments (the paragraph above lists the result per variable),
+  except that `COR_PROFILER_PATH_32` was run in a 64-bit process only. The `CORECLR_` names other
+  than `CORECLR_PROFILER_PATH_32` were set and loaded nothing, since neither start reaches a CoreCLR
+  host, and `CORECLR_PROFILER_PATH_32` was not run. Not covered: no `pwsh`
   and no CoreCLR host was run, so the `CORECLR_` names rest on the runtime's source; a 32-bit
   `powershell.exe` was not run; no start's own script calls a command that is not built in, so the
   planted module ran only for the controls and for a command run through the real-run test; and
