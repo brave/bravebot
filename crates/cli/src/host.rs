@@ -748,6 +748,11 @@ fn read_line_without_waiting<S: Read + Waits>(
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                // The read took time, so the budget is taken again and not from before it.
+                let left = deadline.saturating_duration_since(now());
+                if left.is_zero() {
+                    return Ok(Heard::TimedOut);
+                }
                 pause(left.min(READ_PAUSE));
                 continue;
             }
@@ -2154,6 +2159,88 @@ mod tests {
         assert_eq!(heard, Heard::TimedOut);
         assert_eq!(from.get_ref().reads, 1);
         assert_eq!(*pauses.borrow(), vec![READ_PAUSE]);
+    }
+
+    /// A stream with nothing to read that returns `WouldBlock` after the clock has moved by `delay`,
+    /// as a read that was not scheduled for a while does, and counts the reads.
+    #[cfg(unix)]
+    struct SilentAfter {
+        reads: usize,
+        delay: Duration,
+        clock: Clock,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for SilentAfter {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            self.clock.advance(self.delay);
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }
+    }
+
+    #[cfg(unix)]
+    impl Waits for SilentAfter {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// BG-9: the pause after a read that found nothing is no longer than what is left of the
+    /// deadline when the read returned, so time a read took reduces it. The deadline is 200ms away,
+    /// the read takes 195ms, and the pause asked for is the 5ms left and not [`READ_PAUSE`].
+    ///
+    /// It rejects a pause taken from the time left before the read, which asks for [`READ_PAUSE`] and
+    /// can end after the deadline.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn time_a_read_takes_reduces_the_pause_after_it() {
+        let clock = Clock::new();
+        let pauses = std::cell::RefCell::new(Vec::new());
+        let mut from = std::io::BufReader::new(SilentAfter {
+            reads: 0,
+            delay: Duration::from_millis(195),
+            clock: clock.clone(),
+        });
+        let deadline = clock.now() + Duration::from_millis(200);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            pauses.borrow_mut().push(by);
+        })
+        .expect("a stream that can be read without waiting");
+        assert_eq!(heard, Heard::TimedOut);
+        assert_eq!(*pauses.borrow(), vec![Duration::from_millis(5)]);
+        assert_eq!(from.get_ref().reads, 2);
+    }
+
+    /// BG-9: no pause is asked for when a read that found nothing used the rest of the deadline.
+    /// The deadline is 200ms away and the read takes 200ms.
+    ///
+    /// It rejects a pause taken from the time left before the read, which asks for [`READ_PAUSE`]
+    /// after the deadline and reads again.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_pause_is_asked_for_when_a_read_used_the_budget() {
+        let clock = Clock::new();
+        let pauses = std::cell::RefCell::new(Vec::new());
+        let mut from = std::io::BufReader::new(SilentAfter {
+            reads: 0,
+            delay: Duration::from_millis(200),
+            clock: clock.clone(),
+        });
+        let deadline = clock.now() + Duration::from_millis(200);
+        let heard = line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+            pauses.borrow_mut().push(by);
+        })
+        .expect("a stream that can be read without waiting");
+        assert_eq!(heard, Heard::TimedOut);
+        assert!(pauses.borrow().is_empty(), "{:?}", pauses.borrow());
+        assert_eq!(from.get_ref().reads, 1);
     }
 
     /// A stream that holds `bytes`, returns them from the start as they are asked for, and accepts
