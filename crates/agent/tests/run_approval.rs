@@ -668,8 +668,9 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 /// RUN-2 through a turn: the person's yes is for the plan they were shown. A line that differs in
 /// one stage, its argument or the file it writes is a different plan, so
 /// it is put to the person again, and a refusal leaves it unrun and unendorsed. The directory it
-/// runs in is the subject of the next test, which holds the line fixed, because a line that
-/// redirects to a relative file also changes the path it writes when the directory changes.
+/// runs in is the subject of
+/// `a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory`, which holds the line
+/// fixed, because a line that redirects to a relative file also changes the path it writes when the directory changes.
 ///
 /// Each variant is the line `echo alpha | tr alph ALPH > upper.txt` with one thing changed, and each
 /// pair is checked to differ in the plan's canonical form, which is what an endorsement is bound
