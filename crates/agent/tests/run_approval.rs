@@ -1125,8 +1125,7 @@ fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() 
 /// A remembered line (`approve_and_record`) does the same in a later session for the same line
 /// only. Neither vouches for a program.
 ///
-/// The controls are the same line vouched for, which prints `(T,priv)`, so the label assertion
-/// can fail, and the line a rule does not cover, which asks, so the silence is the rule's. It
+/// The control is the line a rule does not cover, which asks, so the silence is the rule's. It
 /// rejects an answer that stops the asking and also trusts the output, which would turn a line in
 /// a settings file into a way to label what a program printed as the person's.
 #[test]
