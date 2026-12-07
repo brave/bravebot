@@ -81,10 +81,12 @@ pub fn socket_of(url: &str) -> Option<String> {
 /// the same number. A sign is left out although the transport accepts one: a port nobody writes
 /// that way is refused rather than read.
 fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
-    // The host ends at the end of the authority or at a `:`, which is one byte, so it ends on a
-    // character boundary.
+    // `split_at_port` ends the host at the end of the authority or at a `:`, which is one byte, so
+    // on a character boundary. The split is checked anyway, so an offset that was not one names no
+    // socket rather than ending the process.
     let (host_end, port) = split_at_port(authority.as_bytes())?;
-    Some((authority.split_at(host_end).0, port))
+    let (host, _) = authority.split_at_checked(host_end)?;
+    Some((host, port))
 }
 
 /// [`split_port`] over the authority's bytes: where the host ends, and the port after it.
