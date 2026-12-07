@@ -240,6 +240,9 @@ pub struct Run<'a> {
     pub ambient: &'a [String],
     /// Bytes going into a program are released somewhere this policy stops governing.
     pub releases_private: bool,
+    /// The line carries a value the person registered as private (CRED-27), so `run_lines` says so
+    /// and does not repeat the value.
+    pub private_value: bool,
     /// Whether a front end is offering a standing "allow and remember" answer beside this
     /// question, so `run_lines` can say what it would grant. `false` where a front end has no
     /// such answer to offer (the plain CLI's run question is only ever approve or reject) or
@@ -320,6 +323,9 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
     if run.releases_private {
         lines.push(t!(run_releases_private).to_string());
     }
+    if run.private_value {
+        lines.push(t!(run_private_value).to_string());
+    }
     if run.unconfined {
         lines.push(unconfined_not_remembered());
     }
@@ -336,11 +342,15 @@ pub fn run_lines(run: &Run<'_>) -> Vec<String> {
 ///
 /// `redirected_from` is the host the person approved, where `host` is the one a redirect led to: the
 /// row after the host says so, so the question is read as a hop and not as a fresh fetch (FETCH-4).
+///
+/// `private_value` is whether the URL carries a value the person registered as private (CRED-27):
+/// the question says so, and does not repeat the value.
 pub fn fetch_lines(
     host: &str,
     url: &str,
     metadata_service: bool,
     redirected_from: Option<&str>,
+    private_value: bool,
 ) -> Vec<String> {
     let mut lines = vec![t!(fetch_host, host = printable(host))];
     if let Some(from) = redirected_from {
@@ -352,6 +362,9 @@ pub fn fetch_lines(
     // the address alone does not say what the request reaches.
     if metadata_service {
         lines.push(t!(fetch_authority_metadata).to_string());
+    }
+    if private_value {
+        lines.push(t!(fetch_private_value).to_string());
     }
     lines.push(t!(fetch_explained).to_string());
     lines
@@ -1071,6 +1084,7 @@ mod tests {
             "https://docs.example.com/x",
             false,
             Some("docs.example.com"),
+            false,
         );
         assert!(hop[0].contains("cdn.example.net"), "{hop:?}");
         assert!(
@@ -1082,12 +1096,66 @@ mod tests {
             "https://docs.example.com/x",
             false,
             None,
+            false,
         );
         assert!(
             plain.iter().all(|line| !line.contains("redirected")),
             "{plain:?}"
         );
         assert_eq!(hop.len(), plain.len() + 1);
+    }
+
+    /// CRED-27: a fetch or a run carrying a registered value says so in the lines every text
+    /// surface draws, once, and a question without the flag has no such line. The regression it
+    /// rejects is the sentence being drawn by one front end only, which leaves the plain prompt and
+    /// the editor bridge asking about the value with no mention of it, and the sentence drawn for
+    /// every question.
+    #[test]
+    fn the_lines_say_when_a_fetch_or_a_run_carries_a_registered_value() {
+        let said_fetch = t!(fetch_private_value).to_string();
+        let said_run = t!(run_private_value).to_string();
+        let fetch = |private_value| {
+            fetch_lines(
+                "docs.example.com",
+                "https://docs.example.com/x?e=person%40example.test",
+                false,
+                None,
+                private_value,
+            )
+        };
+        let marked = fetch(true);
+        let unmarked = fetch(false);
+        assert_eq!(marked.len(), unmarked.len() + 1, "{marked:?}");
+        assert!(marked.contains(&said_fetch), "{marked:?}");
+        assert!(!unmarked.contains(&said_fetch), "{unmarked:?}");
+
+        let steps = [RunStep {
+            written: "curl https://docs.example.com".to_string(),
+            binary: "/usr/bin/curl".to_string(),
+        }];
+        let run = |private_value| {
+            run_lines(&Run {
+                summary: "fetch a page",
+                steps: &steps,
+                writes: &[],
+                stdin: None,
+                confinement: None,
+                ambient: &[],
+                releases_private: false,
+                private_value,
+                offers_remember: false,
+                unconfined: false,
+            })
+        };
+        let marked = run(true);
+        let unmarked = run(false);
+        assert_eq!(marked.len(), unmarked.len() + 1, "{marked:?}");
+        assert_eq!(
+            marked.iter().filter(|line| **line == said_run).count(),
+            1,
+            "{marked:?}"
+        );
+        assert!(!unmarked.contains(&said_run), "{unmarked:?}");
     }
 
     /// PROMPT-1, PROMPT-2: the plain prompt names the file so a blank name is visible, and says
@@ -1316,6 +1384,7 @@ mod tests {
             confinement: Some(&confinement),
             ambient: &["it reaches the container daemon".to_string()],
             releases_private: false,
+            private_value: false,
             offers_remember: false,
             unconfined: false,
         })
@@ -1354,6 +1423,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined: false,
             })
@@ -1392,6 +1462,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember,
                 unconfined: false,
             })
@@ -1428,6 +1499,7 @@ mod tests {
                 confinement: None,
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined,
             })
@@ -1638,6 +1710,7 @@ mod tests {
                 confinement: Some(&confinement),
                 ambient: &[],
                 releases_private: false,
+                private_value: false,
                 offers_remember: false,
                 unconfined: false,
             })

@@ -1416,6 +1416,7 @@ fn run_text(data: &Value) -> Option<String> {
             confinement: confinement.as_ref(),
             ambient: &ambient_of(data)?,
             releases_private: data["releasesPrivate"].as_bool() == Some(true),
+            private_value: data["privateValue"].as_bool() == Some(true),
             offers_remember: data["canBeRemembered"].as_bool() == Some(true),
             unconfined: data["unconfined"].as_bool() == Some(true),
         })
@@ -1548,6 +1549,7 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
                     .as_array()
                     .is_some_and(|ambient| !ambient.is_empty()),
                 data["redirectedFrom"].as_str(),
+                data["privateValue"].as_bool() == Some(true),
             )
             .join("\n"),
         ),
@@ -1936,6 +1938,7 @@ mod tests {
                 confinement: confinement.as_ref(),
                 ambient: &ambient,
                 releases_private: run.releases_private(),
+                private_value: run.private_value,
                 offers_remember: run.can_be_remembered(),
                 unconfined: run.unconfined,
             })
@@ -2017,6 +2020,23 @@ mod tests {
         unknown["ambient"][0]["authority"] = json!("something-new");
         assert!(describe("run", &unknown).is_none());
 
+        // CRED-27: the registered-value sentence reaches the editor through the same lines, for a
+        // run and for a fetch, and only where the request carries the flag.
+        run.private_value = true;
+        let marked = as_the_terminal_draws(&run);
+        assert!(
+            marked.contains(&bravebot_i18n::t!(run_private_value).to_string()),
+            "the marked run shows no notice: {marked}"
+        );
+        assert_eq!(
+            run_text(&crate::wire::run_request(1, &run)).as_deref(),
+            Some(marked.as_str())
+        );
+        assert!(
+            !fed.contains(&bravebot_i18n::t!(run_private_value).to_string()),
+            "an unmarked run shows the notice: {fed}"
+        );
+
         let fetch = FetchRequest {
             private_value: false,
             url: "http://169.254.169.254/latest".into(),
@@ -2030,7 +2050,33 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &fetch));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None).join("\n")
+            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None, false)
+                .join("\n")
+        );
+        assert!(
+            !text.contains(&bravebot_i18n::t!(fetch_private_value).to_string()),
+            "an unmarked fetch shows the notice: {text}"
+        );
+
+        let marked_fetch = FetchRequest {
+            private_value: true,
+            ..fetch.clone()
+        };
+        let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &marked_fetch));
+        assert_eq!(
+            text,
+            bravebot_approval::fetch_lines(
+                &marked_fetch.host,
+                &marked_fetch.url,
+                metadata,
+                None,
+                true
+            )
+            .join("\n")
+        );
+        assert!(
+            text.contains(&bravebot_i18n::t!(fetch_private_value).to_string()),
+            "a marked fetch shows no notice: {text}"
         );
 
         let hop = FetchRequest {
@@ -2040,12 +2086,18 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &hop));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, Some("example.com"))
-                .join("\n")
+            bravebot_approval::fetch_lines(
+                &hop.host,
+                &hop.url,
+                metadata,
+                Some("example.com"),
+                false
+            )
+            .join("\n")
         );
         assert_ne!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None).join("\n"),
+            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None, false).join("\n"),
             "the redirect row is missing from the question"
         );
 

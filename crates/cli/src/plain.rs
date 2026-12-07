@@ -1852,6 +1852,7 @@ fn program(request: &RunRequest) -> Vec<String> {
         confinement: confinement.as_ref(),
         ambient: &ambient,
         releases_private: request.releases_private(),
+        private_value: request.private_value,
         offers_remember: false,
         unconfined: request.unconfined,
     })
@@ -1919,6 +1920,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             &request.url,
             request.ambient_authority().is_some(),
             request.redirected_from.as_deref(),
+            request.private_value,
         );
         self.about(Held::Fetch);
         self.ask(&lines, t!(fetch_title))
@@ -5347,6 +5349,7 @@ mod tests {
             &request.url,
             false,
             Some("example.com"),
+            false,
         ) {
             assert!(drawn.contains(&line), "`{line}` is missing from: {drawn}");
         }
