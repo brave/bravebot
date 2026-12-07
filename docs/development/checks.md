@@ -17,12 +17,14 @@ the change is still local. The broader before-push requirements below still appl
 comment or a name: they fail on those as readily as on anything else. Run them before a push. The
 commit hook runs neither, so a commit costs no build. The checks are in
 [.githooks/pre-push-checks](../../.githooks/pre-push-checks), which a pre-push hook has to call with
-the hook's standard input (`"$(dirname "$0")/pre-push-checks"`). This repository tracks no pre-push
+the hook's standard input and arguments (`"$(dirname "$0")/pre-push-checks" "$@"`). This repository tracks no pre-push
 hook, so `make hooks` installs the script beside the other hooks and nothing runs it until the
 pre-push hook of your clone calls it. Without that call, only CI runs fmt and clippy. The script
 reads the refs being pushed and skips both checks when the push changes nothing but files under
 `docs/` or `agents/`, Markdown, `LICENSE` or `CODEOWNERS`, which nothing compiled reads; a push that
-changes anything else, or names no ref, runs both.
+changes anything else, or names no ref, runs both. For a new branch, the script scans the commits
+that no remote-tracking ref of the remote being pushed to has, including a root commit and what a
+merge changes, and runs both checks when it is given no remote name or a git command fails.
 
 The workspace manifest holds a `[workspace.lints.clippy]` table of lints that code in this tree has no
 violation of: `unwrap_used`, `todo`, `unimplemented`, `dbg_macro`, `unused_async`, `large_futures`,

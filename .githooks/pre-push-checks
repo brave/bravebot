@@ -5,7 +5,10 @@
 # person's own, has to call this script with the hook's standard input, which names what is being
 # pushed:
 #
-#     "$(dirname "$0")/pre-push-checks"
+#     "$(dirname "$0")/pre-push-checks" "$@"
+#
+# The arguments are the remote's name and URL, which the hook is given. Without a remote name the
+# script cannot tell which commits the destination already has, so a new ref runs the checks.
 #
 # `make hooks` copies `.githooks/*` into the directory the installed hooks run from, so the script
 # sits beside the hook that calls it. Run with no input, as `.githooks/pre-push-checks </dev/null`,
@@ -27,11 +30,34 @@
 # so a path this list does not know about is never skipped. A ref that is deleted sends nothing.
 # When the remote has the ref, the paths are the difference between its tip and the pushed tip.
 # When it does not (an all-zero remote sha), they are the paths of each commit that no remote-
-# tracking ref has. A diff that cannot be made, because the remote tip is not in this clone, runs
-# the checks.
+# tracking ref of the destination remote (the name in the first argument) has, including a root
+# commit and what a merge changes against each of its parents. A diff that cannot be made, because
+# the remote tip is not in this clone, or a new ref with no remote name to find the baseline from,
+# runs the checks.
+#
+# Paths are read NUL-delimited, so a name with non-ASCII bytes or a newline is classified as it is
+# spelled and is never held in a shell variable.
+remote="$1"
+
+# Reads NUL-delimited paths on standard input and exits 1 at the first one that is not prose.
+only_prose_paths() {
+    xargs -0 sh -c '
+        for path; do
+            case "$path" in
+                docs/*|agents/*|*.md|LICENSE|.github/CODEOWNERS) ;;
+                *) exit 1 ;;
+            esac
+        done
+    ' sh
+}
+
+# Stands in for the paths of a diff that failed: a name that is not prose.
+diff_failed() {
+    printf 'pre-push-checks: git failed\0'
+}
+
 only_prose=1
 saw_ref=0
-changed=""
 while read -r local_ref local_sha remote_ref remote_sha; do
     saw_ref=1
     case "$local_sha" in
@@ -40,40 +66,33 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     esac
     case "$remote_sha" in
         *[!0]*)
-            if ! paths="$(git diff --name-only --no-renames "$remote_sha" "$local_sha" </dev/null)"; then
+            if ! {
+                git diff --name-only -z --no-renames "$remote_sha" "$local_sha" </dev/null ||
+                    diff_failed
+            } | only_prose_paths; then
                 only_prose=0
-                paths=""
             fi
             ;;
         *)
-            paths=""
-            if ! commits="$(git rev-list "$local_sha" --not --remotes </dev/null)"; then
+            if [ -z "$remote" ]; then
                 only_prose=0
-                commits=""
+            elif ! {
+                commits="$(git rev-list "$local_sha" --not --remotes="$remote" </dev/null)" ||
+                    diff_failed
+                for commit in $commits; do
+                    git diff-tree --root -m --no-commit-id --name-only -r -z --no-renames \
+                        "$commit" </dev/null || diff_failed
+                done
+            } | only_prose_paths; then
+                only_prose=0
             fi
-            for commit in $commits; do
-                one="$(git diff-tree --no-commit-id --name-only -r --no-renames "$commit" </dev/null)"
-                paths="$paths
-$one"
-            done
             ;;
     esac
-    changed="$changed
-$paths"
 done
 
 if [ "$saw_ref" = 0 ]; then
     only_prose=0
 fi
-while IFS= read -r path; do
-    case "$path" in
-        "") ;;
-        docs/*|agents/*|*.md|LICENSE|.github/CODEOWNERS) ;;
-        *) only_prose=0; break ;;
-    esac
-done <<EOF
-$changed
-EOF
 if [ "$only_prose" = 1 ]; then
     exit 0
 fi

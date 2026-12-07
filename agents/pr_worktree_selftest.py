@@ -1182,11 +1182,11 @@ PRE_PUSH_CHECKS = HERE.parent / ".githooks" / "pre-push-checks"
 PRE_COMMIT = HERE.parent / ".githooks" / "pre-commit"
 
 
-def a_push_of(root, paths, remote=True):
+def a_push_of(root, paths, remote=True, raw_paths=()):
     """A clone with a first commit, a second commit that adds `paths`, and the stdin lines for pushing the second.
 
     Returns the clone, a directory whose `cargo` appends its arguments to `cargo.log` (and fails when
-    `fail` exists there), and the stdin the pre-push hook would give. `remote` False makes a new
+    `fail` or `fail-<subcommand>` exists there), and the stdin the pre-push hook would give. `remote` False makes a new
     branch: the remote sha is all zeros and a remote-tracking ref holds the first commit."""
     clone = a_plain_clone(root)
     first = git("rev-parse", "HEAD", cwd=clone)
@@ -1194,13 +1194,22 @@ def a_push_of(root, paths, remote=True):
         (clone / path).parent.mkdir(parents=True, exist_ok=True)
         (clone / path).write_text("two\n")
         git("add", path, cwd=clone)
+    for raw in raw_paths:
+        # `raw` is bytes: a name that is not UTF-8 cannot be written through a str path.
+        full = os.path.join(os.fsencode(clone), raw)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as handle:
+            handle.write(b"two\n")
+    if raw_paths:
+        git("add", "-A", cwd=clone)
     git("commit", "-q", "-m", "two", cwd=clone)
     second = git("rev-parse", "HEAD", cwd=clone)
     bin = root / "bin"
     bin.mkdir()
     cargo = bin / "cargo"
     cargo.write_text(
-        '#!/bin/sh\necho "$*" >> "$(dirname "$0")/cargo.log"\n[ ! -e "$(dirname "$0")/fail" ]\n'
+        '#!/bin/sh\necho "$*" >> "$(dirname "$0")/cargo.log"\n'
+        '[ ! -e "$(dirname "$0")/fail" ] && [ ! -e "$(dirname "$0")/fail-$1" ]\n'
     )
     cargo.chmod(0o755)
     if remote:
@@ -1211,10 +1220,12 @@ def a_push_of(root, paths, remote=True):
     return clone, bin, stdin
 
 
-def run_the_pre_push_checks(clone, bin, stdin):
+def run_the_pre_push_checks(clone, bin, stdin, remote="origin"):
+    """Runs the script as a pre-push hook does: the remote's name and URL are its arguments."""
     env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+    args = [remote, f"https://example.invalid/{remote}.git"] if remote else []
     return subprocess.run(
-        [str(PRE_PUSH_CHECKS)], cwd=clone, env=env, input=stdin, capture_output=True, text=True
+        [str(PRE_PUSH_CHECKS), *args], cwd=clone, env=env, input=stdin, capture_output=True, text=True
     )
 
 
@@ -1253,11 +1264,99 @@ def test_a_push_of_rust_runs_fmt_and_clippy_and_a_push_of_only_prose_runs_neithe
 def test_a_failing_fmt_or_clippy_makes_the_push_checks_exit_1_and_name_the_script():
     with tempfile.TemporaryDirectory() as tmp:
         clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
-        (bin / "fail").write_text("")
+        (bin / "fail-fmt").write_text("")
         done = run_the_pre_push_checks(clone, bin, stdin)
         assert done.returncode == 1, done.returncode
         assert "pre-push-checks: formatting" in done.stderr, done.stderr
         assert len(cargo_calls(bin)) == 1, "clippy does not run after fmt fails"
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        (bin / "fail-clippy").write_text("")
+        done = run_the_pre_push_checks(clone, bin, stdin)
+        assert done.returncode == 1, done.returncode
+        assert "pre-push-checks: clippy" in done.stderr, done.stderr
+        assert "pre-push-checks: formatting" not in done.stderr, done.stderr
+        calls = cargo_calls(bin)
+        assert len(calls) == 2 and calls[0].startswith("fmt") and calls[1].startswith("clippy"), calls
+
+
+def test_a_new_branch_is_measured_against_the_destination_remote_and_runs_the_checks_when_it_is_unnamed():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote=False)
+        second = stdin.split()[1]
+        git("update-ref", "refs/remotes/upstream/main", second, cwd=clone)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="origin")
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, (
+            "a Rust commit another remote tracks is new to the destination",
+            cargo_calls(bin),
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote=False)
+        second = stdin.split()[1]
+        git("update-ref", "refs/remotes/upstream/main", second, cwd=clone)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="upstream")
+        assert done.returncode == 0 and cargo_calls(bin) == [], cargo_calls(bin)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="")
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, "no remote name: no baseline"
+
+
+def test_a_new_branch_scans_a_root_commit_and_what_a_merge_changes():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        git("checkout", "-q", "--orphan", "fresh", cwd=clone)
+        git("rm", "-rfq", ".", cwd=clone)
+        (clone / "crates").mkdir()
+        (clone / "crates" / "x.rs").write_text("x\n")
+        git("add", "crates/x.rs", cwd=clone)
+        git("commit", "-q", "-m", "root", cwd=clone)
+        root_sha = git("rev-parse", "HEAD", cwd=clone)
+        pushed = f"refs/heads/fresh {root_sha} refs/heads/fresh {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a root commit", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        first = git("rev-parse", "refs/remotes/origin/main", cwd=clone)
+        git("checkout", "-q", "-b", "side", first, cwd=clone)
+        (clone / "docs" / "b.md").write_text("b\n")
+        git("add", "docs/b.md", cwd=clone)
+        git("commit", "-q", "-m", "side", cwd=clone)
+        git("checkout", "-q", "main", cwd=clone)
+        git("merge", "-q", "--no-ff", "--no-commit", "side", cwd=clone)
+        (clone / "crates").mkdir()
+        (clone / "crates" / "evil.rs").write_text("x\n")
+        git("add", "crates/evil.rs", cwd=clone)
+        git("commit", "-q", "-m", "merge", cwd=clone)
+        merged = git("rev-parse", "HEAD", cwd=clone)
+        pushed = f"refs/heads/topic {merged} refs/heads/topic {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a merge", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        pushed = f"refs/heads/topic {'f' * 40} refs/heads/topic {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a failed rev-list", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"])
+        pushed = f"refs/heads/main {'f' * 40} refs/heads/main {stdin.split()[3]}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a failed diff", cargo_calls(bin))
+
+
+def test_a_docs_name_that_is_not_utf8_or_holds_a_replacement_character_is_still_prose():
+    if not sys.platform.startswith("linux"):
+        return  # other file systems refuse or rewrite a name that is not UTF-8
+    raws = [b"docs/caf\xe9.md", "docs/caf\ufffd.md".encode()]
+    for remote in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(Path(tmp).resolve(), [], remote, raw_paths=raws)
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            assert done.returncode == 0 and cargo_calls(bin) == [], (remote, done.stderr, cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), [], True, raw_paths=raws + [b"crates/caf\xe9.rs"])
+        run_the_pre_push_checks(clone, bin, stdin)
+        assert len(cargo_calls(bin)) == 2, "a Rust file with the same kind of name is not skipped"
 
 
 def test_a_commit_runs_no_cargo_command_and_the_checks_are_tracked_executable_scripts():
