@@ -12406,7 +12406,6 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         record: record
             .filter(|_| {
                 policy.may_remember(plan)
-                    && !private_value
                     && requested.is_empty()
                     && !lent_a_kept_scope
                     && !unconfined
@@ -12584,7 +12583,6 @@ fn remember_the_answer<S: Sink>(
     // the store, for the mode that adds nothing to the state directory. The scope answer of
     // RUN-20 is asked of the table again by `scope_to_record`.
     if policy.may_remember(plan)
-        && !policy.names_a_private_value(plan)
         && requested.is_empty()
         && !lent_a_kept_scope
         && !unconfined
