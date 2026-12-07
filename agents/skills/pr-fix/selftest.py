@@ -576,6 +576,8 @@ def test_review_threads_are_read_page_by_page_until_none_is_left():
 
     def fake(*args, **kwargs):
         after = [one.split("=", 1)[1] for one in args if one.startswith("after=")]
+        expected = [[], ["c1"]][len(asked)] if len(asked) < 2 else None
+        assert after == expected, f"request {len(asked) + 1} asked for after={after}, expected {expected}"
         asked.append(after)
         return pages[after[0] if after else None]
 
@@ -596,6 +598,7 @@ def test_a_next_page_with_no_cursor_leaves_the_list_marked_partial():
     calls = []
 
     def fake(*args, **kwargs):
+        assert not calls, "no cursor, so no second request"
         calls.append(args)
         return SimpleNamespace(stdout=json.dumps(data), returncode=0)
 
