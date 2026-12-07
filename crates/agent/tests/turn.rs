@@ -112893,7 +112893,7 @@ fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again()
     let scratch = Scratch::new("download-redirect-second-hop");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    let Some((landing, _landed)) =
+    let Some((landing, landed)) =
         serve_a_page_on_the_second_loopback(moved_to("https://sentinel-second-hop.test/further"))
     else {
         eprintln!(
@@ -112933,6 +112933,13 @@ fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again()
     assert!(
         !scratch.path.join("data.bin").exists(),
         "a hop refused on the retry still wrote something"
+    );
+    let request = landed
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the retry did not reach the host the first hop was approved for");
+    assert!(
+        request.contains("/asset"),
+        "the retry did not ask for the path the redirect approved: {request}"
     );
 
     let _first = received.recv().expect("first request");
