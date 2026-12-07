@@ -873,10 +873,11 @@ mod tests {
             classified: Default::default(),
             may_keep_host: false,
         };
-        let marked = rendered_fetch(&request(true));
-        let unmarked = rendered_fetch(&request(false));
-        assert!(marked.contains("registered as private"), "{marked}");
-        assert!(!unmarked.contains("registered as private"), "{unmarked}");
+        let sentence = words(t!(fetch_private_value));
+        let (marked, _) = fetch_screen(&request(true), (160, 24), 0);
+        let (unmarked, _) = fetch_screen(&request(false), (160, 24), 0);
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
     }
 
     /// A connection to `[::ffff:169.254.169.254]` goes to the metadata address, so its prompt says

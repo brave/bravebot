@@ -1350,10 +1350,11 @@ mod tests {
             private_value: true,
             ..a_compiled_run()
         };
-        let marked = whole_run_screen(&marked);
-        let unmarked = whole_run_screen(&a_compiled_run());
-        assert!(marked.contains("registered as private"), "{marked}");
-        assert!(!unmarked.contains("registered as private"), "{unmarked}");
+        let sentence = words(t!(run_private_value));
+        let (marked, _) = run_screen(&marked, (160, 90), 0, &mut RowsShown::default());
+        let (unmarked, _) = run_screen(&a_compiled_run(), (160, 90), 0, &mut RowsShown::default());
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
     }
 
     /// A reviewer has to see the argv, the binary behind each name, and where it will run. All
