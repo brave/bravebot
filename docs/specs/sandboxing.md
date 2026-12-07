@@ -5473,8 +5473,10 @@ file. A new spawn that looks a name up through
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
 
-  The generic table also removes the four `OPENSSL_` names from this start, for the `ssh` that
-  `git` starts for an `ssh://` source ([PLUGIN-3](plugins.md#PLUGIN-3)).
+  The generic table also applies to the four `OPENSSL_` names in this start, for the `ssh` that
+  `git` starts for an `ssh://` source ([PLUGIN-3](plugins.md#PLUGIN-3)). As in the generic rule,
+  the start removes each one only when its value fails the check, so a directory value the program
+  may be left to run stays.
 
   `GIT_SSL_*` name a certificate or a key and no program, so they are left as set. The start removes
   `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
