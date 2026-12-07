@@ -980,6 +980,9 @@ fn server_call(alias: &str, tool: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum FetchReason {
+    /// The URL carries a value the person registered as private, which no rule or kept host
+    /// answers for (CRED-27).
+    PrivateValue,
     Ruled(crate::permissions::Ruling),
     /// The person kept the host for the session, and the planner's context is public (FETCH-3).
     KeptForTheSession,
@@ -997,6 +1000,7 @@ impl FetchReason {
     ))]
     fn asks(self) -> bool {
         match self {
+            Self::PrivateValue => true,
             Self::Ruled(ruling) => {
                 let fetch_allowed = ruling == crate::permissions::Ruling::Allow;
                 !fetch_allowed
@@ -1009,17 +1013,23 @@ impl FetchReason {
 
 /// The question that decides whether a fetch from a host is put to a person: a rule about the
 /// host, then a host the person kept for the session, read only while the planner's context is
-/// public, and where neither answers, the default question. A `deny` rule has refused the fetch
-/// before this is asked ([`Policy::before_fetch_rules`]).
+/// public, and where neither answers, the default question. A URL carrying a value the person
+/// registered as private is read first, before any rule or kept host, since neither was given
+/// knowing the URL would carry it (CRED-27). A `deny` rule has refused the fetch before this is
+/// asked ([`Policy::before_fetch_rules`]).
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        crate::spec::fetch_reason_is_sound(rule, kept, public_context, r),
+        crate::spec::fetch_reason_is_sound(rule, kept, public_context, private_value, r),
 ))]
 fn fetch_reason(
     rule: crate::permissions::Decision,
     kept: bool,
     public_context: bool,
+    private_value: bool,
 ) -> FetchReason {
+    if private_value {
+        return FetchReason::PrivateValue;
+    }
     if let crate::permissions::Decision::Ruled(ruling) = rule {
         // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
         let ruled = FetchReason::Ruled(ruling);
@@ -1255,6 +1265,8 @@ fn describe_the_answers(asked: &crate::ask::Series, answers: &[Answer]) -> Strin
     reason = "each flag is a separate fact about the line, and run_reason reads each on its own"
 )]
 pub(crate) struct RunFacts {
+    /// The line carries a value the person registered as private (CRED-27).
+    pub(crate) private_value: bool,
     /// Private input is fed to a program (RUN-6).
     pub(crate) releases_private: bool,
     /// The planner asked for a credential scope or a toolchain list, or a stage is lent a scope a
@@ -1285,6 +1297,9 @@ pub(crate) struct RunFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum RunReason {
+    /// The line carries a value the person registered as private, which no rule, vouched entry,
+    /// remembered line or trust of the directory answers for (CRED-27).
+    PrivateValue,
     Private,
     Requested,
     Writes,
@@ -1307,7 +1322,8 @@ impl RunReason {
     ))]
     fn asks(self) -> bool {
         match self {
-            Self::Private
+            Self::PrivateValue
+            | Self::Private
             | Self::Requested
             | Self::Writes
             | Self::OutsideRoot
@@ -1325,7 +1341,8 @@ impl RunReason {
 
 /// The question that decides whether a line is put to a person, in the order they are asked.
 ///
-/// Private input, a requested scope, a write, another tree and an assignment are asked about
+/// A registered private value is asked about before everything else (CRED-27). Private input, a
+/// requested scope, a write, another tree and an assignment are asked about
 /// before any rule is read, since a rule is matched against programs and arguments and none of
 /// those is in either. A rule is read before the audited table and before any standing answer,
 /// so an `ask` rule is not overturned by one. A fed reference is asked about past the rules and
@@ -1335,6 +1352,9 @@ impl RunReason {
         crate::spec::run_reason_is_sound(facts, r),
 ))]
 fn run_reason(facts: RunFacts) -> RunReason {
+    if facts.private_value {
+        return RunReason::PrivateValue;
+    }
     if facts.releases_private {
         return RunReason::Private;
     }
@@ -2135,23 +2155,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// session at the fetch prompt (FETCH-3). It is asked of the host the parser read out of the
     /// URL and of nothing else, and only where no rule decided.
     pub fn fetch_needs_approval_keeping(&mut self, url: &str, kept: &dyn Fn(&str) -> bool) -> bool {
-        // Before a rule or a kept host is read, for the reason a run line's is: neither was given
-        // knowing the URL would carry a value the person registered as private (CRED-27).
-        if self.fetch_names_a_private_value(url) {
-            self.allow(
-                "approval",
-                "the url carries a value the person registered as private, which no rule, kept \
-                 host or mode answers for, asking"
-                    .to_string(),
-            );
-            return true;
-        }
+        // Read before a rule or a kept host, which `fetch_reason` does: neither was given knowing
+        // the URL would carry a value the person registered as private (CRED-27).
+        let private_value = self.fetch_names_a_private_value(url);
         let Some(host) = crate::url::host_of(url) else {
             // Nothing to ask about yet. The fetch fails on the URL itself further down, and
             // asking about a URL with no host would put a question nobody can answer.
             self.allow(
                 "approval",
-                "the url names no host, leaving nothing to approve".to_string(),
+                if private_value {
+                    "the url carries a value the person registered as private, which no rule, \
+                     kept host or mode answers for, asking"
+                } else {
+                    "the url names no host, leaving nothing to approve"
+                }
+                .to_string(),
             );
             return true;
         };
@@ -2160,9 +2178,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             self.permissions.for_host(&host),
             kept(&host),
             self.context_label().is_public(),
+            private_value,
         );
         let needed = reason.asks();
         let said = match reason {
+            FetchReason::PrivateValue => "the url carries a value the person registered as \
+                 private, which no rule, kept host or mode answers for, asking"
+                .to_string(),
             FetchReason::Ruled(ruling) => format!(
                 "a rule in the settings file says {ruling} for {host}, {}",
                 if needed { "asking" } else { "no prompt" }
@@ -9862,12 +9884,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         containment: Containment,
     ) -> bool {
         self.answered_by_directory_trust = false;
-        if self.asks_about_a_private_value(plan) {
-            return true;
-        }
         let at_root = self.runs_at_the_root(plan);
         let vouched = self.every_step_vouched(plan);
         let facts = RunFacts {
+            private_value: self.names_a_private_value(plan),
             releases_private: plan.releases_private(),
             requested: !requested.is_empty() || !remembered.is_empty(),
             writes: !plan.writes.is_empty(),
@@ -9891,6 +9911,11 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             self.answered_by_directory_trust = true;
         }
         let said = match reason {
+            RunReason::PrivateValue => {
+                "the line carries a value the person registered as private, which no vouched \
+                 entry, remembered line, rule or mode answers for, asking"
+                    .to_string()
+            }
             RunReason::Private => {
                 "private input into a program, which releases it past this policy, asking"
                     .to_string()
@@ -9961,22 +9986,6 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         };
         self.allow("approval", said);
         reason.asks()
-    }
-
-    /// Whether this line is asked about for carrying a value the person registered as private,
-    /// which is decided before any vouch, record, rule or trust of the directory is read: none of
-    /// them was given knowing the line would carry it (CRED-27). Records the reason when it asks.
-    fn asks_about_a_private_value(&mut self, plan: &crate::command::Plan) -> bool {
-        let carried = self.names_a_private_value(plan);
-        if carried {
-            self.allow(
-                "approval",
-                "the line carries a value the person registered as private, which no vouched \
-                 entry, remembered line, rule or mode answers for, asking"
-                    .to_string(),
-            );
-        }
-        carried
     }
 
     /// Whether this line carries a value the person registered as private (CRED-27).

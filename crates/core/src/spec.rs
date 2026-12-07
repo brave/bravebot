@@ -251,7 +251,9 @@ pub(crate) open spec fn reason_asks(reason: RunReason) -> bool {
 
 /// What deciding whether to ask has to hold, whatever order the questions are asked in.
 ///
-/// Private input, a requested scope, a write and an assignment are asked about every time, and so
+/// A line carrying a value the person registered as private is asked about whatever a rule, a vouch,
+/// a remembered line or the trust of the directory says (CRED-27). Private input, a requested scope,
+/// a write and an assignment are asked about every time, and so
 /// is a line outside the root that no entry names (RUN-5, RUN-6, RUN-8, SANDBOX-26). A line goes
 /// unasked only on an answer that covers it: an `allow` rule, a proof from the audited table, the
 /// person's trust of the directory, a vouch, or a remembered line. An `ask` or `deny` rule is
@@ -259,6 +261,7 @@ pub(crate) open spec fn reason_asks(reason: RunReason) -> bool {
 /// or the directory, none of which records what was fed (RUN-3).
 pub(crate) open spec fn run_reason_is_sound(facts: RunFacts, reason: RunReason) -> bool {
     let RunFacts {
+        private_value,
         releases_private,
         requested,
         writes,
@@ -272,8 +275,8 @@ pub(crate) open spec fn run_reason_is_sound(facts: RunFacts, reason: RunReason) 
         remembered,
     } = facts;
     let unasked = !reason_asks(reason);
-    (releases_private || requested || writes || assignment || (!at_root && !vouched)
-        ==> !unasked)
+    (private_value || releases_private || requested || writes || assignment || (!at_root
+        && !vouched) ==> !unasked)
         && (rule == Decision::Ruled(Ruling::Ask) || rule == Decision::Ruled(Ruling::Deny)
         ==> !unasked)
         && (unasked ==> match reason {
@@ -1242,6 +1245,7 @@ pub open spec fn shown_to_the_planner(label: Label, picture: bool) -> bool {
 
 pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
     match reason {
+        FetchReason::PrivateValue => true,
         FetchReason::Ruled(ruling) => ruling != Ruling::Allow,
         FetchReason::KeptForTheSession => false,
         FetchReason::KeptButPrivate | FetchReason::Unanswered => true,
@@ -1251,19 +1255,26 @@ pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
 /// A fetch goes unasked only on an `allow` rule for its host, or where no rule matched, on the
 /// person having kept the host for the session while the planner's context is public. An `ask`
 /// rule is never overturned by a kept host, and a private context is always asked about where no
-/// rule allows (FETCH-2, FETCH-3).
+/// rule allows (FETCH-2, FETCH-3). A URL carrying a value the person registered as private is
+/// asked about whatever a rule or a kept host says (CRED-27).
 pub(crate) open spec fn fetch_reason_is_sound(
     rule: Decision,
     kept: bool,
     public_context: bool,
+    private_value: bool,
     reason: FetchReason,
 ) -> bool {
-    (!fetch_reason_asks(reason) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule
-        == Decision::Unmatched && kept && public_context))) && match reason {
-        FetchReason::Ruled(ruling) => rule == Decision::Ruled(ruling),
-        FetchReason::KeptForTheSession => rule == Decision::Unmatched && kept && public_context,
-        FetchReason::KeptButPrivate => rule == Decision::Unmatched && kept && !public_context,
-        FetchReason::Unanswered => rule == Decision::Unmatched && !kept,
+    (private_value ==> fetch_reason_asks(reason)) && (!private_value ==> (!fetch_reason_asks(
+        reason,
+    ) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule == Decision::Unmatched && kept
+        && public_context)))) && match reason {
+        FetchReason::PrivateValue => private_value,
+        FetchReason::Ruled(ruling) => !private_value && rule == Decision::Ruled(ruling),
+        FetchReason::KeptForTheSession => !private_value && rule == Decision::Unmatched && kept
+            && public_context,
+        FetchReason::KeptButPrivate => !private_value && rule == Decision::Unmatched && kept
+            && !public_context,
+        FetchReason::Unanswered => !private_value && rule == Decision::Unmatched && !kept,
     }
 }
 
