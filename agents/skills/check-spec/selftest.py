@@ -2744,6 +2744,24 @@ CASES += [
         "guard-site-count",
     ),
     (
+        "a field pin saved with Windows separators still matches an unchanged site",
+        lambda root: (guard_a_field()(root), edit_spec(root, "crates/demo/src/lib.rs: 2", "crates\\demo\\src\\lib.rs: 2")),
+        None,
+    ),
+    (
+        "a field pin saved with Windows separators that is too low reports the count",
+        lambda root: (guard_a_field()(root), edit_spec(root, "crates/demo/src/lib.rs: 2", "crates\\demo\\src\\lib.rs: 1")),
+        "guard-site-count",
+    ),
+    (
+        "a field pin written in both separator spellings is a duplicate",
+        lambda root: (
+            guard_a_field()(root),
+            edit_spec(root, "      - crates/demo/src/lib.rs: 2\n", "      - crates/demo/src/lib.rs: 2\n      - crates\\demo\\src\\lib.rs: 2\n"),
+        ),
+        "guard-sites-malformed",
+    ),
+    (
         "a guarded field that no struct declares",
         guard_a_field(symbol="Holder::gone"),
         "guard-missing",

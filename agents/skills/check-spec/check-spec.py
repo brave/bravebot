@@ -1582,11 +1582,17 @@ def check_allowlist(spec, symbol, listed, sites):
 
     allowed = {}
     unusable = set()
+    present = {path for path, _, _, _ in sites}
     for item in listed:
         head, separator, tail = item.rpartition(":")
         # With no separator the whole item is the path and the count is missing, rather than
         # the other way round, so that the file below is still recognised as one that was named.
         path, count = (head.strip(), tail.strip()) if separator else (item.strip(), "")
+        # A pin saved with Windows separators names the same file as its slash-separated form.
+        # Only a path that is not a file of the tree as written is read that way, so a POSIX name
+        # that holds a backslash still matches itself. Duplicates are looked for after this.
+        if "\\" in path and path not in present:
+            path = path.replace("\\", "/")
         problem = None
         if not path or not count.isdigit():
             problem = "is not `path: count`"
@@ -1776,7 +1782,7 @@ def watched(spec):
         pattern
         for pattern in list(spec.governs)
         + [
-            item.rpartition(":")[0].strip()
+            item.rpartition(":")[0].strip().replace("\\", "/")
             for sites in spec.allowlists.values()
             if isinstance(sites, list)
             for item in sites
