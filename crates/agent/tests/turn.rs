@@ -77668,17 +77668,17 @@ fn serve_a_page_on_the_second_loopback_multi(
         while let Ok((mut stream, _)) = listener.accept() {
             let mut reader = BufReader::new(stream.try_clone().expect("clone"));
             let mut head = String::new();
-            let _ = reader.read_line(&mut head);
+            reader.read_line(&mut head).ok();
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
                     break;
                 }
             }
-            let _ = sender.send(head);
+            sender.send(head).ok();
             let reply = replies.next().unwrap_or_else(out_of_script);
-            let _ = stream.write_all(reply.as_bytes());
-            let _ = stream.flush();
+            stream.write_all(reply.as_bytes()).ok();
+            stream.flush().ok();
         }
     });
     Some((format!("http://127.0.0.2:{port}"), receiver))
