@@ -12440,11 +12440,13 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
             .map(|confinement| confinement.describe(&plan.steps())),
         // Offered only for a line that asked for something to remember, in a session with a
         // state directory, a session to key the answer to and a mode that may add to that
-        // directory. The path is what the prompt shows, for the reason `record` is.
+        // directory. The path is what the prompt shows, for the reason `record` is. Not for a
+        // line naming a registered private value: a grant copies the first argument of a stage
+        // as its operation, and that text may be the registered value.
         reach_record: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to())
+            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to() && !private_value)
             .map(|(home, _)| crate::reach::Store::new(home).path().to_path_buf()),
         unconfined,
         // Offered where the answer can be written down, for the reason `reach_record` is: a
@@ -12511,6 +12513,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     if let (Some(lasting), Some(home), Some(session)) =
         (answer.remember_reach, tools.home, tools.remembering)
         && !requested.is_empty()
+        && !private_value
     {
         let scopes = request.requested_credential_scopes();
         crate::reach::keep_requested(
