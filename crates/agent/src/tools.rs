@@ -12449,11 +12449,13 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
             .map(|(home, _)| crate::reach::Store::new(home).path().to_path_buf()),
         unconfined,
         // Offered where the answer can be written down, for the reason `reach_record` is: a
-        // choice the next session forgets is a question asked again on every push.
+        // choice the next session forgets is a question asked again on every push. Not for a
+        // line naming a registered private value: the choice writes the destination's host and
+        // owner to the reach store, and that text may be the registered value.
         key_choice: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| crate::reach::may_be_added_to())
+            .filter(|_| crate::reach::may_be_added_to() && !private_value)
             .zip(confinement.as_ref())
             .and_then(|((home, _), confinement)| {
                 confinement.key_choice(&plan.steps(), crate::reach::Store::new(home).path())
