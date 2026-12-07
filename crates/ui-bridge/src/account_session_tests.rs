@@ -530,12 +530,12 @@ fn a_session_opens_with_the_level_recorded_for_its_project() {
 /// `model` key of the person's own file, and a turn naming a model asks for that one (BACKEND-11).
 /// The regression it rejects is a handler that falls back from the request to the configured model,
 /// which is what every desktop turn naming no model did before the bridge read the pick.
-#[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(
     clippy::let_underscore_must_use,
     reason = "the gateway answers a turn already cancelled, so a failed read or write is no fault"
 )]
+#[test]
 fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
     if !profile::in_isolated_profile() {
         return;
@@ -623,8 +623,8 @@ fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
 /// In-process, because the record is written where the profile's sessions are read, and the
 /// binary-driven tests in `tests/model_pick.rs` run a program whose home they cannot write records
 /// into by the same path.
-#[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
 fn a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside() {
     if !profile::in_isolated_profile() {
         return;
