@@ -816,8 +816,15 @@ mod tests {
             eprintln!("skipped: powershell is absent");
             return;
         };
-        let base = scratch_dir("powershell-real-run");
-        let _ = std::fs::remove_dir_all(&base);
+        // One directory for this invocation, removed when the guard drops, so two runs from the
+        // same checkout do not remove each other's module or marker.
+        let root = crate::testutil::scratch_root::scratch_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let guard = tempfile::Builder::new()
+            .prefix("powershell-real-run-")
+            .tempdir_in(&root)
+            .unwrap();
+        let base = guard.path().to_path_buf();
         let modules = base.join("modules");
         let module = modules.join("Marker3808");
         std::fs::create_dir_all(&module).unwrap();
@@ -883,7 +890,6 @@ mod tests {
         );
         assert!(!checked.status.success(), "{checked:?}");
         assert!(!marker.exists(), "the module ran through the checked start");
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// SANDBOX-30. The list is given to the program the lookup resolved to, which on Windows keeps
