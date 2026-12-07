@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ArgumentError, InputRefusedError, ProcessError, startSession, type QuestionEvent, type Session, type SessionOptions, type Turn } from '../src/index.js'
+import { ArgumentError, InputRefusedError, ProcessError, Session, startSession, type QuestionEvent, type RunResult, type SessionOptions, type Turn } from '../src/index.js'
+import type { Handlers, Running } from '../src/process.js'
 import { fake } from './support/fake.js'
 import { processGone, within } from './support/wait.js'
 
@@ -230,12 +231,34 @@ test('a prompt the command line refuses rejects with its reason, and a later pro
   })
 })
 
-test('a refusal and the result of the next turn written together go to the right prompts', async () => {
+test('a refusal and the result of the next turn dispatched in one callback go to the right prompts', async () => {
+  // The session is given a process whose messages the test delivers itself, one after the other with
+  // no turn of the event loop between them, as one chunk of output is delivered, so the order does
+  // not depend on how a pipe splits what a process writes.
+  const started: { handlers?: Handlers } = {}
+  const running: Running = { write: () => true, endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
+  const session = new Session({}, (_args, _options, given) => {
+    started.handlers = given
+    return running
+  })
+  const first = session.prompt('first')
+  const second = session.prompt('second')
+  const handlers = started.handlers
+  assert.ok(handlers, 'the session started its process')
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 1, reason: 'bad_field' } })
+  handlers.message({ type: 'result', result: { ok: true, status: 0, reply: 'second' } as unknown as RunResult })
+  await assert.rejects(within(first, 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 1)
+  const turn = await within(second, 'the second turn')
+  assert.equal(turn.result.reply, 'second', 'the result went to the prompt that was not refused')
+})
+
+test('a refusal and the result of the next turn written together by a process go to the right prompts', async () => {
   await withFake('refuse-then-result', async (stand) => {
     const session = open({ command: stand.command, env: stand.env })
     const first = session.prompt('first')
     const second = session.prompt('second')
-    // The stand-in writes both in one chunk, so the refusal and the result are dispatched in one callback.
+    // The stand-in writes both in one write. A pipe may deliver them in two chunks, which this also accepts;
+    // the test above holds the case of one callback.
     await assert.rejects(within(first, 'the refusal'), InputRefusedError)
     const turn = await within(second, 'the second turn')
     assert.equal(turn.result.reply, 'second')

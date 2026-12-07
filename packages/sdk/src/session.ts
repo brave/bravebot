@@ -25,9 +25,13 @@ export class Session {
   #inputClosed = false
   #lines = 0
 
-  constructor(options: SessionOptions) {
+  /**
+   * `begin` starts the process. It is `start`, and is a parameter so a test can give the session a
+   * process whose output it delivers itself.
+   */
+  constructor(options: SessionOptions, begin: typeof start = start) {
     this.#options = options
-    this.#running = start(sessionArguments(options), options, {
+    this.#running = begin(sessionArguments(options), options, {
       message: (message) => {
         if (message.type === 'result') {
           this.#turns.push({ events: this.#events, result: message.result })
