@@ -890,6 +890,14 @@ if (primary) app.whenReady().then(() => {
         return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }
       }
     }
+    // A rename by handle names no directory. One by directory and id rewrites a stored record there,
+    // so it is held to the same folders as a delete.
+    if (method === 'session.rename') {
+      const directory = (params as { directory?: unknown } | null)?.directory
+      if (directory !== undefined && directory !== null && !mayOpenSessionIn(directory)) {
+        return { error: { code: 'bad_request', message: 'that is not a folder this app offered' } }
+      }
+    }
     // A bot's chat runs under the bot's own definition, so no other is picked there (ADDRESS-3).
     if (method === 'session.agent') {
       const refused = await refusedAgentPick(summonServices(), params)

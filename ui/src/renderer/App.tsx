@@ -87,6 +87,9 @@ import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
 
+/** A conversation to rename: a row's summary, or the open chat named by its handle. */
+type Renaming = { id: string | null; directory: string; title: string; handle?: string }
+
 export function App(): React.JSX.Element {
   /** Settings take the place of the chat view while open; which page was last open is kept. */
   const [settings, setSettings] = useState(false)
@@ -630,16 +633,22 @@ export function App(): React.JSX.Element {
     } catch (error) { setProblem(String(error)) }
   }, [closeHandles, refresh, readForks, readBots, readSummons])
 
-  // The conversation whose row asked for a new name, while the rename dialog is up.
-  const [renaming, setRenaming] = useState<SessionSummary | null>(null)
+  /**
+   * The conversation a row, a right-click or the app menu asked to rename, while the rename dialog
+   * is up. The app menu names the open chat by its handle, since a chat with no turn yet has no id.
+   */
+  const [renaming, setRenaming] = useState<Renaming | null>(null)
   /**
    * Give a conversation a new name. A conversation the window has open is renamed through its
    * handle, so a rename during a turn is written when the turn saves. One it does not have open is
    * renamed by directory and id, which the bridge refuses while another process holds the record.
    */
-  const renameConversation = useCallback(async (summary: SessionSummary, name: string) => {
-    const open = [...openedLives.current.values()].find((item) => item.summary.id === summary.id && item.summary.directory === summary.directory)
+  const renameConversation = useCallback(async (summary: Renaming, name: string) => {
+    const open = summary.handle !== undefined
+      ? openedLives.current.get(summary.handle)
+      : [...openedLives.current.values()].find((item) => summary.id !== null && item.summary.id === summary.id && item.summary.directory === summary.directory)
     try {
+      if (!open && summary.id === null) throw new Error('That chat is no longer open.')
       const { title } = open
         ? await call<RenamedSession>('session.rename', { session: open.handle, name })
         : await call<RenamedSession>('session.rename', { directory: summary.directory, id: summary.id, name })
@@ -1175,6 +1184,10 @@ export function App(): React.JSX.Element {
     },
     changelog: () => void changelog(),
     note: askNote,
+    rename: () => {
+      const open = liveRef.current
+      if (open) setRenaming({ handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: open.summary.title })
+    },
     planTask: askPlan,
     compact: askCompact,
     handoff: askHandoff,
@@ -1189,6 +1202,10 @@ export function App(): React.JSX.Element {
     openSession,
     closeNamed,
     copyProjectPath,
+    renameSession: (id) => {
+      const found = sessions.find((session) => session.id === id)
+      if (found) setRenaming(found)
+    },
     stopBackground: (id) => void stopBackground(id),
     copyEntry,
     forkEntry: (id) => void forkFrom(id),
@@ -1481,7 +1498,9 @@ export function App(): React.JSX.Element {
       {projectAction?.kind === 'stats' && <SpendReport directory={projectAction.directory} onClose={leaveProjectAction} />}
       {renaming && (
         <RenameDialog title={renaming.title}
-          running={[...openedLives.current.values()].some((item) => item.running && item.summary.id === renaming.id && item.summary.directory === renaming.directory)}
+          running={renaming.handle !== undefined
+            ? openedLives.current.get(renaming.handle)?.running === true
+            : [...openedLives.current.values()].some((item) => item.running && item.summary.id === renaming.id && item.summary.directory === renaming.directory)}
           onCancel={() => setRenaming(null)} onRename={(name) => renameConversation(renaming, name)} />
       )}
       {noting && live?.handle === noting && (

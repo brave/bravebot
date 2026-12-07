@@ -6,6 +6,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inPlaceModal, loadComponents } from './render-support.mjs'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { buildSync } from 'esbuild'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -39,7 +41,7 @@ const plainButton = {
 
 let bundle
 const components = () => (bundle ??= loadComponents({
-  contents: "export { RenameDialog } from './src/renderer/components/RenameDialog.tsx'\nexport { SessionActions } from './src/renderer/components/Sessions.tsx'",
+  contents: "export { RenameDialog } from './src/renderer/components/RenameDialog.tsx'\nexport { SessionActions } from './src/renderer/components/Sessions.tsx'\nexport { CONTEXT, command, NOTHING_OPEN, isEnabled } from './src/shared/commands.ts'",
 }, [plainButton, inPlaceModal]))
 
 /** The opening tag of the element carrying `data-test="<name>"`. */
@@ -92,4 +94,40 @@ test('a row offers Rename conversation between Pin and Archive, archived or not,
   const item = items.find((each) => each && each.props['data-test'] === 'session-rename')
   item.props.onClick()
   assert.deepEqual(chosen, ['rename'])
+})
+
+test('a right-click on a conversation offers Rename…, and one on a chat a background process holds does not (BG-11)', async () => {
+  const { CONTEXT } = await components()
+  assert.deepEqual(CONTEXT.session.map((each) => [each.id, each.label]), [
+    ['context.session.open', 'Open'],
+    ['context.session.close', 'Close Chat'],
+    ['context.session.copy-path', 'Copy Project Path'],
+    ['context.session.rename', 'Rename…'],
+  ])
+  assert.deepEqual(CONTEXT['session-background'].map((each) => each.id), ['context.session.copy-path', 'context.session.stop-background'])
+})
+
+test('the Chat menu offers Rename Chat… next to Add Note…, on an open chat between turns', async () => {
+  const { command, NOTHING_OPEN, isEnabled } = await components()
+  const rename = command('session.rename')
+  assert.equal(rename.label, 'Rename Chat…')
+  assert.equal(rename.requires, 'forkable')
+  assert.equal(isEnabled(rename.requires, NOTHING_OPEN), false)
+  assert.equal(isEnabled(rename.requires, { ...NOTHING_OPEN, hasSession: true }), true)
+  assert.match(readFileSync('src/main/menu.ts', 'utf8'), /item\('session\.note'\),\s*item\('session\.rename'\)/)
+})
+
+test('the router sends the right-click and the menu item to their rename actions', () => {
+  let listener = null
+  globalThis.window = { bravebot: { onCommand: (handler) => { listener = handler; return () => {} } } }
+  const react = { useRef: (current) => ({ current }), useEffect: (effect) => { effect() } }
+  const source = buildSync({ entryPoints: ['src/renderer/commands.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)((name) => (name === 'react' ? react : require(name)), module, module.exports)
+  const called = []
+  module.exports.useCommandRouter(new Proxy({}, { get: (_, name) => (...args) => called.push([name, ...args]) }))
+  listener('context.session.rename', { kind: 'session', id: 'abc' })
+  listener('session.rename')
+  assert.deepEqual(called, [['renameSession', 'abc'], ['rename']])
+  delete globalThis.window
 })

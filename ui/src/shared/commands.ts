@@ -41,6 +41,7 @@ export type CommandId =
   | 'session.plan'
   | 'turn.rewind'
   | 'session.note'
+  | 'session.rename'
   | 'session.status'
   | 'session.cost'
   | 'session.context'
@@ -215,6 +216,9 @@ export const COMMANDS: readonly Command[] = [
   // Kept on the record and never sent to the model (SESSION-36). Not while a turn runs: the
   // turn holds the record until it ends.
   { id: 'session.note', label: 'Add Note…', requires: 'forkable' },
+  // The desktop's /rename for the open chat. A row's menu and a right-click rename during a turn
+  // too, and then the name is written when the turn saves.
+  { id: 'session.rename', label: 'Rename Chat…', requires: 'forkable' },
   // The desktop's /status, /cost, /context and /request (CMD-8, CMD-15, CMD-19, TRACE-9). Offered
   // while a turn runs: the bridge answers them from a store the turn writes into, not from the
   // state the turn holds (CMD-8). A status asked mid-turn says the rules are held by the turn.
@@ -381,6 +385,7 @@ export type ContextCommandId =
   | 'context.session.open'
   | 'context.session.close'
   | 'context.session.copy-path'
+  | 'context.session.rename'
   | 'context.session.stop-background'
   | 'context.entry.copy'
   | 'context.entry.fork'
@@ -428,7 +433,9 @@ export const CONTEXT: Record<
     { id: 'context.session.open', label: 'Open' },
     { id: 'context.session.close', label: 'Close Chat' },
     { id: 'context.session.copy-path', label: 'Copy Project Path' },
+    { id: 'context.session.rename', label: 'Rename…' },
   ],
+  // No Rename: the background process holds the record, so the bridge refuses it (BG-11).
   'session-background': [
     { id: 'context.session.copy-path', label: 'Copy Project Path' },
     { id: 'context.session.stop-background', label: 'Stop Background Session' },
