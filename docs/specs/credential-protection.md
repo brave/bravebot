@@ -1364,6 +1364,7 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_core::private_values::an_empty_register_finds_nothing`
 `verified-by: bravebot_core::private_values::debug_does_not_print_a_value`
 `verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
+`verified-by: bravebot_core::policy::a_line_loaded_from_the_saved_answers_is_asked_once_its_value_is_registered`
 `verified-by: bravebot_core::policy::a_registered_value_is_found_in_an_assignment_and_not_in_a_matched_name`
 `verified-by: bravebot_core::policy::a_url_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
 `verified-by: bravebot_core::policy::with_nothing_registered_a_value_in_a_line_or_url_asks_nothing_extra`
