@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// A gateway in the person's own settings file with two models, the `model` key naming one of them.
 const A_GATEWAY_AND_ITS_MODEL: &str = r#"{
@@ -76,12 +78,16 @@ fn ask_with(home: &Path, variables: &[(&str, &str)], requests: &[(&str, Value)])
         .collect()
 }
 
+/// How long a request waits for its answer before the test fails.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// One `bravebot-rpc` with `home`, for a test whose later requests name what an earlier one
 /// answered. Ended when dropped.
 struct Rpc {
     child: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
-    stdout: BufReader<std::process::ChildStdout>,
+    /// The lines the program writes, read on a thread of their own so a wait can have a deadline.
+    said: mpsc::Receiver<String>,
     asked: u64,
 }
 
@@ -101,29 +107,46 @@ impl Rpc {
             .spawn()
             .expect("bravebot-rpc starts");
         let stdin = child.stdin.take();
-        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let stdout = child.stdout.take().expect("stdout");
+        let (sender, said) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             child,
             stdin,
-            stdout,
+            said,
             asked: 0,
         }
     }
 
-    /// Send a request and wait for its answer.
+    /// Send a request and wait for its answer, for at most [`PATIENCE`]. A program that ends or
+    /// stays silent fails the test with the method that got no answer, and is killed so that
+    /// dropping it does not wait on it.
     fn call(&mut self, method: &str, params: Value) -> Value {
         self.asked += 1;
         let id = self.asked;
         let request = json!({"id": id, "method": method, "params": params});
         let stdin = self.stdin.as_mut().expect("stdin");
         writeln!(stdin, "{request}").expect("the request is written");
+        let deadline = Instant::now() + PATIENCE;
         loop {
-            let mut line = String::new();
-            assert_ne!(
-                self.stdout.read_line(&mut line).expect("a line"),
-                0,
-                "bravebot-rpc ended without answering"
-            );
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = match self.said.recv_timeout(left) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => {
+                    let _ = self.child.kill();
+                    panic!("bravebot-rpc did not answer {method} within {PATIENCE:?}");
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = self.child.kill();
+                    panic!("bravebot-rpc ended without answering {method}");
+                }
+            };
             let message: Value = serde_json::from_str(&line).expect("a JSON line");
             if message["id"] == id {
                 return message;
@@ -135,14 +158,20 @@ impl Rpc {
 impl Drop for Rpc {
     fn drop(&mut self) {
         drop(self.stdin.take());
+        // A program still running once its input has closed is not waited on past the patience a
+        // request has: it is killed, so a test never hangs here.
+        let deadline = Instant::now() + PATIENCE;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
 /// A pick written to the file `/model` writes is the model a new chat in the window opens on, and
 /// the catalogue reports it as recorded and in force over the person's own `model` key. The
-/// regression it rejects is a window that reports the configured model, which is what `session.new`
-/// did before it read the pick.
+/// regression it rejects is a window that reports the configured model whatever was recorded.
 #[test]
 fn a_pick_the_terminal_recorded_opens_a_new_window_chat() {
     let (home, project) = home("in-force", A_GATEWAY_AND_ITS_MODEL, PICKED);
