@@ -10688,8 +10688,15 @@ fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_th
         ".claude/settings.json",
         r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
     );
+    // A baked default model would name an account before the import is offered, so the start is
+    // held to Brave's own model with Bedrock off until the import turns it on.
+    let environment = [
+        NOTHING_CONFIGURED,
+        &[("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot")],
+    ]
+    .concat();
 
-    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n");
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
