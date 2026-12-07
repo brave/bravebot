@@ -2925,7 +2925,19 @@ def field_access_checks():
     declared_raw = [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", raw_declared)]
     windows = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n")}
     windows_keys = [path for path, _number, _text, _count in check.field_sites("Holder::hop", windows)]
+    whole = lambda source: [
+        (number, count)
+        for _path, number, _text, count in check.field_sites("Holder::hop", {Path("demo.rs"): lines_of(source)})
+    ]
+    shifted = "struct Holder<const N: usize = { 1 << 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
+    compared = "struct Holder<const N: bool = { 1 > 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
     return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
+        ("a struct whose header has a braced const shift is declared and its access is counted once", whole(shifted) == [(5, 1)]),
+        ("a struct whose header has a braced const comparison is declared and its access is counted once", whole(compared) == [(5, 1)]),
+        (
+            "a braced const shift in a struct header leaves the field declared",
+            check.field_declared(lines_of(shifted), "Holder", "hop"),
+        ),
         ("a field site on a Windows path is keyed by its slash-separated path", windows_keys == ["crates/demo/lib.rs"]),
         ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
     ]

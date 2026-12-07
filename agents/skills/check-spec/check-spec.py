@@ -1046,10 +1046,30 @@ def header_opener(text, at):
     """The index of the `{` that opens an item body, or of the `;` that ends an item with none,
     reading from `at` in the item's header. Only a `{` or `;` outside every `()`, `[]` and `<>`
     group counts, so the `;` of an array type in a bound (`where T: AsRef<[u8; 4]>`) is not the
-    end of the item. The `>` of `->` closes nothing. `None` where the text ends first."""
+    end of the item. The `>` of `->` closes nothing. `None` where the text ends first.
+
+    A `{` inside one of those groups opens a braced const argument, which is an expression: its
+    `<` and `>` are a comparison or a shift and are not counted, and the group count of the type
+    around it is saved on entering and restored on leaving, as `invocation_position` does."""
     depth = 0
+    saved = []
     for index in range(at, len(text)):
         char = text[index]
+        if saved:
+            if char == "{":
+                saved.append(depth)
+                depth = 0
+            elif char == "}":
+                depth = saved.pop()
+            elif char in "([":
+                depth += 1
+            elif char in ")]":
+                depth = max(depth - 1, 0)
+            continue
+        if char == "{" and depth:
+            saved.append(depth)
+            depth = 0
+            continue
         if char in "([<":
             depth += 1
         elif char in ")]" or (char == ">" and text[index - 1] != "-"):
