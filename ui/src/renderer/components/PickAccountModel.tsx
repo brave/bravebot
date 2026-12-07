@@ -38,17 +38,17 @@ export function PickAccountModel({ heading, rows, warnings, warningCommands, ses
     if (next === undefined) return
     event.preventDefault()
     setSelected(next)
+    document.getElementById(`${id}-option-${next}`)?.scrollIntoView({ block: 'nearest' })
   }
 
   const chosen = selected === null ? null : rows[selected]
-  return <Modal title={t.uiPickAccountModelTitle()} subtitle={t.uiPickAccountModelSubtitle()} size="md" list
+  return <Modal title={t.uiPickAccountModelTitle()} subtitle={heading} subtitleId={`${id}-heading`} size="md" list
     className="pick-account-model" onClose={onDecline}
     actions={<>
       <Button kind="plain-faint" onClick={onDecline} data-test="pick-account-model-not-now">{t.uiPickAccountModelNotNow()}</Button>
       <Button kind="filled" isDisabled={!chosen} onClick={() => { if (chosen) onUse(chosen.id) }} data-test="pick-account-model-use">{t.uiPickAccountModelUse()}</Button>
     </>}>
     <ModelWarnings warnings={warnings} commands={warningCommands} session={session} />
-    <p className="pick-account-model-heading" id={`${id}-heading`}>{heading}</p>
     <div className="pick-account-model-list" role="listbox" tabIndex={0} aria-labelledby={`${id}-heading`}
       aria-activedescendant={selected === null ? undefined : `${id}-option-${selected}`}
       onKeyDown={move} data-test="pick-account-model-list">

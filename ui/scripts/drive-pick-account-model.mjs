@@ -23,11 +23,21 @@ try {
   page.on('pageerror', (error) => { errors.push(error.message); console.error(`RENDERER ${error.stack ?? error.message}`) })
   await app.evaluate(({ ipcMain, BrowserWindow, dialog }, { directory }) => {
     const defaultModel = 'brave/unserved'
-    const rows = [
-      { id: 'chatgpt/gpt-5.1-codex', name: 'GPT-5.1 Codex', provider: 'ChatGPT', providerKey: 'chatgpt', readsEffort: true, premium: false, contextWindow: 272000 },
-      { id: 'chatgpt/codex-mini', name: 'Codex Mini', provider: 'ChatGPT', providerKey: 'chatgpt', readsEffort: false, premium: false, contextWindow: 200000 },
-    ]
-    globalThis.askTest = { signedIn: false, startOn: [], sent: [], attempt: 0 }
+    const row = (id, name, providerKey = 'chatgpt', contextWindow = 200000) =>
+      ({ id, name, provider: providerKey === 'xai' ? 'xAI' : 'ChatGPT', providerKey, readsEffort: providerKey === 'chatgpt', premium: false, contextWindow })
+    const rows = [row('chatgpt/gpt-5.1-codex', 'GPT-5.1 Codex', 'chatgpt', 272000), row('chatgpt/codex-mini', 'Codex Mini')]
+    const xaiRows = [row('xai/grok-4.5', 'Grok 4.5', 'xai', 256000), row('xai/grok-code-fast', 'Grok Code Fast', 'xai', 256000)]
+    const many = Array.from({ length: 12 }, (_, n) => row(`chatgpt/gpt-5.${n}`, `GPT-5.${n}`, 'chatgpt', 272000))
+    const chatgptHeading = 'A ChatGPT sign-in is stored, and the account offers these models:'
+    const xaiUnreadable = 'Could not load models from xAI, so try again, or run bravebot auth login xai in a terminal to sign in again.'
+    // What models.startOn answers once signed in, by the variant a step names.
+    const answers = {
+      one: { asks: true, heading: chatgptHeading, rows, warnings: [], warningCommands: [] },
+      warning: { asks: true, heading: chatgptHeading, rows, warnings: [xaiUnreadable], warningCommands: ['bravebot auth login xai'] },
+      both: { asks: true, heading: 'A ChatGPT sign-in and an xAI sign-in are stored, and the accounts offer these models:', rows: [...rows, ...xaiRows], warnings: [], warningCommands: [] },
+      many: { asks: true, heading: chatgptHeading, rows: many, warnings: [], warningCommands: [] },
+    }
+    globalThis.askTest = { signedIn: false, startOn: [], sent: [], attempt: 0, variant: 'one', opened: 0 }
     const window = () => BrowserWindow.getAllWindows()[0].webContents
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
     const account = () => ({ way: 'chatgpt', id: null, name: 'ChatGPT', standing: globalThis.askTest.signedIn ? 'signedIn' : 'notSignedIn',
@@ -45,7 +55,7 @@ try {
       if (method === 'models.startOn') {
         globalThis.askTest.startOn.push(params)
         if (!globalThis.askTest.signedIn) return { ok: { asks: false } }
-        return { ok: { asks: true, heading: 'A ChatGPT sign-in is stored. Which of its models should this conversation use?', rows, warnings: [], warningCommands: [] } }
+        return { ok: answers[globalThis.askTest.variant] }
       }
       if (method === 'models.list') return { ok: { defaultModel, warnings: [], warningCommands: [], models: [
         { id: defaultModel, name: 'Unserved default', provider: 'Brave', providerKey: 'brave', readsEffort: false, premium: false, contextWindow: 24000 },
@@ -55,7 +65,9 @@ try {
       if (method === 'session.list') return { ok: { sessions: [] } }
       if (method === 'session.new') {
         const where = params?.directory ?? directory
-        return { ok: { session: 's-new', directory: where, shownDirectory: where, branch: null, model: defaultModel } }
+        const opened = ++globalThis.askTest.opened
+        const session = opened === 1 ? 's-new' : `s-new-${opened}`
+        return { ok: { session, directory: where, shownDirectory: where, branch: null, model: defaultModel } }
       }
       if (method === 'turn.send') { globalThis.askTest.sent.push(params); return { ok: { turn: 1 } } }
       if (method === 'loops.list') return { ok: { loops: [] } }
@@ -69,17 +81,36 @@ try {
   const startOn = () => app.evaluate(() => globalThis.askTest.startOn.length)
   const dialogBox = page.locator('.pick-account-model')
   const current = page.locator('.model-current')
+  const rowsShown = dialogBox.locator('[data-test="pick-account-model-row"]')
+  /** Polls `check` until it holds, and fails naming `what` at the deadline. */
+  const until = async (what, check, ms = 10000) => {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      if (await check()) return
+      await page.waitForTimeout(50)
+    }
+    throw new Error(`Timed out after ${ms}ms waiting for ${what}`)
+  }
+  /** Waits out the toast's and the dialog's entrance before a screenshot. */
+  const settled = () => page.waitForTimeout(400)
 
   // With no sign-in, opening a conversation asks the bridge, which answers that it does not ask.
+  // The trust question is asked first, and the bridge is not asked while it is out.
   await page.locator('[data-test="new-project"]').click()
-  await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+  const dontTrust = page.getByRole('button', { name: "Don't trust", exact: true })
+  await dontTrust.waitFor()
+  assert.equal(await startOn(), 0, 'the bridge is not asked while the trust question is out')
+  await dontTrust.click()
   await page.waitForFunction(() => document.querySelector('.model-current') !== null)
-  await page.waitForTimeout(300)
+  await until('the bridge to be asked after the trust question', async () => (await startOn()) >= 1)
   assert.equal(await startOn(), 1, 'opening a conversation with no model picked asks the bridge once')
   assert.deepEqual(await app.evaluate(() => globalThis.askTest.startOn[0]), { session: 's-new' })
+  // Nothing is drawn for an answer that does not ask, so there is no signal to wait for; this waits
+  // longer than the reply takes to be handled, then checks no dialog came.
+  await page.waitForTimeout(300)
   assert.equal(await dialogBox.count(), 0, 'nothing is shown where the bridge does not ask')
   const unpicked = await current.innerText()
-  console.log('PASS: a conversation opened with no sign-in asks the bridge and shows nothing')
+  console.log('PASS: a conversation opened with no sign-in waits for the trust question, asks the bridge and shows nothing')
 
   // Each sign-in starts from an account not signed in, as after its sign-in ended.
   const signIn = async () => {
@@ -89,6 +120,8 @@ try {
     await settings.locator('[data-test="settings-page-providers"]').click()
     await settings.locator('[data-test="account-chatgpt:"] [data-test="account-sign-in"]').click()
     await settings.locator('[data-test="account-chatgpt:"] [data-test="account-sign-out"]').waitFor()
+    // The question must not open while Settings are open, and an absent dialog sends no signal;
+    // this waits past the sign-in's ended notice (sent 100ms after it starts), then checks.
     await page.waitForTimeout(300)
     assert.equal(await dialogBox.count(), 0, 'the question waits until Settings close')
     await settings.locator('[data-test="settings-back"]').click()
@@ -98,11 +131,13 @@ try {
   await signIn()
   await dialogBox.waitFor()
   assert.equal(await startOn(), 2)
-  const rowsShown = dialogBox.locator('[data-test="pick-account-model-row"]')
   assert.deepEqual(await rowsShown.evaluateAll((all) => all.map((row) => row.getAttribute('value'))), ['chatgpt/gpt-5.1-codex', 'chatgpt/codex-mini'])
   assert.equal(await rowsShown.evaluateAll((all) => all.filter((row) => row.getAttribute('aria-selected') === 'true').length), 0, 'nothing is preselected')
-  await page.waitForTimeout(300)
+  await settled()
   await page.screenshot({ path: join(output, 'pick-account-model-light.png') })
+  await rowsShown.nth(0).hover()
+  await settled()
+  await page.screenshot({ path: join(output, 'pick-account-model-hover-light.png') })
   console.log('PASS: signing in from Settings and returning to the conversation shows the account\'s models, none chosen')
 
   // Not now leaves the model as it was, and the conversation is not asked again until the next sign-in.
@@ -111,6 +146,8 @@ try {
   assert.equal(await current.innerText(), unpicked, 'Not now leaves the model unchanged')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.locator('[data-test="settings-back"]').click()
+  // A declined conversation sends nothing when Settings close, so there is no signal to wait for;
+  // this waits longer than an ask and its reply take, then checks neither happened.
   await page.waitForTimeout(500)
   assert.equal(await dialogBox.count(), 0, 'a declined conversation is not asked again without a sign-in')
   assert.equal(await startOn(), 2, 'nor is the bridge asked again')
@@ -122,17 +159,20 @@ try {
   await dialogBox.waitFor()
   assert.equal(await startOn(), 3)
   await rowsShown.nth(1).click()
-  await page.waitForTimeout(300)
+  await settled()
   await page.screenshot({ path: join(output, 'pick-account-model-dark.png') })
   await page.locator('[data-test="pick-account-model-use"]').click()
   await dialogBox.waitFor({ state: 'detached' })
-  await page.locator('[data-test="status-toast"]').filter({ hasText: 'This conversation will use Codex Mini' }).waitFor()
-  assert.equal(await current.innerText(), 'codex-mini', 'the picker button shows the pick')
+  const toast = page.locator('[data-test="status-toast"]').filter({ hasText: 'This conversation will use Codex Mini' })
+  await toast.waitFor()
+  assert.match(await toast.innerText(), /You can change it in the model picker\./)
+  assert.equal(await current.innerText(), 'Codex Mini', 'the picker button shows the name the dialog showed')
+  await settled()
   await page.screenshot({ path: join(output, 'pick-account-model-picked-dark.png') })
   const entry = page.locator(COMPOSER_INPUT)
   await entry.fill('Hello')
   await entry.press('Enter')
-  for (let tries = 0; tries < 50 && (await app.evaluate(() => globalThis.askTest.sent.length)) === 0; tries++) await page.waitForTimeout(100)
+  await until('the turn to be sent', async () => (await app.evaluate(() => globalThis.askTest.sent.length)) > 0)
   const sent = await app.evaluate(() => globalThis.askTest.sent)
   assert.equal(sent[0]?.model, 'chatgpt/codex-mini', 'the next turn requests the picked model')
   console.log('PASS: a pick changes the picker button, says so, and the next turn requests chatgpt/codex-mini')
@@ -143,10 +183,84 @@ try {
     event: 'turn.done', session: 's-new', data: { id: 'A', turn: 1, reply: 'Done', archived: 0 },
   }))
   await signIn()
+  // A picked conversation sends nothing, so there is no signal to wait for; this waits longer than
+  // an ask and its reply take, then checks neither happened.
   await page.waitForTimeout(500)
   assert.equal(await dialogBox.count(), 0)
   assert.equal(await startOn(), 3, 'a picked conversation does not ask the bridge')
   console.log('PASS: a conversation with a picked model is not asked again')
+
+  // Further conversations, each opened on the answer `variant` names, shot in light and dark.
+  const openAsking = async (variant) => {
+    await app.evaluate((_, variant) => { globalThis.askTest.variant = variant }, variant)
+    await page.locator('[data-test="new-project"]').click()
+    await page.getByRole('button', { name: "Don't trust", exact: true }).click()
+    await dialogBox.waitFor()
+  }
+  const shootBoth = async (name) => {
+    await settled()
+    await page.screenshot({ path: join(output, `${name}-light.png`) })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await settled()
+    await page.screenshot({ path: join(output, `${name}-dark.png`) })
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
+  const decline = async () => {
+    await page.locator('[data-test="pick-account-model-not-now"]').click()
+    await dialogBox.waitFor({ state: 'detached' })
+  }
+
+  // An account that offered nothing says why above the other's rows.
+  await openAsking('warning')
+  assert.equal(await dialogBox.locator('[data-test="model-warning"]').count(), 1)
+  await shootBoth('pick-account-model-warning')
+  await decline()
+  console.log('PASS: a warning shows above the rows')
+
+  // Both accounts' rows, each with its service's mark; picking an xAI row says so in a light toast.
+  await openAsking('both')
+  assert.equal(await rowsShown.count(), 4)
+  assert.equal(await dialogBox.locator('.model-provider-mark').count(), 4, 'each row carries its service\'s mark')
+  await shootBoth('pick-account-model-both')
+  await rowsShown.nth(2).click()
+  await page.locator('[data-test="pick-account-model-use"]').click()
+  await dialogBox.waitFor({ state: 'detached' })
+  await page.locator('[data-test="status-toast"]').filter({ hasText: 'This conversation will use Grok 4.5' }).waitFor()
+  assert.equal(await current.innerText(), 'Grok 4.5')
+  await settled()
+  await page.screenshot({ path: join(output, 'pick-account-model-picked-light.png') })
+  console.log('PASS: both accounts\' rows are offered, and an xAI pick is said by its name')
+
+  // Twelve rows at the minimum window: only the list scrolls, and the head and footer stay on screen.
+  await app.evaluate(({ BrowserWindow }) => { for (const window of BrowserWindow.getAllWindows()) window.setSize(900, 560) })
+  await page.setViewportSize({ width: 900, height: 560 })
+  await openAsking('many')
+  assert.equal(await rowsShown.count(), 12)
+  const list = dialogBox.locator('[data-test="pick-account-model-list"]')
+  const scroll = await list.evaluate((element) => ({ scrolls: element.scrollHeight > element.clientHeight }))
+  assert.ok(scroll.scrolls, 'the list scrolls')
+  for (const [what, locator] of [
+    ['the title', page.getByText('Choose a model', { exact: true })],
+    ['Use', page.locator('[data-test="pick-account-model-use"]')],
+    ['Not now', page.locator('[data-test="pick-account-model-not-now"]')],
+  ]) {
+    const box = await locator.boundingBox()
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 560, `${what} is on screen: ${JSON.stringify(box)}`)
+  }
+  // The arrow keys move the selection and keep the selected row in view.
+  await list.focus()
+  await page.keyboard.press('End')
+  const lastInView = await rowsShown.nth(11).evaluate((row) => {
+    const box = row.getBoundingClientRect()
+    const within = row.parentElement.getBoundingClientRect()
+    return box.top >= within.top - 1 && box.bottom <= within.bottom + 1
+  })
+  assert.ok(lastInView, 'End scrolls the last row into view')
+  await list.evaluate((element) => { element.scrollTop = 0 })
+  await page.keyboard.press('Home')
+  await shootBoth('pick-account-model-many-900x560')
+  await decline()
+  console.log('PASS: twelve rows at 900×560 scroll in the list, with the head and footer on screen')
 
   assert.deepEqual(errors, [])
 } finally {

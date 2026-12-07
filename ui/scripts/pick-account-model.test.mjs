@@ -63,6 +63,14 @@ test('a conversation is not asked about while a turn runs', () => {
   assert.equal(shouldAsk(conversation({ running: true }), new Set()), false)
 })
 
+test('a conversation is not asked about while its trust, rules or folder question is out', () => {
+  assert.equal(shouldAsk(conversation({ askingTrust: '/work' }), new Set()), false)
+  assert.equal(shouldAsk(conversation({ rulesQuestion: { request: 1 } }), new Set()), false)
+  assert.equal(shouldAsk(conversation({ folderQuestion: { request: 2 } }), new Set()), false)
+  assert.equal(shouldAsk(conversation({ askingTrust: null, rulesQuestion: null, folderQuestion: null }), new Set()), true,
+    'answered questions no longer hold it')
+})
+
 test('a conversation whose model the person picked is not asked about', () => {
   assert.equal(shouldAsk(conversation({ modelPicked: true }), new Set()), false)
 })

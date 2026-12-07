@@ -6,6 +6,7 @@ import { EFFORT_LEVELS, type EffortLevel, type EffortReport, type ModelCatalogue
 import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
+import { knownModelName } from '../models'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
 import { ModelWarnings } from './ModelWarnings'
@@ -212,7 +213,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
 
   const heading = scope === 'bot' ? 'Bot model' : 'Conversation model'
   const selected = catalogue?.models.find((row) => row.id === model)
-  const label = selected?.name ?? model ?? 'Configured default'
+  const label = selected?.name ?? knownModelName(model) ?? model ?? 'Configured default'
   const compactLabel = label.split('/').pop() || label
   const inUse = catalogue?.models.find((row) => row.id === (model ?? catalogue.defaultModel))
   const takesNoLevel = inUse?.readsEffort === false

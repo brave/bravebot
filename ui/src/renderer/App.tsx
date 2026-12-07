@@ -42,7 +42,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
 import { CrashReportsNotice } from './components/CrashReportsNotice'
 import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/update'
-import { pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
+import { nameModel, pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
 import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
@@ -555,6 +555,16 @@ export function App(): React.JSX.Element {
   const [accountModelAsk, setAccountModelAsk] = useState<{
     handle: string; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
   } | null>(null)
+  // A sign-in that ends signed in, wherever it was started (Settings, an error card, the model
+  // picker, this question's own warnings), changes the accounts.
+  useEffect(() => window.bravebot.onSignIn((notice) => {
+    if (notice.kind === 'ended' && notice.outcome === 'signedIn') {
+      void checkBackend()
+      setAccountsRevision((n) => n + 1)
+    }
+  }), [checkBackend])
+  // A question asked under accounts that have since changed may list a model no longer offered.
+  useEffect(() => { setAccountModelAsk(null) }, [accountsRevision])
   // Asked when a conversation opens with no model picked and after Settings change, never on a
   // poll: `models.startOn` lists the accounts, which can renew or remove a sign-in.
   useEffect(() => {
@@ -569,21 +579,26 @@ export function App(): React.JSX.Element {
       if (stale || !answer) return
       askedAccountModel.current.add(revision, current.handle)
       const now = liveRef.current
-      if (!answer.asks || !now || now.handle !== current.handle) return
+      if (!answer.asks) { setAccountModelAsk((old) => old?.handle === current.handle ? null : old); return }
+      if (!now || now.handle !== current.handle) return
       if (!shouldAsk(now, declinedAccountModel.current.at(revision))) return
       setAccountModelAsk({ handle: current.handle, heading: answer.heading, rows: answer.rows, warnings: answer.warnings, warningCommands: answer.warningCommands })
     }).catch(() => {})
     return () => { stale = true }
-  }, [live?.handle, live?.running, live?.modelPicked, accountsRevision, settings])
+  }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, accountsRevision, settings])
   // The pick is the conversation's own, as a pick in the model picker is (BACKEND-33).
   const pickAccountModel = useCallback((model: string) => {
     const ask = accountModelAsk
     setAccountModelAsk(null)
     if (!ask || liveRef.current?.handle !== ask.handle) return
     const name = ask.rows.find((row) => row.id === model)?.name ?? model
+    // The model picker's button shows the name the dialog showed before its own list is loaded.
+    nameModel(model, name)
     void chooseModel(model).then(() => {
       const now = liveRef.current
-      if (now?.handle === ask.handle && now.modelPicked && now.model === model) showToast(words.uiPickAccountModelPicked({ name }))
+      if (now?.handle === ask.handle && now.modelPicked && now.model === model) {
+        showToast(words.uiPickAccountModelPicked({ name }), words.uiPickAccountModelPickedHint())
+      }
     })
   }, [accountModelAsk, chooseModel])
   const declineAccountModel = useCallback(() => {

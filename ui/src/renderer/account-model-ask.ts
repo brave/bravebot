@@ -6,11 +6,16 @@ export interface AskedConversation {
   bot: { slug: string } | null
   running: boolean
   modelPicked?: boolean
+  /** The trust question while it is out, the rules question and the folder question after it. */
+  askingTrust?: string | null
+  rulesQuestion?: unknown
+  folderQuestion?: unknown
 }
 
 /**
  * Whether to ask the bridge (`models.startOn`) which of the stored accounts' models a conversation
  * uses. Never for a bot's conversation, whose model the bot names; never while a turn runs; never
+ * while the conversation's trust, rules or folder question is out, which is asked first; never
  * where the person picked a model; and never for a conversation the person already declined to
  * pick for since the accounts last changed.
  */
@@ -18,6 +23,7 @@ export function shouldAsk(live: AskedConversation | null | undefined, declined: 
   if (!live) return false
   if (live.bot) return false
   if (live.running) return false
+  if (live.askingTrust || live.rulesQuestion || live.folderQuestion) return false
   if (live.modelPicked) return false
   return !declined.has(live.handle)
 }
