@@ -1,6 +1,7 @@
 // CHATGPT-16, BACKEND-39: after a ChatGPT sign-in, a conversation whose model nothing serves asks
 // which of the account's models it uses. Drives the real window with deterministic bridge replies;
-// no account is signed in and no inference is paid for. Screenshots go to /tmp/bravebot-ui/.
+// no account is signed in and no inference is paid for. Screenshots go to bravebot-ui/ in the
+// system's temporary directory.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,10 +10,9 @@ import { _electron as electron } from 'playwright-core'
 import { COMPOSER_INPUT } from './drive-support.mjs'
 import { mockedLaunchArguments } from './drive-mock.mjs'
 
-const output = '/tmp/bravebot-ui'
+const output = join(tmpdir(), 'bravebot-ui')
 mkdirSync(output, { recursive: true })
-const directory = '/tmp/bravebot-pick-account-model-project'
-mkdirSync(directory, { recursive: true })
+const directory = mkdtempSync(join(tmpdir(), 'bravebot-pick-account-model-project-'))
 const profile = mkdtempSync(join(tmpdir(), 'bravebot-pick-account-model-'))
 const app = await electron.launch({ args: mockedLaunchArguments({ profile, x11: true }), cwd: process.cwd(), timeout: 40000 })
 try {
@@ -36,6 +36,7 @@ try {
       warning: { asks: true, heading: chatgptHeading, rows, warnings: [xaiUnreadable], warningCommands: ['bravebot auth login xai'] },
       both: { asks: true, heading: 'A ChatGPT sign-in and an xAI sign-in are stored, and the accounts offer these models:', rows: [...rows, ...xaiRows], warnings: [], warningCommands: [] },
       many: { asks: true, heading: chatgptHeading, rows: many, warnings: [], warningCommands: [] },
+      none: { asks: false, warnings: ['Your ChatGPT sign-in has ended. Sign in again to keep using it.'], warningCommands: ['bravebot auth login chatgpt'] },
     }
     globalThis.askTest = { signedIn: false, startOn: [], sent: [], attempt: 0, variant: 'one', opened: 0 }
     const window = () => BrowserWindow.getAllWindows()[0].webContents
@@ -120,9 +121,10 @@ try {
     await settings.locator('[data-test="settings-page-providers"]').click()
     await settings.locator('[data-test="account-chatgpt:"] [data-test="account-sign-in"]').click()
     await settings.locator('[data-test="account-chatgpt:"] [data-test="account-sign-out"]').waitFor()
-    // The question must not open while Settings are open, and an absent dialog sends no signal;
-    // this waits past the sign-in's ended notice (sent 100ms after it starts), then checks.
-    await page.waitForTimeout(300)
+    // The question must not open while Settings are open. The page is drawn afresh for each sign-in,
+    // so the result it shows is this attempt's, and the window has handled the ended notice that
+    // would ask before the dialog's absence is checked.
+    await settings.locator('[data-test="accounts-sign-in-result"]').waitFor({ timeout: 10000 })
     assert.equal(await dialogBox.count(), 0, 'the question waits until Settings close')
     await settings.locator('[data-test="settings-back"]').click()
   }
@@ -140,10 +142,16 @@ try {
   await page.screenshot({ path: join(output, 'pick-account-model-hover-light.png') })
   console.log('PASS: signing in from Settings and returning to the conversation shows the account\'s models, none chosen')
 
-  // Not now leaves the model as it was, and the conversation is not asked again until the next sign-in.
-  await page.locator('[data-test="pick-account-model-not-now"]').click()
+  // Use is refused until a row is selected. Escape with a row selected declines as Not now does
+  // (the later conversations decline with Not now): the model is left as it was, and the
+  // conversation is not asked again until the next sign-in.
+  const use = dialogBox.getByRole('button', { name: 'Use', exact: true })
+  assert.equal(await use.isDisabled(), true, 'Use is enabled with no row selected')
+  await rowsShown.nth(0).click()
+  await until('Use to be enabled once a row is selected', async () => !(await use.isDisabled()))
+  await page.keyboard.press('Escape')
   await dialogBox.waitFor({ state: 'detached' })
-  assert.equal(await current.innerText(), unpicked, 'Not now leaves the model unchanged')
+  assert.equal(await current.innerText(), unpicked, 'Escape with a row selected changed the model')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.locator('[data-test="settings-back"]').click()
   // A declined conversation sends nothing when Settings close, so there is no signal to wait for;
@@ -151,7 +159,7 @@ try {
   await page.waitForTimeout(500)
   assert.equal(await dialogBox.count(), 0, 'a declined conversation is not asked again without a sign-in')
   assert.equal(await startOn(), 2, 'nor is the bridge asked again')
-  console.log('PASS: Not now leaves the model unchanged and does not ask again until the next sign-in')
+  console.log('PASS: Use waits for a row; Escape leaves the model unchanged and does not ask again until the next sign-in')
 
   // The next sign-in asks again; a pick changes the picker's button and the next turn's model.
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -216,6 +224,16 @@ try {
   await shootBoth('pick-account-model-warning')
   await decline()
   console.log('PASS: a warning shows above the rows')
+
+  // Where no account offered a row, the window says why and offers nothing to choose.
+  await openAsking('none')
+  assert.equal(await rowsShown.count(), 0, 'rows are offered where no account gave one')
+  assert.equal(await dialogBox.locator('[data-test="model-warning"]').count(), 1, 'the reason is not said')
+  assert.equal(await dialogBox.locator('[data-test="pick-account-model-use"]').count(), 0, 'Use is offered with nothing to use')
+  await shootBoth('pick-account-model-none')
+  await page.locator('[data-test="pick-account-model-close"]').click()
+  await dialogBox.waitFor({ state: 'detached' })
+  console.log('PASS: an answer that does not ask but names an account that offered nothing says why, with no rows')
 
   // Both accounts' rows, each with its service's mark; picking an xAI row says so in a light toast.
   await openAsking('both')
