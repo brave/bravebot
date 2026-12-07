@@ -1114,7 +1114,7 @@ mutation: env_program takes -u without the name it unsets, so env -u HOME git pu
 file: crates/core/src/permissions.rs
 replace: at += 2; => at += 1;
 
-mutation: dotted_octets takes 256 as one byte, so 169.254.169.256 is read as 169.254.169.0
+mutation: dotted_octets takes an earlier part of 256 as one byte, so 169.256.169.254 is read as 169.0.169.254
 file: crates/core/src/ambient.rs
 replace: let past_a_byte = earlier[at] > 255; => let past_a_byte = earlier[at] > 256;
 
