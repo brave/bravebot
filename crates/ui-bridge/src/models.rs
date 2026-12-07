@@ -172,6 +172,23 @@ fn ask_the_xai_account(config: &Config) -> bravebot_agent::xai::AccountModels {
     }
 }
 
+/// What serves `model` under `config`, reading the sign-in files to find out
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)).
+///
+/// A unit test gets the answer it scripted on its thread rather than one decided by the sign-in
+/// files, keys and settings of whoever runs it, and can read which model it was asked about.
+pub(crate) fn serving(config: &Config, model: &str) -> bravebot_agent::backend::Serving {
+    #[cfg(test)]
+    {
+        let _ = config;
+        scripted_serving::serve(model)
+    }
+    #[cfg(not(test))]
+    {
+        bravebot_agent::backend::serving(config, &bravebot_net::Egress::new(), model)
+    }
+}
+
 /// Add what the xAI account offers to the rows, or say that its listing could not be had. A person who
 /// never signed in is told nothing, and a listing that was read, empty or not, is not a failure.
 fn with_xai_account(
@@ -491,6 +508,35 @@ pub fn selection(value: Option<&Value>) -> Result<Option<String>, crate::protoco
     }
 }
 
+/// What a unit test scripts for what serves a model, and which model it was last asked about.
+#[cfg(test)]
+pub(crate) mod scripted_serving {
+    use bravebot_agent::backend::Serving;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SERVING: RefCell<Option<Serving>> = const { RefCell::new(None) };
+        static ASKED_ABOUT: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Answer the next ask on this thread with `serving`, and forget the model last asked about.
+    pub(crate) fn script(serving: Serving) {
+        SERVING.with(|held| *held.borrow_mut() = Some(serving));
+        ASKED_ABOUT.with(|asked| *asked.borrow_mut() = None);
+    }
+
+    /// The model last asked about on this thread since [`script`], if any.
+    pub(crate) fn asked_about() -> Option<String> {
+        ASKED_ABOUT.with(|asked| asked.borrow().clone())
+    }
+
+    /// The scripted answer, or `Configured` where none is left.
+    pub(super) fn serve(model: &str) -> Serving {
+        ASKED_ABOUT.with(|asked| *asked.borrow_mut() = Some(model.to_string()));
+        SERVING.with(|held| held.borrow_mut().take().unwrap_or(Serving::Configured))
+    }
+}
+
 /// What a unit test scripts for the xAI account's listing, and how often it was asked for.
 #[cfg(test)]
 mod scripted_xai {
@@ -535,7 +581,7 @@ mod scripted_xai {
 
 /// What a unit test scripts for the account's listing, and how often it was asked for.
 #[cfg(test)]
-mod scripted_account {
+pub(crate) mod scripted_account {
     use bravebot_agent::chatgpt::AccountModels;
     use bravebot_aichat::models::Model;
     use std::cell::{Cell, RefCell};
@@ -553,13 +599,13 @@ mod scripted_account {
     }
 
     /// Offer `models` to whatever asks on this thread, and forget how often it was asked.
-    pub(super) fn offer(models: Vec<Model>) {
+    pub(crate) fn offer(models: Vec<Model>) {
         OFFERED.with(|offered| *offered.borrow_mut() = Some(models));
         ASKED.with(|asked| asked.set(0));
     }
 
     /// How often the account was asked about on this thread since [`offer`], or since it began.
-    pub(super) fn asked() -> usize {
+    pub(crate) fn asked() -> usize {
         ASKED.with(Cell::get)
     }
 

@@ -90,6 +90,9 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
   // The choice is the only thing the switch records, so no other field reaches the bridge.
   if (method === 'crash_reports.set') return { enabled: held.enabled }
   if (method === 'accounts.list') return { session: held.session }
+  // Whether to ask which of the accounts' models a conversation uses is read for a session and the
+  // model the window picked for it, and nothing else crosses.
+  if (method === 'models.startOn') return { session: held.session, model: held.model }
   if (method === 'accounts.signOut') return { session: held.session, way: held.way, id: held.id }
   // A spend report reads a folder and a number of days (CLI-37), and no other field crosses.
   if (method === 'session.stats') return { directory: held.directory, days: held.days }
