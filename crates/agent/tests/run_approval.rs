@@ -517,6 +517,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             RunDecision::approve_always(),
             RunDecision::approve_always(),
             RunDecision::approve(),
+            RunDecision::approve(),
         ],
         RunDecision::reject(),
     );
@@ -528,6 +529,8 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             run_of("echo alpha | tr alph ALPH"),
             run_of("tr alph ALPH | echo alpha"),
             run_of("echo alpha | tr alph bmqi"),
+            // An unvouched producer (`echo beta`) feeding a vouched filter (`tr alph ALPH`).
+            run_of("echo beta | tr alph ALPH"),
         ],
         &mut person,
         Settings::none(),
@@ -536,9 +539,20 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
     let lines: Vec<Vec<(String, Vec<String>)>> = turned.asked.iter().map(the_stages).collect();
     assert_eq!(
         lines.len(),
-        3,
-        "the two vouched lines and the one with an unvouched stage were not the lines asked \
+        4,
+        "the two vouched lines and the two with an unvouched stage were not the lines asked \
          about: {lines:#?}"
+    );
+    assert_eq!(
+        lines[3],
+        [
+            ("echo".to_string(), vec!["beta".to_string()]),
+            (
+                "tr".to_string(),
+                vec!["alph".to_string(), "ALPH".to_string()]
+            ),
+        ],
+        "the fourth question was not about the line whose unvouched stage comes first"
     );
     assert_eq!(
         lines[2],
@@ -559,18 +573,19 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             trusted_private(),
             trusted_private(),
             untrusted_private(),
+            untrusted_private(),
         ],
-        "the label of each line was not that of its stages: vouched ones trusted, and the line \
-         with one unvouched stage untrusted"
+        "the label of each line was not that of its stages: vouched ones trusted, and a line \
+         with one unvouched stage, first or last, untrusted"
     );
-    assert_eq!(turned.endorsements(), (5, 5));
+    assert_eq!(turned.endorsements(), (6, 6));
     assert_eq!(
         turned.programs.len(),
         2,
         "the vouched programs are not exactly the two the person said always to, or the one-shot \
          yes vouched for the third stage"
     );
-    for call in 0..5 {
+    for call in 0..6 {
         assert!(
             turned.result_of(call).contains("It exited 0."),
             "call {call} did not run: {}",
@@ -595,6 +610,21 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         !newest.contains("bmqib") && !newest.contains("ALPHA"),
         "what the line with an unvouched stage printed reached the planner: {}",
         newest
+    );
+    // The unvouched stage comes first and the vouched filter last, so a decision that rested on
+    // the last stage alone would print `betA` as text. It is asked about and quarantined: `betA`
+    // is 5 bytes with its newline, and the planner's own words never spell it.
+    let first = turned.result_of(5);
+    assert!(
+        first.contains("It exited 0.")
+            && first.contains("[ref:")
+            && first.contains("1 lines, 5 bytes, (U,priv)). Quarantined"),
+        "what the line with an unvouched first stage printed was not handed back as a \
+         quarantined (U,priv) reference: {first}"
+    );
+    assert!(
+        !first.contains("betA"),
+        "what the line with an unvouched first stage printed reached the planner: {first}"
     );
 }
 
@@ -1250,5 +1280,18 @@ fn a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_
         turned.labels(),
         [untrusted_private(), trusted_private(), untrusted_private()],
         "a vouched line's label did not follow what it was fed"
+    );
+    // What the planner is told of the fed call: a quarantined reference to the 14 bytes
+    // (`fixture-bytes` and a newline) and not the text, whatever the vouching says.
+    let told = turned.result_of(2);
+    assert!(told.contains("It exited 0."), "{told}");
+    assert!(
+        told.contains("[ref:") && told.contains("1 lines, 14 bytes, (U,priv)). Quarantined"),
+        "what the vouched line fed a reference printed was not handed back as a quarantined \
+         (U,priv) reference of 14 bytes: {told}"
+    );
+    assert!(
+        !told.contains("FIXTURE-BYTES") && !told.to_lowercase().contains("fixture-bytes"),
+        "what the vouched line fed a reference printed reached the planner: {told}"
     );
 }
