@@ -1323,9 +1323,15 @@ written line carry one, and a `fetch_url` or `download_url` URL that carries one
 person. The question comes before an `allow` rule, a vouched entry, a remembered line,
 the trust of the directory, a host kept for the session and the classifier of auto mode, and no
 mode but bypassing answers it. A `deny` rule still refuses first, before anybody is asked.
-Nothing the person answers keeps it closed: the prompt offers no
-entry, no remembered line, no kept host, no remembered scope (`m` and `e`, [SANDBOX-27](sandboxing.md#SANDBOX-27)) and, for a `git` push, no choice of ssh key ([SANDBOX-16](sandboxing.md#SANDBOX-16)), which would write the address's host and owner to `reach.jsonl`, and a front end that sends one back is not obeyed. The
-question says that the line or URL carries a registered value, and does not repeat the value. The
+No answer to the question records anything. The prompt offers none of these, and a front end that sends one back is not obeyed:
+
+- a vouched entry;
+- a remembered line;
+- a kept host;
+- a remembered scope (`m` and `e`, [SANDBOX-27](sandboxing.md#SANDBOX-27));
+- for a `git` push, a choice of ssh key ([SANDBOX-16](sandboxing.md#SANDBOX-16)), which would write the address's host and owner to `reach.jsonl`.
+
+The question says that the line or URL carries a registered value, and does not repeat the value. The
 plain prompt, the editor bridge, the terminal and the desktop window all say so, the first two
 through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program answering over lines
 (see [cli.md](cli.md)) is not put the question: a one-shot run refuses it as it refuses a
