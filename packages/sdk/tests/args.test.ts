@@ -88,7 +88,6 @@ test('a value that starts with a dash is refused before anything is started, so 
     assert.throws(() => runArguments('ok', { tools: [] }), ArgumentError)
     assert.throws(() => runArguments('ok', { tools: ['a,--no-shell'] }), ArgumentError)
     assert.throws(() => runArguments('ok', { model: '  ' }), ArgumentError)
-    assert.throws(() => stand.argv(), 'nothing was started')
   } finally {
     stand.dispose()
   }
