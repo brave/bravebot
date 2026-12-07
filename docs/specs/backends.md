@@ -451,6 +451,16 @@ the one the service answered with, so a resumed session opens on the project or 
 and not on a session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for
 the session that made it.
 
+The desktop app reads and records the same pick. Its model picker, in a conversation, records a
+pick through the bridge's `model.set`, which writes it as `/model` does, so a later terminal session
+and a later desktop conversation both open on it. Turning the picker's "Use for new chats" off is
+`/model session`: the pick is put in force for the open conversation and recorded nowhere. A
+conversation-only pick is not kept per conversation, so a reopened conversation opens on the
+recorded pick, as a resumed session does, unless a bot's definition names a model. `session.new`
+opens a conversation on the model in force by this ranking, and a turn that names no model asks for
+it. Where a pick nothing serves was set aside, the window says so with the sentence the terminal
+prints. A pick this machine's managed settings refuse is not recorded.
+
 **Why.** A build made with a default model bakes it in, so this value ranked like the rest of the file would
 lose on every binary made that way: the key would parse, `doctor` would report it, and nothing
 would change outside a source build.
