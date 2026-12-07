@@ -373,7 +373,8 @@ whole read of the answer's first line, so a
 process that sends bytes and never ends the line is cut off at the same time as one that sends
 nothing, and each byte received leaves the deadline where it was. The exception is the length of
 the line: a first line that reaches 64 KiB with no newline is refused at that point, before the
-deadline, and is reported as not running, as a line that is not text is. When the deadline passes the
+deadline, and is reported as not running, as a line that is not text is, unless the deadline has
+passed when the 64 KiB are read, and then it is a timeout. When the deadline passes the
 terminal closes the connection and `attach` fails with a sentence that names the session and says it
 did not answer in time. It does not say the session is not running, it tries nothing again, it
 starts no process, and it changes no record. A process that closes the connection without answering,

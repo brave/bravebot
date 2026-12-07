@@ -693,7 +693,8 @@ impl Waits for std::os::unix::net::UnixStream {
 ///
 /// A stream that ends before a newline is [`Heard::Closed`], whatever bytes it had sent, so a
 /// line cut short by the close is never taken as a whole answer. A whole line that is found after
-/// the deadline is [`Heard::TimedOut`].
+/// the deadline is [`Heard::TimedOut`], and so is a line that reaches the budget with no newline
+/// after the deadline.
 #[cfg(unix)]
 pub(crate) fn line_before<S: Read + Waits>(
     from: &mut std::io::BufReader<S>,
@@ -762,6 +763,10 @@ fn read_line_without_waiting<S: Read + Waits>(
             return Ok(line_text(bytes).map_or(Heard::Closed, Heard::Line));
         }
         if budget_spent_without_newline(&bytes) {
+            // A read that was delayed can fill the budget after the deadline.
+            if now() >= deadline {
+                return Ok(Heard::TimedOut);
+            }
             return Ok(Heard::Closed);
         }
     }
@@ -1923,7 +1928,7 @@ mod tests {
     /// not scheduled for a while does.
     #[cfg(unix)]
     struct Delayed {
-        bytes: std::io::Cursor<&'static [u8]>,
+        bytes: std::io::Cursor<Vec<u8>>,
         delay: Duration,
         clock: Clock,
     }
@@ -1962,7 +1967,7 @@ mod tests {
     fn a_line_that_completes_after_the_deadline_is_timed_out() {
         let clock = Clock::new();
         let late = Delayed {
-            bytes: std::io::Cursor::new(b"ok\n"),
+            bytes: std::io::Cursor::new(b"ok\n".to_vec()),
             delay: Duration::from_millis(400),
             clock: clock.clone(),
         };
@@ -1981,7 +1986,7 @@ mod tests {
 
         let clock = Clock::new();
         let prompt = Delayed {
-            bytes: std::io::Cursor::new(b"ok\n"),
+            bytes: std::io::Cursor::new(b"ok\n".to_vec()),
             delay: Duration::ZERO,
             clock: clock.clone(),
         };
@@ -1992,6 +1997,43 @@ mod tests {
         })
         .expect("a stream that can be read without waiting");
         assert_eq!(heard, Heard::Line("ok".to_string()));
+    }
+
+    /// BG-9: a read that fills the whole budget of a line with no newline after the deadline has
+    /// passed is `TimedOut`, and the same read before the deadline is `Closed`.
+    ///
+    /// The buffer holds the whole budget, so one read returns all of it and the clock moves during
+    /// that read, after the look at the clock that precedes it. The result does not depend on how
+    /// the runner schedules the test.
+    ///
+    /// It rejects refusing the over-long line without looking at the clock again, which reports a
+    /// session that did not answer in time as not running.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_budget_filled_after_the_deadline_is_timed_out_and_before_it_is_closed() {
+        let heard_after = |delay: Duration, deadline_in: Duration| {
+            let clock = Clock::new();
+            let full = Delayed {
+                bytes: std::io::Cursor::new(vec![b'y'; LONGEST_LINE_BYTES]),
+                delay,
+                clock: clock.clone(),
+            };
+            let mut from = std::io::BufReader::with_capacity(LONGEST_LINE_BYTES, full);
+            let deadline = clock.now() + deadline_in;
+            line_before_by(&mut from, deadline, &|| clock.now(), &|by| {
+                clock.advance(by)
+            })
+            .expect("a stream that can be read without waiting")
+        };
+        assert_eq!(
+            heard_after(Duration::from_millis(400), Duration::from_millis(200)),
+            Heard::TimedOut
+        );
+        assert_eq!(
+            heard_after(Duration::ZERO, Duration::from_secs(20)),
+            Heard::Closed
+        );
     }
 
     /// A stream that returns one byte of a line with no newline per read, moving the clock by `gap`
