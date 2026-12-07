@@ -1559,8 +1559,6 @@ fn gateway(
     })
 }
 
-/// One model entry, holding only what bravebot reads of one: `limit` for either kind, `name` for an
-/// AWS entry, and `modelID`, `id`, `name` and `options` for a gateway's.
 fn model_entry(stated: &Value, aws: bool) -> Map<String, Value> {
     let mut kept = Map::new();
     let Some(stated) = stated.as_object() else {

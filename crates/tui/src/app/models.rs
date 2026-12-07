@@ -497,8 +497,7 @@ pub(super) fn provider_models(
             // and what later selects a backend. The same slug may be reachable through more than one
             // service, and the bare name says nothing about which was picked.
             key: format!("{}/{}", provider.id, model.key),
-            // The label the entry gave, else the key, and unqualified, since the gateway is said
-            // over the section rather than on every row under it.
+            // Unqualified, since the gateway is said over the section rather than on every row under it.
             display_name: model.name.clone(),
             premium: false,
             provider: Some(provider.display_name().to_string()),

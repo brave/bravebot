@@ -79,7 +79,6 @@ pub struct AnthropicClient<'a> {
     /// service has never heard of.
     model: String,
     /// The key the block lists the model under. The ceiling and the options are read from it.
-    /// Equal to [`AnthropicClient::model`] unless [`AnthropicClient::with_model_key`] set another.
     key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).

@@ -517,10 +517,9 @@ struct Gateway<'a> {
     ///
     /// Resolved by whoever chose the gateway, because the name a request arrives with may be
     /// qualified by the provider's own id to say which service was meant, and that qualified form is
-    /// one the gateway has never heard of. Where the entry names a sent id, this is that id.
+    /// one the gateway has never heard of.
     model: String,
-    /// The key the block lists the model under. Options are read from it. Equal to [`Gateway::model`]
-    /// where the caller did not set another, which is every call that does not name a sent id.
+    /// The key the block lists the model under. Options are read from it.
     key: String,
     token: Option<Secret>,
     /// Whether the token is an OAuth access token, sent as a bearer whatever header the provider

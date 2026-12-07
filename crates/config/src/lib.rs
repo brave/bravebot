@@ -1336,8 +1336,6 @@ pub enum VariantChoice<'config> {
     NotOffered(Vec<&'config str>),
 }
 
-/// The map key `model` names on `provider_id`: the remainder of a qualified name for that id, and
-/// `model` otherwise.
 fn listed_key<'a>(provider_id: &str, model: &'a str) -> &'a str {
     model
         .split_once('/')
@@ -1345,8 +1343,6 @@ fn listed_key<'a>(provider_id: &str, model: &'a str) -> &'a str {
         .map_or(model, |(_, wire)| wire)
 }
 
-/// The route for `name` on `provider`: the entry's sent id and key where `name` is a key it lists,
-/// and `name` for both where it is not.
 fn gateway_route<'config>(
     provider: &'config provider::Provider,
     name: &str,
