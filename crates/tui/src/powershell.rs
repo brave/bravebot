@@ -844,8 +844,7 @@ mod tests {
             None => modules.clone().into_os_string(),
         };
 
-        // Control: the name set as the person would set it, with no start applied. Each run has a
-        // deadline, and the message names which run stalled.
+        // Control: the name set as the person would set it, with no start applied.
         let mut control_command = Command::new(&powershell);
         control_command
             .args(args)
