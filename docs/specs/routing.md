@@ -73,9 +73,11 @@ pattern the submitted line holds, so they are not a second routing input: the li
 thing the planner chose, and the compiled plan is the routing field a person endorses and the one
 the existing checks (deny, ask and allow rules, the trust map, the proof of
 [CMDLINE-8](tools/command-line.md#CMDLINE-8)) are applied to. A command rule is matched against the
-complete expanded argv, which is the one place a name read from a directory is compared
-([PERM-1](permissions.md#PERM-1)), and what is said to the planner about the line is said in the
-words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
+complete expanded argv ([PERM-1](permissions.md#PERM-1)). The compile also refuses an expanded
+operand that names a terminal device ([CMDLINE-15](tools/command-line.md#CMDLINE-15)), and a
+read-proven plan classifies an expanded file operand through the trust map
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). What is said to the planner about the line is said in
+the words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
 expanded to and for nothing else. A word the planner did not write, a name taken from a file's
 contents or a program's output, and a reference are still untrusted routing and are refused as this
 clause says.
