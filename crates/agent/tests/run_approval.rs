@@ -640,7 +640,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
 }
 
 /// RUN-2 through a turn: the person's yes is for the plan they were shown. A line that differs in
-/// one stage, its argument, the order of its stages or the file it writes is a different plan, so
+/// one stage, its argument or the file it writes is a different plan, so
 /// it is put to the person again, and a refusal leaves it unrun and unendorsed. The directory it
 /// runs in is the subject of the next test, which holds the line fixed, because a line that
 /// redirects to a relative file also changes the path it writes when the directory changes.
@@ -663,7 +663,7 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
     let original = "echo alpha | tr alph ALPH > upper.txt";
     // (what changed, the second call, the file the second plan would write if it ran, and what
     // it writes there)
-    let variants: [(&str, serde_json::Value, &str, &str); 4] = [
+    let variants: [(&str, serde_json::Value, &str, &str); 3] = [
         (
             "a stage",
             run_of("echo alpha | cat > upper.txt"),
@@ -673,12 +673,6 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
         (
             "an argument",
             run_of("echo alpha | tr alph alph > upper.txt"),
-            "upper.txt",
-            "alpha\n",
-        ),
-        (
-            "the order of the stages",
-            run_of("tr alph ALPH | echo alpha > upper.txt"),
             "upper.txt",
             "alpha\n",
         ),
@@ -705,7 +699,7 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
             next.plan.canonical(),
             "{changed}: the variant compiled to the same plan, so it proves nothing"
         );
-        // The first plan writes `ALPHA\n`. The stage, argument and order variants write `alpha\n`
+        // The first plan writes `ALPHA\n`. The stage and argument variants write `alpha\n`
         // to the same file if they run, so the file holding the first plan's bytes is what shows
         // the refused plan did not run; the destination variant writes to a file of its own.
         assert_eq!(
@@ -755,6 +749,73 @@ fn a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part() {
             "{changed}"
         );
     }
+}
+
+/// RUN-2 through a turn: the same two stages in the other order are another plan. The pair has no
+/// redirection, so no stage carries a route that the swap moves, and the two plans are asserted to
+/// hold the same stages once sorted, so the order is the only difference between them and the
+/// canonical forms are asserted to differ by it. `tr -d a` makes the two orders print different
+/// sizes (`lph\n`, 4 bytes, and `alpha\n`, 6 bytes), which the quarantined results report.
+///
+/// The control is a yes to both, which runs both and shows each size, so the refusal is the
+/// person's and the sizes tell which plan ran.
+#[test]
+fn a_yes_to_a_line_is_not_a_yes_to_the_same_stages_in_another_order() {
+    let scratch = Scratch::new("run-approval-order");
+    let work = scratch.path.join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let calls = [
+        run_of("echo alpha | tr -d a"),
+        run_of("tr -d a | echo alpha"),
+    ];
+
+    let mut person = Scripted::new([RunDecision::approve()], RunDecision::reject());
+    let turned = turn_making(&work, &calls, &mut person, Settings::none());
+    let [first, next] = turned.asked.as_slice() else {
+        panic!("{} questions, not two", turned.asked.len());
+    };
+    let sorted = |request: &RunRequest| {
+        let mut stages = the_stages(request);
+        stages.sort();
+        stages
+    };
+    assert_eq!(sorted(first), sorted(next));
+    assert_ne!(
+        the_stages(first),
+        the_stages(next),
+        "the order did not change"
+    );
+    assert!(first.plan.writes.is_empty() && next.plan.writes.is_empty());
+    assert_eq!(first.plan.directory, next.plan.directory);
+    assert_ne!(
+        first.plan.canonical(),
+        next.plan.canonical(),
+        "the plans differ only in the order of their stages and have one canonical form"
+    );
+    assert!(
+        turned
+            .result_of(1)
+            .contains("refused: the user did not approve running this"),
+        "the reordered line was not refused: {}",
+        turned.result_of(1)
+    );
+    assert_eq!(turned.endorsements(), (1, 1));
+    assert_eq!(turned.labels(), [untrusted_private()]);
+
+    // The control: a yes to both runs both, each printing the size of its own order.
+    let mut person = Scripted::new([], RunDecision::approve());
+    let turned = turn_making(&work, &calls, &mut person, Settings::none());
+    assert_eq!(turned.asked.len(), 2);
+    for (call, bytes, other) in [(0, "4 bytes", "6 bytes"), (1, "6 bytes", "4 bytes")] {
+        let told = turned.result_of(call);
+        assert!(told.contains("It exited 0."), "call {call}: {told}");
+        assert!(
+            told.contains(bytes) && !told.contains(other),
+            "call {call} did not print what its own order prints: {told}"
+        );
+    }
+    assert_eq!(turned.endorsements(), (2, 2));
+    assert_eq!(turned.labels(), [untrusted_private(), untrusted_private()]);
 }
 
 /// RUN-2 through a turn: the same line run in another directory is another plan. The line
