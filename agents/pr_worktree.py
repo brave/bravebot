@@ -489,17 +489,18 @@ def run_commands(tree, commands, log_name):
 
     The log is a new file named from `log_name`, in the directory `BRAVEBOT_SCRATCH_DIR` names when
     that is an existing directory, where the session's file tools reach it, and in the temp directory
-    otherwise. It is removed when every command passed, since no line names it then, but only while its
-    path still names the file the descriptor held, compared by device and inode; otherwise, or if the
-    removal fails, it is left. The removal runs after the descriptor is closed, since Windows refuses to
-    remove a file that is open. It is
-    not in the git directory because on macOS the sandbox refuses a write under .git from any program but
-    git, so a `check` that logged there could not run confined. A confined stage may write either
-    directory, so `mkstemp` creates the file with O_EXCL and O_NOFOLLOW, which no link or file planted at
-    a name satisfies, and the tail of a failure is read from the descriptor it opened and not from the path.
-    The path is printed as the full log only while it names that same file and is not a link; otherwise
-    the full log is reported unavailable. A command that cannot be launched raises, and the log is
-    removed first unless an earlier failure has already printed its path.
+    otherwise. The log is never removed: a confined stage may write either directory, so it can replace
+    a name there between any check of the name and a removal of it, and a removal could then delete a
+    file this run did not make. The path is printed once, with the first failure, or after the last
+    command when none failed, or before a launch error is raised when no earlier line named it. The
+    session's scratch directory is removed when the session ends.
+
+    The log is not in the git directory because on macOS the sandbox refuses a write under .git from any
+    program but git, so a `check` that logged there could not run confined. `mkstemp` creates the file
+    with O_EXCL and O_NOFOLLOW, which no link or file planted at a name satisfies, and the tail of a
+    failure is read from the descriptor it opened and not from the path. The path is printed as the full
+    log only while it is not a link and names that same file, compared by device and inode; otherwise the
+    full log is reported unavailable. A command that cannot be launched raises.
     """
     # The worktree's .envrc holds what the build reads, and a subprocess never loads it.
     wrap = ["direnv", "exec", str(tree)] if shutil.which("direnv") and Path(tree, ".envrc").is_file() else []
@@ -509,6 +510,7 @@ def run_commands(tree, commands, log_name):
     descriptor, made = tempfile.mkstemp(prefix=f"{name.stem}-", suffix=name.suffix, dir=directory)
     log = Path(made)
     failed = False
+    told = False
     held = None
     try:
         with os.fdopen(descriptor, "w+b", buffering=0) as out:
@@ -528,16 +530,15 @@ def run_commands(tree, commands, log_name):
                     print(f"failed: {shown} (full log {log})")
                 else:
                     print(f"failed: {shown} (the full log is unavailable: its path no longer names it)")
+                told = True
                 print("\n".join([one for one in lines if MAKE_FAILED.match(one)] + ["..."] + lines[-30:]))
     finally:
-        # The descriptor is closed here, so Windows can remove the file. A cleanup error leaves the log
-        # and does not replace the result or the launch error.
-        if not failed and held is not None:
-            try:
-                if names_the_file(log, held):
-                    log.unlink()
-            except OSError:
-                pass
+        # The descriptor is closed here. The log stays, so the path is named when no failure has.
+        if not told and held is not None:
+            if names_the_file(log, held):
+                print(f"full log {log}")
+            else:
+                print("the full log is unavailable: its path no longer names it")
     return 1 if failed else 0
 
 

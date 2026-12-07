@@ -859,7 +859,10 @@ def test_each_command_is_logged_and_only_a_failure_prints_its_tail():
         # the command text does not spell it out.
         failing = ["sh", "-c", "m=make; echo \"$m: *** [x] Error 1\"; seq 1 40; echo 'the last line'; exit 3"]
         code, out = quietly(pr_worktree.run_commands, tree, [passing], "check.log")
-        assert code == 0 and out == f"passed: {' '.join(passing)}\n", out
+        assert code == 0, out
+        passed_line, named = out.splitlines()
+        assert passed_line == f"passed: {' '.join(passing)}" and named.startswith("full log "), out
+        Path(named.removeprefix("full log ")).unlink()
         code, out = quietly(pr_worktree.run_commands, tree, [passing, failing], "check.log")
         assert code == 1, out
         assert f"passed: {' '.join(passing)}" in out and "failed: sh -c" in out, out
@@ -881,7 +884,9 @@ def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
             code, out = quietly(pr_worktree.run_commands, tree, [[sys.executable, "-c", "pass"]], "x.log")
             assert code == 0, out
-            assert list(Path(scratch).iterdir()) == [], "a passing run leaves no log"
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1 and f"full log {kept[0]}" in out.splitlines(), "a passing run keeps its log and names it"
+            kept[0].unlink()
             code, out = quietly(pr_worktree.run_commands, tree, [failing], "x.log")
             assert code == 1, out
             printed = re.search(r"\(full log (.+)\)", out)
@@ -917,28 +922,35 @@ def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_
         assert victim.read_text() == "keep\n"
 
 
-def test_a_command_that_cannot_be_launched_leaves_no_log_nobody_was_told_about():
+def test_a_command_that_cannot_be_launched_leaves_its_log_and_names_it():
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve()
         git("init", "-q", str(tree), cwd=tree)
         missing = ["bravebot-no-such-program-4891"]
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            try:
-                quietly(pr_worktree.run_commands, tree, [missing], "x.log")
-            except FileNotFoundError:
-                pass
-            else:
-                raise AssertionError("a program that does not exist is not reported")
-            assert list(Path(scratch).iterdir()) == [], "the log no output names is removed"
-            # A log that an earlier failure printed the path of is kept for the person to read.
-            try:
-                quietly(pr_worktree.run_commands, tree, [["sh", "-c", "exit 3"], missing], "x.log")
-            except FileNotFoundError:
-                pass
-            else:
-                raise AssertionError("a program that does not exist is not reported")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                try:
+                    pr_worktree.run_commands(tree, [missing], "x.log")
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("a program that does not exist is not reported")
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1, "the log is left"
+            assert f"full log {kept[0]}" in out.getvalue().splitlines(), out.getvalue()
+            kept[0].unlink()
+            # A log that an earlier failure printed the path of is kept and named once.
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                try:
+                    pr_worktree.run_commands(tree, [["sh", "-c", "exit 3"], missing], "x.log")
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("a program that does not exist is not reported")
             assert len(list(Path(scratch).iterdir())) == 1, "the log an earlier failure named is kept"
-
+            assert out.getvalue().count("full log ") == 1, out.getvalue()
 
 def test_the_failure_tail_is_read_from_the_open_log_and_not_from_its_path():
     with tempfile.TemporaryDirectory() as tmp:
@@ -982,67 +994,32 @@ def test_a_passing_run_leaves_a_file_that_replaced_its_log_path():
             with mock.patch.object(tempfile, "mkstemp", returning_another_path("another file\n")):
                 code, out = quietly(pr_worktree.run_commands, tree, [passing], "x.log")
             assert code == 0, out
-            # The log path names a file this run did not make, so the cleanup leaves it.
+            # The log path names a file this run did not make, so it is not offered as the log.
+            assert "the full log is unavailable" in out and "full log /" not in out, out
             assert (Path(scratch) / "decoy.log").read_text() == "another file\n", out
 
 
-def test_a_passing_run_removes_its_log_only_after_closing_the_descriptor():
-    # Windows refuses to remove a file while a descriptor of it is open, so the removal must follow the close.
+def test_a_passing_run_removes_nothing_and_names_its_log():
+    # A confined stage may replace any name in the log's directory, so no check of a name makes a removal
+    # safe. The run removes nothing, and the log it made is left with its path printed.
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve()
         git("init", "-q", str(tree), cwd=tree)
-        opened = []
-        made = tempfile.mkstemp
-        unlink = Path.unlink
-        still_open = []
+        removed = []
+        original = os.unlink
 
-        def recording(*args, **kwargs):
-            descriptor, path = made(*args, **kwargs)
-            opened.append(descriptor)
-            return descriptor, path
-
-        def checking(self, *args, **kwargs):
-            for descriptor in opened:
-                try:
-                    os.fstat(descriptor)
-                except OSError:
-                    continue
-                still_open.append(descriptor)
-            return unlink(self, *args, **kwargs)
+        def recording(path, *args, **kwargs):
+            removed.append(path)
+            return original(path, *args, **kwargs)
 
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            with mock.patch.object(tempfile, "mkstemp", recording), mock.patch.object(Path, "unlink", checking):
-                code, out = quietly(pr_worktree.run_commands, tree, [[sys.executable, "-c", "pass"]], "x.log")
+            with mock.patch.object(os, "unlink", recording), mock.patch.object(os, "remove", recording):
+                code, out = quietly(pr_worktree.run_commands, tree, [[sys.executable, "-c", "print('fine')"]], "x.log")
             assert code == 0, out
-            assert opened and still_open == [], "the log is removed while its descriptor is open"
-            assert list(Path(scratch).iterdir()) == [], "a passing run leaves no log"
-
-
-def test_a_log_that_cannot_be_removed_changes_neither_the_result_nor_the_launch_error():
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp).resolve()
-        git("init", "-q", str(tree), cwd=tree)
-        passing = [sys.executable, "-c", "print('fine')"]
-        missing = ["bravebot-no-such-program-4891"]
-
-        def denied(self, *args, **kwargs):
-            raise PermissionError(13, "denied", str(self))
-
-        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
-            with mock.patch.object(Path, "unlink", denied):
-                code, out = quietly(pr_worktree.run_commands, tree, [passing], "x.log")
-            assert code == 0, out
-            assert len(list(Path(scratch).iterdir())) == 1, "the log whose removal was denied is left"
-            for one in Path(scratch).iterdir():
-                one.unlink()
-            with mock.patch.object(Path, "unlink", denied):
-                try:
-                    quietly(pr_worktree.run_commands, tree, [missing], "x.log")
-                except FileNotFoundError:
-                    pass
-                else:
-                    raise AssertionError("a program that does not exist is not reported")
-            assert len(list(Path(scratch).iterdir())) == 1, "the log whose removal was denied is left"
+            assert removed == [], removed
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1 and f"full log {kept[0]}" in out.splitlines(), out
+            assert "$ " in kept[0].read_text(), "the log holds what ran"
 
 
 def test_a_failure_whose_log_path_is_gone_prints_its_tail_and_no_log():
