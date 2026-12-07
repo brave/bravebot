@@ -518,6 +518,10 @@ and the pick is the later of the two.
 `verified-by: bravebot_ui_bridge::models::the_window_does_not_record_a_model_this_machine_refuses`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_naming_no_model_asks_for_the_recorded_pick`
 `verified-by: bravebot_ui_bridge::models::a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one`
+`verified-by: bravebot_ui_bridge::models::a_recorded_pick_the_machine_denies_is_refused_with_the_terminals_sentence`
+`verified-by: bravebot_ui_bridge::account_session_tests::a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside`
+`verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_naming_no_model_names_the_recorded_pick`
+`verified-by: bravebot_ui_bridge::model_pick::a_pick_that_could_not_be_saved_is_reported_and_not_claimed`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/picked-model.test.mjs holds that a reopened conversation shows the model in force session.open reported, that a bot's model wins over it, and that no pick is stored or read per conversation; ui/scripts/drive-models.mjs reopens a conversation after a pick made for it and holds that it opens on the recorded pick; make check-ui runs them)`
 
 <a id="BACKEND-12"></a>

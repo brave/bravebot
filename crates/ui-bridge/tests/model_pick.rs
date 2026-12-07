@@ -56,41 +56,74 @@ fn ask(home: &Path, requests: &[(&str, Value)]) -> Vec<Value> {
 
 /// [`ask`], with `variables` set in the program's environment as well.
 fn ask_with(home: &Path, variables: &[(&str, &str)], requests: &[(&str, Value)]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-rpc"))
-        .current_dir(home)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("OPENROUTER_API_KEY", "a-token")
-        .envs(variables.iter().copied())
-        .env_remove("BRAVEBOT_HOME")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("bravebot-rpc starts");
-    let mut stdin = child.stdin.take().expect("stdin");
-    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
-    let mut answers = Vec::new();
-    for (id, (method, params)) in (1u64..).zip(requests) {
+    let mut rpc = Rpc::start(home, variables);
+    requests
+        .iter()
+        .map(|(method, params)| rpc.call(method, params.clone()))
+        .collect()
+}
+
+/// One `bravebot-rpc` with `home`, for a test whose later requests name what an earlier one
+/// answered. Ended when dropped.
+struct Rpc {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    stdout: BufReader<std::process::ChildStdout>,
+    asked: u64,
+}
+
+impl Rpc {
+    fn start(home: &Path, variables: &[(&str, &str)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-rpc"))
+            .current_dir(home)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("OPENROUTER_API_KEY", "a-token")
+            .envs(variables.iter().copied())
+            .env_remove("BRAVEBOT_HOME")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("bravebot-rpc starts");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        Self {
+            child,
+            stdin,
+            stdout,
+            asked: 0,
+        }
+    }
+
+    /// Send a request and wait for its answer.
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        self.asked += 1;
+        let id = self.asked;
         let request = json!({"id": id, "method": method, "params": params});
+        let stdin = self.stdin.as_mut().expect("stdin");
         writeln!(stdin, "{request}").expect("the request is written");
-        answers.push(loop {
+        loop {
             let mut line = String::new();
             assert_ne!(
-                stdout.read_line(&mut line).expect("a line"),
+                self.stdout.read_line(&mut line).expect("a line"),
                 0,
                 "bravebot-rpc ended without answering"
             );
             let message: Value = serde_json::from_str(&line).expect("a JSON line");
             if message["id"] == id {
-                break message;
+                return message;
             }
-        });
+        }
     }
-    drop(stdin);
-    let _ = child.wait();
-    answers
+}
+
+impl Drop for Rpc {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+    }
 }
 
 /// A pick written to the file `/model` writes is the model a new chat in the window opens on, and
@@ -273,13 +306,17 @@ fn a_tier_the_window_records_is_written_as_its_word() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A model that is not a string, a blank or missing name, and a name written for a service no
-/// `provider` block configures (BACKEND-3) are each a `bad_request`, and the record is left as it
-/// was. A model the machine's managed file refuses is checked in `models.rs`, because that file is
-/// at a fixed path a test cannot redirect.
+/// A model that is not a string, a blank or missing name, a name written for a service no
+/// `provider` block configures (BACKEND-3), and a name longer than the record holds are each a
+/// `bad_request`, and the record is left as it was. A model the machine's managed file refuses is
+/// checked in `models.rs`, because that file is at a fixed path a test cannot redirect.
+///
+/// The over-long name is the regression of a `model.set` that writes before it checks: the record
+/// reads back as no pick, so the pick it held is lost though the request was refused.
 #[test]
 fn a_refused_or_malformed_pick_is_not_recorded() {
     let (home, project) = home("refused", A_GATEWAY_AND_ITS_MODEL, PICKED);
+    let too_long = "m".repeat(129);
     let answers = ask(
         &home,
         &[
@@ -291,6 +328,10 @@ fn a_refused_or_malformed_pick_is_not_recorded() {
                 "model.set",
                 json!({"directory": project, "model": A_GONE_PICK}),
             ),
+            (
+                "model.set",
+                json!({"directory": project, "model": too_long}),
+            ),
         ],
     );
     for answer in &answers {
@@ -299,5 +340,58 @@ fn a_refused_or_malformed_pick_is_not_recorded() {
     let said = answers[4]["error"]["message"].as_str().unwrap_or_default();
     assert!(said.contains(A_GONE_PICK), "{}", answers[4]);
     assert_eq!(the_record(&home), Some(format!("{PICKED}\n")));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `session.report.status`, the window's `/status`, names the model a chat naming none is asked on,
+/// which is the recorded pick where it is in force (BACKEND-11). The regression it rejects is a
+/// status that names the configured model while the chat's turns ask for the pick.
+#[test]
+fn the_status_of_a_chat_naming_no_model_names_the_recorded_pick() {
+    let (home, project) = home("status", A_GATEWAY_AND_ITS_MODEL, PICKED);
+    let mut rpc = Rpc::start(&home, &[]);
+    let opened = rpc.call("session.new", json!({"directory": project}));
+    let session = opened["ok"]["session"].clone();
+    assert!(session.is_string(), "{opened}");
+    let status = rpc.call("session.report.status", json!({"session": session}));
+    assert_eq!(status["ok"]["model"], PICKED, "{status}");
+    drop(rpc);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A pick `model.set` could not write under `~/.bravebot` is an error saying it could not be saved,
+/// and is not answered as recorded, so the picker does not claim the pick was kept for new chats.
+/// The regression it rejects is a `model.set` that trusts a best-effort write.
+#[test]
+fn a_pick_that_could_not_be_saved_is_reported_and_not_claimed() {
+    let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch/model-pick/unwritable");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a home");
+    // A file where the directory should be: nothing can be recorded beneath it.
+    std::fs::write(home.join(".bravebot"), "not a directory").expect("a file in the way");
+    // The service is configured by the environment, since the person's own settings cannot exist.
+    let answers = ask_with(
+        &home,
+        &[
+            ("BRAVE_AI_CHAT_ENDPOINT", "https://example.invalid"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("SERVICES_KEY_AICHAT", "a-signing-key"),
+            ("BRAVEBOT_DEFAULT_MODEL", "a-configured-model"),
+        ],
+        &[(
+            "model.set",
+            json!({"directory": home, "model": "a-picked-model"}),
+        )],
+    );
+    assert!(answers[0]["ok"].is_null(), "{}", answers[0]);
+    assert_eq!(answers[0]["error"]["code"], "internal", "{}", answers[0]);
+    assert!(
+        answers[0]["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("could not be saved")),
+        "{}",
+        answers[0]
+    );
     let _ = std::fs::remove_dir_all(&home);
 }

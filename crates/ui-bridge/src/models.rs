@@ -428,9 +428,14 @@ pub fn record(
     if let Some(said) = unconfigured(config, Some(&model)) {
         return Err(Failure::bad_request(said));
     }
+    // A name the record cannot hold (over its length limit) is refused before anything is written,
+    // so it cannot overwrite the pick already recorded.
+    let expected = store::parse_model(config.name_to_record(&model)).ok_or_else(|| {
+        Failure::bad_request("model must be a non-empty model ID of at most 128 bytes")
+    })?;
     store::record_model(config, &model);
     let recorded = store::load_model();
-    if recorded.is_none() || recorded != store::parse_model(config.name_to_record(&model)) {
+    if recorded.as_deref() != Some(expected.as_str()) {
         return Err(Failure::new(
             ErrorCode::Internal,
             "The model could not be saved. Check that ~/.bravebot can be written.",
@@ -1158,6 +1163,34 @@ mod tests {
             bravebot_session::store::load_model().as_deref(),
             Some("an-allowed-model")
         );
+    }
+
+    /// A recorded pick the machine's managed file denies puts no model in force, and `in_force` and
+    /// the catalogue both carry the terminal's `session_model_pick_refused` sentence naming it, the
+    /// catalogue's as a warning naming no command (BACKEND-11, BACKEND-48). The regression it rejects
+    /// is a window that reads the refused pick as in force, or drops it without saying why.
+    #[test]
+    fn a_recorded_pick_the_machine_denies_is_refused_with_the_terminals_sentence() {
+        if !crate::bridge::test_profile::in_isolated_profile() {
+            return;
+        }
+        let managed = r#"{"models": {"deny": ["denied-model"]}}"#;
+        let config = configured("the-configured-model", Some(managed));
+        let settings = Settings::default();
+        bravebot_session::store::save_model("denied-model");
+        let prefix = "ignoring denied-model, picked with /model: ";
+
+        let (model, said) = in_force(&config, &settings);
+        assert_eq!(model, None);
+        let said = said.expect("no sentence named the refused pick");
+        assert!(said.starts_with(prefix), "{said}");
+
+        let mut catalogue = json!({"warnings": [], "warningCommands": []});
+        report_pick(&mut catalogue, &config, &settings);
+        assert_eq!(catalogue["recorded"], "denied-model");
+        assert_eq!(catalogue["inForce"], Value::Null);
+        assert_eq!(catalogue["warnings"], json!([said]));
+        assert_eq!(catalogue["warningCommands"], json!([null]));
     }
 
     /// BACKEND-3 in the window: a turn naming a model for a service bravebot recognises that has no

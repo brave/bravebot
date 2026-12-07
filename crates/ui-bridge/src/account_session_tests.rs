@@ -610,6 +610,63 @@ fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
     call("turn.cancel", json!({"session": handle}));
 }
 
+/// A conversation reopened with `session.open` reports the model the pick recorded with `/model`
+/// puts in force, and where nothing serves the pick, the configured model and the sentence the
+/// terminal prints when it sets the pick aside (BACKEND-11, BACKEND-47). The regression it rejects
+/// is a reopened conversation that reports the configured model whatever was picked.
+///
+/// In-process, because the record is written where the profile's sessions are read, and the
+/// binary-driven tests in `tests/model_pick.rs` run a program whose home they cannot write records
+/// into by the same path.
+#[test]
+fn a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let home = bravebot_agent::home::directory().expect("the profile's state directory");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        r#"{"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"configured":{},"picked":{}}}},"model":"local/configured"}"#,
+    )
+    .unwrap();
+    let (_directory, workspace, _trust) = project();
+    let folder = bravebot_session::sessions::project_directory(workspace.root())
+        .expect("the project's sessions folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut conversation = bravebot_agent::Conversation::new();
+    conversation.push(bravebot_aichat::protocol::Message::user("work"));
+    // Two records naming no model, as a finished turn writes them, one for each reopening.
+    for id in ["reopened-on-the-pick", "reopened-set-aside"] {
+        let record = json!({
+            "id": id, "directory": workspace.root(), "title": "work",
+            "started": 1, "updated": 1, "conversation": conversation.snapshot()
+        });
+        std::fs::write(folder.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let mut reopen = |id: &str| {
+        dispatch_when_idle(
+            &mut bridge,
+            "session.open",
+            json!({"directory": workspace.root(), "id": id}),
+        )
+    };
+
+    std::fs::write(home.join("model"), "local/picked\n").unwrap();
+    let opened = reopen("reopened-on-the-pick");
+    assert_eq!(opened["model"], "local/picked", "{opened}");
+    assert_eq!(opened["modelSetAside"], Value::Null);
+
+    std::fs::write(home.join("model"), "ollama/gone\n").unwrap();
+    let opened = reopen("reopened-set-aside");
+    assert_eq!(opened["model"], "local/configured", "{opened}");
+    assert_eq!(
+        opened["modelSetAside"],
+        "ignoring ollama/gone, picked with /model, because no configured service serves it"
+    );
+}
+
 /// The ChatGPT account is sent one level for a whole session (BACKEND-22), so a session opened in a
 /// project whose own settings name a level begins with that level, and not with the pick the
 /// picker reports as outranked. The regression it rejects is a session that begins with the record

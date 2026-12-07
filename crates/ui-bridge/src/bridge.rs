@@ -1255,17 +1255,14 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        // The definition's own model is what its turns ask for, so it goes before the session's.
+        // The definition's own model is what its turns ask for, so it goes before the session's,
+        // and a session that names none reports the model a turn would be asked on (BACKEND-11).
         let model = open
             .standing
             .model()
             .map(str::to_string)
             .or_else(|| open.model.clone())
-            .or_else(|| {
-                crate::settings::config(Some(&open.project), self.settings.as_deref())
-                    .ok()
-                    .map(|config| config.default_model)
-            });
+            .or_else(|| self.model_in_force(&open.project).0);
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
