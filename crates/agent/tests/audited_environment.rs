@@ -362,6 +362,21 @@ fn child_where_grep_inherits_grep_options() {
 /// variable it inherits can make it pass without them.
 #[test]
 fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
+    // The audit is of the program a name resolves to, and a `grep` that is a link to a file of
+    // another name, such as a multicall `busybox`, is never proven whatever it inherits. The test
+    // is of the environment, so it needs a `grep` that resolves to a file called `grep`.
+    let started_in = std::env::temp_dir();
+    let Some(found) = bravebot_agent::programs::find("grep", &started_in) else {
+        eprintln!("skipped: no grep on PATH");
+        return;
+    };
+    if found.resolved.file_name() != Some(std::ffi::OsStr::new("grep")) {
+        eprintln!(
+            "skipped: grep on PATH resolves to {}, which the audited table does not prove",
+            found.resolved.display()
+        );
+        return;
+    }
     in_a_child(
         "child_where_no_listed_variable_is_inherited",
         "proven",
