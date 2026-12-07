@@ -1328,7 +1328,8 @@ entry, no remembered line and no kept host, and a front end that sends one back 
 question says that the line or URL carries a registered value, and does not repeat the value. The
 plain prompt, the editor bridge, the terminal and the desktop window all say so, the first two
 through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program answering over lines
-(CLI-36) is not put the question: a one-shot run refuses it as it refuses a line asking for a scope.
+(see [cli.md](cli.md)) is not put the question: a one-shot run refuses it as it refuses a
+line asking for a scope.
 
 Only the person's own file registers a value: a project or local file naming `privateValues` is
 not obeyed and is reported. A register with no entries decides nothing, and the state every session
