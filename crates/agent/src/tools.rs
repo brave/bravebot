@@ -14097,6 +14097,13 @@ fn fetch_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to fetch from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, since nobody can usefully approve a request the egress will not
+    // send. The egress checks the scheme again when the request goes out.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be fetched"
+        ));
+    }
 
     if let Some(refusal) = fetch_rules_refusal(policy, &url) {
         return refusal;
@@ -14294,6 +14301,12 @@ fn download_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to download from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, as in `fetch_url`; the egress checks the scheme again.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be downloaded"
+        ));
+    }
 
     // Before anybody is asked, for the reason it is in `fetch_url`: a rule is a statement that
     // something does not happen.

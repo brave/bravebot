@@ -254,6 +254,57 @@ fn keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing() {
     }
 }
 
+/// A URL whose scheme is not http or https is refused before anybody is asked, for a fetch and a
+/// download, though it carries a registered value and an allow rule covers its host, since the
+/// egress would not send it. The paired http URL with the same value is put to the person, so the
+/// refusal comes from the scheme alone. The regression it rejects: a prompt the person can only
+/// answer for a request that cannot go out.
+#[test]
+fn a_url_that_cannot_be_sent_is_refused_before_the_person_is_asked() {
+    let scratch = Scratch::new("private-value-scheme");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let allow = ["WebFetch(domain:docs.example.invalid)"];
+    let registered = ["person@example.test"];
+
+    for (url, asked) in [
+        ("ftp://docs.example.invalid/find?e=person%40example.test", 0),
+        (
+            "https://docs.example.invalid/find?e=person%40example.test",
+            1,
+        ),
+    ] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+        let mut watching = Watching::default();
+        let produced = with_tools(&workspace, |tools| {
+            fetch_url(&mut policy, tools, &mut watching, &json!({ "url": url }))
+        });
+        let said = super::arguments::told(&mut policy, &produced.text);
+        assert_eq!(watching.fetches.len(), asked, "{url}: {said}");
+        if asked == 0 {
+            assert!(said.contains("not an http or https URL"), "{url}: {said}");
+        }
+
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_registering(&mut sink, workspace.root(), &allow, &registered);
+        let mut watching = Watching::default();
+        let produced = with_tools(&workspace, |tools| {
+            download_url(
+                &mut policy,
+                tools,
+                &mut watching,
+                &json!({ "url": url, "path": "saved.txt" }),
+            )
+        });
+        let said = super::arguments::told(&mut policy, &produced.text);
+        assert_eq!(watching.fetches.len(), asked, "{url}: {said}");
+        if asked == 0 {
+            assert!(said.contains("not an http or https URL"), "{url}: {said}");
+            assert!(said.contains("downloaded"), "{url}: {said}");
+        }
+    }
+}
+
 /// A line carrying a registered value reaches the front end although an allow rule covers it, the
 /// request says so, no entry or remembered line is offered, and a no refuses the line before its
 /// program starts. The paired line carries no value, the allow rule answers it, and its program

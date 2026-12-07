@@ -35,6 +35,14 @@ pub fn web_address(text: &str) -> Option<&str> {
     (known && !host.is_empty()).then_some(text)
 }
 
+/// Whether `url` begins with `http://` or `https://`, the only schemes the egress crate sends.
+///
+/// The same test as the egress crate's, so a tool can refuse a URL it could not send before it
+/// asks anybody about it.
+pub fn is_http(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 /// The host and port in `url`, lowercased, or `None` where it names no host.
 ///
 /// For a destination somebody wrote down in full, which is a socket rather than a name: two
@@ -470,6 +478,16 @@ mod tests {
         assert_eq!(host_of(""), None);
         assert_eq!(host_of("https:///just/a/path"), None);
         assert_eq!(host_of("file:///etc/passwd"), None);
+    }
+
+    #[test]
+    fn only_an_http_or_https_url_is_one_the_egress_sends() {
+        assert!(is_http("http://a.example/"));
+        assert!(is_http("https://a.example/"));
+        assert!(!is_http("ftp://a.example/"));
+        assert!(!is_http("file:///etc/passwd"));
+        assert!(!is_http("a.example/path"));
+        assert!(!is_http(""));
     }
 
     /// A query or fragment before any slash must not become part of the host.
