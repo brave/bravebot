@@ -1924,6 +1924,86 @@ mod tests {
         assert_eq!(heard, Heard::Line("ok".to_string()));
     }
 
+    /// A stream that returns one byte of a line with no newline per read, after `gap`, and records
+    /// every wait it is asked to bound a read by.
+    #[cfg(unix)]
+    struct Fragments {
+        sent: usize,
+        gap: Duration,
+        waits: std::rc::Rc<std::cell::RefCell<Vec<Duration>>>,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for Fragments {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.gap);
+            self.sent += 1;
+            match into.first_mut() {
+                Some(slot) => {
+                    *slot = b'o';
+                    Ok(1)
+                }
+                None => Ok(0),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Waits for Fragments {
+        fn limit_wait(&self, wait: Option<Duration>) -> std::io::Result<()> {
+            self.waits.borrow_mut().extend(wait);
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// BG-9: the wait a read is bounded by is what is left of the deadline, so the waits asked for
+    /// across the reads of a line that arrives a byte at a time shrink, and none is longer than the
+    /// time that was left when the first was asked.
+    ///
+    /// It rejects a read bounded by a fresh wait each time, which the bytes of a peer that never
+    /// sends a newline could renew until the line budget is spent. A socket test cannot tell that
+    /// from the deadline holding unless it controls which fragments are read before the deadline.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn each_read_of_a_trickled_line_is_bounded_by_less_of_the_deadline() {
+        let waits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let trickle = Fragments {
+            sent: 0,
+            gap: Duration::from_millis(40),
+            waits: std::rc::Rc::clone(&waits),
+        };
+        let total = Duration::from_millis(400);
+        let mut from = std::io::BufReader::new(trickle);
+        let heard =
+            line_before(&mut from, Instant::now() + total).expect("a wait that was accepted");
+        assert_eq!(heard, Heard::TimedOut);
+        let asked = waits.borrow();
+        assert!(
+            from.get_ref().sent >= 3,
+            "{} fragments were read before the deadline",
+            from.get_ref().sent
+        );
+        assert!(asked.len() >= 3, "{asked:?}");
+        assert!(asked.iter().all(|wait| *wait <= total), "{asked:?}");
+        for pair in asked.windows(2) {
+            assert!(
+                pair[1] < pair[0],
+                "a read was given as much wait as the one before it: {asked:?}"
+            );
+        }
+        let reads_before_last = u32::try_from(from.get_ref().sent - 1).expect("a small count");
+        let last = *asked.last().expect("a wait");
+        assert!(
+            last + from.get_ref().gap * reads_before_last <= total,
+            "the waits did not shrink by what the reads took: {asked:?}"
+        );
+    }
+
     /// A stream that holds `bytes`, returns them from the start as they are asked for, and accepts
     /// every wait, so what a read consumed is the position of the cursor less what the buffer holds.
     #[cfg(unix)]
