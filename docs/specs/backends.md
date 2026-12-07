@@ -3421,8 +3421,10 @@ variables, or run `bravebot auth login import`. A terminal start that can ask, w
 `amazon-bedrock` block that lists models beside the empty tier account, asks which of them to use
 first, as the paragraph on a Bedrock or gateway block says, and is refused with this sentence where that is declined or
 the block lists none. The region is not asked for, since a valid region is
-what puts a start in this state. `bravebot auth login bedrock` says the longer sentence that also asks
-for the region, because it is also said where the region is missing. A gateway block
+what puts a start in this state. `bravebot auth login bedrock` is not in this state: with the switch
+on and the region valid the tier account exists even with no model, so the command signs in to it
+([CLI-18](cli.md#CLI-18)). The longer sentence that also asks for the region is said only where the
+configuration names no account, which is the case where the region is missing. A gateway block
 is a `provider` block that is not an AWS account, as `Config::provider_for` takes it, so a named
 `amazon-bedrock` block beside the empty tier account does not stand for one. An endpoint left blank,
 which a build with nothing baked in has beside a Bedrock account, is not somebody's own deployment,
