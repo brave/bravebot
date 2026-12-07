@@ -74,7 +74,8 @@ try {
         const where = params?.directory ?? directory
         return { ok: { session: made === 1 ? 's-new' : `s-new-${made}`, directory: where, shownDirectory: where, branch: null, model: globalThis.modelTest.picked ?? defaultModel, modelSetAside: null } }
       }
-      if (method === 'session.open') return { ok: { session: `s-${params.id}`, model: defaultModel,
+      // A reopened conversation opens on the model in force, as `session.new` does (BACKEND-11).
+      if (method === 'session.open') return { ok: { session: `s-${params.id}`, model: globalThis.modelTest.picked ?? defaultModel,
         record: { ...rows.find((row) => row.id === params.id), started: 1, turns: 0, tokens: 0, build: 'fixture' },
         said: [], todos: {}, context: '', trust: { known: true, rules: [] }, archived: 0,
         branchNote: null, buildNote: null, frontNote: null } }
@@ -427,18 +428,28 @@ try {
   assert.equal(sent[0].prompt, 'Use this conversation’s selected model\nOn a second line')
   await app.evaluate(() => globalThis.finishModelTurn())
   await page.waitForFunction(() => !document.querySelector('.model-trigger')?.shadowRoot?.querySelector('button')?.disabled)
-  await page.waitForFunction(() => localStorage.getItem('bravebot.picked-model:["/tmp/bravebot-model-picker-project","A"]')?.includes('sonnet'))
 
+  // BACKEND-11: a pick lasts while its conversation is open and is not stored for it. With the
+  // record cleared, B opens on the configured model, A keeps its pick while it stays open, and A
+  // reopened after a reload opens on the record and not on the pick it last had.
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('bravebot.picked-model:'))), [], 'no pick is stored per conversation')
+  await app.evaluate(() => { globalThis.modelTest.picked = null })
   await page.locator('.session').filter({ hasText: 'Conversation B' }).click()
   await page.waitForFunction(() => document.querySelector('.model-trigger')?.getAttribute('aria-label')?.includes('haiku'))
   assert.match(await trigger.getAttribute('aria-label'), /haiku/)
   await page.locator('.session').filter({ hasText: /Conversation A|Use this conversation/ }).click()
   await page.waitForFunction(() => document.querySelector('.model-trigger')?.getAttribute('aria-label')?.includes('sonnet'))
-  assert.match(await trigger.getAttribute('aria-label'), /sonnet/)
+  assert.match(await trigger.getAttribute('aria-label'), /sonnet/, 'an open conversation keeps its pick')
+  await page.reload()
+  await page.locator('.session').filter({ hasText: /Conversation A|Use this conversation/ }).click()
+  await page.waitForFunction(() => document.querySelector('.model-trigger')?.getAttribute('aria-label')?.includes('haiku'))
+  assert.match(await trigger.getAttribute('aria-label'), /haiku/, 'a reopened conversation opens on the record, not its last pick')
+  await app.evaluate(() => { globalThis.modelTest.picked = 'openrouter/anthropic/claude-sonnet-4.5' })
   await page.reload()
   await page.locator('.session').filter({ hasText: /Conversation A|Use this conversation/ }).click()
   await page.waitForFunction(() => document.querySelector('.model-trigger')?.getAttribute('aria-label')?.includes('sonnet'))
-  assert.match(await trigger.getAttribute('aria-label'), /sonnet/)
+  assert.match(await trigger.getAttribute('aria-label'), /sonnet/, 'a reopened conversation opens on the recorded pick')
+  console.log('PASS: a reopened conversation opens on the recorded pick, not the pick it last had')
 
   await trigger.click()
   await search.fill('no-such-model')
@@ -678,7 +689,7 @@ try {
   await page.screenshot({ path: '/tmp/bravebot-bot-model-persistence.png' })
   console.log('PASS: bot creation, avatar editor on create and in details, saved model, composer model changes, reload persistence, and bot turn payload')
   assert.deepEqual(errors, [])
-  console.log('PASS: default, picker placement, search, keyboard/focus, turn payload, running state, per-conversation persistence, empty/error/retry states')
+  console.log('PASS: default, picker placement, search, keyboard/focus, turn payload, running state, empty/error/retry states')
 } finally {
   await app.close()
   rmSync(profile, { recursive: true, force: true })
