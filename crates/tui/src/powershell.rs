@@ -789,6 +789,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// How long one run of `powershell` may take in the real-run test. Starting Windows PowerShell
+    /// takes seconds on a loaded runner, so the bound is far above that and still ends a run that
+    /// never exits.
+    #[cfg(windows)]
+    const POWERSHELL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
     /// SANDBOX-30, run on Windows PowerShell 5.1: a module a stage wrote in a `PSModulePath`
     /// directory runs when a script calls a command only that module exports, and the checked start
     /// does not let that happen. The control (the name set, the start not applied) must run the
@@ -838,15 +844,19 @@ mod tests {
             None => modules.clone().into_os_string(),
         };
 
-        // Control: the name set as the person would set it, with no start applied.
-        let control = Command::new(&powershell)
+        // Control: the name set as the person would set it, with no start applied. Each run has a
+        // deadline, and the message names which run stalled.
+        let mut control_command = Command::new(&powershell);
+        control_command
             .args(args)
             .env("PSExecutionPolicyPreference", "Bypass")
             .env("BRAVEBOT_MARKER_PATH", &marker)
-            .env("PSModulePath", &held_path)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
+            .env("PSModulePath", &held_path);
+        let control = crate::testutil::output_within(
+            &mut control_command,
+            POWERSHELL_DEADLINE,
+            "the control run of powershell (no start applied)",
+        );
         assert!(control.status.success(), "{control:?}");
         assert!(marker.exists(), "the control did not run the module");
         std::fs::remove_file(&marker).unwrap();
@@ -864,13 +874,14 @@ mod tests {
             .get_envs()
             .any(|(set, now)| set == OsStr::new("PSModulePath") && now.is_none());
         assert!(removed, "the start kept PSModulePath");
-        let checked = start
-            .args(args)
-            .env("PSExecutionPolicyPreference", "Bypass")
-            .env("BRAVEBOT_MARKER_PATH", &marker)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
+        let checked = crate::testutil::output_within(
+            start
+                .args(args)
+                .env("PSExecutionPolicyPreference", "Bypass")
+                .env("BRAVEBOT_MARKER_PATH", &marker),
+            POWERSHELL_DEADLINE,
+            "the checked run of powershell",
+        );
         assert!(!checked.status.success(), "{checked:?}");
         assert!(!marker.exists(), "the module ran through the checked start");
         let _ = std::fs::remove_dir_all(&base);
