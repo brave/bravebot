@@ -2030,7 +2030,13 @@ above it, or a write grant under it, lets a stage write the account's configurat
 refuses the credential locations and the persistence locations, and keeps its checked starts from
 reading what a stage could have written ([SANDBOX-30](#SANDBOX-30)). It does not refuse a file that
 a program the person chose reads later: an editor's configuration, a program in `~/.local/bin`
-(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause. A
+(above), or a `~/.config/<desktop>-mimeapps.list` for a desktop outside the list of this clause.
+The list is a fixed set of paths and is not every place under the home directory that is read as
+code or configuration later. The other places systemd's user manager reads, the unit directories
+`~/.local/share/systemd/user`, `~/.config/systemd/user.control` and
+`~/.config/systemd/user.attached`, and `~/.config/systemd/user.conf` and
+`~/.config/systemd/user.conf.d` (which can set `DefaultEnvironment=`), are not refused. A person who
+wants one of them held back names it in `denyWrite`. A
 session started in a persistence location itself, such as `~/.local/share/applications`, is not
 refused, though `/add-dir` refuses to add that directory. A person avoids these by opening sessions
 on a project directory, or narrows a wider one with `denyWrite`. What the clipboard tools,
@@ -8582,7 +8588,9 @@ reported as what it is.
   `FSCTL_SET_REPARSE_POINT` and prints `junction-probe junction made` or `junction-probe junction not
   made: <error>`. A stage cannot make a junction by either route: the probe reports `Access is
   denied. (os error 5)`, and the test prints `junction not made by a stage by either route` and
-  returns before the observation. Neither `junction grant crossed` nor `junction grant did not
+  returns before the observation. A stage cannot make a junction on Windows build 10.0.26300
+  either, so the refusal is not particular to the runner image.
+  Neither `junction grant crossed` nor `junction grant did not
   cross` is printed, so whether a grant crosses a junction a stage made is unobserved, and no clause
   is claimed from it. The probe's output does not say which of its calls is refused. The case is
   recorded as refused in a stage by both routes on the Windows runner, so no stage-made junction
