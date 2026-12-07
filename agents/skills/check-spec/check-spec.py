@@ -1223,13 +1223,21 @@ def field_bindings(text, qualifier, bare):
     in any file, so the same field name on another type counts too, which is reported rather
     than missed."""
     opens = re.compile(rf"\b(?:{re.escape(qualifier)}|Self)\s*(?:{GENERICS})?\s*\{{")
-    declaring = re.compile(r"(?:\b(?:struct|enum|union|trait)\s+|\bimpl\b[^;{}]*|->\s*)$")
+    # An `impl` header is an item: `impl` opens the text, follows the end of the item before it or
+    # an attribute, and may follow `unsafe` or `default`. An `impl Trait` in a type position (a
+    # parameter, a return type) is not a header, so it does not hide the pattern after it.
+    declaring = re.compile(
+        r"(?:\b(?:struct|enum|union|trait)\s+"
+        r"|(?:[;{}\]])\s*(?:(?:unsafe|default)\s+)*impl\b[^;{}]*"
+        r"|->\s*)$"
+    )
     looping = re.compile(r"\bfor\s+$")
     loop_ends = re.compile(r"\s*in\b")
     field = re.compile(r"(?:ref\s+)?(?:mut\s+)?(\w+)\s*(?::(?!:)|$)")
     found = {}
     for opened in opens.finditer(text):
-        before = text[max(0, opened.start() - 200) : opened.start()]
+        # The start of the text ends the item before it, like a `;`.
+        before = (";" if opened.start() <= 200 else "") + text[max(0, opened.start() - 200) : opened.start()]
         if declaring.search(before):
             continue
         depth, at = 1, opened.end()
