@@ -1079,6 +1079,29 @@ def header_opener(text, at):
     return None
 
 
+def mask_literals(text):
+    """`text` with the inside of every string and character literal replaced by spaces of the same
+    length, newlines kept, so a bracket or a keyword inside a literal is not read as structure and
+    every index and line number is the same as in `text`. The quotes stay. A lifetime (`'a`) is not
+    a character literal. The dotted-spelling count in strings reads the unmasked text."""
+    literal = re.compile(
+        r'r(?P<hashes>#*)"(?P<raw>.*?)"(?P=hashes)'
+        r'|"(?P<plain>(?:[^"\\]|\\.)*)"'
+        r"|'(?P<char>(?:[^'\\\n]|\\[^'\n]{1,10}))'",
+        re.DOTALL,
+    )
+
+    def blank(match):
+        whole = match.group(0)
+        inner = next(match.group(name) for name in ("raw", "plain", "char") if match.group(name) is not None)
+        start = match.start(next(name for name in ("raw", "plain", "char") if match.group(name) is not None))
+        offset = start - match.start()
+        hidden = "".join(c if c == "\n" else " " for c in inner)
+        return whole[:offset] + hidden + whole[offset + len(inner) :]
+
+    return literal.sub(blank, text)
+
+
 def field_declared(code, qualifier, bare):
     """Whether a `struct qualifier` declares a field named `bare`.
 
@@ -1087,7 +1110,7 @@ def field_declared(code, qualifier, bare):
     its own opening line ends there, and an empty one takes no field from the struct after it. A
     struct whose name is followed by `;` before any brace (`struct Type<T>(T);`) has no body. The
     brace and the `;` are looked for outside the brackets of the header (`header_opener`)."""
-    text = "\n".join(code)
+    text = mask_literals("\n".join(code))
     opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b")
     declares = re.compile(
         rf"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)"
@@ -1276,6 +1299,10 @@ def field_bindings(text, qualifier, bare):
     in any file, so the same field name on another type counts too, which is reported rather
     than missed."""
     opens = re.compile(rf"\b(?:{re.escape(qualifier)}|Self)\s*(?:{GENERICS})?\s*\{{")
+    # Structure is read from a view with the inside of every string and character literal blanked
+    # to spaces, so a bracket or a keyword in a literal decides nothing. Indexes and lines are the
+    # same in both views.
+    text = mask_literals(text)
     # An `impl` header is an item: `impl` opens the text, follows the end of the item before it or
     # an attribute, and may follow `unsafe` or `default`. An `impl Trait` in a type position (a
     # parameter, a return type) is not a header, so it does not hide the pattern after it.
