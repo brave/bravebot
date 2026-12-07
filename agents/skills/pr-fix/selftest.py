@@ -1159,6 +1159,39 @@ def test_a_poll_that_hangs_is_given_no_more_time_than_the_wait_has_left():
     assert elapsed <= 100, f"stopped at {elapsed}s, after the 100 s the wait was given"
 
 
+def test_review_threads_stop_being_requested_once_the_shared_budget_is_spent():
+    clock, asked = Clock(), []
+
+    def page(threads, cursor):
+        info = {"hasNextPage": cursor is not None, "endCursor": cursor}
+        data = {"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"pageInfo": info, "nodes": threads}, "reviews": {"nodes": []},
+        }}}}
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    def slow(cost):
+        def fake(*args, **kwargs):
+            assert len(asked) < 2, "a request was started after the budget was spent"
+            asked.append(kwargs["timeout"])
+            clock.now += cost
+            if len(asked) == 1:
+                return page([thread(100, False, False, "a.rs", 1, ("ann", "first"))], "c1")
+            return page([thread(200, False, False, "b.rs", 2, ("ann", "second"))], None)
+
+        return fake
+
+    with mock.patch.object(pr_fix, "time", clock.time), mock.patch.object(pr_fix, "run", slow(40)):
+        found = pr_fix.waiting_feedback(7, clock.now + 100)
+    assert asked == [100, 60] and ("comment", 200) in found, (asked, found)
+    assert clock.now <= 100, "a comment on a later page is seen within the budget"
+
+    asked.clear()
+    clock.now = 0.0
+    with mock.patch.object(pr_fix, "time", clock.time), mock.patch.object(pr_fix, "run", slow(100)):
+        assert pr_fix.waiting_feedback(7, 100) is None, "a spent budget ends the look as timed out"
+    assert asked == [100], "no second page was requested after the budget was spent"
+
+
 def test_pull_requests_that_wait_share_what_is_left_of_one_wait():
     calls = []
 

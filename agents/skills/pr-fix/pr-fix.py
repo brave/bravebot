@@ -402,8 +402,9 @@ def review_data(number, timeout=None, check=True):
     """The review threads and reviews of a pull request, as GitHub's GraphQL API answers.
 
     The threads are read a page of 100 at a time until none is left, and returned as one page, so a caller
-    sees every thread. `timeout` bounds all the pages together. A page that has more after it but no
-    cursor to continue from leaves `hasNextPage` true, so `open_comments` still says the list is partial.
+    sees every thread. `timeout` bounds all the pages together: once it is spent no further page is requested
+    and `subprocess.TimeoutExpired` is raised. A page that has more after it but no cursor to continue from
+    leaves `hasNextPage` true, so `open_comments` still says the list is partial.
     """
     owner, name = BASE_REPO.split("/")
     ends = None if timeout is None else time.monotonic() + timeout
@@ -415,7 +416,9 @@ def review_data(number, timeout=None, check=True):
         ]
         if cursor is not None:
             command += ["-f", f"after={cursor}"]
-        left = None if ends is None else max(ends - time.monotonic(), 1)
+        left = None if ends is None else ends - time.monotonic()
+        if left is not None and left <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
         page = json.loads(run(*command, timeout=left, check=check).stdout)
         threads = page["data"]["repository"]["pullRequest"]["reviewThreads"]
         if data is None:
