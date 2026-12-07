@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -575,6 +576,10 @@ def test_review_threads_are_read_page_by_page_until_none_is_left():
     asked = []
 
     def fake(*args, **kwargs):
+        document = [one for one in args if one.startswith("query=")]
+        assert len(document) == 1, "each request carries the query document"
+        assert "reviewThreads(first: 100, after: $after)" in document[0], "the query binds the cursor to the threads"
+        assert re.search(r"\$after: String(?!!)", document[0]), "the query declares the cursor as an optional String"
         after = [one.split("=", 1)[1] for one in args if one.startswith("after=")]
         expected = [[], ["c1"]][len(asked)] if len(asked) < 2 else None
         assert after == expected, f"request {len(asked) + 1} asked for after={after}, expected {expected}"
@@ -956,9 +961,9 @@ PENDING = [{"__typename": "CheckRun", "name": "test", "workflowName": "CI", "sta
 PASSING = [{"__typename": "CheckRun", "name": "test", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SUCCESS"}]
 
 
-def feedback_answer(*started, review=None):
+def feedback_answer(*started, review=None, cursor=None):
     """What the GraphQL query answers when each id in `started` begins an unresolved thread, and `review`, if given, is
-    the id of a reviewer's latest change-asking review."""
+    the id of a reviewer's latest change-asking review. With `cursor`, the page says another page follows it."""
     reviews = [] if review is None else [
         {"databaseId": review, "author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"}
     ]
@@ -970,7 +975,8 @@ def feedback_answer(*started, review=None):
         for one in started
     ]
     data = {"data": {"repository": {"pullRequest": {
-        "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": threads}, "reviews": {"nodes": reviews},
+        "reviewThreads": {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": threads},
+        "reviews": {"nodes": reviews},
     }}}}
     return SimpleNamespace(stdout=json.dumps(data), returncode=0)
 
@@ -1078,9 +1084,28 @@ def test_a_failing_check_outranks_review_feedback_in_the_exit_code():
     assert code == 1 and "failed (failure): bad u" in out, (code, out)
 
 
-def check_with(looks, failed=0, answered=3):
+def test_a_check_that_failed_is_reported_when_the_feedback_read_after_it_times_out():
+    failing = [{"__typename": "StatusContext", "context": "bad", "state": "FAILURE", "targetUrl": "u"}]
+    for name, steps in {
+        "on a later page": (FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None),
+        "on the first page": (FIRST_PAGE, EMPTY_SECOND_PAGE, None),
+    }.items():
+        looks, count = paged_looks(*steps), []
+
+        def feedback():
+            count.append(1)
+            return looks(len(count))
+
+        code, out, _, _ = wait_on(still_open(failing), feedback=feedback)
+        assert code == 1, (name, code, out)
+        assert "0 passed, 1 failed, 0 pending" in out and "failed (failure): bad u" in out, (name, out)
+        assert "pending:" not in out, (name, out)
+
+
+def check_with(looks, failed=0, answered=3, paged=False):
     """Run `check 7 --target t` while the review query answers each look with `looks(n)` for the n-th look,
     the checks running until `answered` looks have been made, or a second has passed, and exiting with `failed`.
+    With `paged`, the clock stands still so that every page of a look is requested inside its time limit.
     Returns the exit code, what was printed and how many looks were made."""
     count, enough = [], threading.Event()
 
@@ -1095,11 +1120,62 @@ def check_with(looks, failed=0, answered=3):
         return failed
 
     pr = SimpleNamespace(number=7, tree=Path("/nonexistent"))
+    frozen = Clock().time if paged else pr_fix.time
     with mock.patch.object(pr_fix, "POLL_SECONDS", 0.01), mock.patch.object(pr_fix, "rebase_dir", lambda tree: None), \
+            mock.patch.object(pr_fix, "time", frozen), \
             mock.patch.object(pr_fix.pr_worktree, "run_commands", commands), \
             mock.patch.object(pr_fix, "run", gh(lambda *a, **k: None, feedback)):
         code, out = quietly(pr_fix.check, pr, ["t"])
     return code, out, len(count)
+
+
+def paged_looks(*steps):
+    """The answer to the n-th request of the review query, one step per request: `(started, cursor)` is a page of
+    threads starting with the ids in `started` that says another page follows when `cursor` is given, and None is a
+    request that times out. The last step answers every request after the script."""
+
+    def looks(n):
+        step = steps[min(n, len(steps)) - 1]
+        if step is None:
+            raise subprocess.TimeoutExpired("gh", 1)
+        started, cursor = step
+        return feedback_answer(*started, cursor=cursor)
+
+    return looks
+
+
+FIRST_PAGE = ((500,), "c1")
+EMPTY_SECOND_PAGE = ((), None)
+
+
+def test_a_check_reports_a_comment_that_appears_only_on_the_second_page_of_threads():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, ((600,), None))
+    code, out, _ = check_with(looks, answered=99, paged=True)
+    assert code == 3, (code, out)
+    assert "review feedback arrived while checking: 1 new comment(s)" in out and "comments 7" in out, out
+
+
+def test_a_look_that_times_out_on_a_later_page_is_skipped_quietly_and_a_later_look_reports_page_two():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None, FIRST_PAGE, ((600,), None))
+    code, out, made = check_with(looks, answered=99, paged=True)
+    assert code == 3, (code, out, made)
+    assert out.count("review feedback arrived") == 1 and "1 new comment(s)" in out, out
+    assert "Timeout" not in out and "timed out" not in out, out
+
+
+def test_a_later_page_timing_out_still_reports_the_new_feedback_on_the_pages_it_read():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, ((500, 501), "c1"), None)
+    code, out, _ = check_with(looks, answered=99, paged=True)
+    assert code == 3, (code, out)
+    assert "review feedback arrived while checking: 1 new comment(s)" in out, out
+
+
+def test_a_first_look_cut_short_by_a_timeout_is_not_the_baseline():
+    # Page two holds comment 600 from the start. A baseline of page one alone would report it as new.
+    looks = paged_looks(FIRST_PAGE, None, FIRST_PAGE, ((600,), None), FIRST_PAGE, ((600,), None))
+    code, out, made = check_with(looks, answered=8, paged=True)
+    assert code == 0 and "review feedback" not in out, (code, out)
+    assert made >= 6, made
 
 
 def test_a_check_says_when_a_reviewer_writes_while_it_runs():

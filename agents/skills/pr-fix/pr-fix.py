@@ -398,13 +398,26 @@ def failure_log(link):
     return tail(done.stdout or done.stderr)
 
 
+class PagesCut(subprocess.TimeoutExpired):
+    """A read of the review threads that ran out of time after at least one page.
+
+    `data` is the answer built from the pages that were read. It is not the whole list, so a caller may use
+    what it holds but must not take it for every thread.
+    """
+
+    def __init__(self, command, timeout, data):
+        super().__init__(command, timeout)
+        self.data = data
+
+
 def review_data(number, timeout=None, check=True):
     """The review threads and reviews of a pull request, as GitHub's GraphQL API answers.
 
     The threads are read a page of 100 at a time until none is left, and returned as one page, so a caller
     sees every thread. `timeout` bounds all the pages together: once it is spent no further page is requested
-    and `subprocess.TimeoutExpired` is raised. A page that has more after it but no cursor to continue from
-    leaves `hasNextPage` true, so `open_comments` still says the list is partial.
+    and `subprocess.TimeoutExpired` is raised. When that happens after the first page, the exception is a
+    `PagesCut` that carries the pages read so far. A page that has more after it but no cursor to continue
+    from leaves `hasNextPage` true, so `open_comments` still says the list is partial.
     """
     owner, name = BASE_REPO.split("/")
     ends = None if timeout is None else time.monotonic() + timeout
@@ -418,8 +431,13 @@ def review_data(number, timeout=None, check=True):
             command += ["-f", f"after={cursor}"]
         left = None if ends is None else ends - time.monotonic()
         if left is not None and left <= 0:
-            raise subprocess.TimeoutExpired(command, timeout)
-        page = json.loads(run(*command, timeout=left, check=check).stdout)
+            raise subprocess.TimeoutExpired(command, timeout) if data is None else PagesCut(command, timeout, data)
+        try:
+            page = json.loads(run(*command, timeout=left, check=check).stdout)
+        except subprocess.TimeoutExpired as error:
+            if data is None:
+                raise
+            raise PagesCut(command, timeout, data) from error
         threads = page["data"]["repository"]["pullRequest"]["reviewThreads"]
         if data is None:
             data = page
@@ -459,23 +477,38 @@ def waiting_feedback(number, until):
 
 
 def look_for_feedback(number):
-    """`feedback_ids` for the pull request now, or None when GitHub does not answer in time or at all."""
+    """`(ids, complete)` for the pull request now: `feedback_ids` and whether every page of threads was read.
+
+    A look that times out after the first page gives the ids on the pages read and `complete` false. It is None
+    when GitHub does not answer in time or at all and no page was read.
+    """
     try:
         # A failed look prints nothing, since the check's own output is what the session reads.
-        return feedback_ids(review_data(number, timeout=POLL_SECONDS, check=False))
+        return feedback_ids(review_data(number, timeout=POLL_SECONDS, check=False)), True
+    except PagesCut as cut:
+        try:
+            return feedback_ids(cut.data), False
+        except (ValueError, KeyError, TypeError):
+            return None
     except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
 
 
 def watch_feedback(number, stop, arrived):
     """Until `stop` is set, look for review feedback every POLL_SECONDS, and print one line and set `arrived` when
-    some appears that was not there at the first look. A look GitHub does not answer is skipped."""
-    seen = look_for_feedback(number)
-    while seen is None and not stop.wait(POLL_SECONDS):
-        seen = look_for_feedback(number)
-    while not stop.wait(POLL_SECONDS):
+    some appears that was not there at the first look. A look GitHub does not answer is skipped.
+
+    The first look to read every page is the baseline, since a baseline missing the later pages would report
+    every comment on them as new. A later look that times out part way still counts for what its completed
+    pages hold, so a comment that is new there is reported.
+    """
+    first = look_for_feedback(number)
+    while (first is None or not first[1]) and not stop.wait(POLL_SECONDS):
+        first = look_for_feedback(number)
+    seen = first[0] if first is not None and first[1] else None
+    while seen is not None and not stop.wait(POLL_SECONDS):
         now = look_for_feedback(number)
-        fresh = set() if now is None else now - seen
+        fresh = set() if now is None else now[0] - seen
         if fresh:
             print(f"review feedback arrived while checking: {len(fresh)} new comment(s) or review(s); "
                   f"`{SCRIPT} comments {number}` prints them", flush=True)
@@ -498,11 +531,12 @@ def ci(pr, until):
     rollup = pr.rollup
     seen = None if until is None else waiting_feedback(pr.number, until)
     fresh = set()
+    unread = False
     while True:
         failing, pending, passing = classify(rollup)
         running = bool(pending) or not rollup
         left = None if until is None else until - time.monotonic()
-        if failing or fresh or not running or left is None or left <= 0:
+        if failing or fresh or unread or not running or left is None or left <= 0:
             break
         time.sleep(min(POLL_SECONDS, left))
         try:
@@ -517,8 +551,10 @@ def ci(pr, until):
         rollup = view.get("statusCheckRollup") or []
         now = waiting_feedback(pr.number, until)
         if now is None:
-            break
-        fresh = now - seen if seen is not None else set()
+            # The rollup just read is classified at the top of the loop before the wait ends.
+            unread = True
+        else:
+            fresh = now - seen if seen is not None else set()
     print(f"{len(passing)} passed, {len(failing)} failed, {len(pending)} pending")
     if fresh:
         print(f"review feedback arrived while waiting: {len(fresh)} new comment(s) or review(s); "
