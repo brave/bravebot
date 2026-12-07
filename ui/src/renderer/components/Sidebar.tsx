@@ -39,6 +39,7 @@ interface Props {
   onOpen: (summary: SessionSummary) => void
   /** Start a chat in this folder, or ask for one with the picker when none is named. */
   onDelete: (summary: SessionSummary) => void
+  onRename: (summary: SessionSummary) => void
   onNew: (directory?: string) => void
   onPurge: (directory: string, project: string) => void
   onImport: (directory: string, project: string) => void
@@ -73,6 +74,7 @@ export const Sidebar = memo(function Sidebar({
   forked,
   onOpen,
   onDelete,
+  onRename,
   onNew,
   onPurge,
   onImport,
@@ -160,6 +162,7 @@ export const Sidebar = memo(function Sidebar({
           forked={forked}
           onOpen={onOpen}
           onDelete={onDelete}
+          onRename={onRename}
           onNew={onNew}
           onPurge={onPurge}
           onImport={onImport}

@@ -9,6 +9,7 @@ import type {
   BridgeEvent,
   ForkedSession,
   NotedSession,
+  RenamedSession,
   BackgroundedSession,
   StoppedBackground,
   OpenedSession,
@@ -76,6 +77,7 @@ import { SpendReport } from './components/SpendReport'
 import { ImportSessions } from './components/ImportSessions'
 import { type Purged, purgeReport, turnRunningIn } from './purge'
 import { NoteDialog } from './components/NoteDialog'
+import { RenameDialog } from './components/RenameDialog'
 import { AskDialog } from './components/AskDialog'
 import { BackgroundConfirm } from './components/BackgroundConfirm'
 import { continueInBackground, stopBackground as askStopBackground } from './backgrounding'
@@ -627,6 +629,28 @@ export function App(): React.JSX.Element {
       await Promise.all([refresh(), readForks(), readBots(), readSummons()])
     } catch (error) { setProblem(String(error)) }
   }, [closeHandles, refresh, readForks, readBots, readSummons])
+
+  // The conversation whose row asked for a new name, while the rename dialog is up.
+  const [renaming, setRenaming] = useState<SessionSummary | null>(null)
+  /**
+   * Give a conversation a new name. A conversation the window has open is renamed through its
+   * handle, so a rename during a turn is written when the turn saves. One it does not have open is
+   * renamed by directory and id, which the bridge refuses while another process holds the record.
+   */
+  const renameConversation = useCallback(async (summary: SessionSummary, name: string) => {
+    const open = [...openedLives.current.values()].find((item) => item.summary.id === summary.id && item.summary.directory === summary.directory)
+    try {
+      const { title } = open
+        ? await call<RenamedSession>('session.rename', { session: open.handle, name })
+        : await call<RenamedSession>('session.rename', { directory: summary.directory, id: summary.id, name })
+      if (open) updateSession(open.handle, (old) => (old ? { ...old, summary: { ...old.summary, title } } : old))
+      await refresh()
+      return true
+    } catch (error) {
+      setProblem(String(error))
+      return false
+    }
+  }, [refresh, updateSession])
 
   /**
    * The project whose group menu asked to delete all its chats, to import some or to show what
@@ -1286,6 +1310,7 @@ export function App(): React.JSX.Element {
         forked={forked}
         onOpen={stableShowSession}
         onDelete={deleteConversation}
+        onRename={setRenaming}
         onNew={stableCreate}
         onPurge={askPurge}
         onImport={askImport}
@@ -1454,6 +1479,11 @@ export function App(): React.JSX.Element {
         <ImportSessions directory={projectAction.directory} onClose={leaveProjectAction} onImported={() => void refresh()} />
       )}
       {projectAction?.kind === 'stats' && <SpendReport directory={projectAction.directory} onClose={leaveProjectAction} />}
+      {renaming && (
+        <RenameDialog title={renaming.title}
+          running={[...openedLives.current.values()].some((item) => item.running && item.summary.id === renaming.id && item.summary.directory === renaming.directory)}
+          onCancel={() => setRenaming(null)} onRename={(name) => renameConversation(renaming, name)} />
+      )}
       {noting && live?.handle === noting && (
         <NoteDialog running={live.running} onCancel={() => setNoting(null)} onAdd={addNote} />
       )}

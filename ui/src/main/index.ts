@@ -693,6 +693,7 @@ const ALLOWED = new Set([
   'session.agent',
   'session.rewind',
   'session.note',
+  'session.rename',
   // The folders a chat has open beside its project, and closing one (TRUST-9). Opening one is not
   // here: `session.folders.add` is called only by `bravebot:folders:add` below, with the folder the
   // native picker returned, so the window cannot name a folder for the agent to open and trust.

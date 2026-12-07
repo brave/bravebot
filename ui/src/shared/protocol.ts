@@ -178,6 +178,16 @@ export interface NotedSession {
   notes: SessionNote[]
 }
 
+/**
+ * `session.rename`'s answer: `now` when the record has the new name, `afterTurn` when a turn is
+ * running and the name is written when that turn saves. `title` is the name as the record keeps it,
+ * trimmed and cut to a title's length.
+ */
+export interface RenamedSession {
+  renamed: 'now' | 'afterTurn'
+  title: string
+}
+
 /** An `allow` rule a project's settings file wrote, which answers no question here. */
 export interface ProposedRule {
   rule: string
