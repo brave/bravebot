@@ -544,8 +544,10 @@ export function App(): React.JSX.Element {
   }, [readBots])
 
   /**
-   * Counts changes made in Settings, a sign-in among them. Each one asks every conversation again
-   * which of the stored accounts' models it uses (CHATGPT-16, BACKEND-39).
+   * Counts changes to the accounts: a sign-in wherever it ended, and a key or a sign-out on the
+   * Providers page of Settings. Each one asks every conversation again which of the stored accounts'
+   * models it uses (CHATGPT-16, BACKEND-39). A change on another page, such as a run override, is
+   * not one, so a conversation that declined is not asked again for it.
    */
   const [accountsRevision, setAccountsRevision] = useState(0)
   /** Conversations the person answered "Not now" for in this accounts revision. */
@@ -1503,7 +1505,8 @@ export function App(): React.JSX.Element {
           chosen={chosen}
           running={live?.running ?? false}
           onAppearance={writeAppearance}
-          onChanged={() => { void checkBackend(); setAccountsRevision((n) => n + 1) }}
+          onChanged={() => { void checkBackend() }}
+          onAccountsChanged={() => { setAccountsRevision((n) => n + 1) }}
         />
       )}
       {aboutInfo && <About info={aboutInfo} update={updateStatus} onDownload={download}
