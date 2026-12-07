@@ -1233,3 +1233,11 @@ replace: && url[7] == b'/'; => && true;
 mutation: is_http_bytes refuses http:// and admits only https://
 file: crates/core/src/url.rs
 replace: tls || plain => tls
+
+mutation: carried ignores a registered value in the text as written and reads only the decoded spans
+file: crates/core/src/private_values.rs
+replace: raw || any_hit(spans) => any_hit(spans)
+
+mutation: any_hit never finds a span that carries a registered value
+file: crates/core/src/private_values.rs
+replace: if hits[at] { => if false {

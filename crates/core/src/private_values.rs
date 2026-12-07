@@ -12,6 +12,48 @@
 
 use crate::command::Plan;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+/// Whether any entry of `hits` is true.
+///
+/// One entry is the answer for one valid span of the decoded text, so a span a registered value
+/// is in sets the bit and no entry is read twice.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < hits@.len() && #[trigger] hits@[i],
+))]
+fn any_hit(hits: &[bool]) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= hits.len(),
+            forall|j: int| 0 <= j < at ==> !(#[trigger] hits@[j]),
+        decreases hits.len() - at,
+    ))]
+    while at < hits.len() {
+        if hits[at] {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Whether text carries a registered value, given whether the text as written does and whether
+/// each valid span of its percent-decoded bytes does.
+///
+/// A match in the text as written, or in any one span, sets the bit, and nothing else does. A span
+/// is compared on its own, so which spans there are is decided where they are made, and a byte that
+/// is not text ends one there and is never part of a match here.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (raw || exists|i: int| 0 <= i < spans@.len() && #[trigger] spans@[i]),
+))]
+fn carried(raw: bool, spans: &[bool]) -> bool {
+    raw || any_hit(spans)
+}
+
 /// The values a person registered, held in the form they are compared in.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PrivateValues {
@@ -93,12 +135,15 @@ impl PrivateValues {
         };
         // Each valid span of the decoded bytes is compared on its own, so bytes that are not text
         // end a span and neither hide the spans around them nor join them into one string.
-        carries(text)
-            || percent_decoded(text).is_some_and(|decoded| {
+        let spans: Vec<bool> = percent_decoded(text)
+            .map(|decoded| {
                 decoded
                     .utf8_chunks()
-                    .any(|chunk| !chunk.valid().is_empty() && carries(chunk.valid()))
+                    .map(|chunk| !chunk.valid().is_empty() && carries(chunk.valid()))
+                    .collect()
             })
+            .unwrap_or_default();
+        carried(carries(text), &spans)
     }
 
     /// Whether the URL carries a registered value anywhere in it: the host, the path, the query,
