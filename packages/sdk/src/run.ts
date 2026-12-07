@@ -13,7 +13,7 @@ import type { BravebotEvent, Message, RunOptions, RunResult, Turn } from './type
  * is no result to give: the process could not be started, was stopped, wrote something that is
  * not the stream, or a callback or sink the caller gave threw.
  *
- * A prompt that starts with `-` is refused with an `ArgumentError`, since the command line would
+ * A one-shot prompt that starts with `-` is refused with an `ArgumentError`, since the command line would
  * read it as a flag.
  *
  * The result object is the last line of the stream (CLI-24): an event or a second result after it

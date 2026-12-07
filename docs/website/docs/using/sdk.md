@@ -81,7 +81,8 @@ words, and the turn sends no empty message. A program that needs the agent to re
 ## What it does not offer
 
 Options are a closed list, one for each flag the library passes. The library refuses any other
-name, and a value that begins with `-`, before it starts anything. It has no option for
+name, and a value that begins with `-` (a one-shot prompt included), before it starts anything. A
+session prompt or steer is a JSON line that the command line never reads as a flag. The library has no option for
 `--dangerously-skip-permissions`, `--accept-edits`, `--trust-workspace`, `--add-dir` or
 `--settings`, and nothing that writes the trust map or vouches for a path.
 
