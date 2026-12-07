@@ -1452,6 +1452,10 @@ auth-not-a-listed-way = { $answer } is not one of the ways listed
 # ANTHROPIC_DEFAULT_OPUS_MODEL.
 auth-no-aws-account =
     no AWS account is configured for Bedrock: set { $region } and a model in one of { $tiers }, or run bravebot auth login import where Claude Code or opencode uses one
+# Said where the Bedrock switch is on and the region is valid, so the missing setting is a model:
+# the tiers are the variables naming one, such as ANTHROPIC_DEFAULT_OPUS_MODEL.
+bedrock-no-tier-model =
+    Bedrock is turned on, but no model is configured for it: set a model in one of { $tiers }, or run bravebot auth login import where Claude Code or opencode uses one
 # In every auth-bedrock message the switch is BRAVEBOT_USE_BEDROCK, and the file is the person's
 # own settings file.
 auth-bedrock-off =

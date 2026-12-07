@@ -332,6 +332,336 @@ fn a_first_run_with_no_service_configured_says_how_to_configure_one() {
     }
 }
 
+/// Brave's endpoint with the Bedrock switch on, a valid region, a profile no machine has and no tier
+/// model, and Brave's default model, which nothing here serves: a build that bakes in another default
+/// would take another path. The run is stopped before any request, so nothing listens anywhere.
+const BEDROCK_WITHOUT_A_TIER: [(&str, &str); 8] = [
+    ("SERVICES_KEY_AICHAT", "a-services-key"),
+    ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+    ("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com"),
+    (
+        "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+        "https://ai-chat-premium.bsg.brave.com",
+    ),
+    ("BRAVEBOT_USE_BEDROCK", "1"),
+    ("AWS_REGION", "us-west-2"),
+    ("AWS_PROFILE", "a-profile-no-machine-has"),
+    ("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"),
+];
+
+/// What a start says where Bedrock is on with a valid region and no tier model: the model is the
+/// missing setting, and the region is not asked for.
+const NO_BEDROCK_MODEL: &str = "Bedrock is turned on, but no model is configured for it: set a model in one of ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, or run bravebot auth login import where Claude Code or opencode uses one";
+
+/// BACKEND-39: a one-shot run with the Bedrock switch on, a valid region and no tier model is
+/// stopped before any request and names the tier variables as what is missing. The region is a
+/// prerequisite of this state, so it is not asked for again. A person told only that no service is
+/// configured would not learn that the tier variables are what to set.
+///
+/// Rejects a `serving` that leaves this case as `NothingConfigured`, whose text names neither
+/// Bedrock nor the tiers, a front end that words the answer from a copy of the sentence instead of
+/// the catalog message, and the sentence `bravebot auth login bedrock` says for a missing account,
+/// which tells a person with a valid region to set it.
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-one-shot");
+    let output = bravebot(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains(NO_BEDROCK_MODEL), "{stderr}");
+    assert!(
+        !stderr.contains("AWS_REGION"),
+        "the region is valid, so it is not asked for: {stderr}"
+    );
+    assert!(
+        !stderr.contains("no model service is configured yet"),
+        "{stderr}"
+    );
+
+    // The French catalog says the same: the tiers and the import remedy, and no region to set.
+    let mut in_french = BEDROCK_WITHOUT_A_TIER.to_vec();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (_, french) = said(&bravebot(&scratch.path, &in_french, &["-p", "say hi"]));
+    assert!(french.contains("aucun modèle n'est configuré"), "{french}");
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(french.contains("bravebot auth login import"), "{french}");
+    assert!(!french.contains("AWS_REGION"), "{french}");
+}
+
+/// BACKEND-39, CLI-7: `doctor` with the Bedrock switch on, a valid region, no tier model and
+/// Brave's endpoint names the tier variables as what is missing, and fails with the status of a
+/// configuration this build cannot use. With a tier model it is not told that.
+///
+/// Rejects `report_serving` leaving `BedrockWithoutAModel` unreported (no sentence, a passing
+/// status), one that words it from an English copy of the sentence instead of the catalog message
+/// (the French run does not say it in French), and a control that passes only because `doctor`
+/// stopped before reaching the Bedrock account: the control lists the Opus tier and ends on the
+/// sentence for a model in force that is Brave's own.
+#[test]
+fn doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-doctor");
+    let without_a_tier = BEDROCK_WITHOUT_A_TIER.to_vec();
+    let output = bravebot(&scratch.path, &without_a_tier, &["doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stdout.contains("AWS_REGION"), "{stdout}{stderr}");
+    for tier in [
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ] {
+        assert!(stdout.contains(tier), "{tier} is not named: {stdout}");
+    }
+
+    // The French catalog says the same sentence, so an English copy in the reporting branch fails.
+    let mut in_french = without_a_tier.clone();
+    in_french.push(("BRAVEBOT_LOCALE", "fr"));
+    let (french, french_stderr) = said(&bravebot(&scratch.path, &in_french, &["doctor"]));
+    assert!(
+        french.contains("aucun modèle n'est configuré"),
+        "{french}{french_stderr}"
+    );
+    assert!(french.contains("ANTHROPIC_DEFAULT_OPUS_MODEL"), "{french}");
+    assert!(!french.contains(NO_BEDROCK_MODEL), "{french}");
+
+    // With a tier model, doctor reaches the Bedrock account and lists the tier, and the one thing
+    // left to say is that the model in force is Brave's, which nothing here serves.
+    let mut with_a_tier = without_a_tier.clone();
+    with_a_tier.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = bravebot(&scratch.path, &with_a_tier, &["doctor"]);
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("models") && line.contains("Opus")),
+        "the Opus tier is not listed: {stdout}{stderr}"
+    );
+    assert!(
+        stdout.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stdout.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+}
+
+/// BACKEND-39: the terminal start with the Bedrock switch on, a valid region and no tier model
+/// ends before a session opens and names the tier variables as what is missing. A session that
+/// opened would send a turn that ends as unconfigured, after the person typed
+/// a prompt.
+///
+/// Rejects a start that opens the session, and one that says the line for a service configured
+/// while the model in force is Brave's own, which sends the person to the `model` key.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-terminal");
+    let output = in_a_terminal_within(
+        &scratch.path,
+        &BEDROCK_WITHOUT_A_TIER,
+        &[],
+        Duration::from_secs(60),
+    );
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        !transcript.contains("nothing here was configured to send the request"),
+        "{transcript}"
+    );
+}
+
+/// BACKEND-39: the terminal start with a tier model set is not told that no Bedrock model is
+/// configured, and gets the line for a service configured while the model in force is Brave's own.
+///
+/// Rejects a terminal start that answers the Bedrock sentence for every Bedrock switch, whatever the
+/// tier variables hold.
+#[cfg(unix)]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-terminal");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let output = in_a_terminal_within(&scratch.path, &environment, &[], Duration::from_secs(60));
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        transcript.contains("A service is configured, but the model in force is one of Brave's"),
+        "{transcript}"
+    );
+}
+
+/// BACKEND-39: with Bedrock on, a valid region and no tier model, a named `amazon-bedrock` provider
+/// that lists a model is a service whose models the terminal start offers. Declining the question
+/// ends the start with the refusal that names the missing tier model, and records no pick.
+///
+/// Rejects an eligibility check that leaves the empty tier account out of the start that asks, which
+/// refuses the start without offering the model the named account lists.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-picker").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    // The default is Brave's, which the named account does not serve: a build that bakes in the
+    // account's model as its default would not ask.
+    let output = in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[], "\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert!(
+        transcript.contains("A model service is configured, and offers these models:")
+            && transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).is_err(),
+        "a declined question recorded a pick"
+    );
+}
+
+/// BACKEND-39: in the same state, answering with the number of the listed row records that model
+/// and the session in lines opens on it. The input ends at the trust question, so no turn is sent
+/// and no model request is made.
+///
+/// Rejects an accepted pick that is not recorded, and one that is recorded while the start still
+/// ends on the refusal that names the missing tier model.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_accounts_pick() {
+    let scratch = Scratch::new("cli-running-bedrock-no-tier-named-pick").with_settings(
+        r#"{"provider": {"amazon-bedrock": {
+            "options": {"region": "us-west-2", "profile": "lapsed"},
+            "models": {"openai.gpt-5.6-sol": {}}
+        }}}"#,
+    );
+
+    let output =
+        in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["--plain"], "1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    assert!(
+        transcript.contains("openai.gpt-5.6-sol"),
+        "the named account's model was not offered: {transcript}"
+    );
+    assert!(!transcript.contains(NO_BEDROCK_MODEL), "{transcript}");
+    assert!(
+        transcript.contains("in lines, openai.gpt-5.6-sol."),
+        "the session did not open on the pick: {transcript}"
+    );
+    assert!(
+        transcript.contains("trust this directory?"),
+        "the session did not open: {transcript}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some("openai.gpt-5.6-sol\n".to_string()),
+        "the pick was not recorded"
+    );
+}
+
+/// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
+/// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
+/// which ends the run on the AWS sign-in of an account whose session has lapsed.
+///
+/// Rejects a check that stops every Bedrock configuration, not only one with no model, and a named
+/// tier that never reaches Bedrock: the second run ends on the AWS CLI's own failure, which no
+/// early exit or empty diagnostic produces.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
+    let scratch = Scratch::new("cli-running-bedrock-with-tier-one-shot");
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"));
+    let path = aws_stand_in(&scratch);
+    let mut environment_with_aws = environment.clone();
+    environment_with_aws.extend([("PATH", path.as_str()), ("AWS_PROFILE", "lapsed")]);
+
+    let unnamed = bravebot(&scratch.path, &environment, &["-p", "say hi"]);
+    let (stdout, stderr) = said(&unnamed);
+    assert_eq!(unnamed.status.code(), Some(3), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("A service is configured, but the model in force is one of Brave's"),
+        "{stdout}{stderr}"
+    );
+
+    let named = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment_with_aws,
+        &["-p", "say hi", "--model", "opus"],
+    );
+    let (stdout, stderr) = said(&named);
+    // Past the check for a missing account and into Bedrock, whose credentials come from the AWS
+    // CLI: the stand-in has no session for `lapsed`, so the run ends on that account's own failure.
+    assert_eq!(named.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        !stderr.contains("no model service is configured"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        "the run did not end on the AWS sign-in: {stdout}{stderr}"
+    );
+}
+
+/// BACKEND-39, BACKEND-47: a recorded pick nothing serves, with Bedrock on and no tier model, is
+/// set aside for a default that a named AWS account serves. The run names the pick it set aside,
+/// goes on to Bedrock (which ends on the AWS sign-in of the account whose session has lapsed, not
+/// on the missing-model refusal), and leaves the record as it was.
+///
+/// Rejects leaving the empty tier account out of the answers that give way, which refuses the run
+/// for a pick that a configured default could have replaced, and a set-aside that rewrites the
+/// record.
+#[cfg(unix)]
+#[test]
+fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account() {
+    let scratch = Scratch::new("cli-running-pick-set-aside-bedrock-no-tier")
+        .with_settings(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "profile": "lapsed"},
+                "models": {"openai.gpt-5.6-sol": {}}
+            }}, "model": "openai.gpt-5.6-sol"}"#,
+        )
+        .with_state("model", &format!("{A_GONE_PICK}\n"));
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("PATH", path.as_str()));
+
+    let output = bravebot_beside_the_stand_in(&scratch, &environment, &["-p", "say hi"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(A_GONE_PICK),
+        "the run did not say which pick it set aside: {stdout}{stderr}"
+    );
+    assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        "the run did not go on to the named account: {stdout}{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".bravebot").join("model")).ok(),
+        Some(format!("{A_GONE_PICK}\n")),
+        "the record was rewritten"
+    );
+}
+
 /// The route that signs in with a ChatGPT account is said in the language the interface is in, and
 /// the command in it is the one a person types whatever that is. A catalog that carried the route in
 /// English alone would leave a reader of the French one without it.
@@ -7008,7 +7338,133 @@ fn in_a_terminal_run(
         .expect("script runs the built binary in a terminal")
 }
 
-/// The same, with `answers` typed at the terminal before the end of the input.
+/// The same as [`in_a_terminal`], with the wait for the run to end bounded. A start that opens a
+/// session that does not end fails at the test with what it had written, where [`in_a_terminal`]
+/// would wait for as long as the suite is allowed to run.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one helper that spawns, reads and bounds a run, kept together so the deadline is in one place"
+)]
+fn in_a_terminal_within(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    limit: Duration,
+) -> Output {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    // The readers hand what they read to this thread as it arrives, so the deadline bounds the
+    // output as well as the status: a pipe that never reaches its end (a descendant of `script`
+    // holding it open) cannot keep a timeout from being reported, and is not waited for.
+    let (sender, received) = mpsc::channel::<(bool, Vec<u8>)>();
+    for (is_stderr, stream) in [
+        (
+            false,
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+        (
+            true,
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ),
+    ] {
+        let mut stream = stream.expect("the terminal's output");
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if sender.send((is_stderr, chunk[..read].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut keep = |(is_stderr, bytes): (bool, Vec<u8>)| {
+        if is_stderr {
+            stderr.extend(bytes);
+        } else {
+            stdout.extend(bytes);
+        }
+    };
+    let deadline = std::time::Instant::now() + limit;
+    let mut open = true;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("script can be waited on") {
+            break Some(status);
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            break None;
+        }
+        let step = (deadline - now).min(Duration::from_millis(20));
+        if open {
+            match received.recv_timeout(step) {
+                Ok(chunk) => keep(chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+            }
+        } else {
+            std::thread::sleep(step);
+        }
+    };
+    // After the run ends, the rest of what it wrote is collected until both pipes reach their end or
+    // the deadline passes, whichever is first. What was collected by then is what is reported.
+    let mut output_complete = true;
+    while open {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            output_complete = false;
+            break;
+        }
+        match received.recv_timeout(deadline - now) {
+            Ok(chunk) => keep(chunk),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                output_complete = false;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
+        }
+    }
+    // A run that ended in time has read the channel to its disconnection above, so nothing is left
+    // to collect. A timeout reports the transcript collected before the deadline.
+    let status = match status {
+        Some(status) if output_complete => status,
+        _ => panic!(
+            "the run did not end within {limit:?} and was stopped:\n{}{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        ),
+    };
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
+
+/// Like [`in_a_terminal`], with `answers` typed at the terminal before the end of the input.
 ///
 /// Written whole before the run asks anything. The terminal holds typed lines until something reads
 /// them, which is what a person typing ahead gets too, so each question reads the next line.
@@ -10217,6 +10673,60 @@ fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
         "the session opened: {transcript}"
     );
     assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9, BACKEND-39: an import that turns Bedrock on with a region and names no tier model
+/// leaves an account that holds no model, so the session does not open and the refusal says which
+/// setting is missing, after the line saying what was written. The start did not hold the switch
+/// before the import, so the refusal comes from the check made after it is read back.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case() {
+    let scratch = Scratch::new("cli-running-import-bedrock-no-tier").with_file(
+        ".claude/settings.json",
+        r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
+    );
+    // A baked default model would name an account before the import is offered, so the start is
+    // held to Brave's own model with Bedrock off until the import turns it on.
+    let environment = [
+        NOTHING_CONFIGURED,
+        &[("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot")],
+    ]
+    .concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let said_written = transcript
+        .find("imported what Claude Code configured")
+        .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
+    let refusal = transcript
+        .find("Bedrock is turned on, but no model is configured for it")
+        .unwrap_or_else(|| panic!("the refusal for a missing tier was not shown: {transcript}"));
+    assert!(said_written < refusal, "{transcript}");
+    let refusal_text = transcript
+        .get(refusal..)
+        .unwrap_or_else(|| panic!("the refusal is not at a character boundary: {transcript}"));
+    assert!(
+        refusal_text.starts_with(NO_BEDROCK_MODEL),
+        "the refusal does not give the whole remedy: {transcript}"
+    );
+    assert!(
+        !refusal_text.contains("AWS_REGION"),
+        "the region is valid, so the refusal does not ask for it: {transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened: {transcript}"
+    );
+    let file = std::fs::read_to_string(scratch.settings()).expect("the file was written");
+    assert!(
+        file.contains(r#""BRAVEBOT_USE_BEDROCK": "1""#),
+        "the switch was not written: {file}"
+    );
 }
 
 /// IMPORT-1: the questions are put on stderr, so where stderr is a file nobody would see them,
