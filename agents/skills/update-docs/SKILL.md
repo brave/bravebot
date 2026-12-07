@@ -135,7 +135,7 @@ Stop and report what is left when:
 - the checks have failed three times in a row;
 - the reviewer has asked for changes five times;
 - a fix round pushed nothing because every comment was answered with a reply;
-- 120 minutes have passed since the last push with no review of the head, in which case report that the review is still pending at that head;
+- 120 minutes have passed since the last push and the verdict is still pending, whether no account has reviewed the head or only some reviewers have answered it, in which case report that the review is still pending at that head and name each reviewer that has not answered;
 - the pull request was merged or closed.
 
 A failing check that does not touch the diff and also fails on the base is not this pull request's to fix: report it and leave it.
