@@ -169,13 +169,15 @@ The library invents no outcome such as an interrupted turn, since the result has
 A run that ends badly resolves with its result. It rejects when there is no result to give: the
 command could not be started, the run was aborted, the process ended without writing a result, or a
 callback or sink that the caller gave threw. It also rejects when any line of the output is not the
-stream ([SDK-5](#SDK-5)), including a line written after a result, and the process is stopped. A
-result is given only when the output ended as a whole stream.
+stream ([SDK-5](#SDK-5)), including a line written after a result, and the process is stopped. In a
+one-shot run the result is the last line of the stream ([CLI-24](cli.md)), so an event or a second
+result written after it is not the stream either, and `run` and `stream` reject with it. A result is
+given only when the output ended as a whole stream.
 
 **Why.** The command line adds fields and events within a schema number, so a library that dropped
 or renamed what it did not know would hide them from the programs written for them.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts holds a result with unknown fields and an unknown event kind, a run that ends in a refusal and resolves with its status, reason and principle, a process that ends without a result, a line that is not the stream after a result, a stdout that closes in the middle of a line, a command that does not exist, and an abort; tests/real-binary.test.ts holds the fields of a real result and a real refusal, and an input_refused event; make check-sdk runs them)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts holds a result with unknown fields and an unknown event kind, a run that ends in a refusal and resolves with its status, reason and principle, a process that ends without a result, a line that is not the stream after a result, an event and a second result after a result, a stdout that closes in the middle of a line, a command that does not exist, and an abort; tests/real-binary.test.ts holds the fields of a real result and a real refusal, and an input_refused event; make check-sdk runs them)`
 
 <a id="SDK-8"></a>
 ### SDK-8: the error stream goes where the caller says and is never read

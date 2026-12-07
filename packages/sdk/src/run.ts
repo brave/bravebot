@@ -1,5 +1,5 @@
 import { runArguments } from './args.js'
-import { ProcessError } from './errors.js'
+import { ProcessError, ProtocolError } from './errors.js'
 import { Mailbox } from './mailbox.js'
 import { start } from './process.js'
 import type { BravebotEvent, Message, RunOptions, RunResult, Turn } from './types.js'
@@ -15,6 +15,9 @@ import type { BravebotEvent, Message, RunOptions, RunResult, Turn } from './type
  *
  * A prompt that starts with `-` is refused with an `ArgumentError`, since the command line would
  * read it as a flag.
+ *
+ * The result object is the last line of the stream (CLI-24): an event or a second result after it
+ * rejects the run with a `ProtocolError` and stops the process.
  */
 export function run(prompt: string, options: RunOptions = {}): Promise<Turn> {
   let args: string[]
@@ -28,6 +31,7 @@ export function run(prompt: string, options: RunOptions = {}): Promise<Turn> {
   return new Promise<Turn>((resolve, reject) => {
     const running = start(args, options, {
       message(message) {
+        if (result) throw new ProtocolError('bravebot wrote a line after the result object')
         if (message.type === 'event') {
           events.push(message.event)
           options.onEvent?.(message.event)
@@ -56,6 +60,7 @@ export function stream(prompt: string, options: RunOptions = {}): AsyncIterable<
   let sawResult = false
   const running = start(args, options, {
     message(message) {
+      if (sawResult) throw new ProtocolError('bravebot wrote a line after the result object')
       if (message.type === 'result') sawResult = true
       else options.onEvent?.(message.event)
       mailbox.push(message)

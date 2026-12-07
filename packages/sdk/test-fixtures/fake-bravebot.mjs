@@ -75,6 +75,14 @@ if (scenario === 'echo') {
   // A valid result followed by a line that is not the stream: the whole stream is held to SDK-5, so the run is to fail and stop the process.
   process.stdout.write(`${JSON.stringify(result('before the bad line'))}\nthis is not json\n`)
   setInterval(() => undefined, 1000)
+} else if (scenario === 'event-after-result') {
+  // A valid result followed by a valid event: the result is the last line of a one-shot stream (CLI-24).
+  process.stdout.write(`${JSON.stringify(result('before the event'))}\n${JSON.stringify({ schema: 1, event: 'usage', tokens: { total: 1 } })}\n`)
+  setInterval(() => undefined, 1000)
+} else if (scenario === 'second-result') {
+  // Two valid results: the second is not the stream of a one-shot run.
+  process.stdout.write(`${JSON.stringify(result('first'))}\n${JSON.stringify(result('second'))}\n`)
+  setInterval(() => undefined, 1000)
 } else if (scenario === 'blank-line') {
   // A blank line before a valid result: the line is not the stream, so the run is to fail and stop the process.
   process.stdout.write(`\n${JSON.stringify(result('after the blank line'))}\n`)

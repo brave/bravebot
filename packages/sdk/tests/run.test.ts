@@ -209,6 +209,39 @@ test('a line that is not the stream after a valid result rejects the run, the re
   })
 })
 
+test('a valid event or a second result after the result rejects the run, the result is not given, and the process is stopped', async () => {
+  for (const scenario of ['event-after-result', 'second-result']) {
+    await withFake(scenario, async (stand) => {
+      await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError, scenario)
+      const pid = stand.pid()
+      assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+      await processGone(pid, 'the process to end')
+    })
+  }
+})
+
+test('a stream gives nothing written after the result, rejects, and stops the process', async () => {
+  for (const scenario of ['event-after-result', 'second-result']) {
+    await withFake(scenario, async (stand) => {
+      const seen: string[] = []
+      await assert.rejects(
+        within(
+          (async () => {
+            for await (const message of stream('x', { command: stand.command, env: stand.env })) seen.push(message.type)
+          })(),
+          'the rejection',
+        ),
+        ProtocolError,
+        scenario,
+      )
+      assert.deepEqual(seen, ['result'], 'only the first result was given, and nothing after it')
+      const pid = stand.pid()
+      assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+      await processGone(pid, 'the process to end')
+    })
+  }
+})
+
 test('a command that does not exist rejects with a ProcessError', async () => {
   await assert.rejects(within(run('x', { command: '/nonexistent/bravebot-for-test' }), 'the rejection'), ProcessError)
 })
