@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 import { buildSync } from 'esbuild'
 
 const require = createRequire(import.meta.url)
@@ -148,4 +149,24 @@ test('declining picks nothing and stores nothing', () => {
   assert.equal(live.modelPicked, false)
   assert.equal(held.size, 0)
   assert.equal(shouldAsk(live, declined.at(3)), false)
+})
+
+// Only a change to the accounts asks again: the Providers page's sign-ins, keys and sign-outs reach
+// `onAccountsChanged`, which is what moves the accounts revision, and the Agent page's run override
+// reaches only `onChanged`, which checks the backend and leaves a decline in place.
+test('only the Providers page of Settings moves the accounts revision, and a run override does not', () => {
+  const settings = readFileSync(new URL('../src/renderer/components/SettingsView.tsx', import.meta.url), 'utf8')
+  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
+  const providers = settings.match(/<ProvidersSettings\b[^\n]*\/>/)?.[0] ?? ''
+  const agent = settings.match(/<AgentSettings\b[^\n]*\/>/)?.[0] ?? ''
+  assert.match(providers, /onAccountsChanged\(\)/, 'the Providers page does not say the accounts changed')
+  assert.ok(agent !== '', 'the Agent page was not found')
+  assert.doesNotMatch(agent, /onAccountsChanged/, 'the Agent page says the accounts changed')
+  const view = app.match(/<SettingsView\b[\s\S]*?\/>/)?.[0] ?? ''
+  assert.match(view, /onAccountsChanged=\{\(\) => \{ setAccountsRevision\(/, 'onAccountsChanged does not move the revision')
+  const changed = view.match(/onChanged=\{[^\n]*/)?.[0] ?? ''
+  assert.ok(changed !== '', 'onChanged was not found')
+  assert.doesNotMatch(changed, /setAccountsRevision/, 'any Settings change moves the revision')
+  const bumps = app.match(/setAccountsRevision\(/g) ?? []
+  assert.equal(bumps.length, 2, 'something other than a sign-in and the Providers page moves the revision')
 })
