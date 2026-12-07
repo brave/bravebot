@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { ProcessError, ProtocolError, run, stream, type BravebotEvent } from '../src/index.js'
 import { fake } from './support/fake.js'
@@ -122,6 +123,28 @@ test('a stderr sink that throws rejects the run, and the error is not left to es
   })
 })
 
+test('a stderr sink that throws rejects the stream the caller is reading', async () => {
+  await withFake('stderr', async (stand) => {
+    await assert.rejects(
+      within(
+        (async () => {
+          for await (const message of stream('x', {
+            command: stand.command,
+            env: stand.env,
+            onStderr: () => {
+              throw new Error('the sink failed')
+            },
+          })) {
+            assert.ok(message.type === 'event' || message.type === 'result')
+          }
+        })(),
+        'the rejection',
+      ),
+      /the sink failed/,
+    )
+  })
+})
+
 test('a run whose process ends without a result object rejects, and says how it ended', async () => {
   await withFake('no-result', async (stand) => {
     await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), (error: ProcessError) => {
@@ -145,9 +168,24 @@ test('a line that is not JSON rejects without repeating the line, and the proces
       assert.equal(error.message.includes('SECRET-WORDS'), false, 'the line is not echoed into the error')
       return true
     })
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
   })
   await withFake('not-an-object', async (stand) => {
     await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a blank line before a valid result rejects and stops the process, and the result after it is not given', async () => {
+  await withFake('blank-line', async (stand) => {
+    await assert.rejects(within(run('x', { command: stand.command, env: stand.env }), 'the rejection'), ProtocolError)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
   })
 })
 
@@ -163,11 +201,27 @@ test('aborting the signal stops the process and rejects', async () => {
   })
 })
 
-test('stderr goes to the sink as text and is never read, and without a sink it is not an error', async () => {
+test('stderr goes to the sink as text and is never read', async () => {
   await withFake('stderr', async (stand) => {
     const chunks: string[] = []
     const turn = await within(run('x', { command: stand.command, env: stand.env, onStderr: (text) => chunks.push(text) }), 'the run')
     assert.equal(chunks.join(''), 'progress \u2713 line\n')
     assert.equal(turn.result.reply, 'quiet')
+  })
+})
+
+test('without a sink the command line writes its stderr to the caller\'s own, and the run still gives its result', async () => {
+  await withFake('stderr', async (stand) => {
+    // A process of its own runs the library, so the stderr it inherits can be read here.
+    const library = new URL('../src/index.js', import.meta.url).href
+    const code = `import { run } from ${JSON.stringify(library)}\nconst turn = await run('x', { command: process.env.FAKE_COMMAND, env: JSON.parse(process.env.FAKE_ENV_JSON) })\nprocess.stdout.write(turn.result.reply)`
+    const done = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, FAKE_COMMAND: stand.command, FAKE_ENV_JSON: JSON.stringify(stand.env) },
+    })
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(done.stdout, 'quiet')
+    assert.equal(done.stderr, 'progress \u2713 line\n')
   })
 })
