@@ -131,6 +131,32 @@ impl Confirmer for Watching {
     }
 }
 
+/// A server on this machine that answers every request with a short page, and its address. An
+/// approved fetch is sent here, so the tests below that reach the network do not wait for a
+/// resolver or a host outside the machine. The address is the host those tests write their rules
+/// and kept-host checks against.
+fn local_site() -> String {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let site = format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr().expect("an address").port()
+    );
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut head = [0u8; 2048];
+            let _read = stream.read(&mut head);
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .ok();
+        }
+    });
+    site
+}
+
 /// A fetch of a URL carrying a registered value reaches the front end although an allow rule
 /// covers its host, and the question says so and offers no kept host. The regression it rejects is
 /// the fetch path asking the policy after the allow rule has answered, which sends the URL out
@@ -140,7 +166,8 @@ impl Confirmer for Watching {
 fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host() {
     let scratch = Scratch::new("private-value-fetch");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let allow = ["WebFetch(domain:docs.example.invalid)"];
+    let site = local_site();
+    let allow = ["WebFetch(domain:127.0.0.1)"];
     let registered = ["person@example.test"];
 
     let mut sink = RecordingSink::new();
@@ -151,7 +178,7 @@ fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows
             &mut policy,
             tools,
             &mut watching,
-            &json!({"url": "https://docs.example.invalid/find?e=person%40example.test"}),
+            &json!({"url": format!("{site}/find?e=person%40example.test")}),
         )
     });
     assert_eq!(
@@ -172,7 +199,7 @@ fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows
             &mut policy,
             tools,
             &mut watching,
-            &json!({"url": "https://docs.example.invalid/find?e=nobody"}),
+            &json!({"url": format!("{site}/find?e=nobody")}),
         )
     });
     assert!(
@@ -187,16 +214,17 @@ fn a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows
 /// question carries no value and keeps the host, so the fixture can keep one.
 #[test]
 fn keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing() {
-    let host = "docs.example.invalid";
+    let host = "127.0.0.1";
+    let site = local_site();
 
     for (case, (url, registered, kept)) in [
         (
-            "https://docs.example.invalid/find?e=nobody",
+            format!("{site}/find?e=nobody"),
             &["person@example.test"][..],
             true,
         ),
         (
-            "https://docs.example.invalid/find?e=person@example.test",
+            format!("{site}/find?e=person@example.test"),
             &["person@example.test"][..],
             false,
         ),
@@ -215,7 +243,7 @@ fn keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing() {
             ..Watching::default()
         };
         with_tools(&workspace, |tools| {
-            fetch_url(&mut policy, tools, &mut watching, &json!({ "url": url }))
+            fetch_url(&mut policy, tools, &mut watching, &json!({ "url": &url }))
         });
         assert_eq!(watching.fetches.len(), 1, "{url}");
         assert_eq!(
