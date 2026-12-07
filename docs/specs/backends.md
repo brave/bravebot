@@ -3483,7 +3483,7 @@ case, whatever the aichat fields hold. The model asked about is the one the run 
 request, which is a name given on the command line, then the one a session recorded unless
 [BACKEND-47](#BACKEND-47) sets it aside, then the configured default. A start by `bravebot`,
 `bravebot -i`, `bravebot --plain`, `bravebot --bg` or a one-shot run asks about that model, and the
-desktop window does not. `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
+desktop window refuses no start. It asks a question of its own instead (below). `bravebot -i "<prompt>" --model chatgpt/<model>` therefore opens where a stored
 ChatGPT sign-in serves the model named, and is refused where nothing serves it, whichever model would be
 in force without the flag.
 
@@ -3574,6 +3574,18 @@ them and the rows are offered; where none did, nothing is asked and the refusal 
 line. The compiled names that stand in for a listing in a picker are not rows here, and no list is built in
 for the xAI account. The refusal is built from the sign-ins as they stand after the listings, so a sign-in a
 listing found ended is said to have ended, with the routes, and is not said to be stored.
+
+**The desktop window asks the same question per conversation.** Where a stored sign-in is all that is
+configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
+in it and none recorded by its session), the window lists the rows above, from the same test and with the
+same sentences for an account that offered none, in a dialog with no row chosen. It asks when such a
+conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
+a bot's conversation, whose model the bot names, or while a turn runs. Use applies the chosen row to that
+conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick
+is the conversation's and is not recorded as the CLI's `/model` pick, so another conversation on the same
+default is asked again. Not now and Escape decline and record nothing, and that
+conversation is not asked again until the accounts change. A Bedrock or gateway block is not asked about in
+the window. The window lists an account's models only at those times, never while it polls a session.
 
 **A start with a Bedrock or gateway block asks the same question about that service's models.** Where
 the start would be refused for the model in force being Brave's own, a Bedrock or gateway block is
@@ -3730,6 +3742,18 @@ refusal exists because one does not.
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_offered_what_the_account_listed_in_the_pickers_order_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_a_model_the_machine_level_layer_refuses`
 `verified-by: bravebot_tui::app::tests::backends_models::a_start_is_not_offered_an_xai_model_the_machine_level_layer_refuses`
+`verified-by: bravebot_agent::backend::accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_the_accounts_listed_models_without_a_refused_one`
+`verified-by: bravebot_ui_bridge::models::a_start_offers_no_compiled_row_and_says_the_listing_failed`
+`verified-by: bravebot_ui_bridge::models::a_refused_or_ended_account_offers_nothing_and_says_why`
+`verified-by: bravebot_ui_bridge::models::a_start_asks_only_the_stored_accounts`
+`verified-by: bravebot_ui_bridge::models::the_chatgpt_rows_come_before_the_xai_rows`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_model_is_not_asked_about_and_no_account_is_asked`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_named_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_recorded_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/pick-account-model.test.mjs holds the question to a conversation that is not a bot's, runs no turn and has no model picked, keeps a decline until the accounts change, holds a malformed bridge answer to being no question, and holds a pick to being stored for that conversation alone; make check-ui runs the test)`
+`verified-by: by-construction (ui/scripts/allow-list.test.mjs holds models.startOn to being allowed and to forwarding only the session and the model to the bridge; make check-ui runs the test)`
 
 <a id="BACKEND-40"></a>
 ### BACKEND-40: completed replies keep reported usage even when their content is unusable

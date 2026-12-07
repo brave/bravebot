@@ -1659,7 +1659,11 @@ the same. The opener failing is not the sign-in failing, and the sign-in goes on
 
 The page is told the outcome as a closed value: signed in, cancelled, or failed with one sentence of the
 window's own chosen from the value of the failure alone ([CHATGPT-8](#CHATGPT-8)). After a sign-in, the
-window's pickers ask the account's listing as the command does.
+window's pickers ask the account's listing as the command does. The window then asks which of the
+account's models the open conversation uses, where nothing serves that conversation's model in force and
+the conversation names no model, as a start in the terminal asks ([BACKEND-39](backends.md#BACKEND-39)).
+It asks the same when a conversation opens in that state. The pick is that conversation's, as a pick in its
+model picker is, and is not the model the command records.
 
 **Why.** The URL carries the `state` and the challenge that tie a callback to this sign-in. A page that held it
 could hand it to someone else, who could finish it with an account of their own, and every turn after would
@@ -1670,6 +1674,10 @@ browser they open it in.
 `verified-by: bravebot_ui_bridge::accounts::the_chatgpt_sign_in_runs_to_a_stored_account`
 `verified-by: bravebot_ui_bridge::accounts_tests::every_way_a_sign_in_stops_has_a_sentence_of_its_own_words`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/sign-in.test.mjs drives its own sign-in gate with a stand-in bridge and dialog: the page is told of a sign-in without its URL, the browser is opened once started and only at the recorded URL at exactly OpenAI's origin, and the model listing is dropped after a sign-in is stored; make check-ui runs the test)`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_model_is_not_asked_about_and_no_account_is_asked`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_named_model_is_never_asked_about`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/pick-account-model.test.mjs holds the question to a conversation that is not a bot's, runs no turn and has no model picked, asks again after the accounts change, and holds a pick to being the conversation's own; make check-ui runs the test)`
 
 <a id="CHATGPT-17"></a>
 ### CHATGPT-17: a window's sign-in can be cancelled until it is stored
@@ -1727,6 +1735,14 @@ had, it says that. A person with a model in force that something serves is not a
 be, and one with a Bedrock or gateway block is asked about that service's models and not the account's
 ([BACKEND-39](backends.md#BACKEND-39)), so is not told the account's question will be asked. `/model` is named only as what lists the models once a
 session is open.
+
+The window asks the same question per conversation. The bridge's `models.startOn` decides whether to ask
+with `bravebot_agent::backend::accounts_to_ask`, the test the command's start uses, and its rows are
+`to_start_on` in `crates/ui-bridge/src/models.rs`: only the models a stored account's listing offers, without
+a refused one, and the sentence for an account that offered none. The renderer asks it when a conversation
+opens with no model picked and after Settings changes the accounts (`ui/src/renderer/account-model-ask.ts`),
+and shows the rows in `ui/src/renderer/components/PickAccountModel.tsx` with no row chosen. A pick goes to
+the conversation's model picker, and Not now leaves the conversation as it was until the accounts change.
 
 ## Decisions left open
 
