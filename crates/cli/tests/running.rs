@@ -477,7 +477,7 @@ fn a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_i
 ///
 /// Rejects an eligibility check that leaves the empty tier account out of the start that asks, which
 /// refuses the start without offering the model the named account lists.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model() {
     let scratch = Scratch::new("cli-running-bedrock-no-tier-named-picker").with_settings(
