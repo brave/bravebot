@@ -103263,7 +103263,7 @@ fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_register
             continue;
         }
         let scratch = Scratch::new(&format!("auto-classifier-private-{tool}-{carries}"));
-        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let workspace = Workspace::new(&scratch.path).unwrap();
         let (endpoint, received) = serve_sequence_answering_checks_with(
             vec![reply_with("deny")],
             vec![tool_request_2(tool, input), reply_with("done")],
@@ -103290,7 +103290,7 @@ fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_register
             &mut sink,
             trusting_the_workspace(),
         )
-        .expect("turn runs");
+        .unwrap();
 
         let consulted = received
             .try_iter()

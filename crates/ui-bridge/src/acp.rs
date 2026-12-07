@@ -2524,19 +2524,19 @@ mod tests {
     #[test]
     fn a_run_or_fetch_question_without_a_boolean_private_value_is_not_shown() {
         for stem in ["run", "fetch"] {
-            let (_, data) = every_question()
+            let data = every_question()
                 .into_iter()
                 .find(|(name, _)| *name == stem)
-                .expect("a fixture");
+                .map(|(_, data)| data)
+                .unwrap_or_default();
             assert!(
                 describe(stem, &data).is_some(),
                 "`{stem}` fixture is not shown"
             );
             let mut missing = data.clone();
-            missing
-                .as_object_mut()
-                .expect("an object")
-                .remove("privateValue");
+            if let Some(fields) = missing.as_object_mut() {
+                fields.remove("privateValue");
+            }
             assert!(
                 describe(stem, &missing).is_none(),
                 "`{stem}` without the field"

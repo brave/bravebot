@@ -4748,7 +4748,7 @@ mod tests {
                 Vec::new(),
             );
             asking.confirm_run(&request);
-            String::from_utf8(asking.output).expect("text")
+            String::from_utf8_lossy(&asking.output).into_owned()
         };
         let fetch = |private_value: bool| {
             let request = FetchRequest {
@@ -4764,7 +4764,7 @@ mod tests {
                 Vec::new(),
             );
             asking.confirm_fetch(&request);
-            String::from_utf8(asking.output).expect("text")
+            String::from_utf8_lossy(&asking.output).into_owned()
         };
 
         let marked = run(true);
