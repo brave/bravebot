@@ -532,7 +532,7 @@ fn allowing(allow: &[&str]) -> Permissions {
 /// This is the recombination control for the approval cases below, which a fixture that refused
 /// every line it had not seen whole would fail. It rejects a driver that records a vouch for the
 /// line and not for its stages (the joined line would ask), one that treats a vouch as covering
-/// any line containing a vouched stage (the line with `tr alph bmqi` would not ask), and one that
+/// any line containing a vouched stage (the line with `tr -d l` would not ask), and one that
 /// lets a stage's vouch label the whole line (the line with the unvouched stage would print
 /// `(T,priv)`).
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
@@ -560,7 +560,8 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
             run_of("tr alph ALPH"),
             run_of("echo alpha | tr alph ALPH"),
             run_of("tr alph ALPH | echo alpha"),
-            run_of("echo alpha | tr alph bmqi"),
+            // A vouched producer (`echo alpha`) feeding an unvouched filter that deletes a byte.
+            run_of("echo alpha | tr -d l"),
             // An unvouched producer (`echo beta`) feeding a vouched filter (`tr -d a`).
             run_of("echo beta | tr -d a"),
         ],
@@ -587,10 +588,7 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         lines[2],
         [
             ("echo".to_string(), vec!["alpha".to_string()]),
-            (
-                "tr".to_string(),
-                vec!["alph".to_string(), "bmqi".to_string()]
-            ),
+            ("tr".to_string(), vec!["-d".to_string(), "l".to_string()]),
         ],
         "the third question was not about the line with the stage nobody vouched for"
     );
@@ -645,10 +643,19 @@ fn stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_
         newest.contains("It exited 0.") && newest.contains("ref:"),
         "the newest result was not found: {newest}"
     );
+    // The vouched producer prints `alpha` and a newline, 6 bytes. The unvouched final stage
+    // deletes the `l`, so what the line printed is `apha` and a newline, 5 bytes. The count is the
+    // final stage's and not the producer's, so it shows the unvouched filter ran and that the
+    // reference is to the line's output.
     assert!(
-        !newest.contains("bmqib") && !newest.contains("ALPHA"),
-        "what the line with an unvouched stage printed reached the planner: {}",
-        newest
+        newest.contains("1 lines, 5 bytes, (U,priv)). Quarantined"),
+        "what the line with an unvouched final stage printed was not handed back as a quarantined \
+         (U,priv) reference of 5 bytes, so the filter did not run on it: {newest}"
+    );
+    assert!(
+        !newest.contains("6 bytes") && !newest.contains("apha\n") && !newest.contains("ALPHA"),
+        "what the line with an unvouched stage printed reached the planner, or was not \
+         filtered: {newest}"
     );
     // The unvouched stage comes first and the vouched filter last, so a decision that rested on
     // the last stage alone would print `bet` as text. It is asked about and quarantined. The
@@ -974,6 +981,45 @@ fn a_script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+/// Whether a script written in `dir` can be started. A directory on a `noexec` mount accepts mode
+/// 0755 and refuses to start the file, which a turn would report as a failed line and not as a
+/// fixture that cannot run.
+fn cannot_start_a_script_in(dir: &Path) -> bool {
+    let probe = dir.join("probe-exec");
+    a_script(&probe, "exit 0");
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the probe starts the fixture itself, as the turn's run will, and is not a program bravebot starts"
+    )]
+    let started = {
+        let _starting = SCRIPT_WRITES
+            .read()
+            .unwrap_or_else(|held| held.into_inner());
+        std::process::Command::new(&probe).status()
+    };
+    let _ = std::fs::remove_file(&probe);
+    match started {
+        Ok(status) => !status.success(),
+        Err(error) => {
+            eprintln!(
+                "cannot start a script written in {}: {error}",
+                dir.display()
+            );
+            true
+        }
+    }
+}
+
+/// A test that cannot run on this machine says so. On a CI machine it fails instead, since a skip
+/// there reports green for a check that never ran.
+fn skipped(why: &str) {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "a CI machine must run this check, and cannot: {why}"
+    );
+    eprintln!("skipped: {why}");
+}
+
 /// RUN-2 through a turn: the same words resolving to another executable are another plan. The line
 /// `./tool` is approved while `tool` leads to one script, the link is then repointed by a line the
 /// person also approved, and the next `./tool` is put to the person again and, refused, starts
@@ -987,6 +1033,13 @@ fn a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file() {
     let scratch = Scratch::new("run-approval-resolved");
     let work = scratch.path.join("work");
     std::fs::create_dir_all(&work).expect("work");
+    if cannot_start_a_script_in(&work) {
+        skipped(&format!(
+            "{} does not allow a script written there to start (a noexec mount)",
+            work.display()
+        ));
+        return;
+    }
     a_script(&work.join("first.sh"), "echo one > ran-first");
     a_script(&work.join("second.sh"), "echo two > ran-second");
     std::os::unix::fs::symlink("first.sh", work.join("tool")).expect("link");
@@ -1096,6 +1149,13 @@ fn executables_named_alike_under_a_lossy_rendering_resolve_to_different_plans() 
         }
     }
     a_script(&work.join(invalid), "echo one > ran-invalid");
+    if cannot_start_a_script_in(&work) {
+        skipped(&format!(
+            "{} does not allow a script written there to start (a noexec mount)",
+            work.display()
+        ));
+        return;
+    }
     a_script(&work.join(lookalike), "echo two > ran-lookalike");
 
     let mut plans = Vec::new();
