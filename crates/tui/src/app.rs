@@ -1139,7 +1139,10 @@ fn layout_refusal(session: &Session, incognito: bool) -> Option<String> {
     if incognito {
         return Some(t!(layout_refused_incognito).to_string());
     }
-    if session.standing_definition().is_some() && !session.standing_is_by_setting() {
+    if session.bot_slug().is_none()
+        && session.standing_definition().is_some()
+        && !session.standing_is_by_setting()
+    {
         return Some(t!(layout_refused_agent).to_string());
     }
     None
@@ -1747,7 +1750,7 @@ pub enum Start {
     /// A session started as the bot `slug`, continuing `conversation` when one was chosen.
     Bot {
         slug: String,
-        conversation: Option<String>,
+        conversation: Option<crate::state::ConversationAt>,
     },
     /// The same, opened for the sessions linked to one pull request, given by number or address.
     ChooseFromPr(String),
@@ -2984,7 +2987,7 @@ fn begin_session(
     let mut workspace = workspace.clone();
     let mut opened_bot = None;
     if let Start::Bot { slug, conversation } = start {
-        let mut opened = match bot::open(&mut workspace, &slug, conversation.as_deref()) {
+        let mut opened = match bot::open(&mut workspace, &slug, conversation.as_ref()) {
             Ok(opened) => opened,
             Err(notice) => {
                 return Err(Ended::ToTheList {

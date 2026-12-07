@@ -312,7 +312,7 @@ test('the remove handler passes the turn table and does not read the list to dec
   const index = readFileSync('src/main/index.ts', 'utf8')
   const handler = /ipcMain\.handle\('bravebot:bots:remove',[\s\S]*?\n  \}\)/.exec(index)
   assert.ok(handler, 'the remove handler is still one function')
-  assert.match(handler[0], /return removeBot\(slug, botRunning\(slug\)\)/)
+  assert.match(handler[0], /return removeBot\(slug, \(\) => botRunning\(slug\)\)/)
   assert.equal(handler[0].includes('bot('), false)
 })
 
@@ -361,6 +361,32 @@ test('the data folder Electron names is sent with each method that makes, edits,
       assert.equal(sent.length, 1, `${method} was sent once`)
       assert.equal(sent[0][1].dataFolder, profile, `${method} carries the folder Electron names, never one composed here`)
     }
+  } finally { clean() }
+})
+
+test('a delete that waited on the write queue is refused when a turn of that bot starts during the wait', async () => {
+  const { file, main, clean } = fixture([botRow({ slug: 'custodian' })])
+  try {
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    let markStarted
+    const started = new Promise((resolve) => { markStarted = resolve })
+    const blocking = main.writeThroughBridge(async () => {
+      markStarted()
+      await gate
+      return null
+    })
+    let running = false
+    const deleting = main.removeBot('custodian', () => running)
+    await started
+    running = true
+    release()
+    await assert.rejects(
+      deleting,
+      (error) => error.message === 'Stop this bot’s running conversations before deleting it.',
+    )
+    await blocking
+    assert.equal(file.calls.some(([method]) => method === 'bot.delete'), false)
   } finally { clean() }
 })
 

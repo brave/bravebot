@@ -1117,7 +1117,7 @@ if (primary) app.whenReady().then(() => {
     // there, a second deliberate step. The guarantee is the interface's rather than this
     // channel's, and it stays that way on purpose — the demo tears its own bots down through
     // here, and a bot made by a script is a bot a script should be able to take away.
-    return removeBot(slug, botRunning(slug))
+    return removeBot(slug, () => botRunning(slug))
   })
 
   // Each names a folder, which is checked against the folders this process recorded for the bot.

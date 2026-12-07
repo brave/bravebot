@@ -15,7 +15,7 @@ pub(super) enum Exit {
     Layout(Layout),
     Bot {
         slug: String,
-        conversation: Option<String>,
+        conversation: Option<crate::state::ConversationAt>,
     },
     Failed(io::Error),
 }
