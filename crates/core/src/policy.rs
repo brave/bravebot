@@ -19051,6 +19051,41 @@ five
         );
     }
 
+    /// CRED-27: a line loaded from the saved answers is put to the person once a value in it is
+    /// registered. The same saved answer with an empty register still answers the line, so the
+    /// question is added by the register and by nothing else. The regression it rejects is a
+    /// saved-answer check placed before the register, which a line saved in an earlier session
+    /// would pass without a question.
+    #[test]
+    fn a_line_loaded_from_the_saved_answers_is_asked_once_its_value_is_registered() {
+        let carrying = plan_of(vec![step_named("git", &["log", "person@example.test"])]);
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_permissions(
+                crate::permissions::Permissions::new().with_private_values(registering(&[])),
+            );
+        policy.recall(recalling(&carrying));
+        assert!(
+            !policy.plan_needs_approval(&carrying),
+            "the saved answer does not answer the line this test contrasts with"
+        );
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink)
+            .with_root(std::path::Path::new("/work"))
+            .with_permissions(
+                crate::permissions::Permissions::new()
+                    .with_private_values(registering(&["person@example.test"])),
+            );
+        policy.recall(recalling(&carrying));
+        assert!(
+            policy.plan_needs_approval(&carrying),
+            "a line loaded from the saved answers answered a line carrying a registered value"
+        );
+    }
+
     /// CRED-27: the value is found in an environment assignment and in the line as the planner
     /// wrote it, and not in an argument a filename pattern produced, which is a name read out of a
     /// directory. The regressions it rejects are a comparison of arguments alone, which lets
