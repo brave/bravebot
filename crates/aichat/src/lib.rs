@@ -2123,6 +2123,7 @@ mod tests {
     /// names the parsed sent id, from `modelID` or from `id` alone. An entry that sets neither sends
     /// the key. Looking the options up by the sent id would give both keys the first entry's body.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn two_keys_sharing_one_sent_id_send_it_and_each_keys_options() {
         let provider = provider(
             r#"{

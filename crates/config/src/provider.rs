@@ -3302,6 +3302,7 @@ mod tests {
     /// BACKEND-76: `modelID` is the sent id, then `id`, then the key. `name` is the label, then the
     /// key. A blank value is absent. The sent id does not select the entry.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn model_id_is_the_sent_id_ahead_of_id_and_the_key_and_name_is_the_label() {
         let provider = one(r#"{"provider": {"gw": {
                 "options": {"baseURL": "https://gw.example.invalid/v1"},
@@ -3371,6 +3372,7 @@ mod tests {
     /// BACKEND-76: `modelID` and `id` do not replace the model id an AWS entry is reached by. The
     /// friendly name stays on the Bedrock entry, which is where a picker reads it.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_aws_model_id_stays_the_key_when_the_entry_sets_model_id_or_id() {
         let arn = "arn:aws:bedrock:us-west-2:1:application-inference-profile/abc";
         let provider = one(&format!(

@@ -4361,6 +4361,7 @@ mod tests {
     /// BACKEND-76: an entry that sets none of `modelID`, `id`, and `name` is sent and labelled as
     /// the key it is listed under. A blank value is the same as a missing one.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_entry_naming_no_sent_id_and_no_label_sends_and_labels_the_key() {
         let config = with_a_gateway(r#"{"plain": {"modelID": " ", "id": "", "name": "  "}}"#);
         let route = config.provider_for("openrouter/plain").expect("the key");
@@ -4376,6 +4377,7 @@ mod tests {
     /// sent id does not select the entry that names it. The key does, and the request then carries
     /// the sent id, including when that id itself contains a slash.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_qualified_name_that_is_not_a_configured_key_sends_the_remainder() {
         let config = with_a_gateway(
             r#"{"coding-default": {"modelID": "gpt-4o", "name": "Coding"}, "alias": {"modelID": "z-ai/glm-4.6"}}"#,

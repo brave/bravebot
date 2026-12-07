@@ -1226,6 +1226,7 @@ mod tests {
     /// BACKEND-76: the row is labelled with `name` and keyed by the map key, not by the id a request
     /// sends. An entry that sets no `name` is labelled with the key.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key() {
         let provider = bravebot_config::Settings::parse(
             r#"{"provider": {"openrouter": {
