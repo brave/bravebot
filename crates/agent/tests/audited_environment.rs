@@ -68,23 +68,24 @@ fn workspace(name: &str) -> (Scratch, std::path::PathBuf) {
     (scratch, work)
 }
 
-/// The control, run in a child started without `GREP_OPTIONS`: the line is proven, runs unasked,
-/// the planner reads what it printed, and the turn is told that nothing is written yet.
-fn the_line_is_proven() {
-    let (_scratch, work) = workspace("agent-audited-line-environment-control");
+/// The control, run in a child started without `GREP_OPTIONS`, or with it withheld from every stage
+/// by the settings: the line is proven, runs unasked, the planner reads what it printed, and the
+/// turn is told that nothing is written yet.
+fn the_line_is_proven(scenario: &str) {
+    let (_scratch, work) = workspace(&format!("agent-audited-line-environment-{scenario}"));
     let (asked, result) =
         a_turn_with_result_of(&work, LINE, RunDecision::reject(), |w| trust_of(w, false));
     assert!(
         asked.is_empty(),
-        "the control: a line inheriting a variable no entry names was asked about"
+        "{scenario}: a line whose grep inherits no variable its entry names was asked about"
     );
     assert!(
         result.contains("notes.txt"),
-        "the control: the planner was not shown what the line printed: {result}"
+        "{scenario}: the planner was not shown what the line printed: {result}"
     );
     assert!(
         told_nothing_is_written(&work, LINE),
-        "the control: a turn that only read through a proven line was not told to write"
+        "{scenario}: a turn that only read through a proven line was not told to write"
     );
 }
 
@@ -194,11 +195,20 @@ fn the_line_is_not_proven() {
 /// three or four turns against a local mock, which take well under a second each.
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Runs the child-only test `test` in a child with `GREP_OPTIONS` as `grep_options` says, and fails
-/// with the child's report unless it passed within [`CHILD_DEADLINE`] and said it ran `scenario`.
-/// A child still running at the deadline is killed and reaped, and the failure names the scenario.
+/// The settings a child's state directory holds: none, or a `run.scrubEnv` that withholds
+/// `GREP_OPTIONS` from every stage.
+#[derive(Clone, Copy)]
+enum Settings {
+    Empty,
+    WithholdingGrepOptions,
+}
+
+/// Runs the child-only test `test` in a child with `GREP_OPTIONS` as `grep_options` says and
+/// `settings` in its state directory, and fails with the child's report unless it passed within
+/// [`CHILD_DEADLINE`] and said it ran `scenario`. A child still running at the deadline is killed
+/// and reaped, and the failure names the scenario.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
+fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>, settings: Settings) {
     // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
     // is not reading, and reading the report after it ends cannot wait on anything.
     let scratch = Scratch::new(&format!(
@@ -207,10 +217,18 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>) {
     ));
     let stdout = scratch.path.join("stdout");
     let stderr = scratch.path.join("stderr");
-    // A state directory of the test's own and empty, so a `run.scrubEnv` in the person's settings
-    // cannot withhold `GREP_OPTIONS` from the stage and make the case look like the control.
+    // A state directory of the test's own, so a `run.scrubEnv` in the person's settings cannot
+    // withhold `GREP_OPTIONS` from the stage and make the case look like the control. It holds
+    // only the settings the scenario names.
     let state = scratch.path.join("state");
     std::fs::create_dir_all(&state).expect("state directory");
+    if let Settings::WithholdingGrepOptions = settings {
+        std::fs::write(
+            state.join("settings.json"),
+            r#"{"run":{"scrubEnv":["GREP_OPTIONS"]}}"#,
+        )
+        .expect("settings");
+    }
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
@@ -289,8 +307,20 @@ fn child_where_no_listed_variable_is_inherited() {
     if !is_the_child_for("proven", None) {
         return;
     }
-    the_line_is_proven();
+    the_line_is_proven("proven");
     println!("{}", ran("proven"));
+}
+
+/// The control again, in a child started with `GREP_OPTIONS` set and its settings withholding it
+/// from every stage. See the driver.
+#[test]
+#[ignore = "run as a child process by the test that prepares its environment"]
+fn child_where_the_settings_withhold_grep_options() {
+    if !is_the_child_for("withheld", Some(GREP_OPTIONS)) {
+        return;
+    }
+    the_line_is_proven("withheld");
+    println!("{}", ran("withheld"));
 }
 
 /// The case, in the child the driver starts for it. See the driver.
@@ -319,18 +349,30 @@ fn child_where_grep_inherits_grep_options() {
 /// reads the line without the environment, which would tell a turn that tried a line nothing
 /// proves leaves every file alone.
 ///
-/// This test always starts both children and checks that each printed that its scenario ran, so
-/// no variable it inherits can make it pass without them.
+/// A stage is started without what `run.scrubEnv` lists, so `GREP_OPTIONS` set in this process and
+/// withheld by the settings does not reach grep, and the line is proven as the control is. Rejects
+/// a policy told the names of this process's environment without the withheld ones taken out.
+///
+/// This test always starts every child and checks that each printed that its scenario ran, so no
+/// variable it inherits can make it pass without them.
 #[test]
 fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
     in_a_child(
         "child_where_no_listed_variable_is_inherited",
         "proven",
         None,
+        Settings::Empty,
     );
     in_a_child(
         "child_where_grep_inherits_grep_options",
         "unproven",
         Some(GREP_OPTIONS),
+        Settings::Empty,
+    );
+    in_a_child(
+        "child_where_the_settings_withhold_grep_options",
+        "withheld",
+        Some(GREP_OPTIONS),
+        Settings::WithholdingGrepOptions,
     );
 }
