@@ -66,10 +66,12 @@ user's data is that data.
 
 The argument vector of a command line is routing, and the line the planner submits meets this clause
 like any other routing field: it is derived only from trusted input, and a line written in a context
-that has met untrusted content is refused. The compile then expands each unquoted pattern in the line,
-a relative one from the directory the line runs in and an absolute one, or one that begins with the
-home directory, from the root of the file system ([CMDLINE-4](tools/command-line.md#CMDLINE-4)), and
-the operands it yields are
+that has met untrusted content is refused. The compile then expands each unquoted pattern that is an
+argument of a step, a relative one from the directory the line runs in and an absolute one, or one
+that begins with the home directory, from the root of the file system
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). It expands no glob in program position and no pattern in
+a redirection target, which [CMDLINE-2](tools/command-line.md#CMDLINE-2) refuses, and no option's
+value, which [CMDLINE-4](tools/command-line.md#CMDLINE-4) leaves as written. The operands it yields are
 names read out of a directory that nobody may have vouched for. Those operands are the expansion of a
 pattern the submitted line holds, so they are not a second routing input: the line is still the only
 thing the planner chose, and the compiled plan is the routing field a person endorses and the one
