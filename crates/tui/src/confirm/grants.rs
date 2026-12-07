@@ -859,6 +859,26 @@ mod tests {
         assert!(drawn.contains("credentials of the role"), "{drawn}");
     }
 
+    /// CRED-27: a fetch of a URL carrying a registered value says so in the terminal prompt, and the
+    /// same fetch without the value does not. The regression it rejects is the sentence dropped from
+    /// the drawing, which leaves the person asked about a value with no mention of it, or drawn on
+    /// every fetch prompt.
+    #[test]
+    fn a_fetch_prompt_says_a_registered_value_is_in_the_url_only_when_it_is() {
+        let request = |private_value| FetchRequest {
+            private_value,
+            url: "https://docs.example.com/find?e=person%40example.test".to_string(),
+            host: "docs.example.com".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        let marked = rendered_fetch(&request(true));
+        let unmarked = rendered_fetch(&request(false));
+        assert!(marked.contains("registered as private"), "{marked}");
+        assert!(!unmarked.contains("registered as private"), "{unmarked}");
+    }
+
     /// A connection to `[::ffff:169.254.169.254]` goes to the metadata address, so its prompt says
     /// what the metadata service is as the prompt for `169.254.169.254` does. The same prompt draws
     /// a redirect hop (FETCH-4), so a hop to that host is drawn with the warning too.
