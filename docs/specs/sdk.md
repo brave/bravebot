@@ -13,6 +13,7 @@ governs:
   - packages/sdk/src/session.ts
   - packages/sdk/src/types.ts
   - packages/sdk/tests/args.test.ts
+  - packages/sdk/tests/lines.test.ts
   - packages/sdk/tests/public-surface.test.ts
   - packages/sdk/tests/real-binary.test.ts
   - packages/sdk/tests/run.test.ts
@@ -131,7 +132,7 @@ with an error that does not repeat the line, and the process is stopped.
 **Why.** A branch whose condition comes from such a string would be a decision made by whoever wrote
 the string. The envelope is fixed by the command line, so it is the only thing safe to branch on.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts feeds a reply, a message and a call target full of JSON, newlines and escapes and holds that they come through whole, holds a result cut into three-byte chunks inside multi-byte characters, and faults a line that is not JSON without repeating it; tests/session.test.ts holds the same through a session; make check-sdk runs them)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts feeds a reply, a message and a call target full of JSON, newlines and escapes and holds that they come through whole, holds a result cut into three-byte chunks inside multi-byte characters, tests/lines.test.ts holds the line splitter reading a line whole when a chunk ends inside a character at every byte, and faults a line that is not JSON without repeating it; tests/session.test.ts holds the same through a session; make check-sdk runs them)`
 
 <a id="SDK-6"></a>
 ### SDK-6: a planner's question is answered by positions, and nothing else is offered to answer
