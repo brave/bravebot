@@ -1157,6 +1157,11 @@ def field_bindings(text, qualifier, bare):
     return found
 
 
+# `r#name` and `name` are the same identifier to Rust. The prefix is dropped within a line, so
+# line numbers do not move.
+RAW_IDENTIFIER = re.compile(r"(?<![\w#])r#(?=[A-Za-z_])")
+
+
 def field_sites(symbol, sources):
     """Every access of a guarded struct field, as `(path, line, text, count)`, and nothing where
     no `struct Type` declares it.
@@ -1166,7 +1171,8 @@ def field_sites(symbol, sources):
     call and is not counted, or a struct pattern that binds the
     field (see `field_bindings`), so a read, a write, a clear, a clone and a binding each count
     once and an added reader moves the count of its file. The declaration and a struct literal's
-    `name:` are not accesses and are not counted. Comments are not read. A string literal is
+    `name:` are not accesses and are not counted. A raw identifier (`r#name`) is the same field as
+    `name` and is read as it. Comments are not read. A string literal is
     read, as it is for a method, so `.name` inside a string counts and the entry is corrected,
     and no access is missed.
 
@@ -1181,7 +1187,8 @@ def field_sites(symbol, sources):
     declared = False
     hits = []
     for path, lines in sources.items():
-        code = strip_comments(lines)
+        shown = strip_comments(lines)
+        code = [RAW_IDENTIFIER.sub("", line) for line in shown]
         if not declared and any(qualifier in line for line in code):
             declared = field_declared(code, qualifier, bare)
         if not any(bare in line for line in code):
@@ -1191,7 +1198,7 @@ def field_sites(symbol, sources):
         for match in access.finditer(joined):
             line = joined.count("\n", 0, match.end() - len(bare)) + 1
             counts[line] = counts.get(line, 0) + 1
-        for number, raw in enumerate(code, start=1):
+        for number, raw in enumerate(shown, start=1):
             count = counts.get(number, 0)
             if count:
                 hits.append((str(path), number, raw.strip(), count))

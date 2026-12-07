@@ -2870,8 +2870,17 @@ def field_access_checks():
         ("a name after a dot at the end of a line", "fn a(h: &Holder) {\n    h.\n        hop\n        .take();\n}\n", [(6, 1)]),
         ("a method whose parenthesis is on the next line", "fn a(h: &Holder) {\n    h.hop\n        (1);\n}\n", []),
         ("a method whose parenthesis is two lines down", "fn a(h: &Holder) {\n    h.hop\n\n        ();\n}\n", []),
+        ("an access spelled as a raw identifier", "fn a(h: &Holder) {\n    h.r#hop.take();\n}\n", [(5, 1)]),
+        ("a raw identifier access beside a plain one", "fn a(h: &Holder) {\n    h.r#hop == h.hop;\n}\n", [(5, 2)]),
+        ("a raw identifier access split by a line break", "fn a(h: &Holder) {\n    h.\n        r#hop\n        .take();\n}\n", [(6, 1)]),
+        ("a struct pattern binding a raw identifier", "fn a(h: Holder) {\n    let Holder { r#hop, .. } = h;\n}\n", [(5, 1)]),
+        ("a raw string literal is not a raw identifier", "fn a() -> &'static str {\n    r#\"hop\"#\n}\n", []),
     ]
-    return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases]
+    raw_declared = {Path("demo.rs"): lines_of("struct Holder {\n    r#hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n")}
+    declared_raw = [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", raw_declared)]
+    return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
+        ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
+    ]
 
 
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
