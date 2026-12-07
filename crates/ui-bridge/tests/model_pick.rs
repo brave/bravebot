@@ -401,6 +401,27 @@ fn the_status_of_a_chat_naming_no_model_names_the_recorded_pick() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The status of a chat the window names a model for names that model, which its next turn sends,
+/// even where the terminal has recorded a different pick since the chat opened. The regression it
+/// rejects is a status that reads the record again and names a model the chat's turns do not ask for.
+#[test]
+fn the_status_of_a_chat_names_the_model_the_window_says_it_is_on() {
+    let (home, project) = home("status-held", A_GATEWAY_AND_ITS_MODEL, PICKED);
+    let mut rpc = Rpc::start(&home, &[]);
+    let opened = rpc.call("session.new", json!({"directory": project}));
+    let session = opened["ok"]["session"].clone();
+    assert_eq!(opened["ok"]["model"], PICKED, "{opened}");
+    // The terminal records another pick while the chat is open.
+    std::fs::write(home.join(".bravebot/model"), format!("{CONFIGURED}\n")).expect("a new pick");
+    let status = rpc.call(
+        "session.report.status",
+        json!({"session": session, "model": PICKED}),
+    );
+    assert_eq!(status["ok"]["model"], PICKED, "{status}");
+    drop(rpc);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A pick `model.set` could not write under `~/.bravebot` is an error saying it could not be saved,
 /// and is not answered as recorded, so the picker does not claim the pick was kept for new chats.
 /// The regression it rejects is a `model.set` that trusts a best-effort write.
