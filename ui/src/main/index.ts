@@ -774,6 +774,8 @@ const ALLOWED = new Set([
   'hooks.inspect',
   'effort.get',
   'effort.set',
+  // Records a model pick where `/model` records it, for every later session (BACKEND-11).
+  'model.set',
   'language.get',
   'language.set',
   // The usage ping switch, kept in the file `/config` keeps.
@@ -922,6 +924,10 @@ if (primary) app.whenReady().then(() => {
           ? await bridge.request(method, typeof session === 'string'
             ? { directory: rootForSession(session), session }
             : { directory: rootForSession('') })
+        // A recorded pick is outranked by settings naming a model (BACKEND-11), so the bridge ranks
+        // it against the folder the session works in, which the window names by session alone.
+        : method === 'model.set'
+          ? await bridge.request(method, { ...sanitised(method, params), directory: rootForSession(typeof session === 'string' ? session : '') })
         : method === 'language.get'
           // The system's languages answer only where nothing else names one (LOCALE-8), and are
           // read here, since the window cannot ask the system and the bridge has no other way to.

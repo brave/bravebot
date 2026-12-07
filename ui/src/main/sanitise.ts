@@ -86,6 +86,9 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
   // else crosses, so no field a window adds reaches the bridge as a request to sign in.
   // A level is the only thing a pick records, so no other field reaches the bridge.
   if (method === 'effort.set') return { level: held.level }
+  // A model's name is the only thing a pick records. The folder whose settings rank it is added in
+  // the main process from the session the window names, so a folder the window states never crosses.
+  if (method === 'model.set') return { model: held.model }
   if (method === 'usage_ping.set') return { enabled: held.enabled }
   // The choice is the only thing the switch records, so no other field reaches the bridge.
   if (method === 'crash_reports.set') return { enabled: held.enabled }

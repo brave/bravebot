@@ -27,7 +27,9 @@ try {
     const directory = '/tmp/bravebot-model-picker-project'
     const rows = ['A', 'B'].map((id) => ({ id, directory, title: `Conversation ${id}`,
       project: 'model-picker-project', branch: null, updated: 1, bytes: 1 }))
-    globalThis.modelTest = { sent: [], fail: false, loading: false, effort: null, efforts: [] }
+    // `picked` is the model `model.set` recorded, which a new chat opens on (BACKEND-11), and
+    // `picks` each name it was sent.
+    globalThis.modelTest = { sent: [], fail: false, loading: false, effort: null, efforts: [], picked: null, picks: [] }
     // The native picker opens a project; it is answered here rather than through the channel.
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
     ipcMain.removeHandler('bravebot:request')
@@ -37,7 +39,8 @@ try {
         if (globalThis.modelTest.loading) await new Promise((resolve) => setTimeout(resolve, delay))
         // Where the account's models are listed, the warning that they could not be is not sent.
         const warned = !globalThis.modelTest.account
-        return { ok: { defaultModel, warnings: warned ? [warning.sentence] : [], warningCommands: warned ? [warning.command] : [], models: [
+        const picked = globalThis.modelTest.picked
+        return { ok: { defaultModel, recorded: picked, inForce: picked, outranked: false, warnings: warned ? [warning.sentence] : [], warningCommands: warned ? [warning.command] : [], models: [
           { id: defaultModel, name: 'Claude Haiku 4.5', provider: 'OpenRouter', providerKey: 'gateway:openrouter', readsEffort: true, premium: false, contextWindow: 200000, capabilities: ['text', 'vision', 'tools'] },
           { id: 'openrouter/anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5', provider: 'OpenRouter', providerKey: 'gateway:openrouter', readsEffort: true, premium: false, contextWindow: 200000, capabilities: ['text', 'vision', 'tools', 'reasoning'] },
           { id: 'brave-model', name: 'Brave model', provider: 'Brave', providerKey: 'brave', readsEffort: false, premium: false, contextWindow: 24000 },
@@ -54,12 +57,18 @@ try {
         globalThis.modelTest.efforts.push(params?.level ?? null)
         return { ok: { recorded: globalThis.modelTest.effort } }
       }
+      if (method === 'model.set') {
+        globalThis.modelTest.picks.push(params?.model)
+        if (typeof params?.model !== 'string' || !params.model.trim()) return { error: { code: 'bad_request', message: 'model.set needs a model' } }
+        globalThis.modelTest.picked = params.model
+        return { ok: { recorded: params.model, inForce: params.model, outranked: false } }
+      }
       if (method === 'session.list') return { ok: { sessions: rows } }
       if (method === 'session.new') {
         globalThis.modelTest.made = (globalThis.modelTest.made ?? 0) + 1
         const made = globalThis.modelTest.made
         const where = params?.directory ?? directory
-        return { ok: { session: made === 1 ? 's-new' : `s-new-${made}`, directory: where, shownDirectory: where, branch: null, model: defaultModel } }
+        return { ok: { session: made === 1 ? 's-new' : `s-new-${made}`, directory: where, shownDirectory: where, branch: null, model: globalThis.modelTest.picked ?? defaultModel, modelSetAside: null } }
       }
       if (method === 'session.open') return { ok: { session: `s-${params.id}`, model: defaultModel,
         record: { ...rows.find((row) => row.id === params.id), started: 1, turns: 0, tokens: 0, build: 'fixture' },
