@@ -1891,6 +1891,9 @@ mod tests {
     /// answer. The wait set before a read is relative, so a read that starts late can return a line
     /// that arrived after the deadline.
     ///
+    /// The read returns `ok\n` whole, so `TimedOut` comes from the look at the clock after the read
+    /// and not from the look before it, which returns without reading.
+    ///
     /// It rejects accepting a completed line without looking at the clock again, which would join
     /// the session after the deadline.
     #[cfg(unix)]
@@ -1905,6 +1908,11 @@ mod tests {
         let heard = line_before(&mut from, Instant::now() + Duration::from_millis(200))
             .expect("a wait that was accepted");
         assert_eq!(heard, Heard::TimedOut);
+        assert_eq!(
+            from.get_ref().bytes.position(),
+            3,
+            "the line was not read before the deadline was looked at"
+        );
 
         let prompt = Delayed {
             bytes: std::io::Cursor::new(b"ok\n"),
