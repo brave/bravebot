@@ -481,6 +481,7 @@ and the pick is the later of the two.
 `verified-by: bravebot_config::settings::a_named_file_spelling_the_model_blank_displaces_the_home_key_and_names_nothing`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_provider_block_is_not_obeyed`
 `verified-by: bravebot_session::store::a_checkouts_model_cannot_displace_the_saved_pick_and_the_home_file_does_not`
+`verified-by: bravebot_session::store::pick_in_force_is_the_record_unless_the_settings_outrank_it`
 `verified-by: bravebot_tui::persist::a_recorded_model_answers_over_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one`
