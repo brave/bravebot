@@ -1399,7 +1399,7 @@ fn run_reason_said(reason: RunReason, requested: &[&str], remembered: &[&str]) -
     match reason {
         RunReason::PrivateValue => {
             "the line carries a value the person registered as private, which no vouched \
-             entry, remembered line, rule or mode answers for, asking"
+             entry, remembered line or rule answers for, and no mode but bypassing, asking"
                 .to_string()
         }
         RunReason::Private => {
@@ -2243,8 +2243,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             self.allow(
                 "approval",
                 if private_value {
-                    "the url carries a value the person registered as private, which no rule, \
-                     kept host or mode answers for, asking"
+                    "the url carries a value the person registered as private, which no rule \
+                     or kept host answers for, and no mode but bypassing, asking"
                 } else {
                     "the url names no host, leaving nothing to approve"
                 }
@@ -2262,7 +2262,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let needed = reason.asks();
         let said = match reason {
             FetchReason::PrivateValue => "the url carries a value the person registered as \
-                 private, which no rule, kept host or mode answers for, asking"
+                 private, which no rule or kept host answers for, and no mode but bypassing, \
+                 asking"
                 .to_string(),
             FetchReason::Ruled(ruling) => format!(
                 "a rule in the settings file says {ruling} for {host}, {}",
