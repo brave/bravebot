@@ -106,28 +106,17 @@ pub(crate) fn how_to_configure_a_model(
 }
 
 /// The accounts whose models a start that asks which to use would list, each a stored sign-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Accounts {
-    chatgpt: bool,
-    xai: bool,
-}
+pub(crate) use bravebot_agent::backend::StoredAccounts as Accounts;
 
 /// The accounts a start asks about, where `serving` is a start that asks which of the accounts' models
-/// to use (BACKEND-39): nothing serves the model in force, no model was named on the command line, and
-/// a stored sign-in, ChatGPT's or xAI's or both, is the way out. A person who can be asked, and an
+/// to use (BACKEND-39), decided by [`bravebot_agent::backend::accounts_to_ask`], which the desktop
+/// window shares. `named` is the model named on the command line. A person who can be asked, and an
 /// account that lists a model, are the further conditions [`ask_which_of_the_accounts_models`] puts.
 pub(crate) fn asks_which_of_the_accounts_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
 ) -> Option<Accounts> {
-    let bravebot_agent::backend::Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
-        return None;
-    };
-    let accounts = Accounts {
-        chatgpt: *chatgpt == AccountFile::Stored,
-        xai: *xai == AccountFile::Stored,
-    };
-    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+    bravebot_agent::backend::accounts_to_ask(serving, named)
 }
 
 /// What a start that asks which of the account's models to use came to.

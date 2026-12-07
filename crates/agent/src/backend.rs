@@ -1176,6 +1176,30 @@ fn serving_with(
     }
 }
 
+/// The accounts whose models a front end that asks which to use would list, each a stored sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredAccounts {
+    /// Whether the ChatGPT sign-in is stored.
+    pub chatgpt: bool,
+    /// Whether the xAI sign-in is stored.
+    pub xai: bool,
+}
+
+/// The accounts to ask about, where `serving` calls for asking which of the accounts' models to use
+/// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)): nothing serves the model in force, no
+/// model was `named`, and a stored sign-in, ChatGPT's or xAI's or both, is the way out. Whether a
+/// person can be asked, and whether an account lists a model, are for the caller to decide.
+pub fn accounts_to_ask(serving: &Serving, named: Option<&str>) -> Option<StoredAccounts> {
+    let Serving::NothingConfigured { chatgpt, xai, .. } = serving else {
+        return None;
+    };
+    let accounts = StoredAccounts {
+        chatgpt: *chatgpt == crate::chatgpt::AccountFile::Stored,
+        xai: *xai == crate::chatgpt::AccountFile::Stored,
+    };
+    (named.is_none() && (accounts.chatgpt || accounts.xai)).then_some(accounts)
+}
+
 /// The model `planModel` names, where a turn that begins in plan mode may be sent to it
 /// (BACKEND-56).
 ///
@@ -2735,6 +2759,88 @@ mod tests {
                 "{configured}"
             );
         }
+    }
+
+    /// BACKEND-39: `accounts_to_ask` names the stored accounts only where nothing serves the model in
+    /// force and no model was named. The regressions it rejects are asking about a model that is
+    /// served, refused or written for an unconfigured service, asking where a model was named, asking
+    /// an account whose sign-in cannot be read, and asking beside a Bedrock or gateway block.
+    #[test]
+    fn accounts_to_ask_names_the_stored_accounts_only_where_nothing_serves_and_nothing_was_named() {
+        let nothing = |chatgpt, xai| Serving::NothingConfigured {
+            a_service_is_configured: chatgpt == AccountFile::Stored || xai == AccountFile::Stored,
+            chatgpt,
+            xai,
+        };
+        let accounts = |chatgpt, xai| Some(StoredAccounts { chatgpt, xai });
+        for (chatgpt, xai, asked) in [
+            (
+                AccountFile::Stored,
+                AccountFile::NotStored,
+                accounts(true, false),
+            ),
+            (
+                AccountFile::NotStored,
+                AccountFile::Stored,
+                accounts(false, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Stored,
+                accounts(true, true),
+            ),
+            (
+                AccountFile::Stored,
+                AccountFile::Unreadable,
+                accounts(true, false),
+            ),
+            (AccountFile::NotStored, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::NotStored, None),
+            (AccountFile::Unreadable, AccountFile::Unreadable, None),
+        ] {
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), None),
+                asked,
+                "{chatgpt:?} {xai:?}"
+            );
+            assert_eq!(
+                accounts_to_ask(&nothing(chatgpt, xai), Some("chatgpt/gpt-5.5")),
+                None,
+                "a named model, {chatgpt:?} {xai:?}"
+            );
+        }
+        for serving in [
+            Serving::Configured,
+            Serving::Refused {
+                file: None,
+                why: ModelRefusal::Retrieves,
+            },
+            Serving::Unconfigured {
+                id: "openrouter".to_string(),
+            },
+        ] {
+            assert_eq!(accounts_to_ask(&serving, None), None, "{serving:?}");
+        }
+
+        // Beside a Bedrock or gateway block the sign-in files read `NotStored`, so nothing is asked
+        // whatever they hold.
+        let egress = Egress::new();
+        let beside_a_gateway = serving_with(
+            &braves_endpoint_with_a_gateway(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::Stored,
+        );
+        assert_eq!(accounts_to_ask(&beside_a_gateway, None), None);
+        let alone = serving_with(
+            &braves_endpoint_without_premium(),
+            &egress,
+            DEFAULT_MODEL,
+            || AccountFile::Stored,
+            || AccountFile::NotStored,
+        );
+        assert_eq!(accounts_to_ask(&alone, None), accounts(true, false));
     }
 
     /// A model a configured service serves has a service, whatever the aichat fields hold. The
