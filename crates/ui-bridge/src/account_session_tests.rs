@@ -528,8 +528,8 @@ fn a_session_opens_with_the_level_recorded_for_its_project() {
 
 /// A turn the window sends naming no model asks the service for the pick `/model` recorded, over the
 /// `model` key of the person's own file, and a turn naming a model asks for that one (BACKEND-11).
-/// The regression it rejects is a handler that falls back from the request to the configured model,
-/// which is what every desktop turn naming no model did before the bridge read the pick.
+/// The regression it rejects is a handler that falls back from the request straight to the
+/// configured model, ignoring the recorded pick.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(
     clippy::let_underscore_must_use,
