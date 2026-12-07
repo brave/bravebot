@@ -1075,8 +1075,8 @@ mod tests {
     /// and one that skipped the configured model would let a refused default start a turn. A build
     /// that ignored the pick would start every turn naming no model on the configured one, which is
     /// what every desktop turn did before the window read the pick.
-    #[test]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
     fn a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one() {
         let managed = r#"{"models": {"deny": ["denied-model", "the-configured-model"]}}"#;
         let config = configured("the-configured-model", Some(managed));
@@ -1136,8 +1136,8 @@ mod tests {
     ///
     /// In this file rather than in `tests/model_pick.rs` because the managed file is read from a
     /// fixed path a process cannot be pointed away from.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
     fn the_window_does_not_record_a_model_this_machine_refuses() {
         if !crate::bridge::test_profile::in_isolated_profile() {
             return;
@@ -1171,8 +1171,8 @@ mod tests {
     /// the catalogue both carry the terminal's `session_model_pick_refused` sentence naming it, the
     /// catalogue's as a warning naming no command (BACKEND-11, BACKEND-48). The regression it rejects
     /// is a window that reads the refused pick as in force, or drops it without saying why.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
     fn a_recorded_pick_the_machine_denies_is_refused_with_the_terminals_sentence() {
         if !crate::bridge::test_profile::in_isolated_profile() {
             return;
