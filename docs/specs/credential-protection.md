@@ -1396,9 +1396,12 @@ We accept these deliberately. Do not "fix" one without changing this spec first.
 - **A registered value is found by its spelling.** CRED-27 compares the text a person registered,
   without regard to case and canonical form, and after one pass of percent decoding. A value the
   line builds when it runs, writes in hex or base64, splits across two arguments or reads from a
-  file is not found, and a line carrying one is answered only by the rules, vouched entries and
-  kept hosts. The register does not refuse or ask about a miss, so what a miss costs is a question
-  that was not asked.
+  file is not found. The register does not refuse or ask about a miss, so a line carrying one is
+  decided by the ordinary approval policy ([RUN-5](tools/run.md#RUN-5)) as if nothing were
+  registered: a `deny` rule refuses it, and otherwise it is answered by an `allow` rule, a vouched
+  entry, a line the person remembered, a host kept for the session, the trust of the directory the
+  line starts in, or the audited table, and asked about only when none of those answers. What a
+  miss costs is a question that was not asked.
 
 - **A value inside a longer string counts.** `x-person@example.test` carries `person@example.test`,
   so a line or URL naming another address that ends in the registered one is asked about. The
