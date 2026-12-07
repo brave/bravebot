@@ -103254,15 +103254,24 @@ fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_register
         ),
         (
             "run",
-            r#"{"command":"touch person@example.test.txt"}"#,
+            r#"{"command":"./probe.sh person@example.test"}"#,
             true,
         ),
-        ("run", r#"{"command":"touch made.txt"}"#, false),
+        ("run", r#"{"command":"./probe.sh nobody"}"#, false),
     ] {
-        if tool == "run" && !confinable {
+        // The run cases use a script the test writes, which needs a Unix host, so neither case
+        // depends on a program the host happens to have.
+        if tool == "run" && (!confinable || cfg!(windows)) {
             continue;
         }
         let scratch = Scratch::new(&format!("auto-classifier-private-{tool}-{carries}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let program = scratch.path.join("probe.sh");
+            std::fs::write(&program, "#!/bin/sh\ntouch ran\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let workspace = Workspace::new(&scratch.path).unwrap();
         let (endpoint, received) = serve_sequence_answering_checks_with(
             vec![reply_with("deny")],
