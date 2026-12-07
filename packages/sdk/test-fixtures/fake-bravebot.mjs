@@ -103,6 +103,10 @@ if (scenario === 'echo') {
 } else if (scenario === 'stderr') {
   process.stderr.write('progress \u2713 line\n')
   write(result('quiet'))
+} else if (scenario === 'stderr-hang') {
+  // Writes to stderr and then stays alive with no result, so a sink that throws is the only thing that can end the turn.
+  process.stderr.write('progress \u2713 line\n')
+  setInterval(() => undefined, 1000)
 } else if (scenario === 'chunks') {
   const text = `${JSON.stringify(result('héllo ✓ 🙂'))}\n`
   const bytes = Buffer.from(text, 'utf8')

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ArgumentError, InputRefusedError, ProcessError, startSession, type QuestionEvent, type Session, type SessionOptions, type Turn } from '../src/index.js'
 import { fake } from './support/fake.js'
-import { within } from './support/wait.js'
+import { processGone, within } from './support/wait.js'
 
 const opened: Session[] = []
 
@@ -277,8 +277,8 @@ test('stdout that closes in the middle of a turn rejects and does not give a hal
   })
 })
 
-test('a stderr sink that throws rejects the turn and stops the process', async () => {
-  await withFake('stderr', async (stand) => {
+test('a stderr sink that throws rejects the turn and stops the process, with no result written that could settle the turn first', async () => {
+  await withFake('stderr-hang', async (stand) => {
     const session = open({
       command: stand.command,
       env: stand.env,
@@ -287,6 +287,9 @@ test('a stderr sink that throws rejects the turn and stops the process', async (
       },
     })
     await assert.rejects(within(session.nextTurn(), 'the rejection'), /the sink failed/)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
   })
 })
 
