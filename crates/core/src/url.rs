@@ -541,6 +541,7 @@ mod tests {
             " http://a.example/",
             "http:/a.example/",
             "https:a.example/",
+            "https:/a.example/",
             "http:",
             "https:/",
             "xhttp://a.example/",
