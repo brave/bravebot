@@ -143,12 +143,6 @@ fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
 ///
 /// The number is built in a `u32` and refused once it is past `u16::MAX`, so it never wraps
 /// however many digits are written.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires
-        from <= text.len(),
-    ensures
-        r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
-))]
 #[expect(
     clippy::manual_range_contains,
     reason = "Verus reads a comparison and not a range, and this function's contract is proved"
@@ -157,6 +151,12 @@ fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
     clippy::cast_possible_truncation,
     reason = "the loop refuses a value past u16::MAX, and Verus proves the cast keeps the value"
 )]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        from <= text.len(),
+    ensures
+        r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
+))]
 fn port_from(text: &[u8], from: usize) -> Option<u16> {
     #[cfg(verus_keep_ghost)]
     proof_decl! {
