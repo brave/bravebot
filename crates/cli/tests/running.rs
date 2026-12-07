@@ -518,7 +518,11 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_
         }}}"#,
     );
 
-    let output = in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &[], "\n");
+    // Brave's default, which the named account does not serve: a build that bakes in the account's
+    // model as its default would not ask.
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
+    let output = in_a_terminal_answering(&scratch.path, &environment, &[], "\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
@@ -550,8 +554,10 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
         }}}"#,
     );
 
-    let output =
-        in_a_terminal_answering(&scratch.path, &BEDROCK_WITHOUT_A_TIER, &["--plain"], "1\n");
+    // Brave's default, as in the declined start.
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.push(("BRAVEBOT_DEFAULT_MODEL", "automatic-bravebot"));
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "1\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{transcript}");
