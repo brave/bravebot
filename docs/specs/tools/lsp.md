@@ -330,11 +330,13 @@ check and the server's open of the file are separate steps: a directory on the r
 replaced by a link between them is followed by the server, which runs with the person's own access
 ([LSP-5](#LSP-5)). This applies to every operation that takes a `path`, `diagnostics` included.
 
-A sentence the planner reads about the call names the path as the planner typed it and never the
-path the check resolved: a link's landing is a name whoever made the link chose, and a refusal is
-the driver's own words ([LSP-6](#LSP-6), [LABEL-3](../labels.md#LABEL-3)). The error for a file no
-server is configured for is built again from the typed path, and the error for a file this process
-could not read to send to the server carries no path.
+A refusal the driver writes that names the queried file names the path as the planner typed it and
+never the path the check resolved: a link's landing is a name whoever made the link chose, and a
+refusal is the driver's own words ([LSP-6](#LSP-6), [LABEL-3](../labels.md#LABEL-3)). A refusal that
+carries no path adds none. The error for a file no server is configured for is built again from the
+typed path, and the error for a file this process could not read to send to the server carries no
+path. The locations in an answer are rendered as [LSP-3](#LSP-3) says and are not covered by this
+sentence.
 
 A path that resolves to a name that is not UTF-8 is refused before a server is started or asked, in
 words that name the path as typed. The server is given the landing as text, and the lossy rendering
