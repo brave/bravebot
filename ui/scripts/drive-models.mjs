@@ -98,7 +98,7 @@ try {
   }, { warning: { sentence: WARNING, command: WARNING_COMMAND }, delay: LISTING_DELAY })
   await page.reload()
   await page.locator('[data-test="new-project"]').click()
-  await page.getByRole('button', { name: "Don't trust", exact: true }).click({ timeout: 5000 }).catch(async (e) => { console.log('DEBUG', await page.locator('body').evaluate((b) => [...b.querySelectorAll('pre, details, leo-collapse')].map((x) => x.textContent).join('\n').slice(0, 600))); await page.screenshot({ path: '/tmp/bravebot-debug.png' }); throw e })
+  await page.getByRole('button', { name: "Don't trust", exact: true }).click()
   const trigger = page.locator('.model-trigger')
   await trigger.waitFor()
   assert.match(await trigger.getAttribute('aria-label'), /claude-haiku-4.5/)
@@ -494,27 +494,29 @@ try {
   await trigger.click()
   await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
   assert.equal(await newChats.evaluate((element) => element.checked), true, 'each conversation opens the picker with the toggle on')
-  await page.locator('[data-test="model-new-chats"] span').click()
+  await page.locator('.model-new-chats-row > span').click()
   await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
-  assert.match(await page.locator('.model-footnote').innerText(), /this conversation only/)
+  assert.match(await page.locator('.model-footnote').innerText(), /this chat only/)
   await page.getByRole('option', { name: /Brave model/ }).click()
   await triggerSays(/brave/)
   await search.press('Escape')
   assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a conversation-only pick records nothing')
+  // The switch is not kept between opens, as the footnote says, even in the same conversation.
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'reopening the picker in the same conversation turns Use for new chats back on')
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
   await startNewChat()
   await triggerSays(/haiku/)
   console.log('PASS: with Use for new chats off, no model.set is sent and a New chat opens on the configured default')
 
   // A settings file that names a model outranks the record, and the toggle says so.
-  await app.evaluate(() => { globalThis.modelTest.outranked = true })
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await trigger.click()
-  await page.locator('[data-test="model-new-chats-note"]').waitFor()
-  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
   const shoot = async (name) => {
     // The trigger's tooltip is moved off, and the menu's fade, inside Leo's shadow root where
     // `getAnimations` does not reach, is waited out.
-    await page.mouse.move(4, 880)
+    const height = await page.evaluate(() => window.innerHeight)
+    await page.mouse.move(4, height - 4)
     await page.waitForTimeout(500)
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme })
@@ -523,15 +525,79 @@ try {
       await page.screenshot({ path: `/tmp/bravebot-ui/${name}-${scheme}.png` })
     }
   }
+  const switchOff = async () => {
+    await page.locator('.model-new-chats-row > span').click()
+    await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+  }
+  // The model rows wholly inside the list's frame, which is what a person sees without scrolling.
+  const rowsInView = () => page.locator('.model-menu leo-menu-section').evaluate((frame) => {
+    const box = frame.getBoundingClientRect()
+    return [...frame.querySelectorAll('leo-option')].filter((row) => {
+      const at = row.getBoundingClientRect()
+      return at.top >= box.top - 1 && at.bottom <= box.bottom + 1
+    }).length
+  })
+  // The foot shares the search field's left edge: label and notes on it, the switch at the right.
+  const edges = () => page.evaluate(() => {
+    const left = (selector) => document.querySelector(selector)?.getBoundingClientRect().left
+    return { search: left('.model-search'), label: left('.model-new-chats-row > span'), footnote: left('.model-footnote'), note: left('[data-test="model-new-chats-note"]') }
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await page.locator('.model-footnote').innerText(), 'The reasoning level applies to every chat. Brave Bot uses text and tools; pricing is not supplied by this catalogue.')
+  const at = await edges()
+  assert(Math.abs(at.label - at.search) <= 1 && Math.abs(at.footnote - at.search) <= 1, `the foot is on the search field's left edge: ${JSON.stringify(at)}`)
+  await shoot('model-new-chats-on')
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+
+  await app.evaluate(() => { globalThis.modelTest.outranked = true })
+  await trigger.click()
+  await page.locator('[data-test="model-new-chats-note"]').waitFor()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await page.locator('[data-test="model-new-chats-note"]').innerText(), 'The settings file this window uses names a model, so new chats open on that one. Your pick still applies here and is saved.')
+  assert(Math.abs((await edges()).note - at.search) <= 1, 'the note is on the foot\'s left edge')
   await shoot('model-new-chats-outranked')
-  await page.locator('[data-test="model-new-chats"] span').click()
-  await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+  await switchOff()
+  assert.equal(await page.locator('[data-test="model-new-chats-note"]').count(), 0, 'a conversation-only pick has no settings-file note')
+  assert.match(await page.locator('.model-footnote').innerText(), /^The model applies to this chat only; the reasoning level applies to every chat\. The switch turns back on the next time you open this menu\./)
   await shoot('model-new-chats-off')
   await page.emulateMedia({ colorScheme: 'light' })
   await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+
+  // At the minimum window the foot keeps the switch and one caption line, and the list keeps rows.
+  // The account is listed, so no warning takes the list's room: the menu can be no taller than the
+  // room above the composer, and a warning there leaves room for one row.
+  await page.setViewportSize(MINIMUM)
+  await app.evaluate(() => { globalThis.modelTest.account = true })
+  for (const [name, outranked] of [['model-new-chats-minimum', false], ['model-new-chats-outranked-minimum', true]]) {
+    await app.evaluate((_, value) => { globalThis.modelTest.outranked = value }, outranked)
+    await trigger.click()
+    await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+    // `innerText` inside Leo's menu reads hidden text too, so what is drawn is read from the boxes.
+    // The picker keeps the last catalogue until the new one arrives, so the note waits on it.
+    await page.locator('[data-test="model-new-chats-note"]').waitFor({ state: outranked ? 'visible' : 'detached' })
+    const drawn = (selector) => page.locator(selector).evaluateAll((found) => found.map((element) => element.getClientRects().length > 0))
+    assert.deepEqual(await drawn('.model-foot-more'), outranked ? [false, false] : [false], 'a short window drops the sentences that can go')
+    if (outranked) {
+      await page.locator('[data-test="model-new-chats-note"]').waitFor()
+      assert.deepEqual(await drawn('.model-footnote'), [false], 'a short window shows the note in place of the footnote')
+    } else {
+      assert.deepEqual(await drawn('.model-footnote'), [true], 'the footnote\'s first sentence stays')
+    }
+    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
+    await shoot(name)
+    const rows = await rowsInView()
+    assert(rows >= 2, `${name}: at least two model rows show at the minimum window, not ${rows}`)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await search.press('Escape')
+    await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  }
   await page.setViewportSize(normal)
-  await app.evaluate(() => { globalThis.modelTest.outranked = false })
-  console.log('PASS: a settings file naming a model is noted under the toggle')
+  await app.evaluate(() => { globalThis.modelTest.outranked = false; globalThis.modelTest.account = false })
+  console.log('PASS: a settings file naming a model is noted under the toggle, the foot has one left edge, and the minimum window keeps two model rows')
 
   // Exercise real bot-definition IPC and disk persistence with deterministic inference.
   await app.evaluate(({ ipcMain }) => {
@@ -542,7 +608,7 @@ try {
     })
   })
   await page.locator('[data-test="sidebar-tabs"]').getByText('Bots', { exact: true }).click()
-  await page.getByRole('button', { name: 'New bot', exact: true }).click().catch(async (e) => { await page.screenshot({ path: '/tmp/bravebot-debug.png' }); throw e })
+  await page.getByRole('button', { name: 'New bot', exact: true }).click()
   const form = page.locator('.bot-form')
   await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Web dev model test')
   await form.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Build accessible websites.')
