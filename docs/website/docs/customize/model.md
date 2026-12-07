@@ -40,9 +40,10 @@ model named by a definition under `--agent` or by a skill for plan mode still ou
 recorded with `/model`, and a model you pick in a chat's model picker is recorded the same way, so
 the next new chat and the next `bravebot` session open on it too. To pick a model for one chat
 only, turn off **Use for new chats** in the picker's footer before choosing; that is the desktop's
-`/model session`, and nothing is recorded. The toggle is on each time the picker opens. A
-chat-only pick lasts while the chat is open: a chat you reopen later opens on the recorded pick,
-unless it is a bot's chat whose definition names a model. Where the file `--settings` names has a
+`/model session`, and nothing is recorded. The toggle stays off for that chat while it is open, and
+is on in every other chat. A chat-only pick lasts while the chat is open: a chat you reopen later
+opens on the recorded pick, unless it is a bot's chat whose definition names a model, or a chat an
+earlier version of the desktop app kept a model for. Where the file `--settings` names has a
 `model` key, the picker says so under the toggle, since that key outranks the recorded pick.
 
 **Type to narrow the list rather than arrowing through it.** A search matches the name shown, the name

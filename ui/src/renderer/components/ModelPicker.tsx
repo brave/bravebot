@@ -85,7 +85,10 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   onChoose: (model: string, scope: 'every' | 'conversation') => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  /** Whether a pick here is also recorded for new chats. On each time the picker opens. */
+  /**
+   * Whether a pick here is also recorded for new chats. Kept where the person left it while this
+   * chat is open, and on for any other chat, since the composer keys the picker by session.
+   */
   const [forNewChats, setForNewChats] = useState(true)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
@@ -350,7 +353,6 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           setQuery('')
           setRailState(lastRail())
           setZone('models')
-          setForNewChats(true)
           setOpen(true)
           return
         }
@@ -479,7 +481,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           </div>}
           <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message. The reasoning level applies to every chat.'
             : forNewChats ? 'The reasoning level applies to every chat.'
-              : <>The model applies to this chat only; the reasoning level applies to every chat.<span className="model-foot-more"> The switch turns back on the next time you open this menu.</span></>}
+              : <>The model applies to this chat only; the reasoning level applies to every chat.<span className="model-foot-more"> The switch stays off for this chat and is on in other chats.</span></>}
             <span className="model-foot-more"> Brave Bot uses text and tools; pricing is not supplied by this catalogue.</span></p>
         </div>
       </div>
