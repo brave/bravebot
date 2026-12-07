@@ -2790,6 +2790,7 @@ fn diagnostics_messages_are_withheld_while_a_rule_covers_reading_a_path() {
 /// started. The error reaches the planner through the agent's own error path, which the library
 /// test of the same read does not exercise.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_diagnostics_question_about_a_file_that_is_not_text_is_refused_without_the_landing() {
     let _path = PATH_LOCK.lock().unwrap_or_else(|held| held.into_inner());
     let mut root = None;
