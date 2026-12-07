@@ -628,7 +628,7 @@ pub open spec fn first_from(text: Seq<u8>, from: int, byte: u8) -> int
     }
 }
 
-/// Where an authority's host ends: after a bracketed IPv6 literal's closing bracket, or at the
+/// Where an authority's host ends: after the first `]` where it opens with `[`, or at the
 /// first `:`. `None` where a bracket is opened and never closed.
 pub open spec fn host_end_of(authority: Seq<u8>) -> Option<int> {
     if authority.len() > 0 && authority[0] == b'[' {

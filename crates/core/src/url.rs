@@ -89,9 +89,10 @@ fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
 
 /// [`split_port`] over the authority's bytes: where the host ends, and the port after it.
 ///
-/// The host is a bracketed IPv6 literal up to its closing bracket, whose colons are part of the
-/// address, or else everything before the first `:`. What follows it is nothing, or a `:` and a
-/// port, or the authority names no socket.
+/// A host that opens with `[` runs to the first `]`, so a colon inside the brackets does not
+/// separate a port, and what is inside them is not checked. Any other host is everything before
+/// the first `:`. What follows the host is nothing, or a `:` and a port, or the authority names no
+/// socket.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r == crate::spec::authority_split(authority@),
