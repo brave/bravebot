@@ -3,6 +3,12 @@ import type { ModelOption, StartOnAnswer } from '../shared/protocol'
 /** What `shouldAsk` reads of a conversation. */
 export interface AskedConversation {
   handle: string
+  /**
+   * What a decline is recorded and looked up under: the conversation's own keys (its saved record,
+   * and its draft before it had one), which outlive the bridge's handle when it is closed and
+   * opened again. The handle where none is given.
+   */
+  keys?: readonly string[]
   bot: { slug: string } | null
   running: boolean
   modelPicked?: boolean
@@ -25,7 +31,12 @@ export function shouldAsk(live: AskedConversation | null | undefined, declined: 
   if (live.running) return false
   if (live.askingTrust || live.rulesQuestion || live.folderQuestion) return false
   if (live.modelPicked) return false
-  return !declined.has(live.handle)
+  return !declinedKeys(live).some((key) => declined.has(key))
+}
+
+/** What a conversation's decline is recorded under: its keys, or its handle where it has none. */
+export function declinedKeys(live: AskedConversation): readonly string[] {
+  return live.keys?.length ? live.keys : [live.handle]
 }
 
 /**
@@ -35,24 +46,24 @@ export function shouldAsk(live: AskedConversation | null | undefined, declined: 
  */
 export class Declined {
   private revision: number
-  private handles = new Set<string>()
+  private keys = new Set<string>()
 
   constructor(revision: number) {
     this.revision = revision
   }
 
-  /** The handles declined under `revision`; an earlier revision's are forgotten. */
+  /** The keys declined under `revision`; an earlier revision's are forgotten. */
   at(revision: number): ReadonlySet<string> {
     if (revision !== this.revision) {
       this.revision = revision
-      this.handles = new Set()
+      this.keys = new Set()
     }
-    return this.handles
+    return this.keys
   }
 
-  add(revision: number, handle: string): void {
+  add(revision: number, keys: string | readonly string[]): void {
     this.at(revision)
-    this.handles.add(handle)
+    for (const key of typeof keys === 'string' ? [keys] : keys) this.keys.add(key)
   }
 }
 

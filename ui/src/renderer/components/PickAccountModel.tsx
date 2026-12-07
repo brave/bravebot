@@ -1,9 +1,9 @@
 import { useId, useState } from 'react'
-import { providerLogo } from '../../shared/accounts'
 import type { ModelOption } from '../../shared/protocol'
 import { t } from '../i18n'
-import { Button, Icon, type IconName } from '../nala'
+import { Button } from '../nala'
 import { Modal } from './Modal'
+import { ModelOptionBody } from './ModelOptionBody'
 import { ModelWarnings } from './ModelWarnings'
 
 /**
@@ -13,9 +13,13 @@ import { ModelWarnings } from './ModelWarnings'
  *
  * Nothing is selected when the dialog opens, and only Use picks, so the window never chooses a
  * model for the person and no single key press does. Not now and Escape decline.
+ *
+ * Where no account offered a row there is nothing to choose: the dialog says only why, in the
+ * window's sentence for each listing with its way to sign in again, and Close and Escape dismiss it
+ * as Not now does.
  */
 export function PickAccountModel({ heading, rows, warnings, warningCommands, session, onUse, onDecline }: {
-  heading: string
+  heading: string | null
   rows: ModelOption[]
   warnings: string[]
   warningCommands?: (string | null)[]
@@ -41,8 +45,15 @@ export function PickAccountModel({ heading, rows, warnings, warningCommands, ses
     document.getElementById(`${id}-option-${next}`)?.scrollIntoView({ block: 'nearest' })
   }
 
+  if (rows.length === 0) {
+    return <Modal title={t.uiPickAccountModelNoneTitle()} size="md" className="pick-account-model" onClose={onDecline}
+      actions={<Button kind="filled" onClick={onDecline} data-test="pick-account-model-close">{t.uiPickAccountModelClose()}</Button>}>
+      <ModelWarnings warnings={warnings} commands={warningCommands} session={session} />
+    </Modal>
+  }
+
   const chosen = selected === null ? null : rows[selected]
-  return <Modal title={t.uiPickAccountModelTitle()} subtitle={heading} subtitleId={`${id}-heading`} size="md" list
+  return <Modal title={t.uiPickAccountModelTitle()} subtitle={heading ?? undefined} subtitleId={`${id}-heading`} size="md" list
     className="pick-account-model" onClose={onDecline}
     actions={<>
       <Button kind="plain-faint" onClick={onDecline} data-test="pick-account-model-not-now">{t.uiPickAccountModelNotNow()}</Button>
@@ -58,15 +69,7 @@ export function PickAccountModel({ heading, rows, warnings, warningCommands, ses
           data-current={index === selected ? 'true' : undefined} data-provider={row.providerKey}
           data-test="pick-account-model-row"
           onClick={() => setSelected(index)}>
-          {marked && <Icon className="model-provider-mark" name={providerLogo(row.providerKey) as IconName} aria-hidden="true" />}
-          <span className="model-description">
-            <span className="model-name" data-tooltip={row.name}>{row.name}</span>
-            <span className="model-detail">{[
-              row.id,
-              row.contextWindow ? `${row.contextWindow.toLocaleString()} context tokens` : null,
-            ].filter(Boolean).join(' · ')}</span>
-          </span>
-          <span className="model-check" aria-hidden="true">{index === selected ? <Icon name="check-normal" /> : null}</span>
+          <ModelOptionBody row={row} marked={marked} selected={index === selected} before={[row.id]} />
         </leo-option>
       ))}
     </div>

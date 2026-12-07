@@ -33,6 +33,7 @@ import { Unconfigured } from './components/Unconfigured'
 import { PickAccountModel } from './components/PickAccountModel'
 import { Declined, parseStartOn, shouldAsk } from './account-model-ask'
 import { t as words } from './i18n'
+import { visibleFormatting } from './visible-text'
 import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Notice'
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
@@ -554,9 +555,21 @@ export function App(): React.JSX.Element {
   const declinedAccountModel = useRef(new Declined(0))
   /** Conversations the bridge already answered for in this accounts revision, so each lists the accounts once. */
   const askedAccountModel = useRef(new Declined(0))
+  /**
+   * The question while it is out, kept for its conversation's handle. `rows` is empty where no
+   * account offered one, and the dialog then says only why.
+   */
   const [accountModelAsk, setAccountModelAsk] = useState<{
-    handle: string; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
+    handle: string; keys: readonly string[]; heading: string | null; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
   } | null>(null)
+  /**
+   * The conversation as `shouldAsk` reads it, with its saved record's key and its draft's as what
+   * a decline is kept under, so closing and opening it again under a new handle does not forget one.
+   */
+  const askedAs = (conversation: Live) => ({ ...conversation, keys: [liveKey(conversation), preIdKey(conversation)] })
+  /** Whether the question may be shown or answered for `conversation` now. */
+  const mayAskNow = (conversation: Live | null | undefined) =>
+    !!conversation && shouldAsk(askedAs(conversation), declinedAccountModel.current.at(accountsRevision))
   // A sign-in that ends signed in, wherever it was started (Settings, an error card, the model
   // picker, this question's own warnings), changes the accounts.
   useEffect(() => window.bravebot.onSignIn((notice) => {
@@ -572,7 +585,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const current = liveRef.current
     if (settings || !current || current.handle !== live?.handle) return
-    if (!shouldAsk(current, declinedAccountModel.current.at(accountsRevision))) return
+    if (!shouldAsk(askedAs(current), declinedAccountModel.current.at(accountsRevision))) return
     if (askedAccountModel.current.at(accountsRevision).has(current.handle)) return
     const revision = accountsRevision
     let stale = false
@@ -580,20 +593,32 @@ export function App(): React.JSX.Element {
       const answer = parseStartOn(reply)
       if (stale || !answer) return
       askedAccountModel.current.add(revision, current.handle)
+      const warnings = answer.warnings ?? []
+      // An answer that does not ask and says nothing about an account leaves nothing to show; one
+      // that names an account that offered no row says why, with the way to sign in again.
+      if (!answer.asks && warnings.length === 0) { setAccountModelAsk((old) => old?.handle === current.handle ? null : old); return }
       const now = liveRef.current
-      if (!answer.asks) { setAccountModelAsk((old) => old?.handle === current.handle ? null : old); return }
       if (!now || now.handle !== current.handle) return
-      if (!shouldAsk(now, declinedAccountModel.current.at(revision))) return
-      setAccountModelAsk({ handle: current.handle, heading: answer.heading, rows: answer.rows, warnings: answer.warnings, warningCommands: answer.warningCommands })
+      const asked = askedAs(now)
+      if (!shouldAsk(asked, declinedAccountModel.current.at(revision))) return
+      setAccountModelAsk({
+        handle: current.handle, keys: asked.keys,
+        heading: answer.asks ? answer.heading : null, rows: answer.asks ? answer.rows : [],
+        warnings, warningCommands: answer.warningCommands,
+      })
     }).catch(() => {})
     return () => { stale = true }
   }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, accountsRevision, settings])
   // The pick is the conversation's own, as a pick in the model picker is (BACKEND-33).
   const pickAccountModel = useCallback((model: string) => {
     const ask = accountModelAsk
+    const now = liveRef.current
+    if (!ask || now?.handle !== ask.handle) { setAccountModelAsk(null); return }
+    // A turn sent while the dialog was open (from the Chat menu, say) makes the conversation one
+    // that is not asked; the question stays unanswered and is shown again once the turn ends.
+    if (!mayAskNow(now)) return
     setAccountModelAsk(null)
-    if (!ask || liveRef.current?.handle !== ask.handle) return
-    const name = ask.rows.find((row) => row.id === model)?.name ?? model
+    const name = visibleFormatting(ask.rows.find((row) => row.id === model)?.name ?? model)
     // The model picker's button shows the name the dialog showed before its own list is loaded.
     nameModel(model, name)
     void chooseModel(model).then(() => {
@@ -602,9 +627,9 @@ export function App(): React.JSX.Element {
         showToast(words.uiPickAccountModelPicked({ name }), words.uiPickAccountModelPickedHint())
       }
     })
-  }, [accountModelAsk, chooseModel])
+  }, [accountModelAsk, chooseModel, accountsRevision])
   const declineAccountModel = useCallback(() => {
-    if (accountModelAsk) declinedAccountModel.current.add(accountsRevision, accountModelAsk.handle)
+    if (accountModelAsk) declinedAccountModel.current.add(accountsRevision, accountModelAsk.keys)
     setAccountModelAsk(null)
   }, [accountModelAsk, accountsRevision])
 
@@ -1551,7 +1576,7 @@ export function App(): React.JSX.Element {
       {keepAwake.asking && (
         <CaffeinateConfirm onCancel={() => setKeepAwake(KEPT_OFF)} onEnable={() => void enableCaffeinate()} />
       )}
-      {accountModelAsk && live?.handle === accountModelAsk.handle && !settings && (
+      {accountModelAsk && live?.handle === accountModelAsk.handle && !settings && mayAskNow(live) && (
         <PickAccountModel heading={accountModelAsk.heading} rows={accountModelAsk.rows} warnings={accountModelAsk.warnings}
           warningCommands={accountModelAsk.warningCommands} session={accountModelAsk.handle}
           onUse={pickAccountModel} onDecline={declineAccountModel} />

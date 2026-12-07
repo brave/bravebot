@@ -14,7 +14,8 @@ const load = (entry) => {
   new Function('require', 'module', 'exports', source)(require, module, module.exports)
   return module.exports
 }
-const { shouldAsk, parseStartOn, Declined } = load('src/renderer/account-model-ask.ts')
+const { shouldAsk, parseStartOn, Declined, declinedKeys } = load('src/renderer/account-model-ask.ts')
+const { visibleFormatting } = load('src/renderer/visible-text.ts')
 const { pickModel, pickedModel, rememberPickedModel } = load('src/renderer/models.ts')
 
 const memory = () => {
@@ -83,6 +84,46 @@ test('a conversation declined since the accounts last changed is not asked again
   assert.equal(shouldAsk(conversation({ handle: 'h2' }), declined.at(0)), true, 'only the declined conversation')
   assert.equal(shouldAsk(conversation(), declined.at(1)), true, 'a new accounts revision forgets the decline')
   assert.equal(shouldAsk(conversation(), declined.at(1)), true)
+})
+
+test('a decline is kept under the conversation’s keys, so the same record opened again under a new handle is not asked', () => {
+  const declined = new Declined(0)
+  const keys = ['/work\u0000a', '/work\u0000h1']
+  declined.add(0, declinedKeys(conversation({ keys })))
+  assert.equal(shouldAsk(conversation({ handle: 'h9', keys: ['/work\u0000a', '/work\u0000h9'] }), declined.at(0)), false,
+    'reopening the saved record forgot the decline')
+  assert.equal(shouldAsk(conversation({ handle: 'h2', keys: ['/work\u0000b', '/work\u0000h2'] }), declined.at(0)), true,
+    'another conversation is still asked')
+  assert.equal(shouldAsk(conversation({ handle: 'h9', keys: ['/work\u0000a'] }), declined.at(1)), true,
+    'a change to the accounts forgets it')
+  assert.deepEqual(declinedKeys(conversation()), ['h1'], 'a conversation with no keys is kept under its handle')
+})
+
+test('formatting and control characters in a model’s name are written out, and other text is left as it is', () => {
+  assert.equal(visibleFormatting('GPT‮5.1'), 'GPT<U+202E>5.1')
+  assert.equal(visibleFormatting('a​b⁦c\u0007'), 'a<U+200B>b<U+2066>c<U+0007>')
+  assert.equal(visibleFormatting('Grok 4.5 · 256,000 context tokens'), 'Grok 4.5 · 256,000 context tokens')
+})
+
+// What the window shows where the bridge does not ask: an answer naming an account that offered no
+// row is shown with its sentence and no rows, and one that names none shows nothing.
+test('an answer that does not ask but says why an account offered nothing is shown, with no rows to choose', () => {
+  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /if \(!answer\.asks && warnings\.length === 0\)/, 'a warning-only answer is dropped')
+  assert.match(app, /rows: answer\.asks \? answer\.rows : \[\]/, 'a warning-only answer is not shown without rows')
+  const dialog = readFileSync(new URL('../src/renderer/components/PickAccountModel.tsx', import.meta.url), 'utf8')
+  assert.match(dialog, /if \(rows\.length === 0\) \{[\s\S]*?<ModelWarnings[\s\S]*?<\/Modal>/, 'the dialog with no rows does not show the warnings')
+})
+
+// A turn sent from the Chat menu while the dialog is out makes the conversation one that is not
+// asked: the dialog is hidden, and Use then keeps the question rather than drop it.
+test('the question is shown and answered only while its conversation may be asked', () => {
+  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /accountModelAsk && live\?\.handle === accountModelAsk\.handle && !settings && mayAskNow\(live\) && \(/)
+  const pick = app.match(/const pickAccountModel = useCallback\([\s\S]*?\n {2}\}, \[/)?.[0] ?? ''
+  assert.ok(pick.indexOf('if (!mayAskNow(now)) return') >= 0, 'Use does not recheck the conversation')
+  assert.ok(pick.indexOf('if (!mayAskNow(now)) return') < pick.lastIndexOf('setAccountModelAsk(null)'),
+    'Use drops the question before it rechecks the conversation')
 })
 
 test('an answer that asks gives its heading, rows and warnings', () => {
