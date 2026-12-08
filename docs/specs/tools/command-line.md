@@ -88,7 +88,10 @@ to the binary it resolved to, through the same process plumbing as today. So:
 - **The routing field exists again.** It is the compiled plan: a list of stages with resolved
   binaries and literal argv, plus every file the plan would write. That is a thing a person can
   read and endorse, which is the property [run.md](run.md) protects by having a person endorse
-  argv, and the property a raw string lacked.
+  argv, and the property a raw string lacked. The submitted line is derived only from trusted input
+  ([ROUTE-2](../routing.md#ROUTE-2)). The operands that an unquoted pattern in it expands to are
+  names read out of a directory, and the checks on the plan, including a command rule's match against
+  the expanded argv, are applied to them ([CMDLINE-4](#CMDLINE-4), [PERM-1](../permissions.md#PERM-1)).
 - **The parser is not racing anything.** It is not predicting what a shell will do with a string,
   because no shell will ever see the string. It is the only thing that reads it, and its output is
   the whole of what happens.
@@ -257,14 +260,24 @@ approval covers without the text changing at all.
 <a id="CMDLINE-4"></a>
 ### CMDLINE-4: globs are expanded by the harness, before the prompt, and bounded
 
-Expansion happens against the workspace at compile time, so the person sees the file list rather
-than the pattern. A pattern matching no file is passed to the program as written, as a shell
+Expansion happens at compile time, so the person sees the file list rather than the pattern. A
+relative pattern is expanded from the directory the line runs in. An absolute pattern, including one
+that begins with the home directory, is expanded from the root of the file system, so the workspace
+does not bound which directory names a pattern can read. A pattern matching no file is passed to the program as written, as a shell
 without `failglob` does, so `find . -name *.md` gives `find` the pattern `*.md` when no `.md` file
 is where it runs, and the plan shows `*.md`. A pattern that matches is replaced by the files it
 matches, so a pattern meant for the program is written quoted, as in `find . -name '*.md'`. The
 word a pattern left as written is still a word an unquoted pattern produced. Where the program does
 not read it as a file, the proof of [CMDLINE-8](#CMDLINE-8) is refused for it as it is for a name
 that matched, as the paragraph on a word a pattern produced below says.
+
+**Operands from a pattern are the one argv content read from a directory.** The line the planner
+submits is routing derived only from trusted input ([ROUTE-2](../routing.md#ROUTE-2)). The names a
+pattern in it matched are read from a directory at compile time, and they may be names a person
+never vouched for. They enter the plan only as the expansion of a pattern the line holds, and every
+check on the plan is applied to the expanded argv, a command rule's match included
+([PERM-1](../permissions.md#PERM-1)). This allows no other argv content to come from a directory, a
+file's contents or a program's output.
 
 **An option carrying a value is not a file pattern.** A word that starts with a dash and names the
 option before an `=` that comes ahead of any pattern, such as `--include=*.md`, stands for itself.
@@ -286,9 +299,51 @@ started, moved or ended, an error that the line did not start or run, and a refu
 which names the program and not its operands. The expanded plan is what the person is shown and
 endorses, so a file name read out of a directory nobody vouched for is never spelled into a
 sentence the driver writes to the planner, and neither is a count taken from the directory's
-entries. The names are drawn with a control character, a character
-that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1) lists written
-as `\u{..}`, so a name holding one does not draw as another name.
+entries. A deny rule's refusal is also made or not made according to the names, because the rule is
+matched against each stage's program word and its complete expanded argv
+([PERM-1](../permissions.md#PERM-1), [PERM-5](../permissions.md#PERM-5)): a line is refused when a
+stage's expanded argv is one the rule covers, and is not otherwise, so the names a pattern matched
+decide the result of that match. A `deny` rule is also matched against what is left of the stage
+after each leading wrapper ([PERM-20](../permissions.md#PERM-20)), so a line is also refused when
+the expanded argv under a wrapper is one the rule covers, and the names decide that match too. The compile checks the command rules after each stage's operands
+are expanded and stops at the first stage the compiler checks that a deny rule covers, and the refusal names that stage's
+program. The compiler checks a stage before it compiles the substitutions of that stage's assignments,
+so where both are covered the refusal names the enclosing stage, although the compiled plan lists a
+substitution's steps first. On a line of several stages the names also decide which of the line's programs the
+refusal names. The planner wrote every program word and the number of stages, so no operand, name
+or count is spelled, and a single-stage line gives one bit. A refusal that names no program for the
+whole line would remove the choice among stages and is not done, because the refusal names the
+program. An `ask` rule that covers a stage's expanded argv, or what is left of it under a wrapper,
+makes the line require approval, so the
+names decide whether the rule requires it. The run then goes to the permission mode and the
+confirmer: where the mode answers the run without asking, the person is not asked and the run is
+approved; otherwise the person is shown the expanded plan and the planner is told what follows their
+answer. A person can decline the run, and their optional note ([PROMPT-12](../prompting.md#PROMPT-12))
+changes how the refusal ends, so that sentence follows their answer and not a name. Where the
+request needs an interactive answer and nobody can be asked ([PROMPT-9](../prompting.md#PROMPT-9)),
+the line is declined automatically with no note and the planner is told so. That decline names no
+program and no operand and carries nothing from the directory, so whether it is made is one bit per
+call. What the planner observes therefore depends on the permission mode as well as on the names.
+An ordinary `ask` match does not refuse the line at compile time. The 8.3 short-name check is
+a separate guard that [PERM-5](../permissions.md#PERM-5) describes and can refuse at compile time
+while a `deny` or `ask` command rule is in force, and this paragraph does not widen it.
+A configured `allow` rule is matched against the same expanded argv as written, with no wrapper
+looked through, so the names also decide
+whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+([PERM-6](../permissions.md#PERM-6)), and private input, a requested scope, a write, a line that
+runs outside the workspace root without every stage vouched for, and an assignment come before an
+`allow` rule in the choice of the approval reason, so they prevent an `allow` rule from answering the
+approval question, and a `deny` rule is applied at compile time, before any approval question
+([MODE-6](../permission-modes.md#MODE-6)). Where an `allow` rule grants the line, no question is put,
+so the names decide whether the question is put, with the same limits. Where an `allow` rule takes
+precedence over directory-trust approval, both run the line unasked, but only directory-trust approval
+applies the per-line closed network profile to an otherwise open session ([RUN-5](run.md#RUN-5)), and a
+line granted by a rule keeps the network the session had. The names that decide whether a rule matches
+therefore also decide which network profile the line runs with.
+The information in a refusal and in a decline is listed under
+[Known costs](../labels.md#known-costs). The names are drawn with a control character,
+a character that draws as nothing and the other characters [PROMPT-1](../prompting.md#PROMPT-1)
+lists written as `\u{..}`, so a name holding one does not draw as another name.
 
 The directory the line ran in and the file each redirection names are told in the words the planner
 wrote, with a `..` that lands in an added directory told as the workspace spells it for the file
@@ -365,6 +420,8 @@ everything and asks nothing.
 `verified-by: bravebot_agent::turn::a_run_result_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_finished_jobs_account_does_not_spell_the_names_a_glob_matched_to_the_planner`
 `verified-by: bravebot_agent::turn::a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 `verified-by: bravebot_agent::cmdline::a_redirection_is_told_to_the_planner_with_its_file_as_it_was_written`
 `verified-by: bravebot_core::command::what_the_planner_is_told_names_a_program_by_its_link_alone`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`
