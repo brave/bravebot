@@ -1195,21 +1195,6 @@ fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and
     dispatch_command(&mut session, commanded("/panel task 2"));
     assert!(!session.plan_detail_open(1));
 
-    // When the panel is closed on a wide terminal, expanding a task opens the panel too.
-    let mut wide = Session::new("none");
-    wide.note_layout(crate::state::Laid {
-        columns: 120,
-        ..crate::state::Laid::default()
-    });
-    wide.set_todos(bravebot_core::todo::rows(&List::new(vec![
-        Item::new(FIRST_TASK, Status::Done),
-        Item::new("Still working on this task", Status::Active),
-    ])));
-    assert!(!wide.panel_open());
-    dispatch_command(&mut wide, commanded("/panel task 1"));
-    assert!(wide.panel_open(), "/panel task 1 did not open the panel");
-    assert!(wide.plan_detail_open(0));
-
     // Mid-turn: toggles immediately while a turn is running and has reported a plan.
     type_line(&mut session, "keep working");
     handle_key(&mut session, key(KeyCode::Enter));
@@ -1228,4 +1213,25 @@ fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and
         Action::Redraw
     );
     assert!(!session.plan_detail_open(0));
+}
+
+/// MOUSE-32. Opening a finished task with `/panel task <n>` while the panel is closed reveals
+/// the panel when the terminal is wide enough, so the expanded words are visible in one step.
+#[test]
+fn the_panel_task_command_opens_a_closed_panel_when_there_is_room() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut wide = Session::new("none");
+    wide.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+    wide.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    assert!(!wide.panel_open());
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(wide.panel_open(), "/panel task 1 did not open the panel");
+    assert!(wide.plan_detail_open(0));
 }
