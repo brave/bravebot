@@ -906,14 +906,22 @@ fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> boo
     })
 }
 
-/// Take `HOME` off `command` unless it names a directory outside every directory a stage may write
-/// and neither `.asdf` nor `.pyenv` under it leads into one ([`under_home_outside_stage_writable`]).
+/// Take `HOME` off `command` unless it names a directory outside every directory a stage may write,
+/// neither `.asdf` nor `.pyenv` under it leads into one ([`under_home_outside_stage_writable`]), and
+/// no directory a stage may write lies inside either of them or inside a root `ASDF_DATA_DIR` or
+/// `PYENV_ROOT` names that the start keeps ([`a_row_lies_inside`]).
 ///
 /// `HOME` chooses code for both managers: with a `.tool-versions`, asdf runs
 /// `~/.asdf/installs/<tool>/<version>/bin/<tool>`, and with `PYENV_ROOT` unset pyenv reads hooks
-/// from `$HOME/.pyenv`. A stage that may write what `HOME` reaches could make a shim started for
-/// `gcloud`, `ssh` or `git` run a file it wrote. `HOME` is not in [`CODE_SELECTORS`] because those
-/// programs need it, and so it is judged only for a shim ([SANDBOX-30]).
+/// from `$HOME/.pyenv`. A stage that may write what `HOME` reaches, or a directory inside
+/// `~/.asdf/installs` or `~/.pyenv/versions`, could make a shim started for `gcloud`, `ssh` or `git`
+/// run a file it wrote. `HOME` is not in [`CODE_SELECTORS`] because those programs need it, and so
+/// it is judged only for a shim ([SANDBOX-30]).
+///
+/// The rows a directory is asked about are the ones recorded for this process ([`registered`] and
+/// the rows held where the account can write), which are the rows the predicate
+/// [`outside_stage_writable`] answers for. A caller that passes another predicate to
+/// [`start_against`] has its own rows judged by the other checks of the start, and not here.
 ///
 /// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
 fn withhold_home_a_stage_may_write(
@@ -925,11 +933,62 @@ fn withhold_home_a_stage_may_write(
         return;
     };
     let home = Path::new(home);
-    if !(may_be_run(Names::Directory, home, outside_stage_writable)
-        && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable))
-    {
+    let out = Rows::new(kept_out(&registered()));
+    let held_where_writable = Rows::new(held_where_the_account_can());
+    let a_row_inside = |directory: &Path| {
+        a_row_lies_inside(directory, &out) || a_row_lies_inside(directory, &held_where_writable)
+    };
+    let kept_roots = SHIM_ROOT_VARIABLES.iter().filter_map(|variable| {
+        held.iter()
+            .find(|(name, _)| is_variable(name, variable))
+            .map(|(_, value)| Path::new(value))
+            .filter(|root| may_be_run(Names::Directory, root, outside_stage_writable))
+    });
+    let kept = may_be_run(Names::Directory, home, outside_stage_writable)
+        && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable)
+        && !SHIM_ROOTS_UNDER_HOME
+            .iter()
+            .any(|under| a_row_inside(&home.join(under)))
+        && !kept_roots.into_iter().any(a_row_inside);
+    if !kept {
         command.env_remove("HOME");
     }
+}
+
+/// Whether one of the `rows` is `directory` or lies inside it, at any depth.
+///
+/// [`within_any`] asks the other way: whether a path lies inside a row. A directory that holds a row
+/// passes that question, and a stage that may write the row can write what a program started with
+/// the directory reads from it. A row is compared with the directory as written and as resolved,
+/// by name without regard to case where the platform has none, and then by the directory they
+/// reach, as [`within_any`] does. A directory or a row that does not exist is compared by name and
+/// by the nearest part of it that does ([`resolve_existing`]).
+fn a_row_lies_inside(directory: &Path, rows: &Rows) -> bool {
+    let resolved = resolve_existing(directory);
+    let spellings = [Some(directory), resolved.as_deref()];
+    let inside = |row: &Path| {
+        spellings
+            .iter()
+            .flatten()
+            .any(|spelling| within(row, spelling))
+    };
+    if rows
+        .directories
+        .iter()
+        .any(|row| inside(row) || resolve_existing(row).is_some_and(|resolved| inside(&resolved)))
+    {
+        return true;
+    }
+    (rows.identity)(directory).is_some_and(|wanted| {
+        rows.directories
+            .iter()
+            .filter_map(|row| resolve_existing(row))
+            .any(|row| {
+                row.ancestors()
+                    .filter_map(rows.identity)
+                    .any(|reached| reached == wanted)
+            })
+    })
 }
 
 /// Where Python's per-user site directory is kept when `PYTHONUSERBASE` does not move it: the
@@ -3274,6 +3333,120 @@ mod tests {
             std::os::unix::fs::symlink(&session, home.join(name)).unwrap();
             assert!(checked_home(&home), "{name} led into a stage directory");
             std::fs::remove_file(home.join(name)).unwrap();
+        }
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging `HOME` for a shim only by whether `HOME`,
+    /// `~/.asdf` and `~/.pyenv` lie inside a directory a stage may write, and never by whether a
+    /// directory a stage may write lies inside `~/.asdf` or `~/.pyenv`, where the installed tools
+    /// and the hooks are read from. Each root is tried with a row at depth below it, with the
+    /// root a link to the directory that holds the row, and with a row that is not below it. The
+    /// control is the same `HOME` before the row is recorded, and a second `HOME` that never has
+    /// one.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_what_it_reads_under_home()
+     {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1d");
+        let shim = executable(&safe.join(".asdf").join("shims"), "git");
+        let checked_home =
+            |home: &Path| home_removed(CodeSelectors::Checked(&[]), &shim, home, &[], &session);
+        let directory = |name: &str, below: &str| {
+            let directory = scratch_dir(&format!("programs-selectors-t1d-{name}"));
+            std::fs::create_dir_all(directory.join(below)).unwrap();
+            directory
+        };
+
+        let cases = [
+            (".asdf", "installs/python/3.14/bin"),
+            (".asdf", "installs"),
+            (".pyenv", "versions/3.14/bin"),
+            (".pyenv", "pyenv.d/exec"),
+        ];
+        for (index, (root, below)) in cases.iter().enumerate() {
+            let held = directory(&format!("{index}-held"), &format!("{root}/{below}"));
+            let clean = directory(&format!("{index}-clean"), &format!("{root}/{below}"));
+            assert!(!checked_home(&held), "{root}/{below}: HOME removed early");
+            keep_out(&held.join(root).join(below));
+            assert!(checked_home(&held), "{root}/{below}: HOME reached a row");
+            assert!(
+                !checked_home(&clean),
+                "{root}/{below}: no row, HOME removed"
+            );
+        }
+
+        let home = directory("link-home", ".");
+        let real = directory("link-real", "versions/3.14/bin");
+        std::os::unix::fs::symlink(&real, home.join(".pyenv")).unwrap();
+        assert!(!checked_home(&home), "a link to a directory with no row");
+        keep_out(&real.join("versions").join("3.14").join("bin"));
+        assert!(checked_home(&home), "a row below the link's target");
+
+        let beside = directory("beside", ".asdf-other/bin");
+        keep_out(&beside.join(".asdf-other").join("bin"));
+        keep_out(&beside.join("src"));
+        assert!(!checked_home(&beside), "a row that is not below a root");
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging a row below `~/.asdf` or `~/.pyenv` only
+    /// where it was recorded as a row a stage may write whatever the account can do, which leaves
+    /// out a row recorded where the account can write, as the one a session on the account's own
+    /// directory holds.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_row_held_where_the_account_can_write_is_inside_a_root() {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1w");
+        let shim = executable(&safe.join(".asdf").join("shims"), "git");
+        let home = scratch_dir("programs-selectors-t1w-home");
+        let row = home.join(".asdf").join("installs").join("python");
+        std::fs::create_dir_all(&row).unwrap();
+        let checked_home =
+            || home_removed(CodeSelectors::Checked(&[]), &shim, &home, &[], &session);
+
+        assert!(!checked_home(), "HOME removed before a row was recorded");
+        keep_out_where_writable(&row);
+        assert!(checked_home(), "HOME reached a row the account can write");
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging `HOME` for a shim whose root `ASDF_DATA_DIR`
+    /// or `PYENV_ROOT` names without asking whether a directory a stage may write lies inside the
+    /// root, so a root that holds one is kept with a `HOME` that no row is inside. The root is kept
+    /// by the checked start, since no row holds it.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names()
+     {
+        let (session, _safe, _planted, _genuine) = planted_and_genuine("t1v");
+        let home = scratch_dir("programs-selectors-t1v-home");
+
+        for (variable, below) in [
+            ("ASDF_DATA_DIR", "installs/python/3.14/bin"),
+            ("PYENV_ROOT", "versions/3.14/bin"),
+        ] {
+            let root = scratch_dir(&format!("programs-selectors-t1v-{variable}"));
+            let clean = scratch_dir(&format!("programs-selectors-t1v-{variable}-clean"));
+            let row = root.join(below);
+            std::fs::create_dir_all(&row).unwrap();
+            std::fs::create_dir_all(clean.join(below)).unwrap();
+            let shim = executable(&root.join("shims"), "ssh");
+            let clean_shim = executable(&clean.join("shims"), "ssh");
+            let selectors = || CodeSelectors::Checked(&[]);
+
+            let extra = [(variable, root.as_path())];
+            assert!(
+                !home_removed(selectors(), &shim, &home, &extra, &session),
+                "{variable}: HOME removed before a row was recorded"
+            );
+            keep_out(&row);
+            assert!(
+                home_removed(selectors(), &shim, &home, &extra, &session),
+                "{variable}: HOME reached a row inside the root"
+            );
+            let extra = [(variable, clean.as_path())];
+            assert!(
+                !home_removed(selectors(), &clean_shim, &home, &extra, &session),
+                "{variable}: a root with no row removed HOME"
+            );
         }
     }
 
