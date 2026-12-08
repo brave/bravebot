@@ -1361,12 +1361,15 @@ fn speaks_the_protocol(id: &str, npm: Option<&str>, stated: Option<&str>) -> boo
         Some("@openrouter/ai-sdk-provider") => id == "openrouter",
         Some("@ai-sdk/amazon-bedrock") => id == AWS_PROVIDER_ID,
         Some("@ai-sdk/google-vertex") => id == GOOGLE_VERTEX_ID,
-        // The Anthropic SDK is reached in the Messages protocol under any id but the two whose own
-        // protocol is fixed regardless of what SDK they name (BACKEND-57): `amazon-bedrock`, always
-        // read as a signed Bedrock service, and `google-vertex`, excluded the same way above. The
-        // entry written out keeps naming the SDK where the id is not `anthropic`, there being no
-        // other way to say so for an id of someone's choosing. See `gateway` below.
-        Some(ANTHROPIC_SDK) => id != AWS_PROVIDER_ID && id != GOOGLE_VERTEX_ID,
+        // Asked of the provider reader rather than decided again here, so this and
+        // `protocol_of` cannot answer the question differently: an id whose own protocol is
+        // fixed regardless of what SDK it names (`amazon-bedrock`, always read as a signed
+        // Bedrock service, and `google-vertex`) is excluded there, and so is a known id, or a
+        // Cloudflare one, that has an address of its own and states none, since naming the SDK
+        // does not move either to Messages without one. The entry written out keeps naming the
+        // SDK where the id is not `anthropic`, there being no other way to say so for an id of
+        // someone's choosing. See `gateway` below.
+        Some(ANTHROPIC_SDK) => provider::protocol_of(id, npm, stated) == Protocol::Messages,
         Some(npm) if provider::OLLAMA_SDKS.contains(&npm) => id != GOOGLE_VERTEX_ID,
         Some(_) => false,
     }
@@ -2782,6 +2785,45 @@ mod tests {
                 ("amazon-bedrock", Reason::AnotherSdk),
                 ("google-vertex", Reason::AnotherSdk)
             ]
+        );
+    }
+
+    /// IMPORT-3, BACKEND-57: a Cloudflare id already reaches its own generated endpoint, in chat
+    /// completions, when an entry states no `baseURL`; naming the Anthropic SDK there does not
+    /// move it to Messages, since the generated address does not speak it and the account and
+    /// gateway IDs an entry states are not enough to tell `-f` found a Messages-speaking service
+    /// behind them. Left as naming another SDK rather than offered with a protocol its own
+    /// address cannot answer to. A `baseURL` of the entry's own is a different proxy entirely, so
+    /// that one is offered in the Messages protocol like any other id's.
+    #[test]
+    fn the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages() {
+        let home = Scratch::new("import-anthropic-sdk-cloudflare");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {
+                "cloudflare-workers-ai": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"accountId": "acct123"}
+                },
+                "cloudflare-ai-gateway": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                }
+            }}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
+        assert_eq!(ids(&found), ["cloudflare-ai-gateway"]);
+        let proxy = gateway(&found, "cloudflare-ai-gateway");
+        assert_eq!(proxy.endpoint, "https://proxy.invalid/v1");
+        assert_eq!(
+            proxy.entry.get("npm"),
+            Some(&Value::from("@ai-sdk/anthropic"))
+        );
+        assert_eq!(
+            left(&found),
+            [("cloudflare-workers-ai", Reason::AnotherSdk)]
         );
     }
 

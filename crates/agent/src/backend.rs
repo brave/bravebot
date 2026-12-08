@@ -4618,6 +4618,8 @@ mod tests {
             r#""npm": "@ai-sdk/google-vertex","#
         } else if provider == "responses-gw" {
             r#""npm": "@ai-sdk/openai","#
+        } else if provider == "claude-proxy" {
+            r#""npm": "@ai-sdk/anthropic","#
         } else {
             ""
         };
@@ -5437,6 +5439,25 @@ mod tests {
                     "authorization",
                     "Bearer a-key",
                 ),
+                // BACKEND-57: an id of someone's choosing that names the Anthropic SDK is
+                // dispatched the same way the compiled-in `anthropic` id is, not read as the
+                // gateway client the `elsewhere` case above builds for an id naming no SDK.
+                (
+                    "claude-proxy",
+                    if streamed {
+                        ANTHROPIC_STREAM
+                    } else {
+                        ANTHROPIC_WHOLE
+                    },
+                    if streamed {
+                        "text/event-stream"
+                    } else {
+                        "application/json"
+                    },
+                    "POST /v1/messages HTTP/1.1",
+                    "x-api-key",
+                    "a-key",
+                ),
             ] {
                 let (outcome, received) = call_once(provider, reply, content_type, streamed);
 
@@ -5447,7 +5468,7 @@ mod tests {
                 if provider == "google-vertex" {
                     assert_eq!(header(&received, "authorization"), None, "{said}");
                 }
-                if provider == "anthropic" {
+                if provider == "anthropic" || provider == "claude-proxy" {
                     assert_eq!(header(&received, "authorization"), None, "{said}");
                     assert_eq!(
                         header(&received, "anthropic-version"),

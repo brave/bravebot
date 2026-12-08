@@ -4597,12 +4597,19 @@ the service that serves it, as the `model` key is.
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_plan_model_is_not_obeyed`
 
 <a id="BACKEND-57"></a>
-### BACKEND-57: an `anthropic` entry, or one naming the Anthropic SDK under any id, is reached through the Messages API, with its key in `x-api-key` and nowhere else
+### BACKEND-57: an `anthropic` entry, or one naming the Anthropic SDK under any id but `amazon-bedrock` and `google-vertex`, is reached through the Messages API, with its key in `x-api-key` and nowhere else
 
 A `provider` entry keyed `anthropic` reaches Anthropic's API at the endpoint [BACKEND-17](#BACKEND-17)
 compiles in, in the Messages protocol and not in chat completions. So does an entry under any other
-id that names `@ai-sdk/anthropic`, at the `baseURL` it states: there is no endpoint compiled in for
-an id of someone's choosing, so such an entry naming none reaches nowhere. A request goes to the
+id that names `@ai-sdk/anthropic` and states a `baseURL` of its own, at that address: there is no
+endpoint compiled in for an id of someone's choosing, so such an entry naming none reaches nowhere.
+Naming the SDK moves a known id, or a Cloudflare one, to Messages only where it states that
+`baseURL`: one that states none already reaches its own compiled or generated address, in its own
+protocol, and the SDK does not move it off that address or that protocol, since neither speaks
+Messages (an `openai` entry is [BACKEND-17](#BACKEND-17)'s own clause). `amazon-bedrock` and
+`google-vertex` are excepted outright, from the id alone: each keeps its own protocol and key
+header ([BACKEND-58](#BACKEND-58) is Vertex's), whatever SDK it names and whether or not it states
+a `baseURL`, so naming this one under either id never reaches Messages. A request goes to the
 endpoint's `/messages` route and names the model by the part of the name after the id
 ([BACKEND-18](#BACKEND-18)). It carries the key, where the entry names a place for one to live
 ([BACKEND-16](#BACKEND-16)), in the `x-api-key` header, in no `authorization` header and in no part of
@@ -4750,10 +4757,12 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_agent::failure_categories::a_failure_anthropic_reports_keeps_its_actionable_category`
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
 `verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
-`verified-by: bravebot_config::provider::a_known_id_naming_the_anthropic_sdk_with_no_endpoint_of_its_own_is_not_kept`
+`verified-by: bravebot_config::provider::a_known_id_naming_the_anthropic_sdk_with_no_stated_endpoint_keeps_its_own_protocol`
+`verified-by: bravebot_config::provider::a_custom_id_naming_the_anthropic_sdk_with_no_stated_endpoint_is_not_kept`
 `verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
