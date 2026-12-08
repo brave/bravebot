@@ -1319,6 +1319,7 @@ def test_a_new_branch_scans_a_root_commit_and_what_a_merge_changes():
         clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
         first = git("rev-parse", "refs/remotes/origin/main", cwd=clone)
         git("checkout", "-q", "-b", "side", first, cwd=clone)
+        (clone / "docs").mkdir(exist_ok=True)
         (clone / "docs" / "b.md").write_text("b\n")
         git("add", "docs/b.md", cwd=clone)
         git("commit", "-q", "-m", "side", cwd=clone)
