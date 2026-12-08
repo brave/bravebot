@@ -548,8 +548,10 @@ into a directory a stage may write, the opener ignores it and uses the system de
 removed for the AWS CLI and the opener, and also for an asdf or pyenv shim (a file directly in a
 `shims` directory inside `.asdf` or `.pyenv`, or in the one `ASDF_DATA_DIR` or `PYENV_ROOT` names) when
 `HOME` is a directory a stage may write, holds an `.asdf` or `.pyenv` that leads into one, or holds a
-directory a stage may write below either of them or below the root the variable names. The program
-the shim stands for then runs with no `HOME` and finds no configuration there.
+directory a stage may write below either of them or below the root the variable names. For the
+last case the variable itself is removed as well. The program the shim stands for then runs with no
+`HOME` (and no such variable) and finds no configuration there. A pyenv shim that is inside such a
+root sets its own `PYENV_ROOT`, so removing the variable does not stop it.
 
 The AWS CLI that Brave Bot starts for a Bedrock sign-in has `AWS_CONFIG_FILE`,
 `AWS_SHARED_CREDENTIALS_FILE`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_ENGINES`,

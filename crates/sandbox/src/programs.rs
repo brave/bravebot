@@ -911,6 +911,13 @@ fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> boo
 /// no directory a stage may write lies inside either of them or inside a root `ASDF_DATA_DIR` or
 /// `PYENV_ROOT` names that the start keeps ([`a_row_lies_inside`]).
 ///
+/// A root that the start keeps and that holds such a directory is taken off as well: asdf reads
+/// `installs/` and the plug-ins' `exec-env` from `$ASDF_DATA_DIR`, and pyenv reads `versions/` and
+/// `pyenv.d/` from `$PYENV_ROOT`, not from `HOME`, so removing `HOME` alone would leave them. The
+/// variable is removed under the name it is held under. An installed pyenv shim sets its own
+/// `PYENV_ROOT` (SANDBOX-30, "What a checked start does not cover"), so removing the variable does
+/// not stop a pyenv shim that sits in such a root.
+///
 /// `HOME` chooses code for both managers: with a `.tool-versions`, asdf runs
 /// `~/.asdf/installs/<tool>/<version>/bin/<tool>`, and with `PYENV_ROOT` unset pyenv reads hooks
 /// from `$HOME/.pyenv`. A stage that may write what `HOME` reaches, or a directory inside
@@ -929,27 +936,33 @@ fn withhold_home_a_stage_may_write(
     held: &[(OsString, OsString)],
     outside_stage_writable: &impl Fn(&Path) -> bool,
 ) {
-    let Some((_, home)) = held.iter().find(|(name, _)| is_variable(name, "HOME")) else {
-        return;
-    };
-    let home = Path::new(home);
     let out = Rows::new(kept_out(&registered()));
     let held_where_writable = Rows::new(held_where_the_account_can());
     let a_row_inside = |directory: &Path| {
         a_row_lies_inside(directory, &out) || a_row_lies_inside(directory, &held_where_writable)
     };
-    let kept_roots = SHIM_ROOT_VARIABLES.iter().filter_map(|variable| {
-        held.iter()
-            .find(|(name, _)| is_variable(name, variable))
-            .map(|(_, value)| Path::new(value))
-            .filter(|root| may_be_run(Names::Directory, root, outside_stage_writable))
-    });
+    // The roots the start keeps, each with the name it is held under. A root that holds a row is
+    // read by asdf and pyenv from the variable itself, so the variable is removed, and `HOME` too.
+    let mut a_root_holds_a_row = false;
+    for variable in SHIM_ROOT_VARIABLES {
+        for (name, value) in held.iter().filter(|(name, _)| is_variable(name, variable)) {
+            let root = Path::new(value);
+            if may_be_run(Names::Directory, root, outside_stage_writable) && a_row_inside(root) {
+                a_root_holds_a_row = true;
+                command.env_remove(name);
+            }
+        }
+    }
+    let Some((_, home)) = held.iter().find(|(name, _)| is_variable(name, "HOME")) else {
+        return;
+    };
+    let home = Path::new(home);
     let kept = may_be_run(Names::Directory, home, outside_stage_writable)
         && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable)
         && !SHIM_ROOTS_UNDER_HOME
             .iter()
             .any(|under| a_row_inside(&home.join(under)))
-        && !kept_roots.into_iter().any(a_row_inside);
+        && !a_root_holds_a_row;
     if !kept {
         command.env_remove("HOME");
     }
@@ -3236,8 +3249,21 @@ mod tests {
     /// `HOME` as `home` and the `extra` variables besides, and `session` is the one directory a stage
     /// may write.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn home_removed(
+        selectors: CodeSelectors<'_>,
+        program: &Path,
+        home: &Path,
+        extra: &[(&str, &Path)],
+        session: &Path,
+    ) -> bool {
+        variable_removed("HOME", selectors, program, home, extra, session)
+    }
+
+    /// [`home_removed`] for the variable `name`, which may be one of the `extra` variables.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn variable_removed(
+        name: &str,
         selectors: CodeSelectors<'_>,
         program: &Path,
         home: &Path,
@@ -3262,7 +3288,7 @@ mod tests {
         );
         command
             .get_envs()
-            .any(|(set, now)| set == OsStr::new("HOME") && now.is_none())
+            .any(|(set, now)| set == OsStr::new(name) && now.is_none())
     }
 
     /// SANDBOX-30. The regression it rejects: a checked start of an asdf or pyenv shim that leaves
@@ -3433,19 +3459,34 @@ mod tests {
             let selectors = || CodeSelectors::Checked(&[]);
 
             let extra = [(variable, root.as_path())];
+            let variable_gone = |program: &Path, extra: &[(&str, &Path)]| {
+                variable_removed(variable, selectors(), program, &home, extra, &session)
+            };
             assert!(
                 !home_removed(selectors(), &shim, &home, &extra, &session),
                 "{variable}: HOME removed before a row was recorded"
+            );
+            assert!(
+                !variable_gone(&shim, &extra),
+                "{variable}: removed before a row was recorded"
             );
             keep_out(&row);
             assert!(
                 home_removed(selectors(), &shim, &home, &extra, &session),
                 "{variable}: HOME reached a row inside the root"
             );
+            assert!(
+                variable_gone(&shim, &extra),
+                "{variable}: the root a row is inside was kept, and asdf and pyenv read it"
+            );
             let extra = [(variable, clean.as_path())];
             assert!(
                 !home_removed(selectors(), &clean_shim, &home, &extra, &session),
                 "{variable}: a root with no row removed HOME"
+            );
+            assert!(
+                !variable_gone(&clean_shim, &extra),
+                "{variable}: a root with no row was removed"
             );
         }
     }
@@ -3478,10 +3519,26 @@ mod tests {
                 let extra = [(variable, root)];
                 home_removed(CodeSelectors::Checked(&[]), &shim, &home, &extra, &session)
             };
+            let checked_variable = |root: &Path| {
+                let shim = root.join("shims").join("git");
+                let extra = [(variable, root)];
+                variable_removed(
+                    variable,
+                    CodeSelectors::Checked(&[]),
+                    &shim,
+                    &home,
+                    &extra,
+                    &session,
+                )
+            };
 
             assert!(
                 !checked_home(&not_text) && !checked_home(&lookalike),
                 "{variable}: HOME removed before a row was recorded"
+            );
+            assert!(
+                !checked_variable(&not_text) && !checked_variable(&lookalike),
+                "{variable}: removed before a row was recorded"
             );
             keep_out(&row(&not_text));
             assert!(
@@ -3489,13 +3546,25 @@ mod tests {
                 "{variable}: HOME reached a row below the root of that name"
             );
             assert!(
+                checked_variable(&not_text),
+                "{variable}: kept for a row below the root of that name"
+            );
+            assert!(
                 !checked_home(&lookalike),
                 "{variable}: a row below `asdf-\\xff` removed HOME for `asdf-\\u{{FFFD}}`"
+            );
+            assert!(
+                !checked_variable(&lookalike),
+                "{variable}: a row below `asdf-\\xff` removed it for `asdf-\\u{{FFFD}}`"
             );
             keep_out(&row(&lookalike));
             assert!(
                 checked_home(&lookalike),
                 "{variable}: HOME reached a row below the lookalike root"
+            );
+            assert!(
+                checked_variable(&lookalike),
+                "{variable}: kept for a row below the lookalike root"
             );
         }
     }

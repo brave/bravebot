@@ -4894,14 +4894,26 @@ file. A new spawn that looks a name up through
   absolute directory outside every directory a stage may write, neither `.asdf` nor `.pyenv`
   under it leads into one, and no directory a stage may write lies inside `.asdf` or `.pyenv`
   under it, at any depth, or inside the directory `ASDF_DATA_DIR` or `PYENV_ROOT` names when the
-  checked start keeps that variable. A row lies inside a directory when it is the directory or lies
-  below it, compared as written and as resolved and by the directory each reaches, and the rows
-  held where the account can write count as well. A `.asdf` or `.pyenv` that does not exist is judged by the nearest existing
+  checked start keeps that variable. When a directory a stage may write lies inside the root a
+  kept `ASDF_DATA_DIR` or `PYENV_ROOT` names, that variable is removed as well as `HOME`, because
+  asdf reads `installs/` and the plug-ins' `exec-env` from `$ASDF_DATA_DIR`, and pyenv reads
+  `versions/` and `pyenv.d/` from `$PYENV_ROOT`, and neither reads them from `HOME`. A row lies
+  inside a directory when it is the directory or lies below it, compared as written and as
+  resolved and by the directory each reaches, and the rows held where the account can write count
+  as well. A `.asdf` or `.pyenv` that does not exist is judged by the nearest existing
   directory above it below `HOME`, as the browser opener judges its own paths. A kept start is not
   judged. The cost is that a shim whose `HOME` is a directory a stage may write, or holds a
-  directory a stage may write below its `.asdf` or `.pyenv`, runs with no `HOME`, so the program
-  it stands for finds no configuration there. A shim found outside those directories, or one
+  directory a stage may write below its `.asdf` or `.pyenv` or below the root a kept variable
+  names, runs with no `HOME`, and with no such variable in the second case, so the program it
+  stands for finds no configuration there. A shim found outside those directories, or one
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
+  An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
+  does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
+  stage may write inside. That case is not closed by this start. The shim is a file in the root's
+  `shims` directory, and the lookup that found it leaves out a file or `PATH` entry that lies
+  within a directory a stage may write, and not one that only holds such a directory below it
+  (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
+  `<root>/shims` or a directory above it.
 
   A value is kept when `may_be_run` accepts it for what the variable names, as the last bullet of
   this list states. A list of commands, which `BROWSER` is (`Names::Commands`), is accepted when it
