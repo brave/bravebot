@@ -258,23 +258,7 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     // by an entry whose variable is not set still ends the start naming it, and a service whose
     // roster cannot be listed, because its key is not exported, offers nothing to choose from and
     // falls through to the same check and the refusal after it.
-    //
-    // The record still lands where the picker's own read-back fails, such as a model string the
-    // store trims on write, so the checks below would otherwise read the service as configured on
-    // whatever that left in force. `pick_not_confirmed` keeps the final match from opening on a
-    // pick the picker itself declined, without skipping the unset-variable check and its warnings,
-    // which a decline that wrote nothing still needs.
-    let serving_before_a_pick = bravebot_agent::backend::serving(
-        &config,
-        &bravebot_net::Egress::new(),
-        &crate::model::model_for_this_run(named, &config),
-    );
-    let pick_not_confirmed =
-        crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
-            && !matches!(
-                crate::model::ask_which_of_the_configured_models(&config),
-                crate::model::Asked::InForce
-            );
+    let pick_not_confirmed = a_pick_the_write_left_is_not_confirmed(named, &config);
 
     // Only the session's own model has to answer before it opens. Another entry's key can be
     // exported later, and ending here over it would refuse a service that works.
@@ -338,6 +322,23 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
         }
         bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
     }
+}
+
+/// Whether the picker's own read-back says the pick `at_the_start` just made did not land: a
+/// provider that still routes whatever a model string trimmed on write left in the store, such
+/// as `openrouter` matching a model's prefix alone, reads back `Configured` on the record just
+/// the same (IMPORT-9).
+fn a_pick_the_write_left_is_not_confirmed(named: Option<&str>, config: &Config) -> bool {
+    let serving_before_a_pick = bravebot_agent::backend::serving(
+        config,
+        &bravebot_net::Egress::new(),
+        &crate::model::model_for_this_run(named, config),
+    );
+    crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
+        && !matches!(
+            crate::model::ask_which_of_the_configured_models(config),
+            crate::model::Asked::InForce
+        )
 }
 
 /// Whether a start may put a question: all three streams are terminals, since a question goes to
