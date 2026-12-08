@@ -20,11 +20,18 @@
 //! session whose service stated them, so a record without them is counted apart: one that names the
 //! service that answered ran on a service that states no cache figure, and one that does not may be
 //! older than the figures.
+//!
+//! The same scan can also total today, this week and this month (CLI-44). The three periods are
+//! worked out once, from one reference time in one time zone, as a [`Calendar`], and each session
+//! is added whole to every period that holds the time it was last written.
 
 use crate::search;
 use crate::sessions;
 use bravebot_agent::BackendKind;
 use bravebot_i18n::t;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -173,6 +180,32 @@ impl Spent {
     }
 }
 
+/// The totals of today, this week and this month, out of the same records as the scope's total.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Periods {
+    pub today: Spent,
+    pub week: Spent,
+    pub month: Spent,
+}
+
+impl Periods {
+    pub fn of(&self, period: Period) -> Spent {
+        match period {
+            Period::Today => self.today,
+            Period::Week => self.week,
+            Period::Month => self.month,
+        }
+    }
+
+    fn of_mut(&mut self, period: Period) -> &mut Spent {
+        match period {
+            Period::Today => &mut self.today,
+            Period::Week => &mut self.week,
+            Period::Month => &mut self.month,
+        }
+    }
+}
+
 /// The totals over a scope.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -188,6 +221,8 @@ pub struct Totals {
     /// that does not parse as one, and a directory or an entry that could not be listed. They are
     /// counted and not named, and add to no figure above.
     pub unreadable: u64,
+    /// Today, this week and this month, where the totals were asked for with a [`Calendar`].
+    pub periods: Option<Periods>,
 }
 
 /// The fields of a record a total needs, and nothing else.
@@ -288,12 +323,22 @@ impl Totals {
         rows
     }
 
-    fn take(&mut self, counted: Counted) {
+    /// Adds a record to the total, and to each period of `calendar` that holds the time it was
+    /// last written. The whole session goes to a period or none of it does.
+    fn take(&mut self, counted: Counted, calendar: Option<&Calendar>) {
         let spent = Spent::of(&counted);
         self.all.merge(spent);
         let service = counted.service.as_deref().and_then(BackendKind::named);
+        let key = (counted.model, service);
+        if let (Some(calendar), Some(periods)) = (calendar, self.periods.as_mut()) {
+            for period in Period::ALL {
+                if calendar.bounds(period).holds(counted.updated) {
+                    periods.of_mut(period).merge(spent);
+                }
+            }
+        }
         self.by_model_and_service
-            .entry((counted.model, service))
+            .entry(key)
             .or_default()
             .merge(spent);
     }
@@ -372,6 +417,17 @@ pub fn totals(scope: Scope<'_>) -> Totals {
     }
 }
 
+/// [`totals`], with today, this week and this month of `calendar` counted in the same scan.
+pub fn totals_by_period(scope: Scope<'_>, calendar: &Calendar) -> Totals {
+    match sessions::sessions_root() {
+        Some(root) => scan(&root, scope, Some(calendar)),
+        None => Totals {
+            periods: Some(Periods::default()),
+            ..Totals::default()
+        },
+    }
+}
+
 /// The totals over the stores directly under `root`, or over the one store the scope's project
 /// names.
 ///
@@ -380,7 +436,16 @@ pub fn totals(scope: Scope<'_>) -> Totals {
 /// under `root` is a store, and the real path of each project is read from its records rather
 /// than reconstructed from the directory's name.
 fn totals_under(root: &Path, scope: Scope<'_>) -> Totals {
-    let mut totals = Totals::default();
+    scan(root, scope, None)
+}
+
+/// [`totals_under`], adding each record to the periods of `calendar` as it is read, so the periods
+/// and the total come from one reading of the store.
+fn scan(root: &Path, scope: Scope<'_>, calendar: Option<&Calendar>) -> Totals {
+    let mut totals = Totals {
+        periods: calendar.map(|_| Periods::default()),
+        ..Totals::default()
+    };
     let stores: Vec<PathBuf> = match scope.project {
         Some(project) => vec![root.join(sessions::key_for(project))],
         None => totals
@@ -395,7 +460,7 @@ fn totals_under(root: &Path, scope: Scope<'_>) -> Totals {
                 .is_some_and(|extension| extension == "json")
         }) {
             match read(&path) {
-                Some(counted) if counted.in_scope(&scope) => totals.take(counted),
+                Some(counted) if counted.in_scope(&scope) => totals.take(counted, calendar),
                 Some(_) => {}
                 None => totals.unreadable += 1,
             }
@@ -428,6 +493,111 @@ pub fn since_days_ago_from(now: u64, days: u64) -> Option<u64> {
 /// [`since_days_ago_from`] the present moment.
 pub fn since_days_ago(days: u64) -> Option<u64> {
     since_days_ago_from(sessions::now(), days)
+}
+
+/// A calendar period of local time that `stats --periods` totals (CLI-44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    /// From midnight to the next midnight.
+    Today,
+    /// From midnight on Monday to midnight on the next Monday, the week of ISO 8601.
+    Week,
+    /// From midnight on the 1st to midnight on the 1st of the next month.
+    Month,
+}
+
+impl Period {
+    /// Every period, shortest first, in the order the table shows them.
+    pub const ALL: [Period; 3] = [Period::Today, Period::Week, Period::Month];
+}
+
+/// Where a period starts and where the next one starts, in seconds since the epoch. A time is in
+/// the period when it is at or after the start and before the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    pub start: u64,
+    pub end: u64,
+}
+
+impl Bounds {
+    pub fn holds(&self, time: u64) -> bool {
+        (self.start..self.end).contains(&time)
+    }
+}
+
+/// Today, this week and this month, worked out once from one reference time in one time zone.
+///
+/// Every boundary is a local midnight found by calendar arithmetic in the zone, never a count of
+/// 86 400 seconds, so a day on which the offset changes is the 23 or 25 hours it lasts, and a
+/// month is the 28 to 31 days it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Calendar {
+    reference: Timestamp,
+    zone: TimeZone,
+    today: Bounds,
+    week: Bounds,
+    month: Bounds,
+}
+
+impl Calendar {
+    /// The periods that hold `reference`, in seconds since the epoch, in `zone`. `None` for a
+    /// reference the calendar cannot place: one from December 9999 on, whose month ends past the
+    /// last date the calendar has.
+    pub fn at(reference: u64, zone: TimeZone) -> Option<Self> {
+        let moment = Timestamp::from_second(i64::try_from(reference).ok()?).ok()?;
+        let date = moment.to_zoned(zone.clone()).date();
+        let midnight = |date: Date| -> Option<u64> {
+            let start = date.to_zoned(zone.clone()).ok()?.start_of_day().ok()?;
+            // A period starting before the epoch holds every time a record can name from its
+            // start, which is the epoch.
+            Some(u64::try_from(start.timestamp().as_second()).unwrap_or(0))
+        };
+        let span = |first: Date, next: Date| -> Option<Bounds> {
+            Some(Bounds {
+                start: midnight(first)?,
+                end: midnight(next)?,
+            })
+        };
+        let monday = date
+            .checked_sub(Span::new().days(date.weekday().to_monday_zero_offset()))
+            .ok()?;
+        let first = date.first_of_month();
+        Some(Self {
+            today: span(date, date.tomorrow().ok()?)?,
+            week: span(monday, monday.checked_add(Span::new().days(7)).ok()?)?,
+            month: span(first, first.checked_add(Span::new().months(1)).ok()?)?,
+            reference: moment,
+            zone,
+        })
+    }
+
+    /// [`Calendar::at`] the present moment, in the machine's time zone.
+    pub fn now() -> Option<Self> {
+        Self::at(sessions::now(), TimeZone::system())
+    }
+
+    pub fn bounds(&self, period: Period) -> Bounds {
+        match period {
+            Period::Today => self.today,
+            Period::Week => self.week,
+            Period::Month => self.month,
+        }
+    }
+
+    /// The zone the periods are in, by its name where it has one, such as `Europe/Paris`, and
+    /// otherwise by its offset from UTC at the reference time, such as `UTC+01:00`.
+    pub fn zone_name(&self) -> String {
+        match self.zone.iana_name() {
+            Some(name) => name.to_string(),
+            None => {
+                let offset = self.zone.to_offset(self.reference);
+                let seconds = offset.seconds();
+                let sign = if seconds < 0 { '-' } else { '+' };
+                let minutes = seconds.unsigned_abs() / 60;
+                format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1289,5 +1459,413 @@ mod tests {
             names,
             vec![some("d"), some("c"), some("a"), some("b"), None, some("e")]
         );
+    }
+
+    /// Central European time as a POSIX rule, so a test reads no time zone database and no clock:
+    /// UTC+1, and UTC+2 from 02:00 on the last Sunday of March to 03:00 on the last Sunday of
+    /// October.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn central_european() -> TimeZone {
+        TimeZone::posix("CET-1CEST,M3.5.0,M10.5.0/3").expect("a POSIX zone")
+    }
+
+    /// A moment written with its offset, read without the code under test.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn at(moment: &str) -> u64 {
+        let seconds = moment
+            .parse::<Timestamp>()
+            .expect("a moment with an offset")
+            .as_second();
+        u64::try_from(seconds).expect("after the epoch")
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn calendar(reference: &str, zone: TimeZone) -> Calendar {
+        Calendar::at(at(reference), zone).expect("a calendar")
+    }
+
+    /// Each period starts at a local midnight and ends at the next one: today at midnight, the week
+    /// at midnight on Monday, the month at midnight on the 1st. A Sunday-start week, a month cut
+    /// at the reference's own day, or periods taken in UTC would each move one of these.
+    #[test]
+    fn the_periods_start_at_local_midnight_on_the_day_monday_and_the_first() {
+        // Wednesday 15 July 2026, at noon in summer time.
+        let calendar = calendar("2026-07-15T12:00:00+02:00", central_european());
+
+        assert_eq!(
+            calendar.bounds(Period::Today),
+            Bounds {
+                start: at("2026-07-15T00:00:00+02:00"),
+                end: at("2026-07-16T00:00:00+02:00"),
+            }
+        );
+        assert_eq!(
+            calendar.bounds(Period::Week),
+            Bounds {
+                start: at("2026-07-13T00:00:00+02:00"),
+                end: at("2026-07-20T00:00:00+02:00"),
+            }
+        );
+        assert_eq!(
+            calendar.bounds(Period::Month),
+            Bounds {
+                start: at("2026-07-01T00:00:00+02:00"),
+                end: at("2026-08-01T00:00:00+02:00"),
+            }
+        );
+    }
+
+    /// A session last written one second before a period starts is not in it, one written at the
+    /// start is, one written one second before the next period starts is, and one written at that
+    /// start is not. Records in two projects, each with a token count no sum of the others makes,
+    /// show which sessions each period took. A `<=` at either end, or a cut that splits a session,
+    /// gives other sums.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_a_second_either_side_of_each_boundary_falls_in_the_period_it_was_written_in() {
+        let store = Store::new("stats-periods-boundaries");
+        let one = Path::new("/w/one");
+        let two = Path::new("/w/two");
+        // Wednesday 15 July 2026: the week runs from Monday 13 July, the month from 1 July.
+        let calendar = calendar("2026-07-15T12:00:00+02:00", central_european());
+        let boundaries = [
+            ("month-start", at("2026-07-01T00:00:00+02:00")),
+            ("week-start", at("2026-07-13T00:00:00+02:00")),
+            ("today-start", at("2026-07-15T00:00:00+02:00")),
+            ("today-end", at("2026-07-16T00:00:00+02:00")),
+            ("week-end", at("2026-07-20T00:00:00+02:00")),
+            ("month-end", at("2026-08-01T00:00:00+02:00")),
+        ];
+        // Each record spends a power of two, so every sum names the records in it.
+        let mut tokens = 1;
+        let mut spend = BTreeMap::new();
+        for (index, (name, boundary)) in boundaries.iter().enumerate() {
+            for (side, updated) in [("before", boundary - 1), ("at", *boundary)] {
+                let id = format!("{name}-{side}");
+                let project = if index % 2 == 0 { one } else { two };
+                store.session(project, &id, updated, 1, tokens, Some("m"));
+                spend.insert(id, tokens);
+                tokens *= 2;
+            }
+        }
+        let sum = |ids: &[&str]| ids.iter().map(|id| spend[*id]).sum::<u64>();
+
+        let totals = scan(&store.root, Scope::default(), Some(&calendar));
+
+        let periods = totals.periods.as_ref().expect("periods were asked for");
+        assert_eq!(
+            periods.today.tokens,
+            sum(&["today-start-at", "today-end-before"]),
+            "today"
+        );
+        assert_eq!(
+            periods.week.tokens,
+            sum(&[
+                "week-start-at",
+                "today-start-before",
+                "today-start-at",
+                "today-end-before",
+                "today-end-at",
+                "week-end-before",
+            ]),
+            "this week"
+        );
+        assert_eq!(
+            periods.month.tokens,
+            sum(&[
+                "month-start-at",
+                "week-start-before",
+                "week-start-at",
+                "today-start-before",
+                "today-start-at",
+                "today-end-before",
+                "today-end-at",
+                "week-end-before",
+                "week-end-at",
+                "month-end-before",
+            ]),
+            "this month"
+        );
+        // Each session is counted whole: a period's sessions and turns are its records.
+        assert_eq!(periods.today.sessions, 2);
+        assert_eq!(periods.today.turns, 2);
+        // The total is every record, in or out of a period.
+        assert_eq!(totals.all.tokens, tokens - 1);
+        assert_eq!(totals.all.sessions, 12);
+    }
+
+    /// The day the clocks go forward is 23 hours long and the day they go back is 25, so each
+    /// boundary is the local midnight and not 24 hours from the last one. A cut of 86 400 seconds
+    /// after the start would end the short day an hour late and the long day an hour early.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_day_on_which_the_offset_changes_is_the_23_or_25_hours_it_lasts() {
+        // Sunday 29 March 2026, the clocks go forward at 02:00.
+        let spring = calendar("2026-03-29T12:00:00+02:00", central_european());
+        let today = spring.bounds(Period::Today);
+        assert_eq!(today.start, at("2026-03-29T00:00:00+01:00"));
+        assert_eq!(today.end, at("2026-03-30T00:00:00+02:00"));
+        assert_eq!(today.end - today.start, 23 * 3600);
+        // That Sunday ends the week begun on Monday 23 March in winter time.
+        let week = spring.bounds(Period::Week);
+        assert_eq!(week.start, at("2026-03-23T00:00:00+01:00"));
+        assert_eq!(week.end, at("2026-03-30T00:00:00+02:00"));
+        assert_eq!(week.end - week.start, 7 * DAY - 3600);
+
+        // Sunday 25 October 2026, the clocks go back at 03:00.
+        let autumn = calendar("2026-10-25T12:00:00+01:00", central_european());
+        let today = autumn.bounds(Period::Today);
+        assert_eq!(today.start, at("2026-10-25T00:00:00+02:00"));
+        assert_eq!(today.end, at("2026-10-26T00:00:00+01:00"));
+        assert_eq!(today.end - today.start, 25 * 3600);
+
+        // A session written in the last second of the long day is today's, and one written at
+        // what a 24-hour cut would call the end of the day is too.
+        let store = Store::new("stats-periods-dst");
+        let here = Path::new("/w/one");
+        store.session(here, "last-second", today.end - 1, 1, 1, None);
+        store.session(here, "after-24-hours", today.start + DAY, 1, 2, None);
+        store.session(here, "tomorrow", today.end, 1, 4, None);
+        let totals = scan(&store.root, Scope::default(), Some(&autumn));
+        let periods = totals.periods.expect("periods were asked for");
+        assert_eq!(periods.today.tokens, 3);
+    }
+
+    /// Where the offset changes at midnight, the day starts at its first moment, the 01:00 that
+    /// follows the skipped hour.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_day_whose_midnight_is_skipped_starts_at_its_first_moment() {
+        // UTC-4, and UTC-3 from 24:00 on the first Saturday of September: Sunday 6 September 2026
+        // has no midnight.
+        let zone = TimeZone::posix("<-04>4<-03>,M9.1.6/24,M4.1.6/24").expect("a POSIX zone");
+        let calendar = calendar("2026-09-06T12:00:00-03:00", zone);
+
+        let today = calendar.bounds(Period::Today);
+        assert_eq!(today.start, at("2026-09-06T01:00:00-03:00"));
+        assert_eq!(today.end, at("2026-09-07T00:00:00-03:00"));
+        assert_eq!(today.end - today.start, 23 * 3600);
+    }
+
+    /// A month is the days it has: 28 in February 2026, 29 in February 2028, 30 in April and 31 in
+    /// January. December's ends on the first of January of the next year, and a week that starts
+    /// in one year ends in the next. A month of 30 days, or one that ended a fixed count of days
+    /// after it started, would get some of these wrong.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_month_is_the_28_to_31_days_it_has_and_december_ends_in_the_next_year() {
+        for (reference, start, end, days) in [
+            (
+                "2026-02-14T12:00:00Z",
+                "2026-02-01T00:00:00Z",
+                "2026-03-01T00:00:00Z",
+                28,
+            ),
+            (
+                "2028-02-29T12:00:00Z",
+                "2028-02-01T00:00:00Z",
+                "2028-03-01T00:00:00Z",
+                29,
+            ),
+            (
+                "2026-04-30T23:59:59Z",
+                "2026-04-01T00:00:00Z",
+                "2026-05-01T00:00:00Z",
+                30,
+            ),
+            (
+                "2026-01-01T00:00:00Z",
+                "2026-01-01T00:00:00Z",
+                "2026-02-01T00:00:00Z",
+                31,
+            ),
+            (
+                "2026-12-31T12:00:00Z",
+                "2026-12-01T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+                31,
+            ),
+        ] {
+            let month = calendar(reference, TimeZone::UTC).bounds(Period::Month);
+            assert_eq!(month.start, at(start), "{reference}");
+            assert_eq!(month.end, at(end), "{reference}");
+            assert_eq!(month.end - month.start, days * DAY, "{reference}");
+        }
+
+        // Thursday 31 December 2026 is in the week from Monday 28 December to Monday 4 January.
+        let week = calendar("2026-12-31T12:00:00Z", TimeZone::UTC).bounds(Period::Week);
+        assert_eq!(week.start, at("2026-12-28T00:00:00Z"));
+        assert_eq!(week.end, at("2027-01-04T00:00:00Z"));
+
+        // The last second of a short month is in it and the first of the next is not.
+        let store = Store::new("stats-periods-months");
+        let here = Path::new("/w/one");
+        let calendar = calendar("2026-02-14T12:00:00Z", TimeZone::UTC);
+        store.session(here, "last", at("2026-03-01T00:00:00Z") - 1, 1, 1, None);
+        store.session(here, "next", at("2026-03-01T00:00:00Z"), 1, 2, None);
+        store.session(here, "first", at("2026-02-01T00:00:00Z"), 1, 4, None);
+        store.session(here, "before", at("2026-02-01T00:00:00Z") - 1, 1, 8, None);
+        let totals = scan(&store.root, Scope::default(), Some(&calendar));
+        assert_eq!(totals.periods.expect("periods").month.tokens, 5);
+    }
+
+    /// Monday is the first day of the week and Sunday the last, whichever day the reference is.
+    #[test]
+    fn the_week_runs_from_monday_to_the_next_monday_from_any_day_in_it() {
+        for day in 13..=19 {
+            let reference = format!("2026-07-{day}T08:00:00+02:00");
+            let week = calendar(&reference, central_european()).bounds(Period::Week);
+            assert_eq!(week.start, at("2026-07-13T00:00:00+02:00"), "{reference}");
+            assert_eq!(week.end, at("2026-07-20T00:00:00+02:00"), "{reference}");
+        }
+    }
+
+    /// The periods are cut from the records the scope keeps, so a project's periods hold its own
+    /// sessions and no other project's. The total is the one the scan without periods gives, so
+    /// asking for periods changes no other figure.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_periods_of_a_project_hold_its_own_sessions() {
+        let store = Store::new("stats-periods-projects");
+        let one = Path::new("/w/one");
+        let two = Path::new("/w/two");
+        let calendar = calendar("2026-07-15T12:00:00+02:00", central_european());
+        let today = at("2026-07-15T09:00:00+02:00");
+        let earlier_this_month = at("2026-07-02T09:00:00+02:00");
+        store.session(one, "a", today, 1, 10, Some("big"));
+        store.session(one, "b", today, 2, 20, Some("small"));
+        store.session(one, "c", earlier_this_month, 4, 40, Some("big"));
+        store.session(two, "d", today, 8, 80, Some("big"));
+        store.session(
+            one,
+            "old",
+            at("2026-06-30T09:00:00+02:00"),
+            16,
+            160,
+            Some("big"),
+        );
+
+        let everywhere = scan(&store.root, Scope::default(), Some(&calendar));
+        let periods = everywhere.periods.as_ref().expect("periods");
+        assert_eq!(periods.today, spent(3, 11, 110));
+        assert_eq!(periods.month, spent(4, 15, 150));
+        assert_eq!(
+            everywhere.all,
+            totals_under(&store.root, Scope::default()).all
+        );
+
+        let here = scan(
+            &store.root,
+            Scope {
+                project: Some(one),
+                since: None,
+            },
+            Some(&calendar),
+        );
+        let periods = here.periods.as_ref().expect("periods");
+        assert_eq!(periods.today, spent(2, 3, 30));
+        assert_eq!(periods.week, spent(2, 3, 30));
+        assert_eq!(periods.month, spent(3, 7, 70));
+        assert_eq!(here.all, spent(4, 23, 230));
+    }
+
+    /// A session written after the reference time is counted under each period that holds that
+    /// time, and only those. One written later the same day is in today, one written tomorrow is in
+    /// this week and not today, one written next week is in this month only, and one written after
+    /// the month ends, as a clock that ran ahead or a record copied from another machine can give,
+    /// is in no period and in the total. A cut at the reference time, which would read "today" as
+    /// "up to now", would leave the first three out.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_written_after_the_reference_time_is_in_the_periods_that_hold_that_time() {
+        let store = Store::new("stats-periods-future");
+        let one = Path::new("/w/one");
+        let two = Path::new("/w/two");
+        // Wednesday 15 July 2026 at noon.
+        let calendar = calendar("2026-07-15T12:00:00+02:00", central_european());
+        store.session(
+            one,
+            "this-evening",
+            at("2026-07-15T18:00:00+02:00"),
+            1,
+            1,
+            None,
+        );
+        store.session(two, "tomorrow", at("2026-07-16T09:00:00+02:00"), 1, 2, None);
+        store.session(
+            one,
+            "next-week",
+            at("2026-07-20T09:00:00+02:00"),
+            1,
+            4,
+            None,
+        );
+        store.session(
+            two,
+            "next-month",
+            at("2026-08-01T00:00:00+02:00"),
+            1,
+            8,
+            None,
+        );
+        store.session(
+            one,
+            "years-ahead",
+            at("2030-01-01T00:00:00+01:00"),
+            1,
+            16,
+            None,
+        );
+
+        let totals = scan(&store.root, Scope::default(), Some(&calendar));
+
+        let periods = totals.periods.expect("periods were asked for");
+        assert_eq!(periods.today.tokens, 1, "today");
+        assert_eq!(periods.week.tokens, 1 + 2, "this week");
+        assert_eq!(periods.month.tokens, 1 + 2 + 4, "this month");
+        assert_eq!(totals.all.tokens, 31, "the total");
+    }
+
+    /// A reference the calendar cannot place, past the last date it has, gives no calendar rather
+    /// than periods cut from some other time. The command reports such a clock as a failure.
+    #[test]
+    fn a_reference_past_the_last_date_the_calendar_has_gives_no_calendar() {
+        assert_eq!(Calendar::at(u64::MAX, TimeZone::UTC), None);
+        // 30 December 9999 has a date, and its month would end in the year 10000, which has none.
+        assert_eq!(
+            Calendar::at(at("9999-12-30T12:00:00Z"), TimeZone::UTC),
+            None
+        );
+        assert!(Calendar::at(at("9999-06-15T12:00:00Z"), TimeZone::UTC).is_some());
+    }
+
+    /// The zone is named where it has a name, and otherwise given as its offset at the reference
+    /// time, which a change of offset moves.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_zone_without_a_name_is_named_by_its_offset_at_the_reference_time() {
+        assert_eq!(
+            calendar("2026-07-15T12:00:00+02:00", central_european()).zone_name(),
+            "UTC+02:00"
+        );
+        assert_eq!(
+            calendar("2026-01-15T12:00:00+01:00", central_european()).zone_name(),
+            "UTC+01:00"
+        );
+        let west = TimeZone::posix("<-0330>3:30").expect("a POSIX zone");
+        assert_eq!(
+            calendar("2026-01-15T12:00:00Z", west).zone_name(),
+            "UTC-03:30"
+        );
+    }
+
+    /// A totalling asked for without periods has none, so a caller cannot read empty periods as
+    /// sessions that spent nothing.
+    #[test]
+    fn totals_without_a_calendar_have_no_periods() {
+        let store = Store::new("stats-periods-none");
+        store.session(Path::new("/w/one"), "a", NOW, 1, 1, None);
+
+        assert_eq!(totals_under(&store.root, Scope::default()).periods, None);
     }
 }

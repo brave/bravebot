@@ -2730,14 +2730,14 @@ one the person chose to run with the flag.
 <a id="CLI-37"></a>
 ### CLI-37: `stats` totals what the recorded sessions spent
 
-`bravebot stats [--days <n>] [--models] [--project [<dir>]]` prints how many sessions, turns and
+`bravebot stats [--days <n> | --periods] [--models] [--project [<dir>]]` prints how many sessions, turns and
 tokens the session records under the state directory hold, and how many of the tokens the model read
 and how many it wrote. With no flag that is every record of
 every project. `--days <n>` keeps the sessions last written within the last `n` days, counted back
 from now in days of 24 hours. `--project` keeps the sessions that ran in the directory the command
 runs in, or in `<dir>` where a word follows it, and a word that opens with `-` is the next flag and
 not a directory. `--models` puts a row for each model and the service that answered it above the
-total, the one that spent most first.
+total, the one that spent most first. `--periods` adds today, this week and this month (CLI-44).
 
 The output is a sentence saying what the figures cover, then a table with a heading row, a row for
 each model and service when asked for, and a total row, with the columns sessions, turns, tokens,
@@ -3184,3 +3184,79 @@ do or what it is told.
 `verified-by: bravebot_cli::running::trigger_add_prints_the_secret_once_and_list_and_remove_keep_to_it`
 `verified-by: bravebot_cli::running::a_signed_delivery_starts_the_prompt_and_the_planner_never_sees_the_body`
 `verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+
+<a id="CLI-44"></a>
+### CLI-44: `stats --periods` adds today, this week and this month in local time, each session counted whole
+
+`bravebot stats --periods` prints, between the rows of CLI-37 and the total, the totals of the
+sessions last written today, this week and this month. The three periods are cut from one
+reference time, the moment the command reads the clock, in the machine's local time zone at that
+moment: the zone `TZ` names where it is set, and otherwise the system's. Each period starts at a
+local midnight and ends at the next start of a period of its kind: today at midnight, the week at
+midnight on Monday (the week of ISO 8601), and the month at midnight on the 1st. A time is in a
+period when it is at or after the start and before the end. Every boundary is found by calendar
+arithmetic in the zone and never by counting 86 400 seconds, so a day on which the offset changes
+is the 23 or 25 hours it lasts, a day whose midnight the change skips starts at its first moment,
+and a month is the 28, 29, 30 or 31 days it has.
+
+A session counts wholly under each period that holds its `updated` time, the time its record was
+last written, and under no other. It is never split by turn or by day: a session resumed this
+morning counts in full under today, even if most of its tokens were spent last week. The help text
+and the sentence above the table both say so. The sentence also names the zone, by its name where it
+has one and otherwise as its offset from UTC at the reference time (`UTC+05:30`), and says that
+weeks start on Monday.
+
+A period runs to its end and not to the reference time, so a session whose `updated` time is later
+than the reference time is counted under each period that holds that time. One written later the
+same day is in today, this week and this month. One written after the end of the month, as a clock
+that ran ahead or a record copied from another machine can give, is in no period and is counted in
+the total only.
+
+The periods are added up in `crates/session/src/stats.rs` in the same scan of the store as the
+total, over the same records the scope keeps, from the fields CLI-37 reads. `--project` keeps the
+same sessions in every period as in the total. The periods are totals only and are never split by
+model: under `--models` the rows for each model and service are the ones CLI-37 gives, over the
+whole scope, and the three period rows follow them. The total row is last either way, so
+`bravebot stats --periods | tail -n 1` is still the total. `--periods` with `--days` is refused with
+the status for an argument (CLI-6), a message saying that `stats` takes one or the other, and no
+figures, because a calendar period and a count of days back from now are two cuts and neither
+reading of the pair is the obvious one. A repeated `--periods` is refused as any repeated flag is.
+A clock that reads a time in December 9999 or later, whose month ends past the last date the calendar
+has, ends the command with the status for a failure, a message saying that today's date could not be found from the clock, and no
+figures.
+
+The totals are shown by `stats` alone: the terminal interface and the desktop app do not show them,
+and no record and no total is sent to the planner.
+
+**Why.** `stats` answers what all the sessions in a scope spent, and `--days` answers what the last
+`n` days of 24 hours spent. Neither answers what was spent today or this month as a calendar
+reads, which is how a person budgets.
+
+**Known costs.**
+
+- A session counts under the period it was last written in, so "today" is the sessions touched
+  today and not the tokens spent today, for the reason under CLI-37: the record keeps one total for
+  the session and no time for each turn.
+- The periods are not split by model. `--models` with `--periods` gives the rows for each model over
+  the whole scope, as without `--periods`.
+- The desktop app's dialog and the bridge method `session.stats` do not offer the periods.
+
+`verified-by: bravebot_session::stats::the_periods_start_at_local_midnight_on_the_day_monday_and_the_first`
+`verified-by: bravebot_session::stats::a_session_a_second_either_side_of_each_boundary_falls_in_the_period_it_was_written_in`
+`verified-by: bravebot_session::stats::a_day_on_which_the_offset_changes_is_the_23_or_25_hours_it_lasts`
+`verified-by: bravebot_session::stats::a_day_whose_midnight_is_skipped_starts_at_its_first_moment`
+`verified-by: bravebot_session::stats::a_month_is_the_28_to_31_days_it_has_and_december_ends_in_the_next_year`
+`verified-by: bravebot_session::stats::the_week_runs_from_monday_to_the_next_monday_from_any_day_in_it`
+`verified-by: bravebot_session::stats::the_periods_of_a_project_hold_its_own_sessions`
+`verified-by: bravebot_session::stats::a_session_written_after_the_reference_time_is_in_the_periods_that_hold_that_time`
+`verified-by: bravebot_session::stats::a_reference_past_the_last_date_the_calendar_has_gives_no_calendar`
+`verified-by: bravebot_session::stats::a_zone_without_a_name_is_named_by_its_offset_at_the_reference_time`
+`verified-by: bravebot_session::stats::totals_without_a_calendar_have_no_periods`
+`verified-by: bravebot_cli::stats::periods_reach_the_request_beside_the_models_and_the_project`
+`verified-by: bravebot_cli::stats::a_table_by_period_has_today_this_week_and_this_month_above_the_total`
+`verified-by: bravebot_cli::stats::a_table_by_period_with_models_has_the_model_rows_and_the_period_totals_only`
+`verified-by: bravebot_cli::stats::a_clock_no_calendar_can_place_is_refused_with_its_message`
+`verified-by: bravebot_cli::stats::the_sentence_by_period_names_the_zone_and_says_a_session_counts_whole`
+`verified-by: bravebot_cli::running::stats_refuses_periods_with_days_and_prints_no_figures`
+`verified-by: bravebot_cli::running::stats_by_period_keeps_the_project_and_the_models_and_states_its_rule`
+`verified-by: bravebot_cli::running::stats_by_period_counts_a_session_written_now_under_today_this_week_and_this_month`

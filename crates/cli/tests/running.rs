@@ -30799,11 +30799,31 @@ impl Spending {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("a clock after the epoch")
             .as_secs();
+        self.record_at(
+            project,
+            id,
+            now - hours_ago * 3600,
+            (turns, tokens),
+            split,
+            model,
+        );
+    }
+
+    /// The same, last written at `updated` seconds since the epoch, for a test that reads no clock.
+    fn record_at(
+        &self,
+        project: &Path,
+        id: &str,
+        updated: u64,
+        (turns, tokens): (u64, u64),
+        split: Option<(u64, u64)>,
+        model: Option<&str>,
+    ) {
         let mut record = serde_json::json!({
             "id": id,
             "title": "work",
             "directory": project.display().to_string(),
-            "updated": now - hours_ago * 3600,
+            "updated": updated,
             "turns": turns,
             "tokens": tokens,
             "model": model,
@@ -31304,6 +31324,7 @@ fn a_muddled_stats_request_is_refused_with_the_argument_status_and_no_figures() 
         (&["--days", "two"], "stats takes"),
         (&["--days", "1", "--days", "2"], "stats takes"),
         (&["--models", "--models"], "stats takes"),
+        (&["--periods", "--periods"], "stats takes"),
         (&["--json"], "stats takes"),
         (&["everything"], "stats takes"),
         (&["--project", ""], "stats takes"),
@@ -31319,6 +31340,177 @@ fn a_muddled_stats_request_is_refused_with_the_argument_status_and_no_figures() 
         assert!(stderr.contains("BB1002"), "{arguments:?}: {stderr}");
         assert!(stderr.contains(said_so), "{arguments:?}: {stderr}");
     }
+}
+
+/// CLI-44: `--periods` and `--days` are two different cuts, so together they are refused with the
+/// status for an argument and a message saying why, in either order, and print no figures.
+#[test]
+fn stats_refuses_periods_with_days_and_prints_no_figures() {
+    let spending = Spending::new("cli-running-stats-periods-days");
+    let one = spending.checkout("one");
+    spending.record_at(&one, "a", 1_000_000, (1, 10), None, Some("m"));
+
+    for arguments in [
+        &["--periods", "--days", "7"][..],
+        &["--days", "7", "--periods"],
+    ] {
+        let output = spending.stats(&one, arguments);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(stdout.is_empty(), "{arguments:?}: {stdout}");
+        assert!(stderr.contains("BB1002"), "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains("stats takes --periods or --days, not both"),
+            "{arguments:?}: {stderr}"
+        );
+    }
+}
+
+/// CLI-44: `--periods` puts today, this week and this month above the total, in the zone `TZ`
+/// names, and says in the sentence that a session counts whole under the period it was last
+/// written in. The records were last written in January 1970, so every period is empty and the
+/// total holds them all, whatever day the test runs on. `--project` narrows the periods and the
+/// total as it does without `--periods`, and `--models` adds the rows it adds without it, over the
+/// whole scope, and leaves the periods unsplit.
+#[test]
+fn stats_by_period_keeps_the_project_and_the_models_and_states_its_rule() {
+    let spending = Spending::new("cli-running-stats-periods");
+    let one = spending.checkout("one");
+    let two = spending.checkout("two");
+    spending.record_at(&one, "a", 1_000_000, (1, 10), None, Some("big"));
+    spending.record_at(&one, "b", 1_000_000, (2, 20), None, Some("small"));
+    spending.record_at(&two, "c", 1_000_000, (4, 40), None, Some("big"));
+    let before = spending.records();
+    let zone = [("TZ", "<+0530>-5:30")];
+    let words = |row: &[&str]| row.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    let empty = ["0", "0", "0", "0", "0", "0", "0", "0", "-"];
+    let period = |label: &[&str]| {
+        let mut row = words(label);
+        row.extend(words(&empty));
+        row
+    };
+
+    let everything =
+        bravebot_started_in(&spending.scratch.path, &one, &zone, &["stats", "--periods"]);
+    let (stdout, stderr) = said(&everything);
+    assert!(everything.status.success(), "{stderr}");
+    let sentence = stdout.lines().next().unwrap_or_default();
+    assert!(sentence.contains("in every project"), "{stdout}");
+    assert!(sentence.contains("(UTC+05:30)"), "{stdout}");
+    assert!(sentence.contains("weeks starting on Monday"), "{stdout}");
+    assert!(
+        sentence.contains("A session counts whole under the period it was last written in"),
+        "{stdout}"
+    );
+    assert_eq!(
+        stats_rows(&stdout),
+        [
+            period(&["Today"]),
+            period(&["This", "week"]),
+            period(&["This", "month"]),
+            words(&["Total", "3", "7", "70", "0", "0", "70", "0", "0", "-"]),
+        ],
+        "{stdout}"
+    );
+    assert!(stderr.contains("incognito"), "{stderr}");
+
+    let here = bravebot_started_in(
+        &spending.scratch.path,
+        &one,
+        &zone,
+        &["stats", "--periods", "--project"],
+    );
+    let (stdout, stderr) = said(&here);
+    assert!(here.status.success(), "{stderr}");
+    assert!(stdout.contains(&one.display().to_string()), "{stdout}");
+    assert_eq!(stats_total(&stdout), [2, 3, 30, 0, 0, 30, 0, 0], "{stdout}");
+
+    let by_model = bravebot_started_in(
+        &spending.scratch.path,
+        &one,
+        &zone,
+        &["stats", "--models", "--periods"],
+    );
+    let (stdout, stderr) = said(&by_model);
+    assert!(by_model.status.success(), "{stderr}");
+    assert_eq!(
+        stats_rows(&stdout),
+        [
+            words(&[
+                "big", "unknown", "2", "5", "50", "0", "0", "50", "0", "0", "-"
+            ]),
+            words(&[
+                "small", "unknown", "1", "2", "20", "0", "0", "20", "0", "0", "-"
+            ]),
+            period(&["Today"]),
+            period(&["This", "week"]),
+            period(&["This", "month"]),
+            words(&["Total", "3", "7", "70", "0", "0", "70", "0", "0", "-"]),
+        ],
+        "{stdout}"
+    );
+
+    assert_eq!(spending.records(), before, "a stats run changed a record");
+}
+
+/// CLI-44: a session written now is in today, this week and this month, in the zone `TZ` names,
+/// and one written in 1970 is in the total only. A binary that cut the periods in the wrong zone,
+/// or from a reference other than the clock, would leave the new session out of a period.
+///
+/// The test reads the clock, because the binary does. The zone is five and a half hours east of
+/// UTC with no change of offset, so a local day is a fixed 86 400 seconds from local midnight. A
+/// run during which local midnight passed has the record and the binary's reference on two days,
+/// so it is made again; every week and month also starts at a local midnight, so a run with no
+/// midnight in it has the same week and month at both ends.
+#[test]
+fn stats_by_period_counts_a_session_written_now_under_today_this_week_and_this_month() {
+    const EAST_OF_UTC: u64 = 5 * 3600 + 30 * 60;
+    let spending = Spending::new("cli-running-stats-periods-now");
+    let one = spending.checkout("one");
+    spending.record_at(&one, "old", 1_000_000, (1, 10), None, Some("m"));
+    let clock = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock after the epoch")
+            .as_secs()
+    };
+    let local_day = |at: u64| (at + EAST_OF_UTC) / 86_400;
+    let words = |row: &[&str]| row.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    let new = ["1", "2", "200", "0", "0", "200", "0", "0", "-"];
+    let period = |label: &[&str]| {
+        let mut row = words(label);
+        row.extend(words(&new));
+        row
+    };
+
+    for _ in 0..3 {
+        let written = clock();
+        spending.record_at(&one, "now", written, (2, 200), None, Some("m"));
+        let output = bravebot_started_in(
+            &spending.scratch.path,
+            &one,
+            &[("TZ", "<+0530>-5:30")],
+            &["stats", "--periods"],
+        );
+        if local_day(written) != local_day(clock()) {
+            continue;
+        }
+        let (stdout, stderr) = said(&output);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stdout.contains("(UTC+05:30)"), "{stdout}");
+        assert_eq!(
+            stats_rows(&stdout),
+            [
+                period(&["Today"]),
+                period(&["This", "week"]),
+                period(&["This", "month"]),
+                words(&["Total", "2", "3", "210", "0", "0", "210", "0", "0", "-"]),
+            ],
+            "{stdout}"
+        );
+        return;
+    }
+    panic!("local midnight passed during each of three runs of stats --periods");
 }
 
 /// CLI-37: `--incognito` adds nothing to the store and `stats` only reads it, so the two run

@@ -1,9 +1,9 @@
-//! `bravebot stats [--days <n>] [--models] [--project [<dir>]]`: what the recorded sessions spent
-//! (CLI-37).
+//! `bravebot stats [--days <n> | --periods] [--models] [--project [<dir>]]`: what the recorded
+//! sessions spent (CLI-37, CLI-44).
 //!
 //! Totals the turns and tokens of the session records under the state directory, for every project
-//! or for one, and for the last `n` days or all of them. Nothing is written and no record is opened
-//! for its conversation.
+//! or for one, and for the last `n` days or all of them, or for today, this week and this month in
+//! local time beside all of them. Nothing is written and no record is opened for its conversation.
 //!
 //! Every figure is a number the program wrote down. The one word that is not is the model's name,
 //! which the server reported, so it is cleaned of anything a terminal would act on before it reaches
@@ -12,7 +12,9 @@
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
 use bravebot_session::search;
-use bravebot_session::stats::{MOST_DAYS, Scope, Spent, Totals, service_word, since_days_ago};
+use bravebot_session::stats::{
+    Calendar, MOST_DAYS, Period, Scope, Spent, Totals, service_word, since_days_ago,
+};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +23,8 @@ use std::process::ExitCode;
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Request {
     days: Option<u64>,
+    /// Today, this week and this month beside the total (CLI-44).
+    periods: bool,
     models: bool,
     /// `None` is every project, `Some(None)` is this directory, `Some(Some(dir))` is `dir`.
     project: Option<Option<PathBuf>>,
@@ -31,6 +35,11 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     let Some(request) = read(args) else {
         return fail(Ending::Argument, t!(stats_usage));
     };
+    // Calendar periods and a count of days back from now are two different cuts, and neither
+    // reading of the two together is the obvious one (CLI-44).
+    if request.periods && request.days.is_some() {
+        return fail(Ending::Argument, t!(stats_periods_with_days));
+    }
     let project = match &request.project {
         Some(named) => match crate::background::project_directory(named.clone()) {
             Ok(path) => Some(path),
@@ -39,16 +48,25 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         None => None,
     };
     let since = request.days.and_then(since_days_ago);
-
-    let totals = bravebot_session::stats::totals(Scope {
+    let scope = Scope {
         project: project.as_deref(),
         since,
-    });
+    };
+
+    let (totals, zone) = if request.periods {
+        // One reading of the clock and of the time zone, which every period is cut from.
+        match by_period(Calendar::now(), scope) {
+            Ok((totals, zone)) => (totals, Some(zone)),
+            Err(refused) => return fail(Ending::Failed, refused),
+        }
+    } else {
+        (bravebot_session::stats::totals(scope), None)
+    };
 
     let _ = write!(
         std::io::stdout().lock(),
         "{}",
-        report(&request, project.as_deref(), &totals)
+        report(&request, project.as_deref(), zone.as_deref(), &totals)
     );
 
     // Beside the figures rather than among them, so stdout carries the table and nothing else
@@ -66,9 +84,10 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `--days <n>`, `--models` and `--project`, with or without a directory after it, in any order. A
-/// count of zero, a count that is not a number or is past what the sentence can print back, an
-/// empty directory, a repeated flag and any other word are refused rather than guessed at.
+/// `--days <n>`, `--periods`, `--models` and `--project`, with or without a directory after it, in
+/// any order. A count of zero, a count that is not a number or is past what the sentence can print
+/// back, an empty directory, a repeated flag and any other word are refused rather than guessed at.
+/// `--periods` with `--days` is read here and refused by [`command`].
 ///
 /// A word after `--project` is its directory unless it opens with `-`, which is the next flag.
 fn read(words: &[String]) -> Option<Request> {
@@ -77,6 +96,7 @@ fn read(words: &[String]) -> Option<Request> {
     while let Some(word) = rest.next() {
         match word.as_str() {
             "--models" if !request.models => request.models = true,
+            "--periods" if !request.periods => request.periods = true,
             "--days" if request.days.is_none() => {
                 let count: u64 = rest.next()?.parse().ok()?;
                 request.days = Some((1..=MOST_DAYS).contains(&count).then_some(count)?);
@@ -96,12 +116,27 @@ fn read(words: &[String]) -> Option<Request> {
     Some(request)
 }
 
-/// The scope in a sentence, then a table: a row for each model and service when asked for, then
-/// the total.
-fn report(request: &Request, project: Option<&Path>, totals: &Totals) -> String {
+/// The scope in a sentence, then a table: a row for each model and service when asked for, a row
+/// for today, this week and this month when periods were asked for, then the total. The periods
+/// are totals only and are not split by model (CLI-44).
+fn report(
+    request: &Request,
+    project: Option<&Path>,
+    zone: Option<&str>,
+    totals: &Totals,
+) -> String {
     let mut rows: Vec<(String, String, Spent)> = Vec::new();
     if request.models {
         rows.extend(by_model(totals));
+    }
+    if let Some(periods) = &totals.periods {
+        for period in Period::ALL {
+            rows.push((
+                period_word(period).to_string(),
+                String::new(),
+                periods.of(period),
+            ));
+        }
     }
     rows.push((t!(stats_row_total).to_string(), String::new(), totals.all));
 
@@ -158,7 +193,10 @@ fn report(request: &Request, project: Option<&Path>, totals: &Totals) -> String 
         .collect();
 
     let mut out = String::new();
-    out.push_str(&scope(request.days, project));
+    out.push_str(&match zone {
+        Some(zone) => periods_scope(project, zone),
+        None => scope(request.days, project),
+    });
     out.push_str("\n\n");
     for row in std::iter::once(&heading).chain(&cells) {
         // The name is left-aligned and the figures right-aligned, so a column of them lines up by
@@ -217,6 +255,44 @@ fn scope(days: Option<u64>, project: Option<&Path>) -> String {
             days = days,
             project = shown(project)
         ),
+    }
+}
+
+/// The totals with today, this week and this month cut from `calendar`, and the name of the zone
+/// they are in, or the message for a clock no calendar can place, which is the `None`
+/// [`Calendar::now`] gives for a time from December 9999 on.
+fn by_period(
+    calendar: Option<Calendar>,
+    scope: Scope<'_>,
+) -> Result<(Totals, String), &'static str> {
+    let calendar = calendar.ok_or(t!(stats_periods_no_calendar))?;
+    Ok((
+        bravebot_session::stats::totals_by_period(scope, &calendar),
+        calendar.zone_name(),
+    ))
+}
+
+/// What the figures cover with periods, and the rule a person needs to read them: which zone the
+/// periods are in, that a week starts on Monday, and that a session counts whole under the period
+/// it was last written in.
+fn periods_scope(project: Option<&Path>, zone: &str) -> String {
+    let zone = search::clean(zone, usize::MAX);
+    match project {
+        None => t!(stats_scope_periods, zone = zone),
+        Some(project) => t!(
+            stats_scope_periods_project,
+            project = shown(project),
+            zone = zone
+        ),
+    }
+}
+
+/// The word a period's rows start with.
+fn period_word(period: Period) -> &'static str {
+    match period {
+        Period::Today => t!(stats_period_today),
+        Period::Week => t!(stats_period_week),
+        Period::Month => t!(stats_period_month),
     }
 }
 
@@ -282,6 +358,7 @@ mod tests {
             read(&words("--days 7 --models --project /w/one")),
             Some(Request {
                 days: Some(7),
+                periods: false,
                 models: true,
                 project: Some(Some(PathBuf::from("/w/one"))),
             })
@@ -332,6 +409,8 @@ mod tests {
             "--days 9223372036854775808",
             "--days 18446744073709551616",
             "--models --models",
+            "--periods --periods",
+            "--periods extra",
             "--project /a --project /b",
             "--project --project",
             "--json",
@@ -349,6 +428,7 @@ mod tests {
     fn a_table_without_models_is_the_total_alone() {
         let report = report(
             &Request::default(),
+            None,
             None,
             &totals(&[(Some("a"), spent(2, 8, 1_250)), (None, spent(1, 1, 5))]),
         );
@@ -388,6 +468,7 @@ mod tests {
                 models: true,
                 ..Request::default()
             },
+            None,
             None,
             &totals(&[
                 (Some("split"), spent_split(2, 5, 900, 100)),
@@ -450,6 +531,7 @@ mod tests {
                 ..Request::default()
             },
             None,
+            None,
             &totals(&[
                 (Some("small"), spent(1, 2, 100)),
                 (Some("big"), spent(1, 4, 9_000)),
@@ -508,6 +590,7 @@ mod tests {
                 ..Request::default()
             },
             None,
+            None,
             &totals(&[
                 (Some("evil\u{1b}[2Jmodel"), spent(1, 1, 10)),
                 (Some("evil [2Jmodel"), spent(1, 1, 20)),
@@ -564,6 +647,7 @@ mod tests {
                 ..Request::default()
             },
             None,
+            None,
             &totals(&[
                 (Some("\u{6a21}\u{578b}"), spent(1, 1, 10)),
                 (Some("ab"), spent(1, 1, 5)),
@@ -605,6 +689,7 @@ mod tests {
                 models: true,
                 ..Request::default()
             },
+            None,
             None,
             &totals(&[
                 (Some(""), spent(1, 1, 10)),
@@ -682,6 +767,7 @@ mod tests {
         let report = report(
             &Request::default(),
             None,
+            None,
             &totals(&[(Some("a"), cached), (Some("b"), without)]),
         );
 
@@ -726,6 +812,7 @@ mod tests {
                 ..Request::default()
             },
             None,
+            None,
             &totals,
         );
 
@@ -743,5 +830,161 @@ mod tests {
             ],
             "{report}"
         );
+    }
+
+    /// `--periods` reaches the request beside the other words, and is refused typed twice or with
+    /// a word after it.
+    #[test]
+    fn periods_reach_the_request_beside_the_models_and_the_project() {
+        assert_eq!(
+            read(&words("--periods --models --project /w/one")),
+            Some(Request {
+                days: None,
+                periods: true,
+                models: true,
+                project: Some(Some(PathBuf::from("/w/one"))),
+            })
+        );
+        // Read here and refused by the command, with a message of its own (CLI-44).
+        assert_eq!(
+            read(&words("--periods --days 3")),
+            Some(Request {
+                days: Some(3),
+                periods: true,
+                ..Request::default()
+            })
+        );
+    }
+
+    /// Totals holding today, this week and this month, and a total of one model.
+    fn with_periods(today: Spent, week: Spent, month: Spent, all: Spent) -> Totals {
+        let mut totals = totals(&[(Some("m"), all)]);
+        totals.periods = Some(bravebot_session::stats::Periods { today, week, month });
+        totals
+    }
+
+    /// The label of each row and its figures, the hit rate left out.
+    fn labelled_rows(report: &str) -> Vec<(String, Vec<String>)> {
+        report
+            .lines()
+            .skip(3)
+            .map(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                let figures = words.len() - 9;
+                (
+                    words[..figures].join(" "),
+                    words[figures..words.len() - 1]
+                        .iter()
+                        .map(|word| word.to_string())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// A row as [`labelled_rows`] gives it, for sessions with no split and no cache figures.
+    fn row(label: &str, sessions: u64, turns: u64, tokens: u64) -> (String, Vec<String>) {
+        let mut figures = vec![sessions.to_string(), turns.to_string()];
+        figures.extend([tokens, 0, 0, tokens, 0, 0].map(|figure| figure.to_string()));
+        (label.to_string(), figures)
+    }
+
+    /// With periods, the table has a row for today, this week and this month in that order, and
+    /// the total last, so `tail -n 1` is still the total. Each period's figures sit on its own
+    /// row: a row swapped with its neighbour reads other figures.
+    #[test]
+    fn a_table_by_period_has_today_this_week_and_this_month_above_the_total() {
+        let report = report(
+            &Request {
+                periods: true,
+                ..Request::default()
+            },
+            None,
+            Some("Europe/Paris"),
+            &with_periods(
+                spent(1, 1, 10),
+                spent(2, 3, 30),
+                spent(3, 7, 70),
+                spent(4, 15, 150),
+            ),
+        );
+
+        assert_eq!(
+            report.lines().next(),
+            Some(t!(stats_scope_periods, zone = "Europe/Paris").as_str())
+        );
+        assert_eq!(
+            labelled_rows(&report),
+            [
+                row(t!(stats_period_today), 1, 1, 10),
+                row(t!(stats_period_week), 2, 3, 30),
+                row(t!(stats_period_month), 3, 7, 70),
+                row(t!(stats_row_total), 4, 15, 150),
+            ],
+            "{report}"
+        );
+    }
+
+    /// With periods and models, the rows for each model are the ones `--models` gives alone, over
+    /// the whole scope, and the periods are totals only, not split by model.
+    #[test]
+    fn a_table_by_period_with_models_has_the_model_rows_and_the_period_totals_only() {
+        let report = report(
+            &Request {
+                periods: true,
+                models: true,
+                ..Request::default()
+            },
+            None,
+            Some("UTC+01:00"),
+            &with_periods(
+                spent(1, 1, 10),
+                spent(2, 3, 30),
+                spent(3, 7, 70),
+                spent(4, 15, 150),
+            ),
+        );
+
+        assert_eq!(
+            labelled_rows(&report),
+            [
+                row(&format!("m {}", t!(stats_service_unknown)), 4, 15, 150),
+                row(t!(stats_period_today), 1, 1, 10),
+                row(t!(stats_period_week), 2, 3, 30),
+                row(t!(stats_period_month), 3, 7, 70),
+                row(t!(stats_row_total), 4, 15, 150),
+            ],
+            "{report}"
+        );
+    }
+
+    /// A clock no calendar can place is refused with a message of its own, so the command prints
+    /// no periods cut from some other time.
+    #[test]
+    fn a_clock_no_calendar_can_place_is_refused_with_its_message() {
+        assert_eq!(
+            by_period(None, Scope::default()).map(|_| ()),
+            Err(t!(stats_periods_no_calendar))
+        );
+    }
+
+    /// The sentence under periods names the zone and says that a session counts whole under the
+    /// period it was last written in, so "today" is not read as the tokens spent today. A zone
+    /// name is the system's, and is drawn without anything a terminal would act on.
+    #[test]
+    fn the_sentence_by_period_names_the_zone_and_says_a_session_counts_whole() {
+        let everywhere = periods_scope(None, "Europe/Paris");
+        assert!(everywhere.contains("Europe/Paris"), "{everywhere}");
+        assert!(everywhere.contains("Monday"), "{everywhere}");
+        assert!(
+            everywhere.contains("counts whole under the period it was last written in"),
+            "{everywhere}"
+        );
+        let here = periods_scope(Some(Path::new("/w/one")), "UTC+01:00");
+        assert!(
+            here.contains("/w/one") && here.contains("UTC+01:00"),
+            "{here}"
+        );
+        assert!(!periods_scope(None, "bad\u{1b}[2Jzone").contains('\u{1b}'));
     }
 }

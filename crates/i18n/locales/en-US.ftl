@@ -66,7 +66,7 @@ cli-usage-sessions-list = List the sessions recorded for this directory
 cli-usage-sessions-delete = Delete one recorded session, its trail and its search index
 cli-usage-sessions-purge = Delete every session recorded for this directory
 cli-usage-sessions-import = Copy sessions another agent kept for this directory
-cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]
+cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n> or --periods, --models and --project [<dir>]. --periods adds today, this week and this month in local time, each session counted whole under the period it was last written in
 cli-usage-schedule = Run a saved prompt from a cron expression; takes add, list, remove, pause, resume, pending, clear, run-now and history
 cli-usage-skill-eval = Run a skill's saved cases with and without it and report both scores; takes --model, --max-rounds <n>, --max-tokens <n> and --trust-workspace
 cli-usage-trigger-add = Store a prompt to run when a delivery signed for an event arrives at serve; --dangerously-skip-permissions lets its runs write
@@ -6224,7 +6224,11 @@ sessions-purge-declined = Nothing was deleted.
 sessions-purge-done = Deleted: { $count }.
 # What `bravebot stats` says. The figures are numbers the program wrote down, so the only words
 # here are the headings and the sentence saying what the figures cover.
-stats-usage = stats takes --days and a number of days, --models, and --project with a directory if it is not this one
+stats-usage = stats takes --days and a number of days or --periods, --models, and --project with a directory if it is not this one
+# `--periods` and `--days` given together. Each is a different cut of the same sessions.
+stats-periods-with-days = stats takes --periods or --days, not both: --periods counts today, this week and this month in local time, and --days counts back from now in days of 24 hours
+# The clock reads a time no calendar date can be found for, so no period can be cut.
+stats-periods-no-calendar = stats --periods could not find today's date from the clock's time
 # What `bravebot skill eval` says. The scores are numbers the program computed from its own record
 # of each run. A case file's name is cleaned of anything a terminal would act on before it is said.
 skill-eval-usage = skill takes eval and a skill name, then --model and a model, --max-rounds and a positive number, --max-tokens and a positive number, and --trust-workspace, each at most once
@@ -6263,6 +6267,15 @@ stats-scope-days-project = { $days ->
     [one] Sessions last written in the last day, in { $project }
    *[other] Sessions last written in the last { $days } days, in { $project }
     }
+# The sentence above the table under --periods. $zone is the time zone the periods are in, by its
+# name or as its offset from UTC. It says that a session counts whole under one period, so "today"
+# is not the tokens spent today.
+stats-scope-periods = Every recorded session in every project, and those last written today, this week and this month in local time ({ $zone }), with weeks starting on Monday. A session counts whole under the period it was last written in, even if most of its tokens were spent earlier.
+stats-scope-periods-project = Every recorded session in { $project }, and those last written today, this week and this month in local time ({ $zone }), with weeks starting on Monday. A session counts whole under the period it was last written in, even if most of its tokens were spent earlier.
+# The rows of today, this week and this month under --periods.
+stats-period-today = Today
+stats-period-week = This week
+stats-period-month = This month
 stats-column-model = Model
 stats-column-sessions = Sessions
 stats-column-turns = Turns

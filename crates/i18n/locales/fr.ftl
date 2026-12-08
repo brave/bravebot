@@ -75,7 +75,7 @@ cli-usage-sessions-list = Lister les sessions enregistrées pour ce répertoire
 cli-usage-sessions-delete = Supprimer une session enregistrée, son journal d'audit et son index de recherche
 cli-usage-sessions-purge = Supprimer toutes les sessions enregistrées pour ce répertoire
 cli-usage-sessions-import = Copier les sessions qu'un autre agent a gardées pour ce répertoire
-cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n>, --models et --project [<répertoire>]
+cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n> ou --periods, --models et --project [<répertoire>]. --periods ajoute aujourd'hui, cette semaine et ce mois-ci en heure locale, chaque session comptée entière dans la période de sa dernière écriture
 cli-usage-bg = Démarrer une session qui continue après la fermeture du terminal
 cli-usage-attach = Rejoindre le terminal d'une session en arrière-plan
 cli-usage-reply = Envoyer une invite à une session en arrière-plan inactive
@@ -4804,7 +4804,7 @@ sessions-purge-declined = Rien n'a été supprimé.
 sessions-purge-done = Supprimées : { $count }.
 # Ce que dit `bravebot stats`. Les chiffres sont des nombres que le programme a notés, donc les seuls
 # mots ici sont les titres et la phrase qui dit ce que les chiffres couvrent.
-stats-usage = stats accepte --days avec un nombre de jours, --models, et --project avec un répertoire s'il ne s'agit pas de celui-ci
+stats-usage = stats accepte --days avec un nombre de jours ou --periods, --models, et --project avec un répertoire s'il ne s'agit pas de celui-ci
 stats-scope-everything = Toutes les sessions enregistrées, dans tous les projets
 stats-scope-days = { $days ->
     [one] Sessions dont la dernière écriture date du dernier jour, dans tous les projets

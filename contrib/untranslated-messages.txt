@@ -550,6 +550,13 @@ fr:skill-eval-without
 fr:skill-from-plugin
 fr:skill-model-unconfigured
 fr:skill-named-without-its-slash
+fr:stats-period-month
+fr:stats-period-today
+fr:stats-period-week
+fr:stats-periods-no-calendar
+fr:stats-periods-with-days
+fr:stats-scope-periods
+fr:stats-scope-periods-project
 fr:status-mcp-servers-unread-manifest
 fr:status-sandbox-mode
 fr:status-server-openshell
