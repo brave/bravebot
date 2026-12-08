@@ -1822,6 +1822,7 @@ would otherwise receive several lines it never expected.
 `verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
 `verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
 `verified-by: bravebot_agent::shared::a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate`
+`verified-by: bravebot_cli::running::each_turn_of_a_run_reading_lines_measures_request_timing_from_its_own_first_request`
 `verified-by: bravebot_agent::shared::the_outermost_handles_request_reading_is_the_one_that_reaches_the_reporter`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
