@@ -1987,8 +1987,11 @@ mod argument_tests {
         .expect("should rename the fixture's marker to its raw name");
         std::fs::rename(&written, &raw).expect("should rename the fixture to its raw name");
 
-        // Confirming the lossy lookalike must not confirm the raw path's own marker.
-        let mut lossy_command = Command::new("/usr/bin/true");
+        // Confirming the lossy lookalike must not confirm the raw path's own marker. Built on
+        // `SANDBOX_EXEC`, never spawned, so `confirm_spawned_from`'s program check lets this
+        // reach the byte-preserving lookup rather than returning before it, as a Command on any
+        // other program would.
+        let mut lossy_command = Command::new(SANDBOX_EXEC);
         lossy_command.arg("-f").arg(&lossy);
         confirm_spawned_from(&lossy_command);
 
@@ -2022,7 +2025,8 @@ mod argument_tests {
         .expect("should rename the fixture's marker to its raw name");
         std::fs::rename(&written_again, &raw).expect("should rename the fixture to its raw name");
 
-        let mut raw_command = Command::new("/usr/bin/true");
+        // Same program, for the same reason: the guard must let this reach the lookup too.
+        let mut raw_command = Command::new(SANDBOX_EXEC);
         raw_command.arg("-f").arg(&raw);
         confirm_spawned_from(&raw_command);
 
