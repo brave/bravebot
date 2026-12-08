@@ -797,6 +797,9 @@ pub fn run_request(id: u64, request: &RunRequest) -> Value {
         "protected": request.protected,
         "stdin": request.stdin,
         "releasesPrivate": request.releases_private(),
+        // Whether the line carries a value the person registered as private (CRED-27). The card
+        // says so and offers no answer that outlasts the line.
+        "privateValue": request.private_value,
         // The credential scopes and toolchain lists the planner asked this line to be lent, by
         // their menu names. A front end that draws nothing for them would approve a grant it
         // never showed.
@@ -935,6 +938,8 @@ pub fn fetch_request(id: u64, request: &FetchRequest) -> Value {
         "redirectedFrom": request.redirected_from,
         // Whether the card may offer to keep the host for the session (FETCH-3).
         "maySession": request.may_keep_host,
+        // Whether the URL carries a value the person registered as private (CRED-27).
+        "privateValue": request.private_value,
         "ambient": request
             .ambient_authority()
             .iter()

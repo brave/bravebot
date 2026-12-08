@@ -910,12 +910,28 @@ pub struct Permissions {
     case_unknown: bool,
     /// The source of the per-directory case answer, kept from the anchors. Not read yet.
     case: CaseSource,
+    /// Values the person registered as private, which a `run` line or a fetch URL may not carry
+    /// without a question to the person (CRED-27). Empty unless a settings file the person wrote
+    /// registered some.
+    private_values: crate::private_values::PrivateValues,
 }
 
 impl Permissions {
     /// No rules.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// These permissions holding `values` as the register of private values (CRED-27).
+    #[must_use]
+    pub fn with_private_values(mut self, values: crate::private_values::PrivateValues) -> Self {
+        self.private_values = values;
+        self
+    }
+
+    /// The register of private values.
+    pub fn private_values(&self) -> &crate::private_values::PrivateValues {
+        &self.private_values
     }
 
     /// Read three lists of rule text, keeping what parsed and reporting what did not.
@@ -956,6 +972,7 @@ impl Permissions {
             folds_case: anchors.folds_case,
             case_unknown: anchors.case_unknown,
             case: anchors.case.clone(),
+            private_values: crate::private_values::PrivateValues::default(),
         };
         (permissions, rejected)
     }
@@ -1377,6 +1394,100 @@ fn ruling_of(denied: bool, asked: bool, allowed: bool) -> Option<Ruling> {
     None
 }
 
+/// Whether `pattern` covers `path`: it names the path, or it restricts and names one of the path's
+/// prefixes, starting from the empty prefix, which is the root the path is held under, so
+/// `Read(./)` in `deny` covers every path under the workspace (PERM-3). A pattern that grants
+/// covers the place it names and no more.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || (
+        restricting && exists|end: int|
+            0 <= end < path@.len() && #[trigger] spec_names_prefix(
+                *pattern,
+                path@,
+                end,
+                restricting,
+                *case,
+            ))),
+))]
+fn names_it_or_above(
+    pattern: &PathPattern,
+    path: &[&str],
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    if names_prefix(pattern, path, path.len(), restricting, case) {
+        return true;
+    }
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    let grants = !restricting;
+    if grants {
+        return false;
+    }
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= path.len(),
+            restricting,
+            forall|at: int|
+                0 <= at < end ==> !#[trigger] spec_names_prefix(
+                    *pattern,
+                    path@,
+                    at,
+                    restricting,
+                    *case,
+                ),
+        decreases path.len() - end,
+    ))]
+    while end < path.len() {
+        if names_prefix(pattern, path, end, restricting, case) {
+            return true;
+        }
+        end += 1;
+    }
+    false
+}
+
+// A path pattern and how its segments are compared, which Verus reads as opaque, and whether the
+// pattern names a path's first `end` segments. `PathPattern::names` matches wildcards and case,
+// which Verus does not read, so that is uninterpreted and `names_prefix` is assumed to answer it.
+#[cfg(verus_keep_ghost)]
+verus! {
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExPathPattern(PathPattern);
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+struct ExSegmentCase<'a>(SegmentCase<'a>);
+
+uninterp spec fn spec_names_prefix(
+    pattern: PathPattern,
+    path: Seq<&str>,
+    end: int,
+    restricting: bool,
+    case: SegmentCase,
+) -> bool;
+}
+
+/// Whether `pattern` names the first `end` segments of `path`, which it slices to them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        end <= path.len(),
+    ensures
+        r == spec_names_prefix(*pattern, path@, end as int, restricting, *case),
+))]
+fn names_prefix(
+    pattern: &PathPattern,
+    path: &[&str],
+    end: usize,
+    restricting: bool,
+    case: &SegmentCase,
+) -> bool {
+    pattern.names(&path[..end], restricting, case)
+}
+
 /// What the rules say about a pipeline, from what they say about each stage.
 ///
 /// Restricting any stage restricts the pipeline: an unwanted program in the middle is still an
@@ -1732,9 +1843,7 @@ impl PathPattern {
     /// held under. A pattern with no segments names that root, so `Read(./)` and `Read(//)` cover
     /// every path under it and not the root alone.
     fn matches(&self, path: &[&str], restricting: bool, case: &SegmentCase) -> bool {
-        self.names(path, restricting, case)
-            || (restricting
-                && (0..path.len()).any(|end| self.names(&path[..end], restricting, case)))
+        names_it_or_above(self, path, restricting, case)
     }
 
     /// The patterns, spelled relative to the workspace, that cover the part of the workspace this
@@ -1942,15 +2051,54 @@ fn is_under(
                 .take(from.len())
                 .all(|(at, segment)| case.covers(segment, &names, at, false));
     }
-    if !restricting {
-        return segments.starts_with(from);
+    starts_under(segments, from, restricting, folds_case)
+}
+
+/// [`is_under`] where no source is asked: whether `segments` start with `from`, a segment that
+/// restricts compared in its canonical form as well as its bytes, and one that grants in its bytes
+/// alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::starts_under(segments@, from@, restricting, folds_case),
+))]
+fn starts_under(segments: &[String], from: &[String], restricting: bool, folds_case: bool) -> bool {
+    if segments.len() < from.len() {
+        return false;
     }
-    segments.len() >= from.len()
-        && segments.iter().zip(from).all(|(segment, name)| {
-            segment == name
-                || crate::trust::canonical_form(segment, folds_case)
-                    == crate::trust::canonical_form(name, folds_case)
-        })
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= from.len(),
+            from.len() <= segments.len(),
+            forall|before: int| 0 <= before < at ==> crate::spec::same_segment(
+                #[trigger] segments@[before]@,
+                from@[before]@,
+                restricting,
+                folds_case,
+            ),
+        decreases from.len() - at,
+    ))]
+    while at < from.len() {
+        let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str());
+        // A line of its own, so the mutations in verify/mutations.txt can rewrite it. Asked only
+        // where the bytes differ, since the canonical form allocates and folds both spellings.
+        let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case);
+        if !same && !equivalent {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether two segments share the canonical form [`crate::trust::canonical_form`] gives them.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::same_form(a@, b@, folds_case),
+))]
+fn same_form(a: &str, b: &str, folds_case: bool) -> bool {
+    crate::trust::canonical_form(a, folds_case) == crate::trust::canonical_form(b, folds_case)
 }
 
 /// How one segment of a pattern is compared with one segment of a path.

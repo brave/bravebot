@@ -79,7 +79,15 @@ const GCLOUD: &str = "gcloud";
 ///   the opener judges them: the directory as one directory and the address as a
 ///   [`Names::BusAddress`]. Whether a service on such a socket can make `gio open` run code or
 ///   choose a handler was not shown ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)).
-const CODE_SELECTORS: [(&str, Names); 18] = [
+/// - `APPDATA` is where the CLI on Windows keeps its configuration directory (`%APPDATA%\gcloud`)
+///   when `CLOUDSDK_CONFIG` is not set, and `COMSPEC` is the shell the CLI starts. Both were run
+///   with the real CLI 594.0.1 on Windows: an `external_account` credential file under a planted
+///   configuration directory, reached through either `CLOUDSDK_CONFIG` or `APPDATA`, ran its
+///   executable for `auth application-default print-access-token`, and a planted `COMSPEC` ran
+///   the program it named for `info` and for `print-access-token`. `APPDATA` is judged as a
+///   directory and `COMSPEC` as a file, as the opener judges them. `HOME` and `USERPROFILE` alone
+///   did not move the directory and are not listed.
+const CODE_SELECTORS: [(&str, Names); 20] = [
     ("CLOUDSDK_PYTHON", Names::Program),
     ("CLOUDSDK_CONFIG", Names::Directory),
     ("CLOUDSDK_PYTHON_ARGS", Names::Options),
@@ -104,6 +112,8 @@ const CODE_SELECTORS: [(&str, Names); 18] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
+    ("APPDATA", Names::Directory),
+    ("COMSPEC", Names::File),
 ];
 
 /// Why no token could be had.
@@ -731,6 +741,29 @@ mod tests {
             &session
         ));
         assert!(!withheld("CLOUDSDK_CONFIG", &genuine, &session));
+    }
+
+    /// A Windows configuration directory and shell are judged as the opener judges them. The real
+    /// CLI on Windows reads its configuration from `%APPDATA%\gcloud` and a credential file there
+    /// can name a program to run, and it starts the program `COMSPEC` names. The regression it
+    /// rejects: either name left out of [`CODE_SELECTORS`], so a directory or program a stage wrote
+    /// is the one the CLI reads or runs; `APPDATA` classed as options, so a genuine directory is
+    /// removed; or `COMSPEC` classed as a directory.
+    #[test]
+    fn a_windows_configuration_directory_or_shell_a_stage_may_write_is_not_the_one_gcloud_uses() {
+        let (session, _safe, planted, genuine) = planted_and_genuine("gcloud-windows-names");
+        let planted_directory = planted.parent().unwrap();
+        let genuine_directory = genuine.parent().unwrap();
+
+        assert!(withheld("APPDATA", planted_directory, &session));
+        assert!(withheld("APPDATA", Path::new("AppData"), &session));
+        assert!(withheld("APPDATA", &session.join("not-made-yet"), &session));
+        assert!(!withheld("APPDATA", genuine_directory, &session));
+
+        assert!(withheld("COMSPEC", &planted, &session));
+        assert!(withheld("COMSPEC", Path::new("cmd.exe"), &session));
+        assert!(withheld("COMSPEC", genuine_directory, &session));
+        assert!(!withheld("COMSPEC", &genuine, &session));
     }
 
     /// A value that is not text is judged as the bytes it is. A loop that skipped a value it cannot

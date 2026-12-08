@@ -960,7 +960,7 @@ def unseen_aliases(qualifier, sources):
         for number, name in qualifier_aliases(code, qualifier):
             found.append(
                 (
-                    str(path),
+                    path.as_posix(),
                     number,
                     code[number - 1].strip(),
                     f"as `{name}`, a name for `{qualifier}` that no count reads; "
@@ -1023,8 +1023,430 @@ def guard_sites(symbol, sources):
                 if owns:
                     count += len(definition.findall(raw))
             if count:
-                hits.append((str(path), number, raw.strip(), count))
+                hits.append((path.as_posix(), number, raw.strip(), count))
     return hits
+
+
+def closing_bracket(text, at):
+    """The index just past the bracket that closes the one at `text[at]`, or `None` where the
+    text ends first. The three kinds are counted together, as `depth_zero_parts` counts them."""
+    depth = 0
+    for index in range(at, len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def header_opener(text, at):
+    """The index of the `{` that opens an item body, or of the `;` that ends an item with none,
+    reading from `at` in the item's header. Only a `{` or `;` outside every `()`, `[]` and `<>`
+    group counts, so the `;` of an array type in a bound (`where T: AsRef<[u8; 4]>`) is not the
+    end of the item. The `>` of `->` closes nothing. `None` where the text ends first.
+
+    A `{` inside one of those groups opens a braced const argument, which is an expression: its
+    `<` and `>` are a comparison or a shift and are not counted, and the group count of the type
+    around it is saved on entering and restored on leaving, as `invocation_position` does. The
+    length of an array type (after the `;` in `[u8; 1 << 2]`) is an expression too, so a `<` or
+    `>` there is a shift or a comparison and is not counted. A `(` or `[` opened inside that
+    expression (`[u8; (1 << 2)]`) is part of it, so its `<` and `>` are not counted either."""
+    depth = 0
+    saved = []
+    # The kind of each open `(` or `[`; a `[` becomes `L` at its `;`, which starts a length, and a
+    # bracket opened inside a length is `E`, an expression.
+    brackets = []
+    for index in range(at, len(text)):
+        char = text[index]
+        if saved:
+            if char == "{":
+                saved.append(depth)
+                depth = 0
+            elif char == "}":
+                depth = saved.pop()
+            elif char in "([":
+                depth += 1
+            elif char in ")]":
+                depth = max(depth - 1, 0)
+            continue
+        if char == "{" and depth:
+            saved.append(depth)
+            depth = 0
+            continue
+        if char == ";" and brackets and brackets[-1] == "[":
+            brackets[-1] = "L"
+            continue
+        expression = bool(brackets) and brackets[-1] in "LE"
+        if char in "<>" and expression:
+            continue
+        if char in "([<":
+            depth += 1
+            if char != "<":
+                brackets.append("E" if expression else char)
+        elif char in ")]" or (char == ">" and text[index - 1] != "-"):
+            depth = max(depth - 1, 0)
+            if char != ">" and brackets:
+                brackets.pop()
+        elif char in "{;" and depth == 0:
+            return index
+    return None
+
+
+def mask_literals(text):
+    """`text` with the inside of every string and character literal replaced by spaces of the same
+    length, newlines kept, so a bracket or a keyword inside a literal is not read as structure and
+    every index and line number is the same as in `text`. The quotes stay. A lifetime (`'a`) is not
+    a character literal. The dotted-spelling count in strings reads the unmasked text."""
+    literal = re.compile(
+        r'r(?P<hashes>#*)"(?P<raw>.*?)"(?P=hashes)'
+        r'|"(?P<plain>(?:[^"\\]|\\.)*)"'
+        r"|'(?P<char>(?:[^'\\\n]|\\[^'\n]{1,10}))'",
+        re.DOTALL,
+    )
+
+    def blank(match):
+        whole = match.group(0)
+        inner = next(match.group(name) for name in ("raw", "plain", "char") if match.group(name) is not None)
+        start = match.start(next(name for name in ("raw", "plain", "char") if match.group(name) is not None))
+        offset = start - match.start()
+        hidden = "".join(c if c == "\n" else " " for c in inner)
+        return whole[:offset] + hidden + whole[offset + len(inner) :]
+
+    return literal.sub(blank, text)
+
+
+def field_declared(code, qualifier, bare):
+    """Whether a `struct qualifier` declares a field named `bare`.
+
+    Only the text between the braces of the declaration is read, split at the commas outside any
+    bracket, so a field written on the line that opens the struct is found, a struct closed on
+    its own opening line ends there, and an empty one takes no field from the struct after it. A
+    struct whose name is followed by `;` before any brace (`struct Type<T>(T);`) has no body. The
+    brace and the `;` are looked for outside the brackets of the header (`header_opener`)."""
+    text = mask_literals("\n".join(code))
+    opens = re.compile(rf"\bstruct\s+{re.escape(qualifier)}\b")
+    declares = re.compile(
+        rf"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?{re.escape(bare)}\s*:(?!:)"
+    )
+    for opened in opens.finditer(text):
+        brace = header_opener(text, opened.end())
+        if brace is None or text[brace] != "{":
+            continue
+        end = closing_bracket(text, brace)
+        if end is None:
+            continue
+        for _, part in depth_zero_parts(text[brace + 1 : end - 1]):
+            if declares.match(part):
+                return True
+    return False
+
+
+def depth_zero_parts(body):
+    """`body` split at the commas that are not inside a bracket, as `(offset, text)` pairs."""
+    parts, start, depth = [], 0, 0
+    for at, char in enumerate(body):
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append((start, body[start:at]))
+            start = at + 1
+    parts.append((start, body[start:]))
+    return parts
+
+
+def pattern_context_ends(text, at):
+    """Whether the text from `at`, just past a braced group, ends the pattern that group sits in.
+
+    A pattern is followed by what introduces the value or the body it is matched against: `=`
+    (also `=>`), `|`, `if`, `in` or the `:` of a typed parameter. The groups it is nested in are
+    left first, so `Some(Type { name })` and `(Type { name }, other)` are read at the `=` after
+    their closing brackets: a closing bracket is skipped, and so is a comma with the elements
+    that follow it up to the bracket that closes their group. A `;` first means the group was a
+    value, as does anything else that is not one of those words."""
+    ends = re.compile(r"(?:=(?!=)|if\b|in\b|:(?!:))")
+    pos = at
+    while pos < len(text):
+        if text[pos].isspace() or text[pos] in ")]}":
+            pos += 1
+        elif text[pos] == ",":
+            depth, pos = 0, pos + 1
+            while pos < len(text):
+                char = text[pos]
+                pos += 1
+                if char == ";":
+                    return False
+                if char in "({[":
+                    depth += 1
+                elif char in ")}]":
+                    if depth == 0:
+                        break
+                    depth -= 1
+        elif text[pos] == "|":
+            return alternatives_end_pattern(text, pos)
+        else:
+            return ends.match(text, pos) is not None
+    return False
+
+
+def alternatives_end_pattern(text, at):
+    """Whether the single `|` at `text[at]` joins alternatives of a pattern, and not the operands
+    of a bitwise or. `||` and `|=` are never alternatives. Reading on from the bar, the alternatives
+    have to be followed by what ends a pattern (`pattern_context_ends`) before a `;` or the end of
+    the text, so `(Type { name }) | flags;` is a value and `A | Type { name } => 1` is a pattern."""
+    if text.startswith("||", at) or text.startswith("|=", at):
+        return False
+    depth, pos = 0, at + 1
+    word = re.compile(r"(?:=(?!=)|(?<!\w)(?:if|in)\b)")
+    while pos < len(text):
+        char = text[pos]
+        if char == ";" and depth == 0:
+            return False
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            if depth == 0:
+                return pattern_context_ends(text, pos)
+            depth -= 1
+        elif depth == 0 and text[pos - 1] not in "=!<>|" and word.match(text, pos):
+            return True
+        pos += 1
+    return False
+
+
+def in_matches_pattern(text, at):
+    """Whether `text[at]` is inside the pattern argument of a `matches!(value, pattern)` call: past
+    the first comma outside any bracket of the invocation, and before an `if` guard at that level.
+    The value argument before the comma and the guard after it are expressions, so a braced group
+    there is a struct literal."""
+    depth = 0
+    for index in range(at - 1, -1, -1):
+        char = text[index]
+        if char in ")}]":
+            depth += 1
+        elif char in "({[":
+            if depth:
+                depth -= 1
+            elif re.search(r"\bmatches\s*!\s*$", text[:index]):
+                if invocation_position(text, index + 1, at) == "pattern":
+                    return True
+    return False
+
+
+def closure_params_end(text, start):
+    """The index just past the `|...|` parameter list of a closure that opens the text at `start`
+    (after any `move`, `async` or `static`), or `start` where the text does not open with one. The
+    commas in that list separate parameters and not the value from the pattern of `matches!`."""
+    opening = re.compile(r"\s*(?:(?:move|async|static)\s+)*\|(?!\|)").match(text, start)
+    if opening is None:
+        return start
+    depth = 0
+    for index in range(opening.end(), len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+            if depth < 0:
+                return start
+        elif char == "|" and depth == 0:
+            return index + 1
+    return start
+
+
+def invocation_position(text, start, at):
+    """Where `text[at]` sits in the arguments that begin at `start`: `value` before the first
+    comma outside any bracket, `pattern` after it, `guard` after an `if` outside any bracket. The
+    parameter list of a closure that opens the value is skipped (`closure_params_end`)."""
+    depth, angle, seen_comma = 0, 0, False
+    # The angle count of the generic argument list a bracketed group sits in is saved on entering
+    # the group, so a `<<` or `>` of an expression in a braced const argument does not change it.
+    saved = []
+    params_end = closure_params_end(text, start)
+    for index in range(start, at):
+        if index < params_end:
+            continue
+        char = text[index]
+        if char in "({[":
+            depth += 1
+            saved.append(angle)
+            angle = 0
+        elif char in ")}]":
+            depth -= 1
+            angle = saved.pop() if saved else 0
+        elif char == "<" and (angle or re.search(r"::\s*$", text[:index])):
+            # The `<` of a turbofish `::<A, B>` opens a generic argument list, whose commas
+            # separate type arguments and not the value from the pattern.
+            angle += 1
+        elif char == ">" and angle and text[index - 1] != "-":
+            angle -= 1
+        elif angle:
+            continue
+        elif depth == 0 and char == "," and not seen_comma:
+            seen_comma = True
+        elif depth == 0 and seen_comma and re.compile(r"(?<![\w])if\b").match(text, index):
+            return "guard"
+    return "pattern" if seen_comma else "value"
+
+
+def closure_params_around(text, start, at):
+    """Whether the braced group `text[start:at]` is in the parameter list of a closure, so the `|`
+    after it closes that list: the nearest bar before the group opens a closure (it follows `=`,
+    an opening bracket, a comma, `;`, `{`, `move`, `async`, `static` or `return`, or opens the text)
+    and a single bar follows the group before a `;` outside every bracket. The bar before an
+    alternative follows a pattern, and `||` and `|=` are never a closure's bar."""
+    opener = text.rfind("|", 0, start)
+    if opener < 0 or text[opener - 1 : opener] == "|" or text[opener + 1 : opener + 2] in ("|", "="):
+        return False
+    if not re.search(r"(?:^|[=(\[,;{]|\b(?:move|async|static|return))\s*$", text[:opener]):
+        return False
+    depth = 0
+    for index in range(at, len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth = max(depth - 1, 0)
+        elif char == ";" and depth == 0:
+            return False
+        elif char == "|" and depth == 0:
+            return text[index + 1 : index + 2] not in ("|", "=") and text[index - 1] != "|"
+    return False
+
+
+def field_slot_start(part):
+    """The index in a struct pattern's field slot where the field begins, past the whitespace and
+    the outer attributes before it (`#[cfg(test)] name`)."""
+    attribute = re.compile(r"#\s*\[")
+    at = len(part) - len(part.lstrip())
+    while (opener := attribute.match(part, at)) is not None:
+        end = closing_bracket(part, opener.end() - 1)
+        if end is None:
+            break
+        at = len(part) - len(part[end:].lstrip())
+    return at
+
+
+def has_rest_pattern(body):
+    """Whether a struct pattern's body has `..` as a whole field slot, between the commas outside
+    any bracket. A literal's `hop: 0..` and `..base` fill part of a slot and are not one."""
+    return any(part.strip() == ".." for _, part in depth_zero_parts(body))
+
+
+def field_bindings(text, qualifier, bare):
+    """The lines where a struct pattern of `qualifier` binds the field `bare`, as `{line: count}`.
+
+    `let Type { name, .. } = value`, `Type { name: Some(x), .. } => ...`, `Self { name, .. }`,
+    `for Type { name, .. } in values` and `Some(Type { name })` read the field without a `.name`.
+    A braced group after the type is a pattern, and not a struct literal, where a rest pattern `..`
+    is a whole field slot of it (`has_rest_pattern`), where it is followed by a pattern's end
+    (`pattern_context_ends`) or where it is in the pattern argument of `matches!`
+    (`in_matches_pattern`); a literal's `name:`
+    or `name,` is not a read and is not counted. A group after `struct`, `enum`, `union`, `trait`,
+    inside the header of an `impl` (so `impl Trait for Type {` is a body) and after `->` (a
+    function body) is not a pattern. A group after `for` is a pattern only where `in` follows
+    it, and the rest pattern does not decide it. The match is textual: `Self` is read as the type
+    in any file, so the same field name on another type counts too, which is reported rather
+    than missed."""
+    opens = re.compile(rf"\b(?:{re.escape(qualifier)}|Self)\s*(?:{GENERICS})?\s*\{{")
+    # Structure is read from a view with the inside of every string and character literal blanked
+    # to spaces, so a bracket or a keyword in a literal decides nothing. Indexes and lines are the
+    # same in both views.
+    text = mask_literals(text)
+    # An `impl` header is an item: `impl` opens the text, follows the end of the item before it or
+    # an attribute, and may follow `unsafe` or `default`. An `impl Trait` in a type position (a
+    # parameter, a return type) is not a header, so it does not hide the pattern after it.
+    declaring = re.compile(
+        r"(?:\b(?:struct|enum|union|trait)\s+"
+        r"|(?:[;{}\]])\s*(?:(?:unsafe|default)\s+)*impl\b[^;{}]*"
+        r"|->\s*)$"
+    )
+    looping = re.compile(r"\bfor\s+$")
+    loop_ends = re.compile(r"\s*in\b")
+    field = re.compile(r"(?:ref\s+)?(?:mut\s+)?(\w+)\s*(?::(?!:)|$)")
+    found = {}
+    for opened in opens.finditer(text):
+        # The start of the text ends the item before it, like a `;`.
+        before = (";" if opened.start() <= 200 else "") + text[max(0, opened.start() - 200) : opened.start()]
+        if declaring.search(before):
+            continue
+        depth, at = 1, opened.end()
+        while at < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[at], 0)
+            at += 1
+        if depth:
+            continue
+        body = text[opened.end() : at - 1]
+        if looping.search(before):
+            if not loop_ends.match(text, at):
+                continue
+        elif not (
+            has_rest_pattern(body)
+            or pattern_context_ends(text, at)
+            or closure_params_around(text, opened.start(), at)
+            or in_matches_pattern(text, opened.start())
+        ):
+            continue
+        for offset, part in depth_zero_parts(body):
+            start = field_slot_start(part)
+            named = field.match(part, start)
+            if named and named.group(1) == bare:
+                line = text.count("\n", 0, opened.end() + offset + start) + 1
+                found[line] = found.get(line, 0) + 1
+    return found
+
+
+# `r#name` and `name` are the same identifier to Rust. The prefix is dropped within a line, so
+# line numbers do not move.
+RAW_IDENTIFIER = re.compile(r"(?<![\w#])r#(?=[A-Za-z_])")
+
+
+def field_sites(symbol, sources):
+    """Every access of a guarded struct field, as `(path, line, text, count)`, and nothing where
+    no `struct Type` declares it.
+
+    An access is `.name` on any receiver that is not a call, read over the whole file so a dot
+    and a name on separate lines are one access and a `.name` whose `(` is on the next line is a
+    call and is not counted, or a struct pattern that binds the
+    field (see `field_bindings`), so a read, a write, a clear, a clone and a binding each count
+    once and an added reader moves the count of its file. The declaration and a struct literal's
+    `name:` are not accesses and are not counted. A raw identifier (`r#name`) is the same field as
+    `name` and is read as it. Comments are not read. A string literal is
+    read, as it is for a method, so `.name` inside a string counts and the entry is corrected,
+    and no access is missed.
+
+    The declaration is looked for in the files that name the type, and the accesses in every
+    file under `crates/`, since a receiver whose type is inferred never spells it. A field of
+    another struct spelled the same way counts too, which is reported rather than missed."""
+    parts = symbol.split("::")
+    if len(parts) != 2:
+        return []
+    qualifier, bare = parts
+    # The dot is not the second dot of a range token (`..`, `..=`), so `0..hop` is not an access.
+    access = re.compile(rf"(?<!\.)\.\s*{re.escape(bare)}\b(?!\s*[(:])")
+    declared = False
+    hits = []
+    for path, lines in sources.items():
+        shown = strip_comments(lines)
+        code = [RAW_IDENTIFIER.sub("", line) for line in shown]
+        if not declared and any(qualifier in line for line in code):
+            declared = field_declared(code, qualifier, bare)
+        if not any(bare in line for line in code):
+            continue
+        joined = "\n".join(code)
+        counts = dict(field_bindings(joined, qualifier, bare))
+        for match in access.finditer(joined):
+            line = joined.count("\n", 0, match.end() - len(bare)) + 1
+            counts[line] = counts.get(line, 0) + 1
+        for number, raw in enumerate(shown, start=1):
+            count = counts.get(number, 0)
+            if count:
+                hits.append((path.as_posix(), number, raw.strip(), count))
+    return hits if declared else []
 
 
 def unseen_spellings(symbol, sources):
@@ -1083,7 +1505,7 @@ def unseen_spellings(symbol, sources):
                     continue
                 else:
                     why = f"spelled in a form the count does not read; write `.{bare}(` or `{qualifier}::{bare}`"
-                found.append((str(path), number, raw.strip(), why))
+                found.append((path.as_posix(), number, raw.strip(), why))
     return found
 
 
@@ -1114,9 +1536,39 @@ def check_guards(spec, sources):
                     fix="the key is read only as `every-spelling: yes` beside a pinned `sites:` list",
                 )
 
+    for entry in entries:
+        if isinstance(entry, dict) and "field" in entry:
+            if str(entry["field"]) != "yes" or "sites" not in entry:
+                yield finding(
+                    spec.rel,
+                    ERROR,
+                    "guard-field-malformed",
+                    f"`{entry['symbol']}` has a `field` that is not `yes` on an entry with `sites:`",
+                    fix="the key is read only as `field: yes` beside a pinned `sites:` list",
+                )
+            elif "every-spelling" in entry:
+                yield finding(
+                    spec.rel,
+                    ERROR,
+                    "guard-field-malformed",
+                    f"`{entry['symbol']}` is a `field` and has `every-spelling`, which reads methods",
+                )
+
     aliased = set()
     for symbol in spec.guards:
-        sites = guard_sites(symbol, sources)
+        is_field = symbol in spec.fields
+        sites = field_sites(symbol, sources) if is_field else guard_sites(symbol, sources)
+        if not sites and is_field:
+            parts = symbol.split("::")
+            yield finding(
+                spec.rel,
+                ERROR,
+                "guard-missing",
+                f"`guards` names the field `{symbol}`, and no `struct {parts[0]}` in crates/ "
+                f"declares `{parts[-1]}` or nothing reads it",
+                fix="a guarded field that was renamed stops being review-required silently",
+            )
+            continue
         if not sites:
             parts = symbol.split("::")
             # A qualified name reaching here is one its qualifier does not define, which another
@@ -1139,9 +1591,12 @@ def check_guards(spec, sources):
             yield from check_allowlist(spec, symbol, allowlists[symbol], sites)
             parts = symbol.split("::")
             if len(parts) > 1 and parts[-2] not in aliased:
-                aliased.add(parts[-2])
-                owned = owned_definitions(parts[-1], parts[-2], sources)
-                if any(in_impl for _, _, _, in_impl in owned):
+                # A field has no definition in an `impl` to look for: the struct it is declared
+                # in is what the qualifier names, and a binding through a renamed import of it
+                # is a read that no count sees.
+                owned = [] if is_field else owned_definitions(parts[-1], parts[-2], sources)
+                if is_field or any(in_impl for _, _, _, in_impl in owned):
+                    aliased.add(parts[-2])
                     for path, number, text, why in unseen_aliases(parts[-2], sources):
                         yield finding(
                             spec.rel,
@@ -1151,6 +1606,8 @@ def check_guards(spec, sources):
                             evidence=f"{path}:{number}: {text}",
                             fix="a pinned count that does not see a use says the use was reviewed",
                         )
+            if is_field:
+                continue
             if symbol not in spec.every_spelling:
                 continue
             for path, number, text, why in unseen_spellings(symbol, sources):
@@ -1181,11 +1638,19 @@ def check_allowlist(spec, symbol, listed, sites):
 
     allowed = {}
     unusable = set()
+    present = {path for path, _, _, _ in sites}
     for item in listed:
         head, separator, tail = item.rpartition(":")
         # With no separator the whole item is the path and the count is missing, rather than
         # the other way round, so that the file below is still recognised as one that was named.
         path, count = (head.strip(), tail.strip()) if separator else (item.strip(), "")
+        # A pin saved with Windows separators names the same file as its slash-separated form.
+        # A pin with a backslash is read as the slash form only when no file with counted uses
+        # has the name as written. On a host where `/` is the only separator, `a\b.rs` and
+        # `a/b.rs` are two files, and a pin of `a\b.rs` whose file has lost its last use is read
+        # as a pin of `a/b.rs`. Duplicates are looked for after this.
+        if "\\" in path and path not in present:
+            path = path.replace("\\", "/")
         problem = None
         if not path or not count.isdigit():
             problem = "is not `path: count`"
@@ -1332,6 +1797,32 @@ def load_sources():
     }
 
 
+def check_source_identity():
+    """A finding for every `.rs` file under `crates/` that is a link or resolves outside the
+    checkout.
+
+    The pinned counts are keyed by path. A link to another file reads the same text under a second
+    path, which counts every use in it twice, and a link out of the tree reads a file nobody
+    reviewed in this change. Containment is checked on the resolved path by its components."""
+    root = Path.cwd().resolve()
+    for path in sorted(Path("crates").rglob("*.rs")):
+        inside = True
+        try:
+            Path(path).resolve().relative_to(root)
+        except ValueError:
+            inside = False
+        if path.is_symlink() or not inside:
+            yield finding(
+                path.as_posix(),
+                ERROR,
+                "source-identity",
+                f"`{path.as_posix()}` is a link or resolves outside the checkout, so a count "
+                "keyed by its path is not a count of one file",
+                evidence=path.as_posix(),
+                fix="replace the link with the file, or take it out of crates/",
+            )
+
+
 def changed_files(base):
     for command in (
         ["git", "diff", "--name-only", f"{base}...HEAD"],
@@ -1370,18 +1861,19 @@ def watched(spec):
 
     A pinned path counts as well as a governed one. The files a guard allowlist pins are mostly
     not the files the spec governs, so counting `governs` alone would leave a branch run and a
-    repeat run silent about the one edit the allowlist exists to catch."""
-    return [
-        pattern
-        for pattern in list(spec.governs)
-        + [
-            item.rpartition(":")[0].strip()
-            for sites in spec.allowlists.values()
-            if isinstance(sites, list)
-            for item in sites
-        ]
-        if pattern
-    ]
+    repeat run silent about the one edit the allowlist exists to catch.
+
+    A pin with a backslash is listed as written and in its slash form, so a file named with a
+    backslash and the file its Windows reading names both reopen the spec."""
+    pinned = []
+    for sites in spec.allowlists.values():
+        if not isinstance(sites, list):
+            continue
+        for item in sites:
+            written = item.rpartition(":")[0].strip()
+            pinned.append(written)
+            pinned.append(written.replace("\\", "/"))
+    return list(dict.fromkeys(pattern for pattern in list(spec.governs) + pinned if pattern))
 
 
 def select(specs, selectors, changed_base):
@@ -1849,7 +2341,9 @@ def guards_of(spec, sources):
     every symbol is most of what preparing a run costs, so a spec is asked once."""
     lines, uses = [], {}
     for symbol in spec.guards:
-        sites = guard_sites(symbol, sources)
+        sites = (
+            field_sites(symbol, sources) if symbol in spec.fields else guard_sites(symbol, sources)
+        )
         lines.append(f"- `{symbol}`: {sum(count for _, _, _, count in sites)} uses")
         for path, number, _, _ in sites[:40]:
             lines.append(f"    - {path}:{number}")
@@ -2230,6 +2724,7 @@ def main():
     findings.extend(malformed)
 
     sources = load_sources()
+    findings.extend(check_source_identity())
     index = TestIndex()
     prefixes = {spec.id for spec in specs if spec.id}
 

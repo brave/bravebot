@@ -2548,7 +2548,10 @@ stopped while it waits, and a decline ends the run on the status for a refusal a
 run nobody can ask. A write to a protected path or to which the credential scan found a value, a run that redirects into
 a protected path, and a run that asks for credential scopes or to run unconfined, are not put: the
 program's yes does not
-stand in for what accepting edits also leaves refused. An `answer` to a `permission` holds
+stand in for what accepting edits also leaves refused. A run line or a fetch URL that carries a value
+the person registered as private ([credential protection](credential-protection.md#CRED-27)) is not put either:
+it is refused as a line asking for a scope is, since the question that spec requires cannot be
+answered by a program that approves by position. An `answer` to a `permission` holds
 positions and no words.
 
 An `answer` to a `question` names positions among choices the planner offered, or holds `text` on a
@@ -2666,6 +2669,7 @@ one the person chose to run with the flag.
 `verified-by: bravebot_cli::lines::a_reader_that_panics_ends_the_input_and_leaves_nothing_waiting`
 `verified-by: bravebot_cli::lines::an_interrupted_read_is_read_again_and_not_taken_for_the_end`
 `verified-by: bravebot_cli::lines::a_pick_past_the_bounds_is_a_field_of_another_kind`
+`verified-by: bravebot_cli::one_shot::a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything`
 `verified-by: bravebot_cli::lines::a_large_field_the_envelope_does_not_name_is_read_past`
 `verified-by: bravebot_cli::lines::a_stop_ends_the_running_turn_and_is_not_kept_for_the_next`
 `verified-by: bravebot_cli::lines::a_refused_line_is_said_by_number_and_cause_and_never_repeated`

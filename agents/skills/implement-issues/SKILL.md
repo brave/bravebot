@@ -70,7 +70,7 @@ itself.
   review wait is running. After a context summary, "continue" means carry on from the ledger. The
   only other stops are a commit that will not sign, a pull request that someone merged or closed
   (step 7), three failed rounds of CI, and the review limits in step 8. A pull request is not
-  finished while netzenbot-reviewer's review of the head asks for changes. A group that needs the
+  finished while a reviewer's review of the head asks for changes. A group that needs the
   person (a locked worktree, a declined call)
   is blocked alone: record it and carry on with the rest.
 - **Decide, record, continue.** Do not stop to ask. Use the best reading of the code, the specs and
@@ -161,8 +161,10 @@ of its steps and says why. This skill's other calls take these:
 
 - `gh api -X GET search/issues`, and every `...` step the pr-fix skill gives `scopes: ["remote"]`
   (`kind`, `issue <n>`, `ci`, `comments`, `reply`, `review`): `scopes: ["remote"]`.
-- `... issue <n> --branch`, `... open`, `... start`, `... continue`, `... check`, `... push`: as the
-  pr-fix skill gives them, which is `unconfined: true` on macOS.
+- `... issue <n> --branch`, `... open`, `... start`, `... continue`, `... push`: as the pr-fix skill
+  gives them, which is `unconfined: true` on macOS.
+- `... check`: as the pr-fix skill gives it, which is `scopes: ["remote", "loopback"]` on macOS, so
+  a selected test may listen on a port of this machine, and `scopes: ["remote"]` elsewhere.
 - `git fetch upstream`: `scopes: ["remote"]`.
 - `git commit`, `git cherry-pick`, `git rebase`: no remote. They sign, so where nothing holds `.git`
   back give them `scopes: ["signing"]`; on macOS they run confined, as the pr-fix skill says of
@@ -397,8 +399,9 @@ while the work waits.
 
 1. `git fetch upstream`, then `git rebase upstream/main` in the integration worktree. Note
    `git rev-parse upstream/main` as the gated base.
-2. `cargo fmt --all`. The commit hook, which runs fmt and clippy on a commit, does not run for a
-   cherry-pick, a rebase or a conflict resolution, so nothing has checked this tree's formatting.
+2. `cargo fmt --all`. Neither the commit hook nor `.githooks/pre-push-checks`, which runs fmt and
+   clippy before a push, has run on a cherry-pick, a rebase or a conflict resolution, so nothing has
+   checked this tree's formatting.
    Fold what it changes into the commit that wrote those lines, since nothing is pushed yet:
    `git commit --fixup=<sha>`, then `GIT_SEQUENCE_EDITOR=true git rebase --autosquash upstream/main`.
    Then compare `git log --oneline upstream/main..HEAD` with the commits planned in step 3 and fold
@@ -518,10 +521,11 @@ Mark the items `done`.
 ## 8. Wait for the checks and the review
 
 The pull request is not done when it is opened. It is done when the checks have finished and
-netzenbot-reviewer has reviewed the current head and asks for nothing, or a limit below ends the
+a reviewer has reviewed the current head and asks for nothing, or a limit below ends the
 wait. A review fix is a push, so each one starts this step again.
 
-**Checks.** `... review <pr>` asks netzenbot-reviewer for a review, then `... ci <pr> --wait` with
+**Checks.** `... review <pr>` asks for a review (each account that has reviewed the pull request, else
+netzenbot-reviewer), then `... ci <pr> --wait` with
 `deadline_seconds: 600`. The wait also ends, with exit 3, when a reviewer writes a thread comment or
 a review that asks for a change while it runs. Then do not wait out the checks: run the fix round
 below for that feedback, and wait again after its push. On a failure, fix it as steps 3 and 5 of the pr-fix skill say, in the
@@ -532,26 +536,36 @@ fails on the base is not this pull request's: it is filed and cited as step 6, i
 left.
 
 **The verdict.** Read it for the current head with
-`gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,reviews,reviewRequests`
-(`scopes: ["remote"]`). Only a review by netzenbot-reviewer made at `headRefOid` counts: a push makes
-every earlier review a review of different code, so the verdict after a push is pending until the
-reviewer looks again. Reviews in the `PENDING` (never submitted) or `DISMISSED` state say nothing
-about the code and are ignored.
+`gh pr view <pr> --repo brave/bravebot --json state,isDraft,headRefOid,author,reviews,reviewRequests`
+(`scopes: ["remote"]`). A review counts when it was submitted at `headRefOid` by an account that is
+not the pull request's `author` and is not a bot (a login ending in `[bot]`); `pr-fix review` asks
+the same accounts. A push makes every earlier review a review of different code. Reviews in the
+`PENDING` (never submitted) or `DISMISSED` state say nothing about the code and are ignored.
+
+The reviewers are the accounts, other than the author and bots, that have submitted a review of any
+head; `pr-fix review` asks each of them again after a push. A reviewer has answered when it has a
+counted review at `headRefOid` and is not a user in `reviewRequests`. Take each answered reviewer's
+latest review. The verdict is the first row below that matches, so a request for changes from one
+account decides it whatever another account approved, and an approval waits for every reviewer.
 
 | Verdict | Meaning | What to do |
 | --- | --- | --- |
-| pending | no counted review at the head | request the review if the reviewer is not in `reviewRequests` (once), then poll |
-| approved | `APPROVED`, or `COMMENTED` with none of the reviewer's threads open in `... comments <pr>` | the review wait is over |
-| changes | `CHANGES_REQUESTED`, or `COMMENTED` with a thread of the reviewer's open | a fix round |
 | closed | the state is not `OPEN` | stop and report (step 7) |
-| draft | a draft nobody asked the reviewer to review | the review wait is over; say so in the report |
+| draft | a draft nobody asked a reviewer to review | the review wait is over; say so in the report |
+| changes | an answered reviewer's latest review is `CHANGES_REQUESTED`, or `COMMENTED` with a thread of that account's open in `... comments <pr>` | a fix round |
+| pending | some reviewer has not answered, or no account has reviewed yet | request the review (once) from each reviewer that has not answered and is not a user in `reviewRequests`, or from netzenbot-reviewer when no account has reviewed; never from a reviewer that has answered, since that puts it back in `reviewRequests`; do not run `... review <pr>` for this, since it asks every reviewer; then poll |
+| approved | every reviewer has answered, and each one's latest review is `APPROVED`, or `COMMENTED` with none of that account's threads open | the review wait is over |
+
+`... comments <pr>` reads every page of review threads. Where it prints
+`the list of review threads is partial: GitHub gave no cursor for its next page`, do not give the
+verdict approved: the verdict is undetermined, so report that and stop waiting.
 
 While the verdict is pending, wait for at most 120 minutes from the last push. Do each wait in one
-Bash call that reads the verdict fields and runs `sleep 10` inside a loop until a counted review
-exists or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
-dozen turns and not one a minute. The reviewer answers on its own schedule and this skill does not
-run the review. When 120 minutes pass with no review of the head,
-stop waiting, leave the items `done`, and report that the review is still pending at that head.
+Bash call that reads the verdict fields and runs `sleep 10` inside a loop, recomputing the verdict on
+each pass, until the verdict is no longer pending or 590 seconds have passed, then read the verdict and call again, so that the wait takes a
+dozen turns and not one a minute. The reviewers answer on their own schedule and this skill does not
+run the review. When 120 minutes pass with a reviewer that has not answered,
+stop waiting, leave the items `done`, and report which reviewer is still pending at that head.
 
 **A fix round.** When the verdict is changes, work the pull request as
 [After review comments](#after-review-comments) says, in the integration worktree, with a new worker

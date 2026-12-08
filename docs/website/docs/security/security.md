@@ -547,8 +547,12 @@ Every other variable reaches the opener unchanged. If your own `BROWSER` or `XDG
 into a directory a stage may write, the opener ignores it and uses the system default. `HOME` is
 removed for the AWS CLI and the opener, and also for an asdf or pyenv shim (a file directly in a
 `shims` directory inside `.asdf` or `.pyenv`, or in the one `ASDF_DATA_DIR` or `PYENV_ROOT` names) when
-`HOME` is a directory a stage may write or holds an `.asdf` or `.pyenv` that leads into one. The program
-the shim stands for then runs with no `HOME` and finds no configuration there.
+`HOME` is a directory a stage may write, holds an `.asdf` or `.pyenv` that leads into one, or holds a
+directory a stage may write below either of them or below the root the variable names. For the
+last case the variable itself is removed as well. The program the shim stands for then runs with no
+`HOME` (and no such variable) and finds no configuration there. A pyenv shim that is inside such a
+root sets its own `PYENV_ROOT`, so removing the variable does not stop it. This is left unfixed and
+tracked in [#5028](https://github.com/brave/bravebot/issues/5028).
 
 The AWS CLI that Brave Bot starts for a Bedrock sign-in has `AWS_CONFIG_FILE`,
 `AWS_SHARED_CREDENTIALS_FILE`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_ENGINES`,
@@ -557,7 +561,9 @@ stage may write (an existing file, or for the last three, an existing directory;
 a bare program name). `gcloud` is held to the same rule for its own list, which is on the
 [Google Vertex page](../customize/providers/google-vertex.md). `bravebot doctor --push-identity` starts
 `ssh-keygen`, `ssh` and `git` without `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER` and
-`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR` kept only if it passes that rule.
+`SSH_SK_HELPER`, with `SHELL` set to `/bin/sh`, and with `DEVELOPER_DIR`, `OPENSSL_CONF`,
+`OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES` kept only if they pass that rule. The
+`ssh` that `git` starts for an `ssh://` plugin source has the four `OPENSSL_` names removed unless they pass the same rule.
 
 ## Signing, write grants and Windows
 

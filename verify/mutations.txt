@@ -101,6 +101,26 @@ mutation: Plan::can_be_remembered lets a line fed a reference be remembered
 file: crates/core/src/command.rs
 replace: && self.stdin.is_none() => && true
 
+mutation: Step::from_a_pattern reads a mark list of the wrong length as marking no argument, so a step whose marks cannot say which argument a pattern produced proves its read
+file: crates/core/src/command.rs
+replace: let unknown_order_marks_every_one = true; => let unknown_order_marks_every_one = false;
+
+mutation: Step::from_a_pattern reads an index past a list of marks as unmarked
+file: crates/core/src/command.rs
+replace: let unmatched_index_is_marked = true; => let unmatched_index_is_marked = false;
+
+mutation: Step::patterns_are_read lets the first argument a pattern produced through where the program does not read it as a path
+file: crates/core/src/command.rs
+replace: if self.from_a_pattern(index) && !holds(positions, index) { => if self.from_a_pattern(index) && !holds(positions, index) && index > 0 {
+
+mutation: proven_positions hands on the positions whatever patterns_are_read answers, so a name a pattern matched reaches the planner as trusted output of basename (#3964)
+file: crates/core/src/command.rs
+replace: if !read { => if false {
+
+mutation: holds finds every index in the positions
+file: crates/core/src/command.rs
+replace: if positions[at] == index { => if true {
+
 mutation: Step::is_its_entry lets a step carrying a literal assignment be remembered
 file: crates/core/src/command.rs
 replace: environment.is_empty() && expansions.is_empty() && every_route_opens_no_file(routes) => expansions.is_empty() && every_route_opens_no_file(routes)
@@ -140,6 +160,10 @@ replace: self.can_be_remembered() && !scopes && !unconfined && !protected => sel
 mutation: Plan::can_be_remembered_as lets a line into a protected path be remembered
 file: crates/core/src/command.rs
 replace: self.can_be_remembered() && !scopes && !unconfined && !protected => self.can_be_remembered() && !scopes && !unconfined
+
+mutation: run_reason lets a line carrying a registered private value through to a standing answer
+file: crates/core/src/policy.rs
+replace: if facts.private_value { => if false {
 
 mutation: run_reason lets private input through to a standing answer
 file: crates/core/src/policy.rs
@@ -361,6 +385,38 @@ mutation: pipeline_decision allows an empty pipeline
 file: crates/core/src/permissions.rs
 replace: if each.is_empty() { => if false {
 
+mutation: starts_under copies a grant beneath a place spelled in another Unicode form, which grants a place nobody approved
+file: crates/core/src/permissions.rs
+replace: let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = !same && same_form(&segments[at], &from[at], folds_case);
+
+mutation: starts_under compares a deny or ask rule's segments byte for byte, so a rule written under one Unicode form of a directory is not copied for a checkout of the other
+file: crates/core/src/permissions.rs
+replace: let equivalent = !same && restricting && same_form(&segments[at], &from[at], folds_case); => let equivalent = false;
+
+mutation: starts_under reads the first segment of a place as matching whatever it is
+file: crates/core/src/permissions.rs
+replace: let same = crate::compare::same_text(segments[at].as_str(), from[at].as_str()); => let same = at == 0 || crate::compare::same_text(segments[at].as_str(), from[at].as_str());
+
+mutation: names_it_or_above starts the search for a covered ancestor below the root, so a deny rule naming the root covers nothing under it
+file: crates/core/src/permissions.rs
+replace: let mut end = 0; => let mut end = 1;
+
+mutation: names_it_or_above lets a restricting pattern cover only what it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = true;
+
+mutation: names_it_or_above lets a granting pattern cover what is below the place it names
+file: crates/core/src/permissions.rs
+replace: let grants = !restricting; => let grants = false;
+
+mutation: names_it_or_above asks the pattern about each prefix one segment longer, so the empty prefix, the root the path is held under, is never asked
+file: crates/core/src/permissions.rs
+replace: if names_prefix(pattern, path, end, restricting, case) { => if names_prefix(pattern, path, end + 1, restricting, case) {
+
+mutation: names_it_or_above asks the pattern about the empty prefix in place of the whole path, so a grant covers every path when it names the root
+file: crates/core/src/permissions.rs
+replace: if names_prefix(pattern, path, path.len(), restricting, case) { => if names_prefix(pattern, path, 0, restricting, case) {
+
 mutation: pipeline_decision reads a denied stage as an ask
 file: crates/core/src/permissions.rs
 replace: return Decision::Ruled(Ruling::Deny); => return Decision::Ruled(Ruling::Ask);
@@ -569,6 +625,10 @@ replace: let ruled = FetchReason::Ruled(ruling); => let ruled = FetchReason::Rul
 mutation: fetch_reason answers a kept host while the context is private
 file: crates/core/src/policy.rs
 replace: return FetchReason::KeptButPrivate; => return FetchReason::KeptForTheSession;
+
+mutation: fetch_reason lets a URL carrying a registered private value through to a rule
+file: crates/core/src/policy.rs
+replace: return FetchReason::PrivateValue; => let _unused = ();
 
 mutation: fetch_reason answers a host nobody kept as kept
 file: crates/core/src/policy.rs
@@ -1113,3 +1173,111 @@ replace: let after_the_options = false; => let after_the_options = true;
 mutation: env_program takes -u without the name it unsets, so env -u HOME git push is matched as HOME git push
 file: crates/core/src/permissions.rs
 replace: at += 2; => at += 1;
+
+mutation: dotted_octets takes an earlier part of 256 as one byte, so 169.256.169.254 is read as 169.0.169.254
+file: crates/core/src/ambient.rs
+replace: let past_a_byte = earlier[at] > 255; => let past_a_byte = earlier[at] > 256;
+
+mutation: dotted_octets keeps the low bytes of a last part too large for the bytes left, so 169.254.65705 is read as 169.254.0.169
+file: crates/core/src/ambient.rs
+replace: if left != 0 { => if false {
+
+mutation: dotted_octets fills the last part's bytes from the front, so 169.254.43518 is read with its two bytes swapped
+file: crates/core/src/ambient.rs
+replace: octets[3 - taken] = (left % 256) as u8; => octets[earlier.len() + taken] = (left % 256) as u8;
+
+mutation: dotted_octets takes a fifth part
+file: crates/core/src/ambient.rs
+replace: if earlier.len() > 3 { => if earlier.len() > 4 {
+
+mutation: carried_octets reads the deprecated IPv4-compatible form, so ::1 is read as 0.0.0.1
+file: crates/sandbox-rules/src/carried_ipv4.rs
+replace: let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]; => let mapped = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+mutation: starts_with ignores the first byte of the prefix, so an address outside 64:ff9b::/96 is read as carrying an IPv4 address
+file: crates/sandbox-rules/src/carried_ipv4.rs
+replace: let differs = octets[at] != prefix[at]; => let differs = at > 0 && octets[at] != prefix[at];
+
+mutation: port_from reads 65536 as a port, which wraps to 0 in the u16 the transport is handed
+file: crates/core/src/url.rs
+replace: let past_the_largest = value > 65535; => let past_the_largest = value > 65536;
+
+mutation: port_from reads a byte below `0`, such as a sign or a space, as a digit
+file: crates/core/src/url.rs
+replace: if byte < b'0' || byte > b'9' { => if byte > b'9' {
+
+mutation: port_from reads an empty port after a `:` as port 0, so http://h:/ and https://h:/ name one socket
+file: crates/core/src/url.rs
+replace: if from == text.len() { => if false {
+
+mutation: split_at_port ends an IPv6 literal's host at its first colon
+file: crates/core/src/url.rs
+replace: let bracketed = len > 0 && authority[0] == b'['; => let bracketed = false;
+
+mutation: split_at_port reads a port after a closing bracket with no `:` between them
+file: crates/core/src/url.rs
+replace: if authority[host_end] != b':' { => if false {
+
+mutation: split_at_port refuses an authority with no written port, so every server url without one names no socket
+file: crates/core/src/url.rs
+replace: return Some((host_end, None)); => return None;
+
+mutation: split_at_port refuses an authority with a valid written port
+file: crates/core/src/url.rs
+replace: Some((host_end, Some(port))) => None
+
+mutation: is_http_bytes admits a URL whose eighth byte is not a slash, so https:/x is sent
+file: crates/core/src/url.rs
+replace: && url[7] == b'/'; => && true;
+
+mutation: is_http_bytes refuses http:// and admits only https://
+file: crates/core/src/url.rs
+replace: tls || plain => tls
+
+mutation: carried ignores a registered value in the text as written and reads only the decoded spans
+file: crates/core/src/private_values.rs
+replace: raw || any_hit(spans) => any_hit(spans)
+
+mutation: any_hit never finds a span that carries a registered value
+file: crates/core/src/private_values.rs
+replace: if hits[at] { => if false {
+
+mutation: Policy::environment_admits proves a step whatever its program inherits
+file: crates/core/src/policy.rs
+replace: crate::compare::inherits_none(held, names, crate::compare::FOLD_CASE) => true
+
+mutation: Policy::environment_admits proves a step where nobody said what it inherits
+file: crates/core/src/policy.rs
+replace: let Some(held) = self.inherited_names() else { => let Some(held) = Some(self.inherited_names().unwrap_or(&[])) else {
+
+mutation: Policy::environment_admits proves a program the audited table has no entry for
+file: crates/core/src/policy.rs
+replace: let Some(names) = environment_of(program) else { => let Some(names) = Some(environment_of(program).unwrap_or(&[])) else {
+
+mutation: inherits_none ignores an inherited name the entry lists
+file: crates/core/src/compare.rs
+replace: let inherited = inherits(held, names[at], fold); => let inherited = false;
+
+mutation: inherits reads a held name as absent
+file: crates/core/src/compare.rs
+replace: if same_variable(&held[at], name, fold) { => if false {
+
+mutation: audited_name takes the whole path off Windows, so a program under a directory whose name is not text has no entry
+file: crates/core/src/policy.rs
+replace: let whole = cfg!(windows); => let whole = true;
+
+mutation: audited_name takes the whole path for the file name, so a program off Windows is looked up by its whole path
+file: crates/core/src/policy.rs
+replace: file_name_as_text(resolved) => path_as_text(resolved)
+
+mutation: same_variable folds case where the host tells names apart
+file: crates/core/src/compare.rs
+replace: if !fold { => if false {
+
+mutation: same_variable reads two names of one length as the same
+file: crates/core/src/compare.rs
+replace: let differs = ascii_folded(left[at]) != ascii_folded(right[at]); => let differs = false;
+
+mutation: ascii_folded leaves a capital as it is, so grep_options is not GREP_OPTIONS
+file: crates/core/src/compare.rs
+replace: c as u32 + 32 => c as u32

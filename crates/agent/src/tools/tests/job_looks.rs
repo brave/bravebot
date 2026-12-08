@@ -20,6 +20,7 @@ fn an_ended_job_revalidates_its_file_proof_before_releasing_output() {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )
@@ -82,6 +83,7 @@ fn unread_output_leaves_the_planners_cursor_where_it_was() {
         &root,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &bravebot_core::cancel::Cancel::new(),
         crate::exec::LIMIT,
     )
@@ -180,6 +182,7 @@ pub(super) fn job_running_commands(
         root,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &bravebot_core::cancel::Cancel::new(),
         crate::exec::LIMIT,
     )
@@ -583,6 +586,7 @@ fn a_stop_no_round_read_is_reported_at_the_turns_end_as_the_persons() {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )
@@ -668,6 +672,7 @@ fn a_job_that_exited_before_its_stop_was_read_is_reported_by_its_exit() {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )

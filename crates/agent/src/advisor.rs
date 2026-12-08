@@ -139,6 +139,7 @@ pub fn consult<S: Sink>(
     if matches!(
         crate::backend::serving(chat.config, chat.egress, model),
         crate::backend::Serving::NothingConfigured { .. }
+            | crate::backend::Serving::BedrockWithoutAModel
             | crate::backend::Serving::Unconfigured { .. }
     ) {
         return Err(AdviceError::NotServed);
@@ -187,6 +188,71 @@ mod tests {
             as_sent(&request.messages[..context.len()]),
             as_sent(&context),
             "the planner's own context goes first and unchanged"
+        );
+    }
+
+    /// BACKEND-39, ADVISOR-8: with the Bedrock switch on, a region and no tier model, a call to the
+    /// advisor is answered as not served and nothing is sent. A reply is scripted, so a request
+    /// that was sent would be answered with a backend error and recorded.
+    ///
+    /// Rejects leaving `Serving::BedrockWithoutAModel` out of the answers `consult` refuses on, which
+    /// sends the whole conversation to Brave's endpoint under the advisor's name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_advisor_call_with_bedrock_on_and_no_tier_model_is_answered_as_not_served() {
+        use crate::backend::{Serving, scripted};
+        use bravebot_core::capability::CapabilitySet;
+        use bravebot_core::event::RecordingSink;
+        use bravebot_core::policy::{ReleasePlan, Routing};
+
+        let config = bravebot_config::Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com".into()),
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            // A profile no machine has, so no session exists whoever runs this.
+            bravebot_config::env_var::AWS_PROFILE => Some("a-profile-no-machine-has".into()),
+            _ => None,
+        })
+        .expect("configured");
+        let egress = bravebot_net::Egress::new();
+        assert_eq!(
+            crate::backend::serving(&config, &egress, "an-advisor-model"),
+            Serving::BedrockWithoutAModel,
+            "this test needs the account that holds no model"
+        );
+        scripted::script(vec![Err(crate::backend::BackendError::NoGatewayToken {
+            provider: "a-provider".to_string(),
+        })]);
+        let mut chat = Chat::new(&config, &egress, &crate::chatgpt::AccountSession::begin());
+        let mut sink = RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "choose a file");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::none(),
+            &mut sink,
+        )
+        .expect("a policy");
+
+        let outcome = consult(
+            &mut policy,
+            &mut chat,
+            "an-advisor-model",
+            &[Message::user("fix the bug")],
+            "which file first?",
+        );
+
+        assert!(
+            matches!(outcome, Err(AdviceError::NotServed)),
+            "the advisor was not answered as not served"
+        );
+        assert!(
+            scripted::asked().is_empty(),
+            "a request was sent to an advisor nothing serves: {:?}",
+            scripted::asked()
         );
     }
 }

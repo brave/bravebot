@@ -892,6 +892,12 @@ impl Session {
         if self.files.is_some() || self.peek.is_some() {
             return crate::files_mode::columns(columns);
         }
+        self.ordinary_panel_columns(columns)
+    }
+
+    /// The columns the ordinary state of the info panel takes on a frame `columns` wide, whether or not
+    /// the files or peek state is open over it: the state the panel returns to when that one ends.
+    pub fn ordinary_panel_columns(&self, columns: u16) -> u16 {
         crate::panel::clamped(self.panel_width, columns)
     }
 
@@ -1027,6 +1033,28 @@ impl Session {
     /// End the drag and keep the width it reached for the next session.
     pub fn end_panel_drag(&mut self) {
         self.panel_drag = false;
+        if self.persist {
+            bravebot_session::store::save_panel_width(self.panel_width);
+        }
+    }
+
+    /// Set the panel width from `/panel width <cols>`, clamped to `PANEL-6` bounds, and keep it
+    /// for the next session when persisting.
+    pub fn set_panel_width(&mut self, requested: u16) {
+        let columns = self.laid.columns;
+        self.panel_width = if columns > 0 {
+            crate::panel::clamped(requested, columns)
+        } else {
+            requested.max(crate::panel::NARROWEST_PANEL)
+        };
+        if self.persist {
+            bravebot_session::store::save_panel_width(self.panel_width);
+        }
+    }
+
+    /// Reset the panel width to the default and keep it for the next session when persisting.
+    pub fn reset_panel_width(&mut self) {
+        self.panel_width = crate::panel::WIDTH;
         if self.persist {
             bravebot_session::store::save_panel_width(self.panel_width);
         }
