@@ -92,14 +92,17 @@ or Bedrock route is refused per call in driver-worded text without stopping unre
 ### IMAGEGEN-6: reach check and per-call approval showing model, host, and destination path
 
 The destination path is validated through `path_argument` and `workspace.resolve` before asking the
-person ([TRUST-10](../trust-map.md#TRUST-10)). The call always asks the person with a
-`WriteRequest` (`untrusted: true`, `may_always: false`, `may_edit: false`) showing the configured
-model, endpoint host, destination path, and whether an existing file will be overwritten. The
-approval is bound to the path's `Prepared` stamp and a single-use `file_write` endorsement
-([WRITE-3](write-file.md#WRITE-3)). A decline sends no HTTP request and leaves the destination
-untouched.
+person ([TRUST-10](../trust-map.md#TRUST-10)). The call presents a `WriteRequest`
+(`untrusted: true`, `may_always: false`, `may_edit: false`) showing the configured model, endpoint
+host, destination path, and whether an existing file will be overwritten. Because the write is
+untrusted, Ask, Accept Edits, Auto, and Accept Runs ask the person per call; Plan refuses the write
+without asking ([MODE-3](../permission-modes.md#MODE-3)); Bypass approves it unasked
+([MODE-4](../permission-modes.md#MODE-4)). The approval is bound to the path's `Prepared` stamp and
+a single-use `file_write` endorsement ([WRITE-3](write-file.md#WRITE-3)). A decline sends no HTTP
+request and leaves the destination untouched.
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_checks_reach_prompts_with_model_host_path_and_respects_decline`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_asks_person_in_accept_edits_auto_and_accept_runs`
 
 <a id="IMAGEGEN-7"></a>
 ### IMAGEGEN-7: POST to `/images/generations` through egress and atomic staged write bounded by cap

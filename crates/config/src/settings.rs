@@ -171,6 +171,9 @@ const RETENTION_KEY: &str = "retentionDays";
 /// reads both spell it here.
 pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 
+/// The top-level key naming the model used by `image_generate`.
+pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -224,7 +227,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     ("advisorModel", Entitled::OwnOrNamed),
     // The model it names is sent image generation prompts, which makes it a destination, and a
     // checkout cannot choose one.
-    ("imageModel", Entitled::OwnOrNamed),
+    (IMAGE_MODEL_KEY, Entitled::OwnOrNamed),
     // The model it names is sent the whole conversation once the primary fails, which makes it a
     // destination, and a checkout cannot choose one.
     ("fallbackModel", Entitled::OwnOrNamed),
@@ -618,7 +621,7 @@ const READ_KEYS: &[&str] = &[
     "env",
     "fallbackModel",
     crate::git_identities::BLOCK,
-    "imageModel",
+    IMAGE_MODEL_KEY,
     "keybindings",
     "language",
     "limit",
@@ -2232,7 +2235,7 @@ impl Settings {
         settings.permissions = permission_lists(root);
         settings.model = word(root, "model");
         settings.advisor_model = word(root, "advisorModel");
-        settings.image_model = word(root, "imageModel");
+        settings.image_model = word(root, IMAGE_MODEL_KEY);
         settings.fallback_model = word(root, "fallbackModel");
         settings.summary_model = word(root, "summaryModel");
         settings.plan_model = word(root, "planModel");
@@ -3385,7 +3388,7 @@ impl Settings {
             .then_some("model")
             .into_iter()
             .chain(self.advisor_model.is_some().then_some("advisorModel"))
-            .chain(self.image_model.is_some().then_some("imageModel"))
+            .chain(self.image_model.is_some().then_some(IMAGE_MODEL_KEY))
             .chain(self.fallback_model.is_some().then_some("fallbackModel"))
             .chain(self.summary_model.is_some().then_some("summaryModel"))
             .chain(self.plan_model.is_some().then_some("planModel"))

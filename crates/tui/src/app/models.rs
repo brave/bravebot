@@ -989,55 +989,37 @@ fn listed_image_models_in_the_background(
     receive
 }
 
+/// Describe why [`bravebot_config::import::Destination`] could not be opened or written.
+fn image_model_settings_unwritable(why: bravebot_config::import::Unwritable) -> String {
+    match why {
+        bravebot_config::import::Unwritable::NotADocument => {
+            t!(session_image_model_settings_not_document).to_string()
+        }
+        bravebot_config::import::Unwritable::TooLarge => {
+            t!(session_image_model_settings_too_large).to_string()
+        }
+        bravebot_config::import::Unwritable::Changed => {
+            t!(session_image_model_settings_changed).to_string()
+        }
+    }
+}
+
 /// Write or remove `"imageModel"` in `path` (`~/.bravebot/settings.json`), preserving every other
-/// top-level key and writing atomically through `bravebot_agent::home::write_file`.
+/// top-level key and writing atomically through `bravebot_agent::accounts::write_settings`.
 pub(super) fn persist_image_model_to_file(
     path: &std::path::Path,
     model: Option<&str>,
 ) -> Result<(), String> {
-    let mut map = match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(serde_json::Value::Object(obj)) => obj,
-            Ok(_) => return Err(t!(session_image_model_settings_not_object).to_string()),
-            Err(err) => {
-                return Err(t!(
-                    session_image_model_settings_parse_failed,
-                    error = err.to_string()
-                ));
-            }
-        },
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(err) => {
-            return Err(t!(
-                session_image_model_settings_read_failed,
-                error = err.to_string()
-            ));
+    let mut destination = bravebot_config::import::Destination::open(path)
+        .map_err(image_model_settings_unwritable)?;
+    destination.set_image_model(model);
+    bravebot_agent::accounts::write_settings(&destination).map_err(|err| match err {
+        bravebot_agent::accounts::SettingsNotWritten::Unwritable(why) => {
+            image_model_settings_unwritable(why)
         }
-    };
-    match model {
-        Some(name) => {
-            map.insert(
-                "imageModel".to_string(),
-                serde_json::Value::String(name.to_string()),
-            );
+        bravebot_agent::accounts::SettingsNotWritten::Refused(error) => {
+            t!(session_image_model_settings_write_failed, error = error)
         }
-        None => {
-            map.remove("imageModel");
-        }
-    }
-    let mut encoded =
-        serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|err| {
-            t!(
-                session_image_model_settings_serialize_failed,
-                error = err.to_string()
-            )
-        })?;
-    encoded.push('\n');
-    bravebot_agent::home::write_file(path, encoded.as_bytes()).map_err(|err| {
-        t!(
-            session_image_model_settings_write_failed,
-            error = err.to_string()
-        )
     })
 }
 
