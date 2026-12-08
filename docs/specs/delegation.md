@@ -1276,6 +1276,19 @@ thing: on the gateway stand-in, the delegates of one call write one prefix betwe
 prefix is no larger than the parent's. It does not show what the shared prefix saves in tokens on
 Anthropic or Bedrock, which needs a bench run with a credential for each.
 
+A bench run on 2026-12-08 (bravebot 0.25.0, Sonnet 5.5 on Bedrock and through Brave's gateway, five
+repeats, [the token-bench README](../../contrib/token-bench/README.md#known-limits)) recorded these
+requests. A delegate's first request read 12,750 to 12,772 tokens and wrote 1,195 to 1,342 for its
+brief and task in every repeat but the first. In repeat 0 of `delegate_serial` and `delegate_fanout`
+the first delegate's first request read nothing and wrote about 14,000 tokens on both routes, 0 to
+2 ms after the previous request, although the parent's first request had read 10,198 to 10,231
+tokens of the tools entry. The three other delegates of `delegate_fanout` read 12,765 of it in that
+repeat. A delegate's cached prefix was 12,765 to 12,772 tokens against the parent's 12,751 to 12,768,
+so the figures do not show that the delegate read the parent's entry rather than an entry an earlier
+delegate wrote. Each of the four delegates of `delegate_fanout` wrote its own 1,195 to 1,274 tokens of
+brief. The cause of the miss in repeat 0 is not found, and no run was made without the wait for the
+first request, so whether the wait is needed is not settled.
+
 **The known limits stay.** Delegates of separate calls that run one after the other need no wait:
 the earlier call's first request has returned, so a later delegate reads the prefix it wrote for as
 long as the entry lives. A delegate of a later call does not wait for an earlier call's delegates,

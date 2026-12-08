@@ -518,16 +518,38 @@ The benchmark controls these, and each can change a result:
   fresh tokens against 6 on the native route, because a `tool` message cannot carry a mark, and the
   turn after the first answer writes the whole conversation once (1,813 to 1,995 tokens against 181).
   The measurement and what was tried are in #4524.
-- Whether delegates show the same route difference is not measured. Measuring it needs a
-  credential for each route, which the change that added the scenarios did not have, so the
-  comparison of `delegate_fanout`, `delegate_serial` and `delegate_nested` with the 30% of `multi_turn`
-  is open and #4603 tracks it. It is not known whether the gap for delegates is the same, larger or smaller. The
-  config and the report for it are in place (see [Comparing two routes](#comparing-two-routes)). To
-  measure it, run `multi_turn` and the three delegate scenarios on a native route and an
-  OpenAI-compatible route of the same model, at least five repeats, and read the route comparison
-  lines: each delegate scenario is reported as larger than, smaller than or about the same as the
-  `multi_turn` gap of the same pair. Compare the delegate figures across tools only after checking that
-  each tool's totals include its sub-agents.
+- Delegates show a smaller route difference than `multi_turn`. Measured on 2026-12-08 with bravebot
+  0.25.0 (`b86044dd9`), `--safe`, five repeats of `multi_turn`, `delegate_fanout`, `delegate_serial` and
+  `delegate_nested`, every repeat solved. The native route was Sonnet 5.5 on Bedrock
+  (`anthropic.claude-sonnet-5-5`, through an application inference profile) and the OpenAI-compatible
+  route was Brave's gateway with `claude-3-sonnet`, which Brave's roster lists as "Claude 5.5 Sonnet".
+  Median cost units, Brave against Bedrock:
+
+  | Scenario | Bedrock | Brave gateway | Brave against Bedrock |
+  |---|---|---|---|
+  | `multi_turn` | 13,590 | 20,820 | +53% |
+  | `delegate_fanout` | 39,705 | 38,018 | -4% |
+  | `delegate_serial` | 44,550 | 42,705 | -4% |
+  | `delegate_nested` | 21,552 | 23,139 | +7% |
+
+  The report calls each delegate gap smaller than the `multi_turn` gap. The `multi_turn` gap is +53%
+  on this pair, which is not comparable with the figures of #4524 above (+30% before its change, +4% and
+  +5% after it) because the pair and the build differ, so the delegate gaps are read against +53%. In `multi_turn` the
+  Bedrock turns after the first read 14,582 prompt tokens and write 181 to 537, and the gateway turns
+  read 12,946 and write 1,814 to 2,167, so the gateway pays the write price for about 1,600 tokens of
+  the conversation on every turn and Bedrock reads them. The delegate scenarios are dominated by
+  prefix reads that are the same on both routes (a delegate's first request read 12,750 to 12,772 of the
+  parent's prefix on both), and the gateway's delegate requests that continue after a tool result
+  write nothing and send those tokens fresh, which costs 1.0 against 1.25 for a write.
+
+  This is one model pair and five repeats, so each figure is a median of five runs. The two routes
+  are the same model by name only: the Brave roster lists `claude-3-sonnet` as "Claude 5.5 Sonnet",
+  and the rows do not record the model that replied. Repeat 0 of each delegate scenario wrote more than
+  the later repeats on both routes (the first delegate's first request read nothing and wrote the
+  whole prefix of about 14,000 tokens in `delegate_serial` and `delegate_fanout`), which the medians
+  hide. Results from builds before #4759, which made the tools and prompt entries one-hour entries,
+  are not comparable. Compare the delegate figures across tools only after checking that each tool's
+  totals include its sub-agents.
 - Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
   (`bravebot-openrouter`, `bravebot-openrouter-gpt` and `bravebot-openrouter-gemini` in the example
   config). The five turns are read as "cache hit", the share of prompt tokens read from the cache:
