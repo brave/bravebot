@@ -2375,8 +2375,9 @@ def field_preparation_checks():
 
 
 def exit_status_checks():
-    """What the script itself exits with when a by-construction bracket names a file, run through
-    the scripts as a person runs them, since the status is what `make check-spec` reads."""
+    """What the script itself exits with when a by-construction bracket names a file, or a source
+    under crates is a link, run through the scripts as a person runs them, since the status is what
+    `make check-spec` reads."""
     checks = []
     for name, paths, create, wanted in (
         ("a bracket naming a missing test file fails the run", ("ui/scripts/missing.test.mjs",), (), 1),
@@ -2410,6 +2411,24 @@ def exit_status_checks():
             )
 
         checks.append((name, bool(in_fixture(broken, ask))))
+
+    def linked(root):
+        build_incremental(root)
+        (root / "crates" / "demo" / "src" / "linked.rs").symlink_to(root / "crates" / "demo" / "src" / "lib.rs")
+
+    def ask_linked():
+        done = run_script("check-spec.py", "--mechanical-only", "--json")
+        found = [f for f in json.loads(done.stdout)["findings"] if f["kind"] == "source-identity"]
+        return (
+            done.returncode == 1
+            and len(found) == 1
+            and found[0]["severity"] == "error"
+            and "crates/demo/src/linked.rs" in found[0]["summary"]
+        )
+
+    checks.append(
+        ("a source file under crates that is a link fails the run with a source-identity error", bool(in_fixture(linked, ask_linked)))
+    )
     return checks
 
 
@@ -3423,7 +3442,7 @@ def main():
         + [(c, "a prompt did not carry the uses of a guarded field") for c in in_fixture(build_incremental, field_preparation_checks)]
         + [(c, "the field scanner read the text differently") for c in field_scanner_checks()]
         + [(c, "a struct pattern was read as a literal, or a literal as a pattern") for c in field_binding_checks()]
-        + [(c, "the run did not exit as a bracket naming a file requires") for c in exit_status_checks()]
+        + [(c, "the run did not exit as a bracket naming a file or a linked source requires") for c in exit_status_checks()]
     )
     for (name, held), why in repeated:
         note(name, held, why)
