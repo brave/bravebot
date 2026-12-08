@@ -2637,34 +2637,36 @@ impl Config {
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
         let name = self.model_named(name);
-        // A deny may name the asked name, the map key or the sent id. An allow may name only the
-        // sent id: the key is the person's own settings. An account model is still both spellings
+        // The lists answer for the service [`Config::serves`] selects. Bedrock is asked before a
+        // gateway, so a bare name that both offer is matched by the Bedrock id, not by a gateway
+        // alias that shares the key. On a gateway route a deny may name the asked name, the map key or
+        // the sent id, and an allow may name only the sent id. An account model is both spellings
         // for either list, `chatgpt/gpt-5` and the `gpt-5` the account is sent.
-        let Some(route) = self.provider_for(&name) else {
-            return match self.chatgpt_model(&name).or_else(|| self.xai_model(&name)) {
-                Some(wire) => self.managed_refusal_of(&[&name, wire]),
-                None => self.managed_refusal_of(&[&name]),
-            };
-        };
-        let qualified_key = format!("{}/{}", route.provider.id, route.key);
-        let qualified_sent = format!("{}/{}", route.provider.id, route.sent);
-        // The machine-level layer answers first, since it names a file somebody can act on.
-        self.managed_refusal(
-            &[
-                &name,
-                route.sent.as_ref(),
-                route.key.as_ref(),
-                &qualified_key,
-                &qualified_sent,
-            ],
-            &[route.sent.as_ref(), &qualified_sent],
-        )
-        .or_else(|| {
-            route
-                .provider
-                .retrieves(route.sent.as_ref())
-                .then_some((None, managed::ModelRefusal::Retrieves))
-        })
+        match self.serves(&name) {
+            Serves::Gateway(route) => {
+                let qualified_key = format!("{}/{}", route.provider.id, route.key);
+                let qualified_sent = format!("{}/{}", route.provider.id, route.sent);
+                // The machine-level layer answers first, since it names a file somebody can act on.
+                self.managed_refusal(
+                    &[
+                        &name,
+                        route.sent.as_ref(),
+                        route.key.as_ref(),
+                        &qualified_key,
+                        &qualified_sent,
+                    ],
+                    &[route.sent.as_ref(), &qualified_sent],
+                )
+                .or_else(|| {
+                    route
+                        .provider
+                        .retrieves(route.sent.as_ref())
+                        .then_some((None, managed::ModelRefusal::Retrieves))
+                })
+            }
+            Serves::Chatgpt(wire) | Serves::Xai(wire) => self.managed_refusal_of(&[&name, wire]),
+            Serves::Bedrock(_) | Serves::Aichat => self.managed_refusal_of(&[&name]),
+        }
     }
 
     /// [`Models::refuses_any`] for `spellings`, with the file that refused as a path that is there.
@@ -5956,6 +5958,99 @@ mod tests {
             Some(ModelRefusal::Denied)
         );
         assert_eq!(denied_key.model_refused("openrouter/gpt-4o"), None);
+    }
+
+    /// BACKEND-48: a bare name Bedrock serves is matched by that name, including where a gateway
+    /// lists the same key and sends another id.
+    ///
+    /// [`Config::serves`] asks Bedrock first, and the request carries the Bedrock id. Matching the
+    /// gateway route instead lets an allow of that id miss, lets an allow of the sent id permit the
+    /// Bedrock request, and lets a deny of the sent id refuse it. The gateway's qualified spelling
+    /// stays that route: an allow of the key does not permit it, and a deny of the key does. A sent
+    /// id that searches the web does not refuse the Bedrock name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_bedrock_name_a_gateway_alias_shares_is_matched_as_the_name_bedrock_is_sent() {
+        let settings = Settings::parse(
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "test-token"},
+                "models": {"opus-arn": {"modelID": "gpt-4o"}}}}}"#,
+        );
+        let resolved = |file: &str, list: &str| {
+            let managed = managed::scratch(file, &format!(r#"{{"models": {{{list}}}}}"#));
+            resolved_under(&managed, &settings, bedrock_alias_env, complete_env)
+                .expect("configured")
+        };
+        let allow_bedrock = resolved("bedrock-alias-allow-arn", r#""allow": ["opus-arn"]"#);
+        assert!(matches!(
+            allow_bedrock.serves("opus-arn"),
+            Serves::Bedrock(_)
+        ));
+        assert!(matches!(
+            allow_bedrock.serves("openrouter/opus-arn"),
+            Serves::Gateway(_)
+        ));
+        for asked in ["opus-arn", "opus"] {
+            assert_eq!(
+                allow_bedrock.model_refused(asked),
+                None,
+                "allow opus-arn, asked {asked}"
+            );
+        }
+        assert_eq!(
+            allow_bedrock
+                .model_refused("openrouter/opus-arn")
+                .map(|(_, why)| why),
+            Some(ModelRefusal::NotAllowed)
+        );
+
+        let allow_sent = resolved("bedrock-alias-allow-sent", r#""allow": ["gpt-4o"]"#);
+        assert_eq!(
+            allow_sent.model_refused("opus-arn").map(|(_, why)| why),
+            Some(ModelRefusal::NotAllowed)
+        );
+        assert_eq!(allow_sent.model_refused("openrouter/opus-arn"), None);
+
+        let deny_sent = resolved("bedrock-alias-deny-sent", r#""deny": ["gpt-4o"]"#);
+        assert_eq!(deny_sent.model_refused("opus-arn"), None);
+        assert_eq!(
+            deny_sent
+                .model_refused("openrouter/opus-arn")
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied)
+        );
+
+        let deny_key = resolved("bedrock-alias-deny-key", r#""deny": ["opus-arn"]"#);
+        for asked in ["opus-arn", "openrouter/opus-arn"] {
+            assert_eq!(
+                deny_key.model_refused(asked).map(|(_, why)| why),
+                Some(ModelRefusal::Denied),
+                "deny opus-arn, asked {asked}"
+            );
+        }
+
+        let searching = Settings::parse(
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "test-token"},
+                "models": {"opus-arn": {"modelID": "gpt-4o-search-preview"}}}}}"#,
+        );
+        let managed = managed::scratch("bedrock-alias-search", r#"{}"#);
+        let config = resolved_under(&managed, &searching, bedrock_alias_env, complete_env)
+            .expect("configured");
+        assert_eq!(config.model_refused("opus-arn"), None);
+        assert_eq!(
+            config
+                .model_refused("openrouter/opus-arn")
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Retrieves)
+        );
+    }
+
+    fn bedrock_alias_env(name: &str) -> Option<String> {
+        match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            _ => None,
+        }
     }
 
     /// BACKEND-48: an account model is asked for as `chatgpt/gpt-5` or `xai/grok-4.5` and sent to the

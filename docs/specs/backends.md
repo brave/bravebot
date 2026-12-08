@@ -4225,7 +4225,12 @@ for the model. Where they differ, an entry `mine` that sends `gpt-4o` is refused
 or `openrouter/gpt-4o` only. A deny of `mine` does not refuse a request that asks for `gpt-4o`
 and does not select `mine`. A deny of the map key refuses the alias even where the allow list
 names the sent id. A name that is not a configured key is not that entry
-([BACKEND-76](#BACKEND-76)). A ChatGPT or xAI account model has two spellings in the
+([BACKEND-76](#BACKEND-76)). The spellings are those of the service that answers the name
+([BACKEND-3](#BACKEND-3)). Bedrock is asked before a gateway, so a bare name Bedrock offers is
+matched by that name alone, including where a gateway lists the same key and sends a different id.
+An allow entry that names only that sent id does not permit the Bedrock request, and a deny of the
+sent id does not refuse it. The gateway's qualified spelling is still matched as the gateway route.
+A ChatGPT or xAI account model has two spellings in the
 same way, `chatgpt/gpt-5` and the `gpt-5` the account is sent, or `xai/grok-4.5` and `grok-4.5`, and
 an entry naming either one answers for it likewise.
 
@@ -4254,6 +4259,7 @@ models, and the goal judge.
 `verified-by: bravebot_config::lib::a_managed_layer_silent_on_models_refuses_none`
 `verified-by: bravebot_config::lib::a_gateway_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_config::lib::a_sent_id_that_differs_from_the_key_is_matched_by_either_qualified_spelling`
+`verified-by: bravebot_config::lib::a_bedrock_name_a_gateway_alias_shares_is_matched_as_the_name_bedrock_is_sent`
 `verified-by: bravebot_config::lib::an_account_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_agent::backend::a_model_the_managed_layer_refuses_is_served_by_nothing`
 `verified-by: bravebot_agent::backend::a_pick_the_managed_layer_refuses_is_set_aside_with_the_file_that_refused_it`
