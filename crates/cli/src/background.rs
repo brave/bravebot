@@ -452,8 +452,52 @@ fn attach_answered(answer: Option<&str>, name: &str) -> Result<(), String> {
     }
 }
 
+/// How long a session has to answer an attach, from before the secret is sent until a whole first
+/// line has come back (BG-9). It is the wait `reply` allows for its answer.
+#[cfg(unix)]
+const ATTACH_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Read the first line a session answers an attach with, which has to be whole by `deadline`, and
+/// say what it comes to. `Ok` is the session taking the terminal, and from then on a read of its
+/// output waits at most `ATTACH_POLL`.
+///
+/// A failure to read the answer without waiting, or to move the wait to `ATTACH_POLL`, is a failure to
+/// attach: the terminal is never left waiting with no bound, and never attached under a stream in a
+/// mode the handshake chose. macOS refuses to set a wait on a socket the session already closed, so
+/// a session that answers `ok` and ends at once can fail an attach this way.
+#[cfg(unix)]
+fn hear_the_attach_answer<S: std::io::Read + crate::host::Waits>(
+    from: &mut std::io::BufReader<S>,
+    name: &str,
+    deadline: std::time::Instant,
+) -> Result<(), String> {
+    use crate::host::{Heard, line_before};
+    let unreachable = |problem: std::io::Error| {
+        t!(
+            attach_unreachable,
+            name = name.to_string(),
+            problem = problem
+        )
+        .to_string()
+    };
+    match line_before(from, deadline).map_err(unreachable)? {
+        Heard::Line(line) => attach_answered(Some(&line), name)?,
+        Heard::Closed => attach_answered(None, name)?,
+        Heard::TimedOut => return Err(t!(attach_not_answered, name = name.to_string()).to_string()),
+    }
+    from.get_ref()
+        .limit_wait(Some(ATTACH_POLL))
+        .map_err(unreachable)
+}
+
 #[cfg(unix)]
 fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
+    talk_within(roster, seen, ATTACH_ANSWER_WITHIN)
+}
+
+/// [`talk`], where the session has `answer_within` to answer the attach.
+#[cfg(unix)]
+fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> ExitCode {
     use std::io::{BufRead, BufReader};
 
     let name = shown(&seen.job.name);
@@ -473,6 +517,10 @@ fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
     let Some(token) = roster.attach_token(&seen.job.id) else {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     };
+    // The deadline for the answer is counted from here, before the secret is sent. It bounds the
+    // read of the answer and not the write. A deadline too far off to represent is no time at all.
+    let now = std::time::Instant::now();
+    let deadline = now.checked_add(answer_within).unwrap_or(now);
     if writeln!(stream, "{token}\nattach").is_err() {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     }
@@ -480,13 +528,9 @@ fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     };
     let mut from = BufReader::new(listening);
-    if let Err(told) = attach_answered(crate::host::bounded_line(&mut from).as_deref(), &name) {
+    if let Err(told) = hear_the_attach_answer(&mut from, &name, deadline) {
         return fail(Ending::Failed, told);
     }
-    // From here the read of the session's output waits at most `ATTACH_POLL` and then looks at
-    // whether the person's input has ended. macOS refuses this for a socket the session already
-    // closed, and a read of that ends at once.
-    from.get_ref().set_read_timeout(Some(ATTACH_POLL)).ok();
     eprintln!("{}", t!(attach_joined, name = name.clone()));
     eprintln!("{}", mode_line(seen.job.mode));
 
@@ -1180,6 +1224,436 @@ mod tests {
             let screen_row = bravebot_tui::sessions_screen::Row::of(task.clone());
             assert_eq!(row.name, screen_row.title, "the name");
             assert_eq!(row.id, screen_row.task.id);
+        }
+    }
+}
+
+/// BG-9: the first line a session answers an attach with has to be whole by one deadline.
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod the_attach_answer {
+    use super::*;
+    use crate::host::Waits;
+    use std::cell::RefCell;
+    use std::io::{BufReader, Cursor, ErrorKind, Read};
+    use std::os::unix::net::UnixStream;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    /// What was done to a [`Scripted`] stream, which the test reads after the call.
+    #[derive(Default)]
+    struct Wire {
+        /// Every wait asked for, in order, including the ones that were refused.
+        asked: Vec<Option<Duration>>,
+        /// The wait a read is bounded by now.
+        wait: Option<Duration>,
+        polling: bool,
+        /// A read had nothing to return and no wait to bound it, which on a socket never returns.
+        read_unbounded: bool,
+    }
+
+    /// A stream with its answer written, open or ended after it, that refuses the waits `refuses`
+    /// names and never blocks: a read with nothing to return fails at once, and the wire says
+    /// whether a real one would have had no bound.
+    struct Scripted {
+        unread: Cursor<Vec<u8>>,
+        open: bool,
+        refuses: fn(Option<Duration>) -> bool,
+        /// Whether a move into (`true`) or out of (`false`) reading without waiting is refused.
+        refuses_polling: fn(bool) -> bool,
+        wire: Rc<RefCell<Wire>>,
+    }
+
+    fn scripted(
+        written: &str,
+        open: bool,
+        refuses: fn(Option<Duration>) -> bool,
+    ) -> (BufReader<Scripted>, Rc<RefCell<Wire>>) {
+        scripted_polling(written, open, refuses, |_| false)
+    }
+
+    fn scripted_polling(
+        written: &str,
+        open: bool,
+        refuses: fn(Option<Duration>) -> bool,
+        refuses_polling: fn(bool) -> bool,
+    ) -> (BufReader<Scripted>, Rc<RefCell<Wire>>) {
+        let wire = Rc::new(RefCell::new(Wire::default()));
+        let stream = Scripted {
+            unread: Cursor::new(written.as_bytes().to_vec()),
+            open,
+            refuses,
+            refuses_polling,
+            wire: Rc::clone(&wire),
+        };
+        (BufReader::new(stream), wire)
+    }
+
+    fn refused() -> std::io::Error {
+        std::io::Error::new(ErrorKind::InvalidInput, "the wait was refused")
+    }
+
+    fn mode_refused() -> std::io::Error {
+        std::io::Error::new(ErrorKind::PermissionDenied, "the mode was refused")
+    }
+
+    impl Read for Scripted {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.unread.read(into)?;
+            if read > 0 || !self.open {
+                return Ok(read);
+            }
+            let mut wire = self.wire.borrow_mut();
+            if wire.polling {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            wire.read_unbounded |= wire.wait.is_none();
+            Err(ErrorKind::TimedOut.into())
+        }
+    }
+
+    impl Waits for Scripted {
+        fn limit_wait(&self, wait: Option<Duration>) -> std::io::Result<()> {
+            let mut wire = self.wire.borrow_mut();
+            wire.asked.push(wait);
+            if (self.refuses)(wait) {
+                return Err(refused());
+            }
+            wire.wait = wait;
+            Ok(())
+        }
+
+        fn set_polling(&self, polling: bool) -> std::io::Result<()> {
+            if (self.refuses_polling)(polling) {
+                return Err(mode_refused());
+            }
+            self.wire.borrow_mut().polling = polling;
+            Ok(())
+        }
+    }
+
+    /// Refuses no wait.
+    fn none(_: Option<Duration>) -> bool {
+        false
+    }
+
+    /// Refuses the move to the wait attached traffic runs under.
+    fn the_poll_wait(wait: Option<Duration>) -> bool {
+        wait == Some(ATTACH_POLL)
+    }
+
+    /// Refuses every wait, as macOS does for a socket the session closed.
+    fn every_wait(_: Option<Duration>) -> bool {
+        true
+    }
+
+    /// Refuses the move into reading without waiting.
+    fn entering_polling(polling: bool) -> bool {
+        polling
+    }
+
+    /// Refuses the move back to waiting.
+    fn leaving_polling(polling: bool) -> bool {
+        !polling
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// How long a test waits for the handshake to end before it closes the peer and fails.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    /// Runs the handshake on a thread of its own, so a read that is never bounded fails the test
+    /// at `WATCHDOG` and not by hanging. The result comes with the instant the handshake ended, and
+    /// is `None` where it did not end in time. The caller closes the peer before it asserts, which
+    /// ends a read that is still waiting.
+    fn heard_on_a_thread(
+        from: BufReader<UnixStream>,
+        deadline: Instant,
+    ) -> Option<(Result<(), String>, Instant)> {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut from = from;
+            let told = hear_the_attach_answer(&mut from, "build", deadline);
+            done.send((told, Instant::now())).ok();
+        });
+        ended.recv_timeout(WATCHDOG).ok()
+    }
+
+    fn not_answered() -> String {
+        t!(attach_not_answered, name = "build".to_string()).to_string()
+    }
+
+    fn not_running() -> String {
+        t!(attach_not_running, name = "build".to_string()).to_string()
+    }
+
+    fn unreachable() -> String {
+        t!(
+            attach_unreachable,
+            name = "build".to_string(),
+            problem = refused()
+        )
+        .to_string()
+    }
+
+    /// BG-9: a session that accepts the attach and never answers fails it at the deadline with the
+    /// sentence that names the session and says it did not answer, and not with the sentence for a
+    /// session that is not running, which the roster contradicts.
+    ///
+    /// It rejects a read with no bound (the test would not end) and one that reports the silence as
+    /// `attach_not_running`.
+    #[test]
+    fn a_session_that_never_answers_fails_the_attach_at_the_deadline() {
+        let (client, session) = UnixStream::pair().expect("a pair");
+        let from = BufReader::new(client);
+        let started = Instant::now();
+        let heard = heard_on_a_thread(from, started + Duration::from_millis(300));
+        drop(session);
+        let (told, ended) = heard.expect("the handshake ended with no answer from the peer");
+        let told = told.expect_err("no answer is a failed attach");
+        let took = ended.duration_since(started);
+        assert_eq!(told, not_answered());
+        assert!(told.contains("build"), "{told}");
+        assert_ne!(told, not_running());
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// BG-9: a session that sends a byte at a time and never a newline fails the attach at the same
+    /// deadline as one that sends nothing, so the deadline is of the whole line and not of each read.
+    ///
+    /// It rejects a timeout that restarts with every byte, which the writer outruns until the 64 KiB
+    /// bound or its own end, long after the deadline.
+    #[test]
+    fn a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline() {
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let stop = Arc::new(AtomicBool::new(false));
+        let trickle = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                for _ in 0..100 {
+                    if stop.load(Ordering::Relaxed) || session.write_all(b"o").is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                session
+            })
+        };
+        let from = BufReader::new(client);
+        let started = Instant::now();
+        let heard = heard_on_a_thread(from, started + Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+        let session = trickle.join().expect("the writer ended");
+        drop(session);
+        let (told, ended) = heard.expect("the handshake ended while bytes kept arriving");
+        let took = ended.duration_since(started);
+        assert_eq!(told, Err(not_answered()));
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(
+            took < Duration::from_millis(1500),
+            "the deadline restarted with the bytes: {took:?}"
+        );
+    }
+
+    /// BG-9: a session that ends without answering is a session that is not running, whatever the
+    /// socket does when asked for a wait. macOS refuses the wait on a closed peer, and the answer is
+    /// still `attach_not_running`.
+    ///
+    /// It rejects reporting the refused wait as the session being unreachable, and treating the end
+    /// of the stream as the deadline passing.
+    #[test]
+    fn a_session_that_closes_without_answering_is_not_running() {
+        let (client, session) = UnixStream::pair().expect("a pair");
+        drop(session);
+        let mut from = BufReader::new(client);
+        let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+        assert_eq!(told, Err(not_running()));
+
+        let (mut from, wire) = scripted("", false, every_wait);
+        let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+        assert_eq!(told, Err(not_running()));
+        assert!(!wire.borrow().read_unbounded);
+    }
+
+    /// BG-9: where the stream cannot be changed to read without waiting, or cannot be changed back
+    /// to waiting afterwards, the attach fails as unreachable with the problem.
+    /// The stream is not reported as a session that is not running, because it was not seen to end.
+    ///
+    /// It rejects reading a failure to change the stream's mode as the end of the stream, which would
+    /// tell the person the session is not running when nothing showed it.
+    #[test]
+    fn a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable() {
+        for refuses_polling in [entering_polling, leaving_polling] {
+            let (mut from, wire) = scripted_polling("", false, every_wait, refuses_polling);
+            let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+            let told = told.expect_err("a mode that cannot be changed is a failed attach");
+            assert_ne!(told, not_running());
+            assert_eq!(
+                told,
+                t!(
+                    attach_unreachable,
+                    name = "build".to_string(),
+                    problem = mode_refused()
+                )
+                .to_string()
+            );
+            assert!(!wire.borrow().read_unbounded);
+        }
+    }
+
+    /// BG-9: a stream that cannot be made to return at once fails the attach, naming the problem,
+    /// and no read is made that a silent session could hold for ever.
+    ///
+    /// It rejects ignoring the failure of the change of mode, which reads with whatever mode the
+    /// socket had.
+    #[test]
+    fn a_stream_that_cannot_be_read_without_waiting_fails_the_attach_and_makes_no_read() {
+        let (mut from, wire) = scripted_polling("", true, none, entering_polling);
+        let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+        assert_eq!(
+            told,
+            Err(t!(
+                attach_unreachable,
+                name = "build".to_string(),
+                problem = mode_refused()
+            )
+            .to_string())
+        );
+        let wire = wire.borrow();
+        assert!(!wire.read_unbounded, "a read had no bound");
+        assert!(wire.wait.is_none(), "{:?}", wire.wait);
+        assert!(wire.asked.is_empty(), "{:?}", wire.asked);
+    }
+
+    /// BG-9: a session that answered `ok` and whose wait cannot then be moved to the one attached
+    /// traffic runs under fails the attach. The terminal is not joined with no read timeout set,
+    /// which would leave its look at its own input waiting on a silent session.
+    ///
+    /// It rejects ignoring the failure to install the poll wait, which joins with no wait on the
+    /// socket.
+    #[test]
+    fn a_wait_that_cannot_be_moved_after_ok_fails_the_attach() {
+        let (mut from, wire) = scripted("ok\n", true, the_poll_wait);
+        let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+        assert_eq!(told, Err(unreachable()));
+        let wire = wire.borrow();
+        assert_eq!(wire.asked.last(), Some(&Some(ATTACH_POLL)));
+        assert!(!wire.read_unbounded);
+    }
+
+    /// BG-9: where macOS refuses every wait, a session that answered `ok` and closed fails the
+    /// attach as unreachable, with the answer read from what it had already sent.
+    #[test]
+    fn a_session_that_answers_ok_and_closes_fails_where_no_wait_can_be_set() {
+        let (mut from, wire) = scripted("ok\n", false, every_wait);
+        let told = hear_the_attach_answer(&mut from, "build", Instant::now() + LONG);
+        assert_eq!(told, Err(unreachable()));
+        assert!(!wire.borrow().read_unbounded);
+    }
+
+    /// BG-9: after `ok` the only wait set is the one attached traffic polls with, so a session idle
+    /// for longer than the deadline is not cut off by it.
+    ///
+    /// It rejects installing no wait after `ok`, which would stop the terminal looking at its own
+    /// input, and a wait other than the poll.
+    #[test]
+    fn after_ok_the_only_wait_left_is_the_poll_and_idle_time_is_not_bounded_by_the_deadline() {
+        let (mut from, wire) = scripted("ok\n", true, none);
+        assert_eq!(
+            hear_the_attach_answer(&mut from, "build", Instant::now() + LONG),
+            Ok(())
+        );
+        {
+            let wire = wire.borrow();
+            assert_eq!(wire.wait, Some(ATTACH_POLL));
+            assert_eq!(wire.asked.last(), Some(&Some(ATTACH_POLL)));
+            let handshake = &wire.asked[..wire.asked.len() - 1];
+            assert!(
+                handshake.iter().all(|wait| *wait != Some(ATTACH_POLL)),
+                "{:?}",
+                wire.asked
+            );
+        }
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        std::io::Write::write_all(&mut session, b"ok\n").expect("the answer");
+        let mut from = BufReader::new(client);
+        let deadline = Instant::now() + Duration::from_millis(100);
+        assert_eq!(hear_the_attach_answer(&mut from, "build", deadline), Ok(()));
+        let mut one = [0u8; 1];
+        let (idled, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut one = [0u8; 1];
+            let began = Instant::now();
+            let idle = from.read(&mut one);
+            let waited = began.elapsed();
+            idled.send((idle, waited, from)).ok();
+        });
+        // The watchdog only ends the test when the read never returns. The wait itself is the
+        // time the worker measured around the read.
+        let heard = heard.recv_timeout(WATCHDOG).ok();
+        if heard.is_none() {
+            session.shutdown(std::net::Shutdown::Both).ok();
+        }
+        let (idle, waited, mut from) =
+            heard.expect("the idle read was left waiting for ever after the answer");
+        let idle = idle.expect_err("an idle session has sent nothing");
+        assert!(
+            matches!(idle.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+            "{idle:?}"
+        );
+        // The read waits about `ATTACH_POLL`. A read left nonblocking returns at once, and one
+        // bounded by the 100 ms deadline or left unbounded falls outside this range. The range is
+        // wide on both sides because platforms round and schedule socket timeouts differently.
+        let least = ATTACH_POLL - Duration::from_millis(50);
+        let most = ATTACH_POLL * 8;
+        assert!(
+            waited >= least,
+            "the idle read returned before the poll: {waited:?}"
+        );
+        assert!(
+            waited <= most,
+            "the idle read waited longer than the poll: {waited:?}"
+        );
+        std::io::Write::write_all(&mut session, b"x").expect("output after the deadline");
+        assert_eq!(from.read(&mut one).expect("output"), 1);
+    }
+
+    /// BG-13: `ok` joins, `attached` and `stopping` are failures with their own sentences, a word
+    /// that is none of them is not-running, and a failed attach leaves no ATTACH_POLL set.
+    ///
+    /// It rejects reading a first line that is not `ok` as joined, and `stopping` as `attached`.
+    #[test]
+    fn the_words_a_session_answers_with_are_told_as_they_were_before_the_deadline() {
+        for (written, told) in [
+            ("ok\n", Ok(())),
+            (
+                "attached\r\n",
+                Err(t!(attach_taken, name = "build".to_string()).to_string()),
+            ),
+            (
+                "stopping\n",
+                Err(t!(attach_stopping, name = "build".to_string()).to_string()),
+            ),
+            ("working\n", Err(not_running())),
+        ] {
+            let (mut from, wire) = scripted(written, true, none);
+            assert_eq!(
+                hear_the_attach_answer(&mut from, "build", Instant::now() + LONG),
+                told,
+                "{written:?}"
+            );
+            let joined = told.is_ok();
+            assert_eq!(
+                wire.borrow().asked.contains(&Some(ATTACH_POLL)),
+                joined,
+                "{written:?}"
+            );
         }
     }
 }

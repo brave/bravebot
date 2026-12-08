@@ -19987,6 +19987,122 @@ fn an_attach_refused_as_stopping_says_to_attach_again_and_joins_nothing() {
     );
 }
 
+/// BG-9: an attach to a session that accepts the connection and never answers fails at the
+/// deadline, says the session did not answer, and does not say it is not running, which its lock
+/// and its open socket contradict.
+///
+/// The stand-in reads the secret and `attach` and then holds the connection open and writes nothing,
+/// until the test has the result. It rejects a terminal that waits for ever (the run is killed at
+/// its own limit and fails there), one that reports the silence as `attach_not_running`, and one
+/// that gives up on the end of the stream, which has not come. The binary's deadline is 10 s, with
+/// no setting to shorten it, so the test takes that long.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so() {
+    use std::os::unix::net::UnixListener;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+
+    let roster = bravebot_session::jobs::Roster::at(home.0.join(".bravebot/jobs"));
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim the entry")
+        .expect("the host that stopped has let it go");
+    let token = roster.issue_attach_token(SESSION_ID).expect("a secret");
+    let socket = roster.socket_of(SESSION_ID).expect("a socket path");
+    std::fs::remove_file(&socket).ok();
+    let listener = UnixListener::bind(&socket).expect("a socket the silent session listens on");
+    let (heard, asked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let silent = std::thread::spawn(move || {
+        listener.set_nonblocking(true).expect("poll for the attach");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        };
+        stream.set_nonblocking(false).expect("blocking reads");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .expect("timeout");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            lines.push(line.trim().to_string());
+        }
+        heard.send(lines).ok();
+        // The connection stays open and unanswered until the attach has ended.
+        released.recv_timeout(Duration::from_secs(60)).ok();
+        drop(stream);
+    });
+
+    let started = std::time::Instant::now();
+    let mut attach = in_a_terminal_command(&home.0, None, AT_A_GATEWAY, &["attach", "3f2a9c1e"]);
+    let mut attach = attach
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let limit = started + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = attach.try_wait().expect("the attach can be waited on") {
+            break status;
+        }
+        if std::time::Instant::now() > limit {
+            attach.kill().ok();
+            attach.wait().ok();
+            release.send(()).ok();
+            panic!("the attach was still waiting for the session's answer after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let took = started.elapsed();
+    let output = attach.wait_with_output().expect("the output");
+    let heard_lines = asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the attach reached the silent session");
+    release.send(()).ok();
+    silent.join().expect("the stand-in ended");
+
+    let (out, err) = said(&Output { status, ..output });
+    let shown = format!("{out}{err}");
+    assert!(!status.success(), "{shown}");
+    assert!(
+        shown.contains("did not answer the attach in time."),
+        "{shown}"
+    );
+    assert!(!shown.contains("is not running."), "{shown}");
+    assert!(!shown.contains("Attached to"), "{shown}");
+    assert!(
+        took >= Duration::from_secs(9),
+        "gave up before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(15),
+        "the deadline is not the ten seconds the spec states: {took:?}"
+    );
+    assert_eq!(heard_lines, [token, "attach".to_string()]);
+
+    drop(lease);
+    std::fs::remove_file(&socket).ok();
+    roster.withdraw_attach_token(SESSION_ID);
+}
+
 /// BG-10, BG-12: `reply` from a terminal starts an interrupted session, after saying that the turn it
 /// was in is not repeated. The earlier conversation and the reply are in the request, with the
 /// driver's note that the last turn never finished, and that note is not written to the record.
