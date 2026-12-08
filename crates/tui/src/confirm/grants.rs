@@ -96,13 +96,21 @@ pub(super) fn manifest_answer_for(key: KeyEvent, drawn: &Drawn) -> Option<Respon
 }
 
 /// Ask whether to fetch a URL, blocking until answered, offering `s` where the question allows it.
-pub fn ask_fetch<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> FetchAnswer {
-    ask_fetch_reading(terminal, request, true, super::next_press)
+pub fn ask_fetch<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &FetchRequest,
+) -> FetchAnswer {
+    ask_fetch_reading(terminal, request, true, || super::next_press(wheel_rows))
 }
 
 /// Ask about a host with a yes and a no and nothing kept, for a caller outside a turn.
-pub fn ask_fetch_once<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> Answer {
-    match ask_fetch_reading(terminal, request, false, super::next_press) {
+pub fn ask_fetch_once<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &FetchRequest,
+) -> Answer {
+    match ask_fetch_reading(terminal, request, false, || super::next_press(wheel_rows)) {
         FetchAnswer::Plain(answer) => answer,
         FetchAnswer::ForTheSession => Answer::Reject,
     }
@@ -180,6 +188,15 @@ pub(super) fn draw_fetch_keeping(
             width,
         ));
     }
+    // Where the URL contains a value the person registered as private. The value is not repeated:
+    // the URL below is what is being fetched.
+    if request.private_value {
+        header.extend(indented(
+            t!(fetch_private_value),
+            Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
     header.push(Line::raw(""));
 
     let mut lines = vec![
@@ -249,9 +266,14 @@ pub(super) fn draw_fetch_keeping(
 }
 
 /// Ask whether programs may reach one more path for the session, blocking until answered.
-pub fn ask_path<B: Backend>(terminal: &mut Terminal<B>, request: &PathRequest) -> Answer {
+pub fn ask_path<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &PathRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_path(frame, request, scroll, seen),
         answer_for,
     )
@@ -297,9 +319,14 @@ pub(super) fn draw_path(
 
 /// Ask whether programs may reach hosts the allowed-hosts list does not cover, for the session,
 /// blocking until answered.
-pub fn ask_host<B: Backend>(terminal: &mut Terminal<B>, request: &HostRequest) -> Answer {
+pub fn ask_host<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &HostRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_host(frame, request, scroll, seen),
         answer_for,
     )
@@ -347,10 +374,12 @@ pub(super) fn draw_host(
 /// Asked with no turn running, so ctrl-c keeps the checkout like a no, and nothing is stopped.
 pub fn ask_remove_checkout<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     checkout: &bravebot_agent::workspace::SessionCheckout,
 ) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_remove_checkout(frame, checkout, scroll, seen),
         answer_for,
     )
@@ -433,12 +462,17 @@ pub(super) fn draw_remove_checkout(
 /// The one prompt here that is not about an effect. Nothing is written, nothing runs and nothing
 /// leaves the machine; what a yes agrees to is that the file's text goes into a model's context,
 /// and so to whoever performs inference. CRED-15 is where that is settled.
-pub fn ask_exposure<B: Backend>(terminal: &mut Terminal<B>, request: &ExposureRequest) -> Answer {
+pub fn ask_exposure<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ExposureRequest,
+) -> Answer {
     // `ask_plain` refuses a terminal that cannot be drawn to. That one cannot show what was found,
     // and sending a credential to a model nobody warned anybody about is the one thing this
     // question cannot mean.
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_exposure(frame, request, scroll, seen),
         answer_for,
     )
@@ -513,11 +547,16 @@ pub(super) fn draw_exposure(
 /// the only input in existence, so there is no later moment at which any of this could be asked
 /// again and nothing a step reads can add to it: what is on the screen is the whole of what will
 /// happen. MANIFEST-10 is where that is settled.
-pub fn ask_manifest<B: Backend>(terminal: &mut Terminal<B>, request: &ManifestRequest) -> Answer {
+pub fn ask_manifest<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ManifestRequest,
+) -> Answer {
     // `ask_plain` refuses a terminal that cannot be drawn to. That one cannot show the plan, and
     // running a program nobody was shown is the one thing this question cannot mean.
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_manifest(frame, request, scroll, seen),
         // Scrolls as well as answers: a plan longer than the box is the one most worth reading
         // before answering, since approving it approves the steps below the fold as well.
@@ -528,9 +567,14 @@ pub fn ask_manifest<B: Backend>(terminal: &mut Terminal<B>, request: &ManifestRe
 /// Ask about the calls a plan's apply step resolved to, as one list, blocking until answered.
 ///
 /// A yes makes every call drawn; anything else makes none. Escape stops the run, as at the plan.
-pub fn ask_apply<B: Backend>(terminal: &mut Terminal<B>, request: &ApplyRequest) -> Answer {
+pub fn ask_apply<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ApplyRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_apply(frame, request, scroll, seen),
         manifest_answer_for,
     )
@@ -839,6 +883,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_says_what_the_metadata_service_is() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/".to_string(),
             host: "169.254.169.254".to_string(),
             redirected_from: None,
@@ -849,6 +894,27 @@ mod tests {
         assert!(drawn.contains("credentials of the role"), "{drawn}");
     }
 
+    /// CRED-27: a fetch of a URL carrying a registered value says so in the terminal prompt, and the
+    /// same fetch without the value does not. The regression it rejects is the sentence dropped from
+    /// the drawing, which leaves the person asked about a value with no mention of it, or drawn on
+    /// every fetch prompt.
+    #[test]
+    fn a_fetch_prompt_says_a_registered_value_is_in_the_url_only_when_it_is() {
+        let request = |private_value| FetchRequest {
+            private_value,
+            url: "https://docs.example.com/find?e=person%40example.test".to_string(),
+            host: "docs.example.com".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        let sentence = words(t!(fetch_private_value));
+        let (marked, _) = fetch_screen(&request(true), (160, 24), 0);
+        let (unmarked, _) = fetch_screen(&request(false), (160, 24), 0);
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
+    }
+
     /// A connection to `[::ffff:169.254.169.254]` goes to the metadata address, so its prompt says
     /// what the metadata service is as the prompt for `169.254.169.254` does. The same prompt draws
     /// a redirect hop (FETCH-4), so a hop to that host is drawn with the warning too.
@@ -857,6 +923,7 @@ mod tests {
         for redirected_from in [None, Some("docs.example.com".to_string())] {
             let url = "http://[::ffff:169.254.169.254]/latest/meta-data/";
             let drawn = rendered_fetch(&FetchRequest {
+                private_value: false,
                 url: url.to_string(),
                 host: bravebot_core::url::host_of(url).expect("a host"),
                 redirected_from: redirected_from.clone(),
@@ -873,6 +940,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_for_a_redirect_says_where_it_was_approved_for() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "cdn.example.net".to_string(),
             redirected_from: Some("docs.example.com".to_string()),
@@ -886,6 +954,7 @@ mod tests {
         );
 
         let plain = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "docs.example.com".to_string(),
             redirected_from: None,
@@ -899,6 +968,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_says_nothing_of_the_sort_about_an_ordinary_host() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://example.test/page".to_string(),
             host: "example.test".to_string(),
             redirected_from: None,
@@ -914,6 +984,7 @@ mod tests {
     #[test]
     fn a_url_longer_than_the_fetch_box_keeps_the_host_above_it_and_says_how_much_is_below() {
         let request = FetchRequest {
+            private_value: false,
             url: format!("https://docs.example.invalid/{}", "section/".repeat(250)),
             host: "docs.example.invalid".to_string(),
             redirected_from: None,
@@ -1060,6 +1131,7 @@ mod tests {
     #[test]
     fn the_fetch_prompt_offers_the_session_key_with_its_own_letter_and_says_what_it_covers() {
         let request = FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/api".to_string(),
             host: "docs.example.com".to_string(),
             redirected_from: None,
@@ -1125,6 +1197,7 @@ mod tests {
     #[test]
     fn a_redirect_prompt_offers_no_session_key() {
         let redirect = FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "cdn.example.net".to_string(),
             redirected_from: Some("docs.example.com".to_string()),

@@ -140,14 +140,16 @@ question a person can review afterwards in a diff, so no model is needed for it.
 
 A run is put to it only where the sandbox confines the line, the line did not ask to start with no
 profile ([SANDBOX-29](sandboxing.md#SANDBOX-29)), no standard input comes from a reference, no
-credential scope was asked for, nothing private is released, no stage of the line is `git`, the
+credential scope was asked for, nothing private is released, the line carries no value the person
+registered as private ([CRED-27](credential-protection.md#CRED-27)), no stage of the line is `git`, the
 program whose profile lifts the `.git` hold-back ([SANDBOX-18](sandboxing.md#SANDBOX-18)), and no
 destination of a redirection is a protected path ([PERM-9](permissions.md#PERM-9)), read as named,
 as it lands after links are followed and under each other name of a file with a hard link. A stage
 is recognised as [RUN-5](tools/run.md#RUN-5) recognises it, by the file its program resolved to and
 on every platform, and any stage of a pipeline counts. A fetch is put to it for
 `fetch_url`, for the first question about the URL, and not for `download_url`, which puts bytes into
-a file, nor for the host a redirect led to ([FETCH-4](tools/fetch-url.md#FETCH-4)). A `web_search` is
+a file, nor for the host a redirect led to ([FETCH-4](tools/fetch-url.md#FETCH-4)), nor for a URL
+carrying a value the person registered as private ([CRED-27](credential-protection.md#CRED-27)). A `web_search` is
 not put to it either ([WEBSEARCH-2](tools/web-search.md#WEBSEARCH-2)). It is consulted
 only in auto, only in a turn of a session the person has typed to, and not for a delegate, whose task
 is a sentence the driver composed. Where it is not consulted the question goes to the confirmer
@@ -175,6 +177,8 @@ person could approve the field alone ([RUN-2](tools/run.md#RUN-2), [FETCH-2](too
 `verified-by: bravebot_agent::turn::auto_asks_the_person_about_a_redirection_into_the_pre_commit_config`
 `verified-by: bravebot_agent::turn::a_run_into_a_protected_file_is_not_put_to_the_classifier_by_any_name_it_has`
 `verified-by: bravebot_agent::turn::no_mode_but_auto_consults_the_classifier`
+`verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
+`verified-by: bravebot_agent::turn::auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value`
 `verified-by: bravebot_agent::turn::a_run_with_a_scope_a_reference_or_a_private_release_is_not_put_to_the_classifier`
 `verified-by: bravebot_agent::turn::in_auto_a_line_that_only_connects_to_a_local_port_needs_no_loopback_and_one_that_asks_goes_to_the_person`
 `verified-by: bravebot_agent::turn::a_line_with_a_git_stage_is_not_put_to_the_classifier_and_goes_to_the_person`
@@ -323,8 +327,9 @@ nothing about what the person wanted.
   line does to the machine. On Linux and Windows nothing holds a `.git` back from a stage that is not
   git ([SANDBOX-14](sandboxing.md#SANDBOX-14)), so there the classifier can answer a line whose
   stage writes a repository's hooks or configuration. It is not kept from every line there, because
-  that would remove the mode on those platforms. The hold-back is tracked in
-  [#2599](https://github.com/brave/bravebot/issues/2599), and the cost ends when it is built.
+  that would remove the mode on those platforms. The hold-back is not built there, which is the known
+  cost in [SANDBOX-14](sandboxing.md#SANDBOX-14) ([#2599](https://github.com/brave/bravebot/issues/2599)),
+  and it stands until a platform can hold a name back from a stage including one the stage creates.
 
 ## Not built
 

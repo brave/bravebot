@@ -82,7 +82,7 @@ the steps for all of them at once.
 The first argument may be `fast`, as in `/pr-fix fast 12,13`. With it, CI does the checking: do not
 run `... check` (step 6) and do not run a failing command locally to reproduce it (step 3). Fix
 from what the log and the comments show, push, and let step 7 report whether CI passes. The commit
-hook still runs on each commit. Without `fast`, follow the steps as written. Do not pass `fast` to
+hook runs nothing on a commit; fmt and clippy run before a push, from `.githooks/pre-push-checks`, which a pre-push hook has to call (this repository tracks none). Without `fast`, follow the steps as written. Do not pass `fast` to
 `pr-fix.py`, which takes only the step and the pull requests.
 
 Where the `run` tool takes `scopes` and `unconfined` arguments, give each step the ones below on its
@@ -91,17 +91,21 @@ to be one that can work. `pr-fix.py` runs `gh` on every step to read the pull re
 against the remote on `start` and `push`, so its command line shows no operation for the sandbox to
 give a remote credential to, and `start` and `continue` sign the commits they rebase.
 
-- On macOS, `start`, `continue`, `check` and `push`: `unconfined: true`, and no `scopes`. The sandbox
-  there refuses a write under `.git` from any program other than `git`. `start`, `continue` and
-  `push` run `git fetch`, `worktree add`, `rebase` and `push` as children of Python, and `check`
-  opens its log in the worktree's git directory from Python, so a confined call fails with
+- On macOS, `start`, `continue` and `push`: `unconfined: true`, and no `scopes`. The sandbox
+  there refuses a write under `.git` from any program other than `git`. These steps run `git fetch`,
+  `worktree add`, `rebase` and `push` as children of Python, so a confined call fails with
   `Operation not permitted`. A scope does not lift that, `run` rejects `unconfined` and `scopes`
   together, and a line with no sandbox needs no scope to reach the remote credential, the signing key
   or a local port. The lock the script takes is in the temporary directory and does not need it. A
   link or another file that is not plain at the lock's name stops the step with `cannot take the
   lock`; tell the person, who removes it, and do not remove it yourself.
-- On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`. They write
-  nothing under `.git`.
+- On macOS, `check`: `scopes: ["remote", "loopback"]`, and no `unconfined`. It writes its log in the
+  session's scratch directory, or in the temporary directory where the session names none, and
+  nothing under `.git`, and runs the pull request's build scripts and tests confined; `loopback` lets
+  a selected test that binds a port of this machine listen, which a confined macOS line cannot do
+  without it.
+- On macOS, `ci`, `comments`, `reply`, `review` and `rerun`: `scopes: ["remote"]`, and no
+  `unconfined`. They write nothing under `.git`.
 - Where nothing holds `.git` back (Linux and Windows): `scopes: ["remote", "signing"]` on `start` and
   `continue`, `scopes: ["remote"]` on every other step, and no `unconfined`.
 
@@ -209,7 +213,7 @@ of its commits unsigned than it has now.
    [commits.md](../../../docs/development/commits.md): one change per commit with its tests, and
    a message that states what is true about the code, not that a review or a failure prompted it.
    Never amend or rewrite the pull request's own commits, and never pass `--no-verify`. If
-   the pre-commit hook fails, fix what it reports.
+   the pre-push hook of the clone fails on `.githooks/pre-push-checks`, fix what it reports.
 6. With `fast`, skip this step. Otherwise `... check <pr>` runs only what the files resolved or changed call for: for Rust, `cargo fmt
    --check`, clippy on the crates touched and any changed test binary; `check-spec`,
    `check-locales`, `check-security` or `check-versions` where a spec, catalog, workflow or
@@ -226,8 +230,13 @@ of its commits unsigned than it has now.
    each reply written in step 4, so that a reply naming a commit names one the pull request holds:
    `... reply <pr> --thread <id> --body-file <file>` answers under that thread, and
    `... reply <pr> --body-file <file>` comments on the pull request, for a review that has no thread.
-   Then `... review <pr>` asks netzenbot-reviewer to review the new head, since a review it already
-   gave covers the old one. Run it when the push sent commits, when a reply was posted, and when steps
+   Then `... review <pr>` asks each account whose latest review asks for changes, except the pull
+   request's author, to review the new head again (`netzenbot-reviewer` where none does, unless it
+   is the author, when no one is asked), since a
+   review already given covers the old head. An approval, a dismissal or a comment-only review does
+   not make an account one to ask, and a comment after a request for changes does not lift it. It
+   asks each account in a request of its own, prints one line for each, and exits 1
+   if GitHub refused any. Run it when the push sent commits, when a reply was posted, and when steps
    3 and 4 found nothing to change (no failing check, no open thread, no review asking for changes),
    where the pull request needs only a new review. Then `... ci <pr> --wait`
    with `deadline_seconds: 600` on the `run` call, since the default of 300 seconds stops it first.

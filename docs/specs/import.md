@@ -643,7 +643,9 @@ again.
 - Otherwise the refusal for that case is shown: a decline, where the question above was put and
   answered with neither a row nor nothing to run on; or a service that lists no model, where the
   source named no default model and the question above had nothing to list either. Either way it is
-  the refusal naming the `model` key.
+  the refusal naming the `model` key. The exception is an import that turns Bedrock on with a valid
+  region and no tier model: the account then holds no model, and the refusal is the one for that
+  case, which names the tier variables and the import remedy.
 
 **Why.** It re-reads rather than using what it just built, because the file on disk is what every
 later start reads. The first session then runs on the same configuration as the ones after it, and
@@ -664,6 +666,7 @@ variable is not set is named the same way a model named any other way would be.
 `verified-by: bravebot_cli::running::an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case`
 `verified-by: bravebot_cli::running::an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
 `verified-by: bravebot_cli::running::a_pick_after_an_approved_import_opens_the_session_on_it`
+`verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 
 <a id="IMPORT-10"></a>
 ### IMPORT-10: a running Ollama is asked on this machine, within a bound, and says nothing where it does not answer

@@ -872,6 +872,7 @@ fn fetch_staged<A: Asker + ?Sized>(
     }
     let program = program.ok_or(Refusal::GitNotInstalled)?;
     let request = FetchRequest {
+        private_value: false,
         url: git.url.clone(),
         host: git.host.clone(),
         redirected_from: None,
@@ -2742,6 +2743,7 @@ mod tests {
         assert_eq!(
             no.hosts,
             vec![FetchRequest {
+                private_value: false,
                 url: "ssh://example.com@evil.test/x.git".to_string(),
                 host: "evil.test".to_string(),
                 redirected_from: None,
@@ -3388,6 +3390,7 @@ mod tests {
         assert_eq!(
             no.hosts,
             vec![FetchRequest {
+                private_value: false,
                 url: url.clone(),
                 host: "127.0.0.1".to_string(),
                 redirected_from: None,

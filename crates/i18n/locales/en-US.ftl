@@ -860,6 +860,8 @@ doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-private-values-ignored =
+    privateValues in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot register a private value
 # Which sessions open in auto decides who answers a command and a fetch, so a checkout's file or the
 # managed file cannot choose it. The managed file is named here as well, since an administrator who
 # wrote it there believes it binds.
@@ -1452,6 +1454,10 @@ auth-not-a-listed-way = { $answer } is not one of the ways listed
 # ANTHROPIC_DEFAULT_OPUS_MODEL.
 auth-no-aws-account =
     no AWS account is configured for Bedrock: set { $region } and a model in one of { $tiers }, or run bravebot auth login import where Claude Code or opencode uses one
+# Said where the Bedrock switch is on and the region is valid, so the missing setting is a model:
+# the tiers are the variables naming one, such as ANTHROPIC_DEFAULT_OPUS_MODEL.
+bedrock-no-tier-model =
+    Bedrock is turned on, but no model is configured for it: set a model in one of { $tiers }, or run bravebot auth login import where Claude Code or opencode uses one
 # In every auth-bedrock message the switch is BRAVEBOT_USE_BEDROCK, and the file is the person's
 # own settings file.
 auth-bedrock-off =
@@ -3027,6 +3033,9 @@ run-authority-logged-in = { $named }: already logged in, so it acts as you witho
 run-authority-agent = { $named }: your ssh agent, which signs with keys it never hands over
 run-authority-metadata = { $named }: this machine's metadata service, which hands out the credentials of the role it runs as
 run-releases-private = it is also being fed your own data, which leaves here with it
+# Said where the line carries a value registered under privateValues in the settings file. The
+# value is not repeated: the line above is what is being run.
+run-private-value = this line contains a value you registered as private, so you are asked each time, whatever you answered before
 run-always-explained = a: trust this exact command for the rest of this session
 run-always-means-both = which means both:
 run-always-runs-again = it runs again unasked, side effects and all
@@ -3218,6 +3227,10 @@ fetch-authority-metadata =
 fetch-explained =
     what comes back stays quarantined however you answer: the model can pass it to a
     processor or write it to a file, and cannot read it or be told what it says.
+# Said where the URL contains a value registered under privateValues in the settings file.
+fetch-private-value =
+    this URL contains a value you registered as private, so you are asked each time, whatever
+    you answered before.
 fetch-yes = fetch it
 fetch-no = don't
 # The key at a fetch question that also keeps its host for the rest of the session.
@@ -3916,6 +3929,21 @@ panel-hint = { $chord } info
 panel-hide = { $chord } hide panel
 # Left in the transcript when the info panel's key is pressed on a terminal too narrow for it.
 panel-too-narrow = The info panel needs a terminal at least { $columns } columns wide.
+# Usage note left in the transcript when /panel is given an argument it does not recognize.
+panel-command-takes = /panel takes no arguments to toggle, `width <columns>`, `width reset`, or `task <number>`.
+# Left in the transcript when /panel task <n> is run with no plan in the session.
+panel-task-no-plan = There is no plan in this session.
+# Left in the transcript when /panel task <n> names a task number outside the current plan.
+panel-task-out-of-range = { $count ->
+    [one] Task { $number } is out of range (the plan has 1 task).
+   *[other] Task { $number } is out of range (the plan has { $count } tasks).
+    }
+# Left in the transcript when /panel task <n> names a task that is not finished.
+panel-task-not-done = Task { $number } is not finished, so it has no folded detail to open.
+# Left in the transcript when /panel task <n> is run while the Plan section is turned off in /sidebar.
+panel-task-plan-hidden = The Plan section is turned off in /sidebar, so there is nothing to open.
+# Left in the transcript when /panel task <n> names a finished task that the info panel has no room to draw, because the tasks still to do fill the Plan section.
+panel-task-no-room = The info panel has no room to draw task { $number }, because the tasks still to do fill the Plan section. Make the terminal taller to open it.
 # Left in the transcript by the first /caffeinate, which turns nothing on.
 caffeinate-explained =
     /caffeinate keeps the computer from going to sleep while a turn runs or a loop waits for its
@@ -6483,6 +6511,7 @@ attach-usage = attach takes a session's id
 attach-needs-a-terminal = attach answers a session's prompts from the lines typed, and this is not a terminal
 reply-usage = reply takes a session's id and the prompt to send
 attach-not-running = { $name } is not running.
+attach-not-answered = { $name } did not answer the attach in time.
 attach-unreachable = Could not reach { $name }: { $problem }
 attach-taken = A terminal is attached to { $name } already.
 attach-joined = Attached to { $name }. /detach or Ctrl-C leaves it running.
@@ -6494,6 +6523,8 @@ reply-sent = Sent to { $name }.
 reply-working = { $name } is working and takes no prompt now. Reply when it is idle.
 reply-needs-input = { $name } is waiting on a question. Answer it with: bravebot attach { $id }
 reply-not-sent = { $name } did not take the prompt.
+reply-not-answered = { $name } did not answer the prompt in time.
+reply-unreachable = Could not reach { $name }: { $problem }
 reply-stopping = { $name } is stopping after an hour idle. Reply again to start it.
 bg-restart-needs-a-terminal = { $name } is stopped, and only a terminal can start it again.
 bg-interrupted-needs-a-terminal = { $name } was interrupted, and only a terminal can start it again.
@@ -6663,6 +6694,7 @@ hover-panel-edit-previous = click to go to the previous edit
 hover-panel-edit-next = click to go to the next edit
 hover-panel-name = click to rename this session
 hover-panel-task = click to go to the turn that wrote this task
+hover-panel-task-delegate = click to go to the turn that wrote this task, ctrl-click to open its delegate's view
 hover-panel-detail = click to open or close the words of this task
 hover-panel-link = click to open this address in the browser
 hover-footer-mode = click to change the permission mode

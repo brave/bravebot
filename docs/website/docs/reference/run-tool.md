@@ -359,7 +359,7 @@ A line runs unasked only where all of these hold:
   operation, `curl`, `ssh` or a credential scope), and the platform holds a repository's `.git` back
   from every stage, which today is macOS;
 - no stage is `git`, and the line asks for no scope, toolchain list or `unconfined`, reads no private
-  input, redirects nothing and starts with no `NAME=value`;
+  input, redirects nothing into a file (`2>/dev/null` and `2>&1` are fine) and starts with no `NAME=value`;
 - no stage starts a file under a directory the session may write, and no stage is handed one as an
   argument where it is executable or the stage is an interpreter or wrapper (`sh`, `python3`, `node`, `env`
   and the like), including inside a `sh -c` string or an option's value. An argument is looked up whole,
@@ -378,7 +378,12 @@ A line runs unasked only where all of these hold:
   is checked under every name it matched. A line the audited table proves read-only, such as
   `cat /etc/hosts`, is not asked about under this condition, and its output keeps the label it had.
   A path inside a `sh -c` or `python3 -c` string, or a file `make` opens by itself, is not a word of the
-  arguments, so a line that copies an untrusted file that way is not asked about. A line that fails this
+  arguments, so a line that copies an untrusted file that way is not asked about. The same holds for a
+  word a program decodes into a path by its own rule, such as `@fetched.tar` for `tar -cf`,
+  `file:///root/fetched.xml` for `xmllint` and `@fetched.rsp` for `cc`: the word is looked up as written, so
+  the path it decodes to does not make this condition fail, and the line can write the file's content into
+  `AGENTS.md`. Another word naming an untrusted path, another condition above or a rule that says ask still
+  makes the line a question. A line that fails this
   condition is asked about as the file tools are, and a refusal leaves the file and the map as they were.
 
 Its output is untrusted and private, as for any line nobody vouched for. Such a line runs with the network
@@ -415,8 +420,10 @@ nothing of the line had started, it says the line was not run. Otherwise it says
 program that was not started, and that the part before it may have run. For a program that could not be
 confined, it also says that running the same line again is refused the same way until one of the routes it
 names is taken: `unconfined: true`, and the sandbox mode `off`, each named only where the session would accept
-it. A line left running in the background is told the same. A program inside a `$(...)` that is refused
-this way is told in the older words, that the command substitution produced no value and the line may have
+it. A line left running in the background is told the same. A program inside a `$(...)` that is refused for
+want of confinement is told this same way too: not started, the routes named, and the request earned. Only a
+program inside a `$(...)` that could not be started at all, because it is missing or the system refused to
+start it, is told in the older words: that the command substitution produced no value and the line may have
 run in part, with no routes named, and the refusal earns no request for no sandbox.
 
 A line stopped at its deadline or by you, a line that already ran with no sandbox, a line started
