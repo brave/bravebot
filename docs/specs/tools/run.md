@@ -103,6 +103,10 @@ in it.
 
 `verified-by: bravebot_core::policy::a_plan_without_an_endorsement_is_refused`
 `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_a_plan_that_writes_elsewhere`
+`verified-by: bravebot_agent::run_approval::a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private`
+`verified-by: bravebot_agent::run_approval::a_yes_to_one_plan_is_not_a_yes_to_a_line_that_differs_in_one_part`
+`verified-by: bravebot_agent::run_approval::a_yes_to_a_line_is_not_a_yes_to_the_same_line_in_another_directory`
+`verified-by: bravebot_agent::run_approval::a_yes_to_a_line_is_not_a_yes_to_the_same_words_resolving_to_another_file`
 `verified-by: bravebot_agent::exec::a_stage_runs_the_binary_it_was_resolved_to`
 `verified-by: bravebot_agent::exec::a_pipeline_with_missing_resolutions_does_not_run`
 `verified-by: bravebot_agent::exec::a_program_named_through_a_link_is_started_by_the_link`
@@ -165,6 +169,7 @@ only the routing part has to be trustworthy.
 `verified-by: bravebot_agent::turn::a_vouched_line_is_asked_again_for_each_page_it_is_fed`
 `verified-by: bravebot_core::policy::a_vouched_line_fed_a_reference_is_asked_about_anyway`
 `verified-by: bravebot_agent::turn::a_background_line_cannot_be_fed_a_reference`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_agent::turn::a_line_naming_a_file_for_standard_input_cannot_also_name_a_reference`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_names_the_reference_it_would_be_fed`
 `verified-by: bravebot_approval::lib::a_run_names_the_reference_it_is_fed_after_what_it_writes_and_only_where_there_is_one`
@@ -219,6 +224,10 @@ about whatever is vouched for ([RUN-3](#RUN-3)).
 `verified-by: bravebot_core::policy::a_vouched_line_fed_a_reference_is_asked_about_anyway`
 `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_the_same_plan_fed_something_else`
 `verified-by: bravebot_core::command::a_plan_fed_a_reference_encodes_apart_from_the_same_plan_fed_nothing`
+`verified-by: bravebot_agent::run_approval::a_two_stage_line_is_asked_as_compiled_runs_as_asked_and_prints_untrusted_private`
+`verified-by: bravebot_agent::run_approval::stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 
 A line a stage of which is lent a credential scope a person kept at an earlier prompt
 ([SANDBOX-27](../sandboxing.md#SANDBOX-27)) is asked about whatever is vouched for, and what it prints
@@ -273,13 +282,14 @@ settings and the person's answer and never from what a stage wrote or printed:
 - every stage runs confined in `workspace-write` or a stricter mode ([SANDBOX-22](../sandboxing.md#SANDBOX-22)),
   with no stage keeping the network ([SANDBOX-20](../sandboxing.md#SANDBOX-20)),
   on a platform that holds the protected names back from every stage, which is macOS and not Linux or Windows
-  ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), and no stage is `git`, whose profile lifts the hold-back
+  ([SANDBOX-14](../sandboxing.md#SANDBOX-14), which records why the hold is not built on those two as a known cost), and no stage is `git`, whose profile lifts the hold-back
   (the auto mode's classifier is kept from a line with such a stage as well, on every platform,
   [AUTO-3](../auto-mode.md#AUTO-3));
 - nothing the earlier questions above put to a person: a credential scope, a credential scope kept at
   an earlier prompt that a stage is lent ([SANDBOX-27](../sandboxing.md#SANDBOX-27)), a toolchain list, `unconfined`
   ([SANDBOX-26](../sandboxing.md#SANDBOX-26), [SANDBOX-29](../sandboxing.md#SANDBOX-29)), private input or a
-  `stdin_ref` ([RUN-6](#RUN-6)), a `>` redirection, a leading environment assignment, another tree ([RUN-8](#RUN-8)),
+  `stdin_ref` ([RUN-6](#RUN-6)), a `>` redirection into a file (a stream sent to `/dev/null` spelled exactly so, or
+  `2>&1`, adds no file the plan writes and is not one), a leading environment assignment, another tree ([RUN-8](#RUN-8)),
   or a rule that says ask ([permissions.md](../permissions.md));
 - no stage's program is a file under a directory the plan may write to, the checkout holding a session
   directory among them ([SANDBOX-20](../sandboxing.md#SANDBOX-20)), and no stage is given such a file
@@ -320,6 +330,13 @@ part of the line made is written through as the name itself would be.
 `verified-by: bravebot_core::policy::no_standing_answer_covers_a_line_redirecting_into_a_protected_path`
 `verified-by: bravebot_agent::turn::a_redirection_an_earlier_part_linked_to_a_protected_file_is_refused_when_opened`
 `verified-by: bravebot_agent::turn::bypassing_writes_through_a_link_an_earlier_part_made_to_a_protected_file`
+
+A line whose compiled arguments, environment assignments, program word or written line carry a value the
+person registered as private is asked about as well, whatever any of the five answers says, and the trust of
+the directory does not answer it ([CRED-27](../credential-protection.md#CRED-27)). A line that carries no
+registered value is answered by the five answers above alone.
+
+`verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_though_the_directory_is_trusted`
 
 A line this answer lets through starts with the network closed for that line, whatever the session's
 setting: the answer was given about a line the sandbox holds, and a stage with the network open is not held
@@ -370,6 +387,29 @@ A suffix that names a path outside the root with no rule counts as untrusted lik
 when an option carries such a path, for example `gcc -I/usr/include` or `gcc -o/dev/null`, as it
 already did when the value was a separate word (`gcc -I /usr/include`).
 
+A word the program decodes into a path by a rule of its own is looked up as the word and not as the
+path, so the path it decodes to does not make this condition fail. The line is still asked about when
+another word of it names an untrusted path, when another condition above fails, or when a rule says
+ask. On macOS, bsdtar reads
+`@fetched.tar` in create mode as the members of that archive, so `tar -cf - @fetched.tar
+| tar -xf -` extracts them; xmllint and xsltproc open `file:///root/fetched.xml` (and `file://localhost/...`
+and a percent-encoded spelling of it) as that file, so `xmllint --output AGENTS.md file:///root/fetched.xml`
+writes its content into `AGENTS.md`; and `cc` and `clang` read `@fetched.rsp` as a file of arguments. Each
+program decides what it decodes, so the list of spellings has no end, and the check does not enumerate
+them. A line of this kind that writes `AGENTS.md` leaves bytes the map held untrusted in the file the
+next turn puts in the system prompt as standing text when the loader admits the file: the loader still
+applies the read-deny rules and the trust checks ([SKILL-4](../skills.md#SKILL-4),
+[SKILL-5](../skills.md#SKILL-5)), and a source it refuses is dropped. A project rule file is a file under
+`.bravebot/rules` ([INSTR-16](../instructions.md#INSTR-16)), a protected name that the confinement this
+answer requires holds back from every stage on macOS ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so a
+line of this kind cannot write one, with or without a `paths` key, and the write grant of the workspace
+does not change that. `AGENTS.md` is not a protected name and the grant reaches it. A skill's body is read
+only when the skill is loaded, so a line that writes one makes text available and does not put it in force
+([instructions.md](../instructions.md) says what is standing text). The cost is
+recorded under Known costs below. The rule `Bash(*)` in `permissions.ask` makes every line a question. The
+active permission mode still decides whether that question reaches a person ([permission-modes.md](../permission-modes.md)),
+so a person who wants to review every line uses the rule with a mode that puts run decisions to them.
+
 A program that names no path in its argument list does not meet the condition on untrusted paths: `sh -c`
 and `python3 -c` take a string they read as a line, and `make` reads a file of its own. A path inside such a
 string, or a file such a program opens by itself, is not looked up. An untrusted file copied by one of them
@@ -399,6 +439,8 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_line_remembered_past_the_session_is_not_asked_about`
 `verified-by: bravebot_core::policy::a_rule_the_user_wrote_in_advance_answers_the_run_prompt`
 `verified-by: bravebot_core::policy::an_allow_rule_stops_the_prompt_and_does_not_trust_what_the_command_prints`
+`verified-by: bravebot_agent::run_approval::stages_vouched_one_line_at_a_time_run_recombined_and_an_unvouched_stage_asks_and_quarantines`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
 `verified-by: bravebot_core::policy::a_vouched_command_is_not_asked_about_again`
 `verified-by: bravebot_core::policy::one_unvouched_step_puts_the_whole_line_to_a_person`
 `verified-by: bravebot_core::policy::a_line_that_only_reads_vouched_for_paths_does_not_ask`
@@ -444,6 +486,7 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_agent::confine::tests::a_quoted_name_in_a_command_string_names_the_file_it_runs`
 `verified-by: bravebot_agent::trusted::an_answer_kept_before_the_question_said_so_does_not_say_so_until_answered_again`
 `verified-by: bravebot_agent::confined_lines::trust_of_the_directory_answers_a_held_line_and_nothing_else`
+`verified-by: bravebot_agent::confined_lines::a_held_line_discarding_a_stream_runs_unasked_and_another_spelling_of_the_device_is_refused`
 `verified-by: bravebot_core::policy::the_answer_given_for_the_working_directory_does_not_cover_a_checkout`
 `verified-by: bravebot_agent::confined_lines::trust_of_the_directory_does_not_answer_a_held_line_in_a_checkout`
 
@@ -496,6 +539,7 @@ since an entry would then record a destination that a later line can name differ
 `verified-by: bravebot_agent::turn::a_vouch_made_at_a_line_that_discards_its_output_covers_that_line_again`
 `verified-by: bravebot_agent::turn::always_at_a_prompt_for_a_fed_page_does_not_cover_the_next_page`
 `verified-by: bravebot_core::policy::no_standing_answer_is_offered_for_a_line_fed_a_reference`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_tui::confirm::run::a_run_fed_a_reference_offers_no_standing_permission`
 `verified-by: bravebot_tui::confirm::run::a_run_reading_a_file_offers_no_standing_permission`
 `verified-by: bravebot_tui::confirm::run::a_run_that_releases_private_data_offers_no_standing_permission`
@@ -1909,7 +1953,9 @@ differ every time is not helped at all, which
 `verified-by: bravebot_agent::remembered::a_line_nothing_can_read_leaves_the_rest_of_the_record_answering`
 `verified-by: bravebot_agent::turn::a_line_remembered_past_the_session_runs_without_asking`
 `verified-by: bravebot_agent::turn::a_line_remembered_past_the_session_covers_no_other_line`
+`verified-by: bravebot_agent::run_approval::an_allow_rule_and_a_remembered_line_stop_the_question_and_leave_the_output_untrusted`
 `verified-by: bravebot_agent::turn::remembering_a_fed_line_does_not_cover_another_page_in_a_later_session`
+`verified-by: bravebot_agent::run_approval::a_reference_fed_to_the_first_stage_asks_offers_no_standing_answer_and_taints_the_output`
 `verified-by: bravebot_agent::turn::a_turn_with_nobody_to_ask_reads_no_record`
 `verified-by: bravebot_agent::turn::answering_with_a_key_the_prompt_did_not_offer_records_nothing`
 `verified-by: bravebot_agent::permission_mode::bypassing_answers_every_permission_question`
@@ -2933,6 +2979,25 @@ show that a model follows them.
 
 ## Known costs
 
+- **A word a program decodes into a path by its own rule does not fail the untrusted-path condition of
+  [RUN-5](#RUN-5).** A held line is asked about when a word of its arguments names a path the trust
+  map holds untrusted, and the word is looked up as written. bsdtar reads `@fetched.tar` in create
+  mode as the members of that archive, xmllint and xsltproc open `file:///root/fetched.xml` as that
+  file, and `cc` and `clang` read `@fetched.rsp` as a file of arguments, so a line naming an
+  untrusted file this way does not fail that condition, and runs unasked in a directory trusted for
+  confined lines when every other condition holds. Another word naming an untrusted path, another
+  failed condition or a rule that says ask still makes the line a question. Each program decides
+  what it decodes, so the spellings have no end and the check does not list them. A line that writes
+  the untrusted bytes into `AGENTS.md` puts them in the system prompt as standing text on the next
+  turn when the loader admits the file, which still applies the read-deny rules and the trust checks
+  ([instructions.md](../instructions.md), [SKILL-4](../skills.md#SKILL-4),
+  [SKILL-5](../skills.md#SKILL-5)). A project rule file lives under `.bravebot/rules`,
+  which the confinement this answer requires holds back from every stage on macOS
+  ([SANDBOX-14](../sandboxing.md#SANDBOX-14)), so such a line cannot write one. The person who
+  wants every line asked adds `Bash(*)` to `permissions.ask`, which makes each line a question; the
+  active permission mode still decides whether the question reaches a person, so it is used with a
+  mode that puts run decisions to them. No test pins the cost, since the behaviour it records is a
+  gap in what the check reads.
 - **A command vouched for in a tree with no text spelling cannot be revoked from the desktop
   window.** A tree whose path is not UTF-8 is listed with `directory` null ([RUN-9](#RUN-9)), since
   a revoke compares the text the list sent and no text names that tree. The window draws such a row

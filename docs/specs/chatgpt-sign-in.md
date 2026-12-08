@@ -215,7 +215,7 @@ no more.
   string. It fails if any file asks for every feature (`--all-features`, `all_features`, or
   `all-features = true` in `.config/deny.toml`) in a form the lines of the file do not show, or on a line that is not
   one of the fourteen the test names with their file and how often each occurs: the `cargo clippy` runs in
-  `Makefile`, `.github/workflows/ci.yml`, `.githooks/pre-commit`, `contrib/check-lint-increase.py`,
+  `Makefile`, `.github/workflows/ci.yml`, `.githooks/pre-push-checks`, `contrib/check-lint-increase.py`,
   `agents/pr_worktree.py` and `agents/skills/maintenance/maintenance.py`, which compile and ship nothing, the
   plan `agents/pr_worktree_selftest.py` checks the second of those against, which runs nothing, the
   descriptions of them in `ui/docs/testing.md`, `ui/docs/development.md` and

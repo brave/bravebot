@@ -812,7 +812,7 @@ transcript, and the trail records the change `because the sandbox mode left off`
 
 In it a write is answered as in accepting edits (MODE-2), and a run's question is answered where the
 sandbox does not confine the line, which under `off` is every line. Three lines are put to the person
-as in asking:
+as in asking, and a fourth case with it:
 
 - a line a profile holds, which is none under `off` but is what is left where the sandbox mode moved
   while a question was on the screen;
@@ -820,6 +820,9 @@ as in asking:
   redirection ([RUN-6](tools/run.md#RUN-6)), since that asks in every mode but bypass;
 - a line whose `>` or `>>` lands on a protected path, since the file runs code later with the
   person's rights (MODE-2, [PERM-9](permissions.md#PERM-9)).
+
+A line carrying a value the person registered as private is put to the person as well, in every mode
+but bypassing, the sandbox mode `off` included ([CRED-27](credential-protection.md#CRED-27)).
 
 A line that asks to start with no sandbox is answered as any other line where the request is accepted
 and dropped, which under `off` is in a workspace the person trusted. In a workspace the person has not
@@ -863,6 +866,7 @@ most of what it runs is asked about output in place of about runs.
 `verified-by: bravebot_tui::mode_trail_tests::leaving_accepting_runs_for_a_sandbox_that_confines_names_the_sandbox_in_the_trail`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_run_the_sandbox_does_not_confine_and_only_that`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_puts_three_kinds_of_line_to_the_person`
+`verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_a_write_as_accepting_edits_does`
 `verified-by: bravebot_agent::permission_mode::accepting_runs_answers_no_question_but_a_run_and_a_write`
 `verified-by: bravebot_agent::turn::accepting_runs_starts_an_unconfined_line_unasked_and_keeps_its_output_quarantined`

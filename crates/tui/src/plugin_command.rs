@@ -78,17 +78,19 @@ pub(crate) fn parse(argument: &str) -> Typed<'_> {
 /// source takes is marked as shadowed.
 pub fn confirm_install<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     staged: &Staged,
     catalogue: &Catalogue,
     definitions: &Definitions,
 ) -> bool {
     let request = crate::confirm::InstallRequest::from_staged(staged, catalogue, definitions);
-    crate::confirm::ask_install(terminal, &request)
+    crate::confirm::ask_install(terminal, wheel_rows, &request)
 }
 
 /// The terminal's side of the install question.
 pub struct TerminalAsker<'t, B: Backend> {
     pub terminal: &'t mut Terminal<B>,
+    pub wheel_rows: u16,
     pub catalogue: &'t Catalogue,
     pub definitions: &'t Definitions,
 }
@@ -100,13 +102,19 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
 
     fn confirm_fetch_host(&mut self, request: &bravebot_agent::confirm::FetchRequest) -> bool {
         matches!(
-            crate::confirm::ask_fetch_once(self.terminal, request),
+            crate::confirm::ask_fetch_once(self.terminal, self.wheel_rows, request),
             crate::confirm::Answer::Approve
         )
     }
 
     fn confirm_install(&mut self, staged: &Staged) -> bool {
-        confirm_install(self.terminal, staged, self.catalogue, self.definitions)
+        confirm_install(
+            self.terminal,
+            self.wheel_rows,
+            staged,
+            self.catalogue,
+            self.definitions,
+        )
     }
 
     fn confirm_update(
@@ -122,7 +130,7 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
             self.catalogue,
             self.definitions,
         );
-        crate::confirm::ask_update(self.terminal, &request)
+        crate::confirm::ask_update(self.terminal, self.wheel_rows, &request)
     }
 }
 

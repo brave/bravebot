@@ -782,7 +782,7 @@ impl Channel {
         Ok(())
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         self.lock().closed = true;
         self.shared.changed.notify_all();
     }

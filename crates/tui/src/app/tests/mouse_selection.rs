@@ -65,6 +65,281 @@ fn a_double_click_selects_a_word_and_a_triple_click_a_row() {
     assert!(!text.contains("PANELMARK"), "{text:?}");
 }
 
+/// MOUSE-6. Triple-clicking any row of a wrapped paragraph in the transcript selects, highlights,
+/// and copies the whole wrapped paragraph as one line.
+#[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_paragraph() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const REPLY: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const TURN_MARKER: &str = "\u{23fa}";
+
+    let _held = crate::theme::exclusive();
+
+    let mut session = Session::new("none");
+    session.complete(REPLY.to_string(), Vec::new(), 0);
+    let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
+    let mut laid = crate::state::Laid::default();
+    terminal
+        .draw(|frame| laid = render::draw(frame, &session))
+        .expect("draw");
+    session.note_layout(laid);
+    let buffer = terminal.backend().buffer().clone();
+    let (first, _) = find_on(&buffer, "the quick");
+    let (middle, _) = find_on(&buffer, "lazy dog");
+    let (last, _) = find_on(&buffer, "far fence");
+    assert!(
+        first < middle && middle < last,
+        "expected at least three wrapped rows ({first}, {middle}, {last})"
+    );
+
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    let selection = session.selection.expect("selection");
+    let copied = super::super::selected_text(&session, &buffer, &selection);
+    assert_eq!(copied, format!("{TURN_MARKER} {REPLY}"));
+
+    terminal
+        .draw(|frame| {
+            let _ = render::draw(frame, &session);
+        })
+        .expect("redraw with selection");
+    let marked = crate::theme::picked_out().bg;
+    let painted = terminal.backend().buffer();
+    assert_eq!(painted[(0, first)].style().bg, marked, "first row marked");
+    assert_eq!(painted[(0, middle)].style().bg, marked, "middle row marked");
+    assert_eq!(painted[(0, last)].style().bg, marked, "last row marked");
+}
+
+/// MOUSE-6. A triple click on a wrapped paragraph of the transcript and a drag to another wrapped
+/// paragraph, through the mouse handler, highlights and copies both paragraphs whole. The ends are
+/// resolved against the indexed line starts of the transcript, as a real drag resolves them, and
+/// not against the cells of the screen. The regression it rejects is an end that stops at the
+/// screen row the pointer was on, which leaves the rest of that paragraph out.
+#[test]
+fn a_triple_click_drag_between_two_wrapped_paragraphs_highlights_and_copies_both_whole() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const FIRST: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const SECOND: &str = "pack my box with five dozen liquor jugs while the sphinx of black quartz \
+                          judges my vow and the wizards quickly jinx the gnomes";
+
+    let _held = crate::theme::exclusive();
+    let mut session = Session::new("none");
+    session.complete(FIRST.to_string(), Vec::new(), 0);
+    session.complete(SECOND.to_string(), Vec::new(), 0);
+    let mut terminal = Terminal::new(TestBackend::new(40, 24)).expect("terminal");
+    let mut redraw = |session: &mut Session| {
+        let mut laid = crate::state::Laid::default();
+        terminal
+            .draw(|frame| laid = render::draw(frame, session))
+            .expect("draw");
+        session.note_layout(laid);
+        terminal.backend().buffer().clone()
+    };
+    let buffer = redraw(&mut session);
+    let (first_top, _) = find_on(&buffer, "the quick");
+    let (first_middle, _) = find_on(&buffer, "lazy dog");
+    let (first_bottom, _) = find_on(&buffer, "far fence");
+    let (second_top, _) = find_on(&buffer, "pack my box");
+    let (second_middle, _) = find_on(&buffer, "black quartz");
+    let (second_bottom, _) = find_on(&buffer, "the gnomes");
+    assert!(first_top < first_middle && first_middle < first_bottom);
+    assert!(second_top < second_middle && second_middle < second_bottom);
+
+    // Triple click in the middle of the first paragraph, then drag to the middle of the second.
+    for _ in 0..3 {
+        press(&mut session, first_middle, 2, KeyModifiers::NONE);
+    }
+    handle_mouse(
+        &mut session,
+        drag(MouseEventKind::Drag(MouseButton::Left), second_middle, 2),
+    );
+    let buffer = redraw(&mut session);
+    assert!(
+        session.laid.line_starts.len() > 2,
+        "the frame recorded no line starts for the selection"
+    );
+    let marked = crate::theme::picked_out().bg;
+    for row in [
+        first_top,
+        first_middle,
+        first_bottom,
+        second_top,
+        second_middle,
+        second_bottom,
+    ] {
+        assert_eq!(buffer[(0, row)].style().bg, marked, "row {row} not marked");
+    }
+
+    let handed = let_go(&mut session, (40, 24), second_middle, 2);
+    assert_eq!(handed.len(), 1, "the clipboard was handed {handed:?}");
+    let copied = &handed[0];
+    assert!(copied.contains(FIRST), "{copied:?}");
+    assert!(copied.contains(SECOND), "{copied:?}");
+}
+
+/// MOUSE-6. Triple-clicking the first row of a wrapped paragraph and scrolling that row above
+/// the viewport keeps the remaining visible continuation rows highlighted and still copies the
+/// whole wrapped paragraph.
+#[test]
+fn a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out() {
+    a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(false);
+}
+
+/// MOUSE-6. The same in the scroller, which records the starts of the lines it draws in a loop of
+/// its own.
+#[test]
+fn a_triple_click_in_the_scroller_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out()
+ {
+    a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(true);
+}
+
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(scroller: bool) {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const REPLY: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const TURN_MARKER: &str = "\u{23fa}";
+
+    let _held = crate::theme::exclusive();
+
+    let mut session = Session::new("none");
+    session.complete(REPLY.to_string(), Vec::new(), 0);
+    for i in 0..12 {
+        session.complete(format!("filler line {i}"), Vec::new(), 0);
+    }
+    if scroller {
+        session.open_scroller();
+        assert!(session.scrolling());
+    }
+
+    let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
+    let mut redraw = |session: &mut Session| {
+        let mut laid = crate::state::Laid::default();
+        terminal
+            .draw(|frame| laid = render::draw(frame, session))
+            .expect("draw");
+        session.note_layout(laid);
+        terminal.backend().buffer().clone()
+    };
+
+    // Draw once to measure total rows, then scroll to the top so the first wrapped row is visible.
+    redraw(&mut session);
+    session.scroll = session.laid.rows;
+    let buffer = redraw(&mut session);
+    let (first, _) = find_on(&buffer, "the quick");
+    let (middle, _) = find_on(&buffer, "lazy dog");
+    let (last, _) = find_on(&buffer, "far fence");
+    assert!(
+        first < middle && middle < last,
+        "expected wrapped rows ({first}, {middle}, {last})"
+    );
+
+    press(&mut session, first, 2, KeyModifiers::NONE);
+    press(&mut session, first, 2, KeyModifiers::NONE);
+    press(&mut session, first, 2, KeyModifiers::NONE);
+
+    // Scroll down until the clicked first row leaves the top of the viewport while continuation
+    // rows remain visible.
+    let scrolled_out = loop {
+        assert!(
+            session.scroll > 0,
+            "scrolled to bottom without hiding first row"
+        );
+        session.scroll -= 1;
+        let buffer = redraw(&mut session);
+        let still_shown = (0..buffer.area.height).any(|row| {
+            let line: String = (0..buffer.area.width)
+                .map(|column| buffer[(column, row)].symbol())
+                .collect();
+            line.contains("the quick")
+        });
+        if !still_shown {
+            break buffer;
+        }
+    };
+
+    let (middle_after, _) = find_on(&scrolled_out, "lazy dog");
+    let (last_after, _) = find_on(&scrolled_out, "far fence");
+    let marked = crate::theme::picked_out().bg;
+    assert_eq!(
+        scrolled_out[(0, middle_after)].style().bg,
+        marked,
+        "visible middle continuation row must stay highlighted"
+    );
+    assert_eq!(
+        scrolled_out[(0, last_after)].style().bg,
+        marked,
+        "visible last continuation row must stay highlighted"
+    );
+
+    let selection = session.selection.expect("selection");
+    let copied = super::super::selected_text(&session, &scrolled_out, &selection);
+    assert_eq!(copied, format!("{TURN_MARKER} {REPLY}"));
+}
+
+/// MOUSE-6. Triple-clicking any row of a wrapped paragraph in the scroller selects, highlights,
+/// and copies the whole wrapped paragraph as one line.
+#[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn a_triple_click_in_the_scroller_selects_highlights_and_copies_the_whole_paragraph() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const REPLY: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const TURN_MARKER: &str = "\u{23fa}";
+
+    let _held = crate::theme::exclusive();
+
+    let mut session = Session::new("none");
+    session.complete(REPLY.to_string(), Vec::new(), 0);
+    session.open_scroller();
+    assert!(session.scrolling());
+
+    let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
+    let mut laid = crate::state::Laid::default();
+    terminal
+        .draw(|frame| laid = render::draw(frame, &session))
+        .expect("draw");
+    session.note_layout(laid);
+    let buffer = terminal.backend().buffer().clone();
+    let (first, _) = find_on(&buffer, "the quick");
+    let (middle, _) = find_on(&buffer, "lazy dog");
+    let (last, _) = find_on(&buffer, "far fence");
+    assert!(
+        first < middle && middle < last,
+        "expected at least three wrapped rows ({first}, {middle}, {last})"
+    );
+
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    let selection = session.selection.expect("selection");
+    let copied = super::super::selected_text(&session, &buffer, &selection);
+    assert_eq!(copied, format!("{TURN_MARKER} {REPLY}"));
+
+    terminal
+        .draw(|frame| {
+            let _ = render::draw(frame, &session);
+        })
+        .expect("redraw with selection");
+    let marked = crate::theme::picked_out().bg;
+    let painted = terminal.backend().buffer();
+    assert_eq!(painted[(0, first)].style().bg, marked, "first row marked");
+    assert_eq!(painted[(0, middle)].style().bg, marked, "middle row marked");
+    assert_eq!(painted[(0, last)].style().bg, marked, "last row marked");
+}
+
 /// A press on another cell starts the count again, so two clicks on different words select
 /// nothing in whole.
 #[test]
@@ -1801,6 +2076,8 @@ fn dragged_from_row_40(to: (u16, u16)) -> Session {
 /// focus each leave it where it is, with a pointer that would otherwise have scrolled it.
 #[test]
 fn nothing_scrolls_unless_a_held_drag_is_past_an_edge_of_the_transcript() {
+    type Ending = fn(&mut Session, u16);
+
     let outside = the_transcript_pane(&dragged_from_row_40((5, 5))).bottom();
     let scrolled = |session: &mut Session| session.scroll_toward_the_pointer(Instant::now());
 
@@ -1818,7 +2095,6 @@ fn nothing_scrolls_unless_a_held_drag_is_past_an_edge_of_the_transcript() {
     );
     assert!(!scrolled(&mut session));
 
-    type Ending = fn(&mut Session, u16);
     let ends: [(&str, Ending); 5] = [
         ("the button is let go", |session, row| {
             handle_mouse(session, drag(MouseEventKind::Up(MouseButton::Left), row, 8));

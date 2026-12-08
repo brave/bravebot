@@ -3889,9 +3889,12 @@ fn received_by_the_program(name: &str, output: &str) -> Vec<u8> {
     std::fs::read(scratch.path.join("kept")).expect("the program ran and wrote the value")
 }
 
-/// Writes the variable named by its first argument to `kept`, followed by one newline.
+/// The shell writes the variable, not `printenv`: the uutils `printenv` that ships as
+/// `/usr/bin/printenv` on some Linux hosts prints nothing and exits 1 for a value that is not valid
+/// UTF-8, which made a correct delivery look like no bytes. Writing the value with `printf` keeps
+/// the bytes that were in the environment, so the tests compare them without decoding.
 #[cfg(unix)]
-const KEEP_VARIABLE: &str = "#!/bin/sh\nprintenv \"$1\" > kept\n";
+const KEEP_VARIABLE: &str = "#!/bin/sh\nprintf '%s\\n' \"$BRAVEBOT_TEST_TARGET\" > kept\n";
 
 /// CMDLINE-17: a substitution is not refused for how much it printed. 65537 bytes, one past the
 /// limit an earlier version applied, reach the program whole. The regression it rejects is a cap on

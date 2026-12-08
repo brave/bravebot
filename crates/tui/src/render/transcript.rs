@@ -1333,6 +1333,19 @@ fn draw_scrollbar(frame: &mut Frame, bar: &Bar) {
 /// the edge of the pane and not in the middle of the column.
 pub(super) const SCROLLBAR_THUMB: &str = "\u{2590}";
 
+/// The row each logical line of the transcript begins at, the lines kept first and then the tail,
+/// with the row after the last, so a row's line is found by a binary search.
+fn line_starts_of(starts: &[usize], tail: &[(Line<'static>, usize)]) -> Vec<usize> {
+    let mut line_starts = Vec::with_capacity(starts.len() + tail.len());
+    line_starts.extend_from_slice(starts);
+    let mut tail_at = *starts.last().unwrap_or(&0);
+    for (_, rows) in tail {
+        tail_at += rows;
+        line_starts.push(tail_at);
+    }
+    line_starts
+}
+
 /// The lines [`measure_kept`] measured, drawn in `area`, with the row of the transcript the area
 /// starts at.
 fn draw_measured(
@@ -1405,12 +1418,24 @@ fn draw_measured(
             .zip(starts.windows(2).map(|pair| pair[1] - pair[0]))
             .chain(tail.iter().map(|(line, rows)| (line, *rows))),
     );
+    // Only a selection of whole lines that scrolls with the transcript reads these (MOUSE-6), so a
+    // frame with none, or with a selection of cells, copies nothing and a redraw costs no more as
+    // the transcript grows (INPUT-45).
+    let line_starts = if session
+        .selection
+        .is_some_and(|held| held.scrolls() && held.by_whole_lines())
+    {
+        line_starts_of(starts, &tail)
+    } else {
+        Vec::new()
+    };
     let mut laid = Laid {
         width,
         height: area.height,
         rows: total.min(usize::from(u16::MAX)) as u16,
         closing_blank_rows,
         continued,
+        line_starts,
         marks,
         window: Some(Window {
             area,
@@ -1772,6 +1797,12 @@ impl Rows {
             x: window.area.x,
             width,
         }
+    }
+
+    /// The first and last row of the logical line holding transcript row `row`, from the line
+    /// starts this already holds, so no row is drawn to find them (MOUSE-6). `None` past the end.
+    pub(crate) fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
+        crate::select::paragraph_among(&self.starts, row)
     }
 
     /// The rows from `first` to `last`, drawn in the columns they have on the screen. Rows past the
@@ -2434,21 +2465,24 @@ pub(super) fn draw_transcript(frame: &mut Frame, area: Rect, session: &Session) 
     laid.height = area.height;
 
     let (mut at, height) = (0usize, usize::from(area.height));
+    let mut line_starts = Vec::with_capacity(line_rows.len() + 1);
+    line_starts.push(0usize);
     for (rows, line) in line_rows {
-        if at >= usize::from(offset) + height {
-            break;
+        if at < usize::from(offset) + height {
+            note_continued(
+                &mut laid.continued,
+                at,
+                (rows, &line),
+                usize::from(offset),
+                height,
+                area.y,
+                area.width,
+            );
         }
-        note_continued(
-            &mut laid.continued,
-            at,
-            (rows, &line),
-            usize::from(offset),
-            height,
-            area.y,
-            area.width,
-        );
         at += rows;
+        line_starts.push(at);
     }
+    laid.line_starts = line_starts;
 
     frame.render_widget(paragraph.scroll((offset, 0)), area);
     link_references(frame, area, session);
@@ -2984,6 +3018,7 @@ mod tests {
             as_the_planner_had_it: "read the parser".to_string(),
             marker: "✓",
             status: Status::Done,
+            delegate: None,
         }];
         call.trail = vec![TrailLine {
             text: "read allowed".to_string(),
@@ -3355,6 +3390,89 @@ mod tests {
         }
     }
 
+    /// MOUSE-6. The highlight's index of line starts (`line_starts_of`) and the copy's index (`Rows`)
+    /// give a row the same paragraph bounds across the last row `u16` can count, and the paragraph
+    /// that spans that row includes it. Rejects an index that clips its starts to `u16`, which ends
+    /// the paragraph one row short for the highlight or for the copy.
+    #[test]
+    fn highlighting_and_copying_find_the_same_paragraph_across_the_u16_boundary() {
+        let starts: Vec<usize> = vec![0, 60_000, 70_000];
+        let highlight = crate::state::Laid {
+            line_starts: line_starts_of(&starts, &[]),
+            ..crate::state::Laid::default()
+        };
+        let copy = Rows {
+            lines: Vec::new(),
+            starts,
+            chrome: Vec::new(),
+            x: 0,
+            width: 1,
+        };
+        for row in [0, 59_999, 60_000, 65_000, u16::MAX - 1, u16::MAX] {
+            assert_eq!(
+                highlight.paragraph_bounds(row),
+                copy.paragraph_bounds(row),
+                "row {row}"
+            );
+        }
+        assert_eq!(
+            copy.paragraph_bounds(60_000),
+            Some((60_000, u16::MAX)),
+            "the paragraph that spans the last countable row includes it"
+        );
+    }
+
+    /// MOUSE-6. A triple click on a one-row paragraph that follows a very long wrapped reply copies
+    /// the one paragraph and asks `Rows` to draw only its own row, so no row of the reply above it
+    /// is drawn to find where the clicked paragraph begins. Rejects walking up through the
+    /// preceding reply in windows of rows.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn a_triple_click_after_a_long_reply_draws_only_its_own_paragraph() {
+        let _held = crate::theme::exclusive();
+        let width = 40u16;
+        let long = "word ".repeat(2000);
+        let mut session = Session::new("kernel-enforced");
+        session.transcript.push(Entry::assistant(&long, Vec::new()));
+        session
+            .transcript
+            .push(Entry::assistant("short one", Vec::new()));
+        session.laid.width = width;
+        session.laid.height = 24;
+        let window = Window {
+            area: Rect::new(0, 0, width, 24),
+            top: 0,
+            view: View::of(&session),
+        };
+        let rows = Rows::new(&session, window);
+        let index = rows
+            .lines
+            .iter()
+            .position(|line| line.to_string().contains("short one"))
+            .expect("the short reply is a line of the transcript");
+        let (first, last) = rows
+            .paragraph_bounds(u16::try_from(rows.starts[index]).unwrap_or(0))
+            .expect("the line has bounds");
+        assert!(first > 200, "the reply above is not long: {first}");
+        let mut drawn: Vec<(u16, u16)> = Vec::new();
+        let selection =
+            crate::select::Selection::in_transcript(first, 0, window).by(crate::select::Unit::Line);
+        let copied = crate::select::text_of_transcript(
+            &selection,
+            |from, to| {
+                drawn.push((from, to));
+                rows.window(from, to)
+            },
+            |row| rows.paragraph_bounds(row),
+        );
+        assert!(copied.contains("short one"), "copied {copied:?}");
+        assert!(!copied.contains("word"), "the reply above was copied");
+        assert!(
+            drawn.iter().all(|&(from, _)| from >= first),
+            "rows above the clicked paragraph were drawn: {drawn:?} (it begins at {first}, ends at {last})"
+        );
+    }
+
     /// The rows a line is drawn over at `width`, as the widget that draws the transcript draws them,
     /// with the blanks at the end of each as blanks.
     fn drawn_rows(line: &Line<'_>, width: u16) -> Vec<String> {
@@ -3561,6 +3679,7 @@ mod tests {
             as_the_planner_had_it: "still to do".to_string(),
             marker: "■",
             status: Status::Active,
+            delegate: None,
         }];
         session.transcript.push(call);
 

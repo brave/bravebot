@@ -615,28 +615,29 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
 | Ollama chat | `tools`, `tool_choice` |
-| Responses | the fields [BACKEND-61](#BACKEND-61) lists as the request's own |
+| Responses | the fields [BACKEND-61](#BACKEND-61) lists as the request's own, `web_search_options`, and the entries of `plugins` that name the web plugin |
 
-The two chat-completions names after the tool keys switch on the service's own web retrieval. A
-service that retrieves adds pages to the model's context, and the reply is labelled from the context
-this process built ([LABEL-8](labels.md#LABEL-8)), so no option supplies them. `web_search_options`
+The two names after the tool keys switch on the service's own web retrieval. A service that
+retrieves adds pages to the model's context, and the reply is labelled from the context this process
+built ([LABEL-8](labels.md#LABEL-8)), so no option supplies them. `web_search_options`
 is held whole. `plugins` is merged without its web entries, which are an object whose `id` is `web`,
 in any letter case, and the bare string `web`: its other entries reach the body, a `plugins` value
 that is not a list is held whole, and a list with no entry left adds no key. Which key names to hold
 is decided from the names in this clause and the shape of what the person wrote, and no byte of a
-reply or a page enters it. The two names were not checked against any provider's documentation, so no
-date of a reading is claimed for them, and a gateway's other switches are not held
-([Known costs in labels.md](labels.md#known-costs)).
+reply or a page enters it. The two names were not checked against any provider's documentation, so
+no date of a reading is claimed for them, and a gateway's other switches are not held
+([Known costs in labels.md](labels.md#known-costs)). The Responses client takes the filter from the
+same function as the chat-completions client and does not share its tool-key list. The Responses
+client still holds back `tools` and `tool_choice` as fields of the request's own
+([BACKEND-61](#BACKEND-61)), and `parallel_tool_calls`, which BACKEND-61 does not list, still
+reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
 `Model::request_options` in the config crate returns what the person wrote and reserves nothing,
-since only a client knows the names its wire uses. The two retrieval names are held for the
-chat-completions client only. The Anthropic, Google and Ollama clients hold back the tool keys in the
-table. The Responses client holds back
-the fields [BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice`
-among others and do not include `plugins` or `web_search_options`, so either key set in a model's
-options on the Responses route reaches the body as written. That is a known cost
-([Known costs in labels.md](labels.md#known-costs)). Bedrock merges no options and has no such list.
+since only a client knows the names its wire uses. The Anthropic, Google and Ollama clients hold
+back the tool keys in the table. The Responses client holds back the fields
+[BACKEND-61](#BACKEND-61) lists as the request's own, which are `tools` and `tool_choice` among
+others. Bedrock merges no options and has no such list.
 
 **Why.** A gateway's routing controls are its own invention, so a schema enumerating them is one that
 has to change when the gateway adds a field, and supporting the shape of gateways generally is what
@@ -664,6 +665,8 @@ never reached it.
 `verified-by: bravebot_aichat::lib::model_options_cannot_overwrite_what_the_turn_built`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_supply_the_keys_naming_a_requests_tools`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
@@ -680,8 +683,8 @@ A configured model may carry `variants`, a map of a name to an object. A variant
 merged into the request body as the model's `options` are ([BACKEND-15](#BACKEND-15)): carried as
 written, and unable to replace a field the turn itself built, which includes the level
 `/effort` chose ([BACKEND-20](#BACKEND-20)) and the model and the messages, or to supply a field that
-names the request's tools or, for a chat-completions gateway, switches on the service's own web
-retrieval, which BACKEND-15 lists. Where a variant and the
+names the request's tools or switches on the service's own web
+retrieval, which BACKEND-15 lists for each protocol that holds it. Where a variant and the
 model's `options` set one field the variant's wins, and a request that names no variant carries the
 options alone, so a model with variants sends the body it sent before it had them. A variant with
 `"disabled": true`, or whose body is not an object, is not listed and cannot be picked.
@@ -721,6 +724,8 @@ a file from deciding what was asked, and keeping the choice a person's is what k
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_anthropic_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_google_express_tool_keys`
 `verified-by: bravebot_aichat::client::options_and_a_variant_cannot_supply_the_ollama_tool_keys`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_agent::turn::a_chosen_variant_is_merged_into_the_planners_request`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_variant_the_model_offers_is_picked_and_reaches_the_next_turn`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_model_offering_no_variants_takes_no_pick`
@@ -1566,7 +1571,7 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)) or for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), and `doctor` says so where it names either |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `privateValues` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -3408,6 +3413,32 @@ first, with the remedy of [CHATGPT-11](chatgpt-sign-in.md#CHATGPT-11) or of
 [XAI-8](xai-sign-in.md#XAI-8), above the routes. `doctor` says it once, in its own line for the sign-in. A
 model that a configured service serves does not read either file.
 
+**A Bedrock account with no model is told apart too, and says which setting is missing.** Where the
+switch is on, the region is valid, no tier variable names a model, and no gateway block is configured,
+the start and the one-shot run are refused with a sentence that names the missing model and no other
+setting: Bedrock is turned on but no model is configured for it, set a model in one of the tier
+variables, or run `bravebot auth login import`. A terminal start that can ask, with a named
+`amazon-bedrock` block that lists models beside the empty tier account, asks which of them to use
+first, as the paragraph on a Bedrock or gateway block says, and is refused with this sentence where that is declined or
+the block lists none. The region is not asked for, since a valid region is
+what puts a start in this state. `bravebot auth login bedrock` is not in this state: with the switch
+on and the region valid the tier account exists even with no model, so the command signs in to it
+([CLI-18](cli.md#CLI-18)). The longer sentence that also asks for the region is said only where the
+configuration names no account, which is the case where the region is missing. A gateway block
+is a `provider` block that is not an AWS account, as `Config::provider_for` takes it, so a named
+`amazon-bedrock` block beside the empty tier account does not stand for one. An endpoint left blank,
+which a build with nothing baked in has beside a Bedrock account, is not somebody's own deployment,
+so it is told this as Brave's endpoint is. The line that
+names the `model` key is not said for it, since that line sends the person to a setting that cannot
+help while no model is configured. `doctor` says it and fails. It is decided from the switch, the region, the tier variables and
+the `provider` blocks, which are the person's own settings, so no content a service sent decides it. With
+a tier model set, or a gateway block beside the account, the answer is the one above. The terminal
+clients, `--plain`, `--bg`, the one-shot run and `doctor` stop in this state before a session opens
+or a request is sent, so a turn is not sent from them and the category that says nothing was
+configured to send the request is not reached there. The desktop window and ACP are not asked about
+this state, and a turn sent there ends as unconfigured; that is accepted in
+[Known costs](#known-costs).
+
 **A start with a stored sign-in asks which of the accounts' models to use before it refuses.** Where the
 start would be refused for the stored sign-in or sign-ins alone, no model was named on the command line, an
 account lists at least one model, stdin, stdout and stderr are all terminals and the session is not
@@ -3447,6 +3478,14 @@ asked about and not read, so the question is about the block's services alone. A
 names no models is asked for its listing, and one that cannot be asked offers nothing, so the start
 goes on to the refusal that names the `model` key. A one-shot run, a start that names a model and
 `doctor` ask nothing.
+
+**The Bedrock account with no tier model is asked about too.** Where the switch is on, the region is
+valid and no tier variable names a model, an unnamed terminal start that a person can be asked on offers
+the models of a named `amazon-bedrock` block beside the empty tier account, where that block lists at
+least one model that the machine-level layer allows. The question is the one above, answered, recorded and
+declined as above. A decline, an answer that is not the number of a row, and a block that lists no model
+go on to the refusal that names the tier variables, and nothing is recorded. A pick is put in force and
+the start opens on it.
 
 The refusal is the configuration ending of [CLI-6](cli.md#CLI-6) rather than a status of its own.
 
@@ -3501,6 +3540,20 @@ refusal exists because one does not.
 `verified-by: bravebot_agent::backend::braves_endpoint_with_nothing_beside_it_has_no_service_configured`
 `verified-by: bravebot_agent::backend::a_model_a_configured_service_serves_has_one`
 `verified-by: bravebot_agent::backend::a_service_configured_while_the_model_is_braves_own_has_none_for_that_model`
+`verified-by: bravebot_agent::backend::bedrock_switched_on_with_no_tier_model_is_the_account_that_holds_none`
+`verified-by: bravebot_agent::backend::bedrock_with_no_tier_model_is_told_beside_a_named_aws_account_and_with_no_endpoint`
+`verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_offers_the_named_accounts_model`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_accounts_pick`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
+`verified-by: bravebot_cli::running::doctor_with_bedrock_on_and_no_tier_model_says_which_setting_is_missing`
+`verified-by: bravebot_cli::running::a_terminal_start_with_bedrock_on_and_a_tier_model_is_not_told_that_no_model_is_configured`
+`verified-by: bravebot_agent::advisor::an_advisor_call_with_bedrock_on_and_no_tier_model_is_answered_as_not_served`
+`verified-by: bravebot_agent::compact::a_summary_model_with_bedrock_on_and_no_tier_model_is_refused_as_not_served`
+`verified-by: bravebot_cli::main::a_processor_model_with_bedrock_on_and_no_tier_model_is_refused_before_the_run`
+`verified-by: bravebot_tui::app::tests::instructions::an_advisor_with_bedrock_on_and_no_tier_model_is_refused_and_the_held_one_stays`
 `verified-by: bravebot_agent::backend::an_endpoint_that_is_not_braves_is_a_service_that_was_chosen`
 `verified-by: bravebot_agent::backend::a_premium_key_with_a_braves_premium_host_is_a_service_configured`
 `verified-by: bravebot_agent::subscription::braves_own_deployments_are_told_from_a_host_somebody_chose`
@@ -3997,9 +4050,11 @@ as an `.envrc` that exports the tier variables in one checkout only.
 `verified-by: bravebot_config::lib::a_tier_model_is_recorded_as_its_word_and_read_back_through_the_variable`
 `verified-by: bravebot_agent::backend::a_recorded_tier_word_names_the_model_its_variable_names`
 `verified-by: bravebot_agent::backend::a_pick_is_set_aside_only_for_a_default_that_is_served`
+`verified-by: bravebot_agent::backend::a_pick_refused_for_a_bedrock_account_with_no_model_gives_way_to_a_served_default`
 `verified-by: bravebot_tui::persist::a_picked_tier_is_recorded_as_its_word_and_follows_the_variable`
 `verified-by: bravebot_tui::persist::a_pick_nothing_serves_is_set_aside_and_named`
 `verified-by: bravebot_cli::running::a_recorded_pick_nothing_serves_is_set_aside_for_the_configured_model`
+`verified-by: bravebot_cli::running::a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account`
 `verified-by: bravebot_cli::running::doctor_names_a_pick_it_sets_aside`
 `verified-by: bravebot_cli::running::a_session_in_lines_sets_aside_a_pick_nothing_serves`
 
@@ -5015,7 +5070,9 @@ The body is built from the conversation as these fields:
 - No `temperature`, `top_p` or other sampling field is added by this program. On an entry, a model's own
   `options` reach the body as [BACKEND-15](#BACKEND-15) says and carry the fields a person chose to send,
   and none of them supplies or replaces a field the request owns, whether or not the turn set it: the model,
-  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`.
+  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. Nor do
+  they supply the service's own web retrieval: `web_search_options` and the entries of `plugins` that name
+  the web plugin are not merged, as [BACKEND-15](#BACKEND-15) says.
   The ChatGPT account carries no `options` ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)).
 
 The body is that JSON as it is built for every service but the ChatGPT account. A request to the account
@@ -5147,6 +5204,8 @@ clause was written for.
 `verified-by: bravebot_aichat::client::an_unlisted_failure_in_a_responses_stream_is_written_once_and_not_asked_for_again`
 `verified-by: bravebot_aichat::client::a_level_a_responses_service_refuses_costs_the_field_and_not_the_turn`
 `verified-by: bravebot_aichat::client::a_models_options_reach_the_responses_body_and_cannot_overwrite_what_the_turn_built`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_aichat::client::a_refused_responses_request_does_not_repeat_the_key`
 `verified-by: bravebot_aichat::client::a_responses_call_is_named_before_its_arguments_arrive_and_they_are_never_charged`
 `verified-by: bravebot_aichat::client::a_final_responses_event_in_a_shape_this_cannot_read_is_not_asked_for_again`
@@ -5373,8 +5432,8 @@ workspace reaches it ([BACKEND-1](#BACKEND-1), [SANDBOX-30](sandboxing.md#SANDBO
 a file.
 
 The start is a checked start ([SANDBOX-30](sandboxing.md#SANDBOX-30)): it removes the generic names that
-clause lists, and the names below. The CLI's launcher and auth code read variables that name code it then runs, or that change what the
-interpreter it starts runs. Each is taken off the environment the program is started with unless its
+clause lists, and the names in the `gcloud` table of that clause, which is the one list of them and includes `APPDATA` and `COMSPEC` on Windows. The CLI's launcher and auth code read variables that name code it then runs, or that change what the
+interpreter it starts runs. The bullets below say how the names of the table other than `APPDATA` and `COMSPEC` are judged. Each is taken off the environment the program is started with unless its
 value is an absolute path outside every directory a stage may write, with links followed, that exists, and
 is a regular file for a variable that names a file:
 
@@ -5392,8 +5451,9 @@ is a regular file for a variable that names a file:
   names, so one a stage can write is taken off.
 - `CLOUDSDK_PYTHON_ARGS` holds options for the interpreter, such as `-c <code>`, and is always taken off.
 
-A relative path, and a path to something that does not exist, are taken off. The rest of the
-environment is left as it is. A person whose credential file or interpreter lives in a directory a
+A relative path, and a path to something that does not exist, are taken off. The selector pass changes no
+variable that neither the table nor the generic names list names; the start may still set `PYTHONNOUSERSITE=1`
+after that pass ([SANDBOX-30](sandboxing.md#SANDBOX-30)). A person whose credential file or interpreter lives in a directory a
 stage may write has it taken off, and `gcloud` then signs in as it would with none set.
 
 The sign-in is asked for before work starts, and only for a model this service answers
@@ -5878,6 +5938,13 @@ cancel kills it rather than asking it to stop.
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/sign-in.test.mjs drives its own sign-in gate with a stand-in bridge and dialog: an AWS sign-in is sent only for a row the bridge lists with its command and names the profile in the dialog, the URL and then the code reach the sign-in window and not the page, the browser is opened only when asked and only at the recorded https URL under the AWS hosts, and closing the window or quitting cancels it; ui/scripts/agent-settings.test.mjs draws Sign in on an AWS row only where the row has its command, asks for the row's own profile, and keeps the rule that coming back to the window reads no AWS row again; make check-ui runs both)`
 
 ## Known costs
+
+- **A turn sent from the desktop window or ACP with the Bedrock switch on and no tier model ends as
+  unconfigured.** BACKEND-39's Bedrock sentence is said where the start check runs, which those
+  clients do not call, so the person there is told that no service is configured and not which
+  setting is missing. The terminal clients, the one-shot run and `doctor` say it. Reversing it means
+  calling `backend::serving` where those clients open a session and wording the answer in their
+  own surfaces.
 
 - **Each change of mode costs a full prefix write.** BACKEND-27 and BACKEND-32 mark a cache prefix
   per request and a cache belongs to one model, so a turn that begins on the plan model after acting

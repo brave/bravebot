@@ -8818,6 +8818,47 @@ fn a_chosen_variant_reaches_the_responses_body_and_cannot_overwrite_what_the_tur
     assert_eq!(body["stream"], true);
 }
 
+/// LABEL-8 and BACKEND-15 over the wire: a model's options and the variant a request names do not
+/// put the service's own web retrieval switches in the Responses body a client sends, and the
+/// plugin that retrieves nothing and the option that names no retrieval still arrive. The
+/// regression it rejects is a `complete` path that merges options without the retrieval filter.
+#[test]
+fn options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (endpoint, received) = serve_stream(text_reply(&["ok"]));
+    let text = format!(
+        r#"{{"provider": {{"a-responses-gateway": {{"npm": "@ai-sdk/openai",
+            "options": {{"baseURL": "{endpoint}/v1"}},
+            "models": {{"a-model": {{
+                "options": {{"plugins": [{{"id": "web"}}, {{"id": "file-parser"}}], "top_k": 5}},
+                "variants": {{"v": {{"web_search_options": {{}}}}}}
+            }}}}}}}}}}"#
+    );
+    let serde_json::Value::Object(root) = serde_json::from_str(&text)? else {
+        return Err("not an object".into());
+    };
+    let provider = bravebot_config::provider::Provider::all(&root)
+        .pop()
+        .ok_or("no provider was read")?;
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = open_policy(&mut sink);
+
+    responses_client(&egress, &provider, "a-model")
+        .complete(
+            &mut policy,
+            &ChatRequest::new("a-responses-gateway/a-model", vec![Message::user("hi")])
+                .with_variant(Some("v".to_string())),
+        )
+        .map_err(|error| format!("the reply was not read: {error:?}"))?;
+
+    let body = json_of(&received.recv()?);
+    assert!(body.get("web_search_options").is_none(), "{body}");
+    assert_eq!(body["plugins"], serde_json::json!([{"id": "file-parser"}]));
+    assert_eq!(body["top_k"], 5);
+    Ok(())
+}
+
 /// A final event this cannot read is an unreadable reply, which a second request would only repeat,
 /// and not a stream that stopped short: it ends the call after the one request it took.
 #[test]

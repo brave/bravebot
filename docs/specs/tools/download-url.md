@@ -54,7 +54,9 @@ the end means a failed download cannot destroy a file a person approved replacin
 ### DOWNLOAD-2: the host is asked about as a fetch's is, and the destination every time
 
 The URL goes through [FETCH-2](fetch-url.md#FETCH-2): a `deny` rule refuses without asking, an
-`allow` rule answers the host question, and anything else is put to a person. Every hop is held to
+`allow` rule answers the host question, and anything else is put to a person. A URL carrying a
+value the person registered as private is put to the person whatever an `allow` rule says, and a
+`deny` rule still refuses it first ([CRED-27](../credential-protection.md#CRED-27)). Every hop is held to
 the host that was approved ([FETCH-4](fetch-url.md#FETCH-4)) and a name that resolves to a
 non-public address is refused ([FETCH-8](fetch-url.md#FETCH-8)). The request carries no `Accept`
 preference of its own, since [FETCH-7](fetch-url.md#FETCH-7) is for a page a processor reads.
