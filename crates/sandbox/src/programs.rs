@@ -1177,7 +1177,7 @@ impl Judge {
 
     /// [`Judge::given`] with `writes` answering whether the account can write a path, for a test
     /// that names which rows count and does not depend on the account's permissions on the host.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn given_where(
         writable: &[PathBuf],
         where_the_account_can: &[PathBuf],
