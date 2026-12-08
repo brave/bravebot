@@ -2191,6 +2191,8 @@ mod tests {
     /// wins where it names either one (NET-7, NET-8's rule applied to the pair), and a file's
     /// passphrase travels with a file's pair rather than an environment-named one.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_settings_file_states_the_client_pair_and_its_passphrase() {
         let directory = scratch("client-pair-from-the-dedicated-channel");
         let certificate = directory.join("client.crt");
@@ -2240,6 +2242,55 @@ mod tests {
             panic!("one problem expected: {:?}", transport.client_problems());
         };
         assert_eq!(problem.path, absent);
+
+        // An environment-named passphrase does not travel with the file's pair: the file states
+        // none here, so the key stays unopened even though the environment holds the very
+        // passphrase that would open it.
+        let file_without_passphrase = [
+            (
+                CLIENT_CERTIFICATE.to_string(),
+                OsString::from(certificate.to_str().unwrap()),
+            ),
+            (
+                CLIENT_KEY.to_string(),
+                OsString::from(key.to_str().unwrap()),
+            ),
+        ]
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+        let transport = Transport::from_sources(
+            &environment(&[(CLIENT_KEY_PASSPHRASE, PASSPHRASE)]),
+            &|_| None,
+            &|name| file_without_passphrase.get(name).cloned(),
+            || None,
+        );
+        assert!(transport.client_from_file());
+        assert!(!transport.presents_client_certificate());
+        let [problem] = transport.client_problems() else {
+            panic!("one problem expected: {:?}", transport.client_problems());
+        };
+        assert!(
+            problem.detail.contains("names no passphrase for it"),
+            "{problem}"
+        );
+
+        // An environment-named key alone outranks a readable pair the file states: the file's
+        // certificate is never paired with it, so nothing is presented and the one problem is the
+        // key missing its half, not a mismatch with the file's certificate.
+        let env_key = directory.join("env-only.key");
+        let transport = Transport::from_sources(
+            &environment(&[(CLIENT_KEY, env_key.to_str().unwrap())]),
+            &|_| None,
+            &|name| file.get(name).cloned(),
+            || None,
+        );
+        assert!(!transport.client_from_file());
+        assert!(!transport.presents_client_certificate());
+        let [problem] = transport.client_problems() else {
+            panic!("one problem expected: {:?}", transport.client_problems());
+        };
+        assert_eq!(problem.path, env_key);
+        assert!(problem.detail.contains(CLIENT_CERTIFICATE), "{problem}");
     }
 
     /// NET-11: a key that opens but belongs to another certificate is refused as any other

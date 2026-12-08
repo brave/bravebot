@@ -688,6 +688,52 @@ pub fn named_settings_file() -> Option<&'static Path> {
     NAMED.get().map(PathBuf::as_path)
 }
 
+/// An `env` block's names and values, holding [`Settings::env`] with a `Debug` of its own so a
+/// `Debug` of the settings never shows [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value: NET-11
+/// says that value is in no `Debug` text, and a settings file's `env` block is now one of the
+/// places it may be read from.
+///
+/// [`std::ops::Deref`] and [`std::ops::DerefMut`] to the map, rather than a wrapper around every
+/// method it offers: every other name in it is a plain setting a `Debug` may show, so only the one
+/// name is treated differently, here rather than at each of its many readers.
+#[derive(Clone, Default)]
+struct EnvMap(BTreeMap<String, String>);
+
+impl std::ops::Deref for EnvMap {
+    type Target = BTreeMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for EnvMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<BTreeMap<String, String>> for EnvMap {
+    fn from(map: BTreeMap<String, String>) -> Self {
+        Self(map)
+    }
+}
+
+impl std::fmt::Debug for EnvMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(self.0.iter().map(|(name, value)| {
+                let shown: &str = if name == crate::env_var::CLIENT_KEY_PASSPHRASE {
+                    "<redacted>"
+                } else {
+                    value.as_str()
+                };
+                (name.as_str(), shown)
+            }))
+            .finish()
+    }
+}
+
 /// The `env` block, or empty when there is no file or it cannot be read.
 ///
 /// Every failure is the same as absence. A missing home directory, no file, a syntax error, a
@@ -703,7 +749,10 @@ pub fn named_settings_file() -> Option<&'static Path> {
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
-    env: BTreeMap<String, String>,
+    /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, now
+    /// that a settings file may state it (NET-11): the passphrase is in no `Debug` text, and this
+    /// block is the one a settings file's passphrase is read into.
+    env: EnvMap,
     scrub: Vec<String>,
     permissions: PermissionLists,
     /// What the top-level `model` key named, if it named anything.
@@ -2151,7 +2200,7 @@ impl Settings {
             .unwrap_or_default();
         let (references, references_unread) = reference_entries(root);
         let mut settings = Self::default();
-        settings.env = env;
+        settings.env = env.into();
         settings.scrub = scrub_list(root);
         settings.permissions = permission_lists(root);
         settings.model = word(root, "model");
@@ -5574,6 +5623,27 @@ mod tests {
                 "the buffer {name} was in still holds bytes of its value"
             );
         }
+    }
+
+    /// NET-11: the passphrase is in no `Debug` text, which now includes [`Settings`] itself, since
+    /// the person's own settings layers may state it (NET-11, BACKEND-33). Every other name in the
+    /// `env` block still shows, so a reader of the report still sees what else was set.
+    #[test]
+    fn a_debug_of_the_settings_never_shows_the_client_key_passphrase() {
+        let passphrase = "a-passphrase-nobody-should-see";
+        let settings = Settings::parse(
+            &serde_json::json!({
+                "env": {
+                    crate::env_var::CLIENT_KEY_PASSPHRASE: passphrase,
+                    "AWS_REGION": "us-west-2",
+                }
+            })
+            .to_string(),
+        );
+
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains(passphrase), "{shown}");
+        assert!(shown.contains("us-west-2"), "{shown}");
     }
 
     /// Every name is read rather than a chosen subset. The file is the user's own configuration

@@ -97,9 +97,10 @@ mod tests {
     /// their own file are what [`stated`] hands the transport, and the same names in a checkout's
     /// file are neither handed over nor allowed to displace them.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_client_certificate_in_the_persons_file_reaches_the_transport_and_a_checkouts_does_not() {
         let root = crate::testutil::scratch_dir("transport-settings-layers-client-certificate");
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
         let home = root.join("home");
         let cwd = root.join("cwd");
         let project_file = bravebot_config::project_settings_file(&cwd);
@@ -109,11 +110,13 @@ mod tests {
         let key = root.join("client.key");
         std::fs::write(
             bravebot_config::user_settings_file(&home),
-            format!(
-                r#"{{"env": {{"BRAVEBOT_CLIENT_CERT": "{}", "BRAVEBOT_CLIENT_KEY": "{}"}}}}"#,
-                certificate.display(),
-                key.display()
-            ),
+            serde_json::json!({
+                "env": {
+                    "BRAVEBOT_CLIENT_CERT": certificate.to_str().expect("a scratch path is text"),
+                    "BRAVEBOT_CLIENT_KEY": key.to_str().expect("a scratch path is text"),
+                }
+            })
+            .to_string(),
         )
         .expect("user file");
         std::fs::write(

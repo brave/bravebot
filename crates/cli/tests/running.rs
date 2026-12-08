@@ -1400,15 +1400,18 @@ fn doctor_exits_on_the_configuration_status_for_a_client_certificate_it_cannot_r
 /// (NET-7, NET-8). A checkout's project file naming the same two decides nothing, is reported as
 /// ignored, and its path never reaches the report.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts() {
     let scratch = Scratch::new("cli-running-doctor-client-certificate-settings-file");
     let absent_certificate = scratch.path.join("absent.crt");
     let absent_key = scratch.path.join("absent.key");
-    let home_settings = format!(
-        r#"{{"env": {{"BRAVEBOT_CLIENT_CERT": "{}", "BRAVEBOT_CLIENT_KEY": "{}"}}}}"#,
-        absent_certificate.to_str().expect("a scratch path is text"),
-        absent_key.to_str().expect("a scratch path is text"),
-    );
+    let home_settings = serde_json::json!({
+        "env": {
+            "BRAVEBOT_CLIENT_CERT": absent_certificate.to_str().expect("a scratch path is text"),
+            "BRAVEBOT_CLIENT_KEY": absent_key.to_str().expect("a scratch path is text"),
+        }
+    })
+    .to_string();
     let scratch = scratch.with_settings(&home_settings);
     let cwd = scratch.path.join("checkout");
     let project = cwd.join(".bravebot");

@@ -2590,7 +2590,7 @@ something reads:
 | `VERTEX_LOCATION` | the location it is made in, where that is not `global`, and not read with no project |
 | `BRAVEBOT_CLIENT_CERT` | the file holding the certificate this process presents to a server that asks for one in a TLS handshake ([NET-11](network-egress.md#NET-11)) |
 | `BRAVEBOT_CLIENT_KEY` | the file holding that certificate's private key |
-| `BRAVEBOT_CLIENT_KEY_PASSPHRASE` | the passphrase that opens an encrypted key, in no setting, no `Debug` text, no `doctor` line, no trace and no error |
+| `BRAVEBOT_CLIENT_KEY_PASSPHRASE` | the passphrase that opens an encrypted key; once stated, its value is in no `Debug` text, no `doctor` line, no trace and no error |
 | `SSL_CERT_FILE` | a bundle of certificate authorities to trust in place of the built-in set |
 | `SSL_CERT_DIR` | a directory of them |
 | `ALL_PROXY` | the proxy every request is routed through, ahead of the two below |
@@ -2612,8 +2612,8 @@ name. Three more rows, naming the certificate this process presents to a server 
 in a TLS handshake, the key that answers for it and the passphrase that opens an encrypted key, are
 the client certificate names ([NET-11](network-egress.md#NET-11)): a checkout that named them would
 choose which certificate identifies this machine to a host it talks to, and the passphrase is held
-to further rules than a layer restriction, being in no setting, no `Debug` text, no `doctor` line,
-no trace and no error. All seven come from the person's own layers
+to a further rule than a layer restriction: once stated, its value is in no `Debug` text, no
+`doctor` line, no trace and no error. All seven come from the person's own layers
 alone, the user's settings file and the file the command line named, wherever it sits
 ([PERM-14](permissions.md#PERM-14)).
 The project and local files arrive with a clone, and a proxy or an authority they chose would decide

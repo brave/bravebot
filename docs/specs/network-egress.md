@@ -453,8 +453,9 @@ exported `BRAVEBOT_CLIENT_CERT` or `BRAVEBOT_CLIENT_KEY` means the file's three 
 consulted at all, so a file's key is never paired with an environment-named certificate, or the
 reverse. This is read once, when settings are applied to the process, ahead of the first connection,
 the same moment the roots and the proxy are (NET-7, NET-8); the other trigger that reads the pair
-again is a connection-level failure on the request's first hop, below. The passphrase is in no
-setting, no `Debug` text, no `doctor` line, no trace and no error.
+again is a connection-level failure on the request's first hop, below. The passphrase is held to a
+further rule than the layer restriction above: once stated, its value is in no `Debug` text, no
+`doctor` line, no trace and no error.
 
 The pair is presented only on a request marked `Request::with_client_certificate`, which the requests
 to a model provider or its gateway are, and only to the socket (scheme, host and port) of that
@@ -724,5 +725,6 @@ failed request.
   request that presents the certificate reads both files again. The request is sent once more only if
   the pair differs, so a failure that is not the certificate's costs two file reads. A certificate
   replaced while no request fails is not noticed until one does, and `doctor` reports the pair read
-  when the process started. The paths and the passphrase are read from the environment only, so a
-  settings file cannot name them.
+  when the process started. The paths and the passphrase are not asked of the environment or a
+  settings file again here: both are already settled, from whichever of the two named them when
+  settings were applied, and this reread opens only the two files those paths name.
