@@ -1953,8 +1953,8 @@ extra round trip the first time such a model is used; not asking costs every req
 the breakpoints are a part of the request nobody asked for and the service refuses the lot.
 
 **Not only this backend.** The aichat endpoint and an OpenAI-compatible gateway take a different
-wire format, which marks a prefix a different way and marks less of one: the system prompt and the
-last thing the user said, never a result. That is BACKEND-32, and it turns on the same trade, that
+wire format, which marks a prefix a different way and marks less of one: the system prompt, the
+last thing the user said and the answer the previous turn ended in, never a result. That is BACKEND-32, and it turns on the same trade, that
 asking a service which refuses costs one round trip while not asking costs every request.
 
 **How long the service keeps it is a person's choice, and the fixed prefix asks for an hour where
@@ -2426,9 +2426,10 @@ says which turn it speaks for, the counts beside it being the session's.
 <a id="BACKEND-32"></a>
 ### BACKEND-32: an aichat request marks the prefix it will send again, except at OpenAI's own API
 
-A request in the OpenAI-compatible wire format marks three prefixes: the tool schemas, the system
-prompt, and the last thing the user said. The last is left off where the caller says the
-conversation is given up once it has been answered. The mark is a `cache_control` of
+A request in the OpenAI-compatible wire format marks four prefixes: the tool schemas, the system
+prompt, the last thing the user said, and the newest assistant message in front of it that ends in
+words, which is the answer the previous turn ended in. The last two are left off where the caller says
+the conversation is given up once it has been answered. The mark is a `cache_control` of
 `{"type": "ephemeral"}` on the last tool definition and on the content block a prefix ends at, which
 is the field the Anthropic API defines for this and the field a gateway fronting such a model reads.
 The schemas are marked for the reason BACKEND-27 gives: they are the same bytes in every project and
@@ -2446,14 +2447,38 @@ dares state it about.
 of the conversation whatever the last block is, a result included. Here a result is never marked. To
 carry a mark, a `tool` message's content would have to go out as a list of blocks, which is a shape
 not every service reading this format accepts, and a service that rejects the request loses the
-system prompt's breakpoint with it. What that costs is the rounds within one turn: the prefix
-through the last user turn is written by the first round and read back by every round after it,
-since what a round appends is a call and its result on the end, so what goes unread is only what
-those rounds appended. A turn whose last block is a picture keeps the breakpoint on the system prompt
-alone, because what a service makes of a mark on an image block is not a thing to guess at.
+system prompt's breakpoint with it. A call the assistant makes after the last user turn is not marked
+either. The mark that rolls forward is on the newest assistant message in front of the last user turn
+that ends in words, a bare string or a last text part, which is the answer the previous turn ended
+in. A message with no words has no block to carry a mark, and an empty block is one a service may
+reject, so it is passed over for the newest earlier assistant message that has words, and where none
+has, none is marked. A `tool` message is never marked. With the tool schemas that is four breakpoints
+at most, which is what a service allows. The message is chosen from roles, positions and whether it
+has words, and never from what the words say.
 
-**A conversation nothing sends again is not worth marking.** The mark on the last thing the user said
-is worth a cache write because the request after it sends everything in front of it again. A request
+**Why the answer and not the last user turn alone.** Between the previous turn's answer and the
+newest thing a person typed, the driver puts two notes of its own on a resumed session: a note on the
+resumption, which differs between requests and is not stored, and a note about the scratch directory.
+The newest user turn is therefore not at the same position or behind the same bytes as it was in the
+previous request, and the entry written at the previous request's last user mark is not extended by
+the next request. Without the answer's mark only the system prompt was read back, and the previous
+turn's call, result and answer were written again by every turn. A mark on the answer sits in front of
+those notes, so the
+next turn reads through the answer and writes what came after it.
+
+The mark does not reach the end of the request. The current turn's own calls and results sit after
+the last mark of the requests that follow in that turn, and a `tool` message cannot carry one, so the
+second request of a turn that calls a tool pays for them at the fresh rate, where the native wire,
+which marks the last block, reads them from the cache. A user turn whose last block is a picture is
+left unmarked, because what a service makes of a mark on an image block is not a thing to guess at,
+and the answer in front of it is still marked, since that mark sits on words. With no earlier answer
+the system prompt and the last user turn carry the only marks, so the first turn of a conversation
+writes its whole conversation once. The turn after the first answer writes it once more, because no
+mark stood on the answer when the requests before it were sent.
+
+**A conversation nothing sends again is not worth marking.** The marks on the last thing the user said
+and on the answer in front of it are worth a cache write because the request after them sends
+everything in front of them again. A request
 that gives its conversation up once it has been answered has no request after it, and the write is
 charged above the tokens it covers for a prefix nothing can read back. The prompt keeps its mark,
 being the same bytes every time such a request is made, so what is given up is a write and no read.
@@ -2510,8 +2535,8 @@ state.
 - Stated by OpenAI's published API description (version 2.3.0): a text content part has `type`, `text` and
   `prompt_cache_breakpoint`, an explicit mark for gpt-5.6 and later that this program does not send, and no
   `cache_control`.
-- Not shown: a `cache_control` on a `tool` message part, on a `system` message part with none on the user message,
-  in a request with tool results, or on a model other than the two named; and a field nested elsewhere that the
+- Not shown: a `cache_control` on a `tool` message part or on an assistant message part, on a `system` message part
+  with none on the user message, in a request with tool results, or on a model other than the two named; and a field nested elsewhere that the
   service does not know.
 
 **Remembered against the service as well as the model.** A model id says nothing about who serves
@@ -2521,7 +2546,8 @@ answers to. A refusal recorded against the id alone would stop the asking everyw
 **A gateway may be asked how long to keep it.** With a `promptCacheTtl` setting, `cache_control`
 becomes `{"type": "ephemeral", "ttl": "1h"}` (or `"5m"`) on every mark of a request to a gateway.
 Without one, the marks on the last tool definition and on the system prompt carry `"ttl": "1h"` and
-the mark on the last thing the user said carries none, for the reason BACKEND-27 gives. A request to
+the marks on the last thing the user said and on the answer carry none, for the reason
+BACKEND-27 gives. A request to
 Brave's own endpoint, which reads no such field, carries no lifetime either way. A request to
 `api.openai.com` carries no
 `cache_control`, so it carries no lifetime. The refusal rule is BACKEND-27's: a
@@ -2532,9 +2558,14 @@ service.
 **Nothing here claims a service reads it.** What is established is that the request asks and that a
 service refusing it with an invalid-request status does not cost the turn. A service that objects
 some other way refuses the request as it would refuse any other, and the breakpoints are not what
-gets dropped. Brave's endpoint reports no cache figure at all, so an accepted breakpoint cannot be
+gets dropped. Brave's aichat endpoint reports no cache figure at all, so an accepted breakpoint cannot be
 told there from an ignored one, and BACKEND-31 is what would say otherwise for a service that states
-one.
+one. A `cache_control` on an assistant message part was sent without a refusal by Brave's premium gateway and by
+OpenRouter (Amazon Bedrock behind it) in one benchmark run for #4524, with no HTTP 400 on any request, and
+no test sends a request carrying one through the retry without breakpoints. It has not been observed on
+any other service: the parts observed above are a user part and a system part. The retry without
+breakpoints above is what the request relies on if a service refuses it, at the cost that service is
+then sent no breakpoints for that model, the prompt's included.
 
 **A breakpoint carries no label and asks for nothing.** BACKEND-27's argument holds here unchanged:
 it marks a prefix of a request already assembled, after every gate that decided what may be in it,
@@ -2555,6 +2586,15 @@ sent.
 `verified-by: bravebot_aichat::protocol::a_request_giving_up_its_conversation_marks_the_prompt_alone`
 `verified-by: bravebot_aichat::protocol::a_turn_ending_in_a_picture_is_left_unmarked`
 `verified-by: bravebot_aichat::protocol::the_words_after_a_picture_carry_the_mark`
+`verified-by: bravebot_aichat::protocol::the_answer_the_previous_turn_ended_in_is_marked_in_front_of_the_notes_after_it`
+`verified-by: bravebot_aichat::protocol::the_mark_rolls_to_the_newest_answer_and_the_request_never_passes_four`
+`verified-by: bravebot_aichat::protocol::a_round_in_the_first_turn_marks_the_prompt_and_the_user_turn_alone`
+`verified-by: bravebot_aichat::protocol::an_earlier_assistant_message_with_no_words_is_passed_over_for_one_that_has_some`
+`verified-by: bravebot_aichat::protocol::a_request_giving_up_its_conversation_marks_no_assistant_message`
+`verified-by: bravebot_aichat::protocol::the_answers_mark_asks_for_the_conversations_lifetime`
+`verified-by: bravebot_aichat::protocol::a_picture_in_the_last_user_turn_does_not_stop_the_answer_before_it_being_marked`
+`verified-by: bravebot_aichat::protocol::a_result_in_front_of_the_user_turn_is_passed_over_for_the_assistant_message_before_it`
+`verified-by: bravebot_aichat::protocol::a_lifetime_asked_of_the_conversation_alone_is_a_lifetime_stated`
 `verified-by: bravebot_aichat::protocol::a_marked_body_changes_nothing_but_the_messages_and_the_last_tools_mark`
 `verified-by: bravebot_aichat::protocol::a_marked_block_is_the_block_it_came_from_and_the_mark`
 `verified-by: bravebot_aichat::protocol::an_empty_turn_is_left_alone`
@@ -6212,7 +6252,7 @@ cancel kills it rather than asking it to stop.
   conversation, a planner carrying the prompt a person typed and one reply rather than a session.
 
 - **Compaction throws away the cache of the conversation.** A summary replaces the messages in front
-  of the last few, which is a rewrite of the prefix the rolling breakpoint sits in, so the round
+  of the last few, which is a rewrite of the prefix the conversation's breakpoints sit in, so the round
   after a compaction reads none of the conversation back and pays a cache write to establish the
   shortened one. The prompt's breakpoint covers a prefix a compaction does not touch and survives it,
   which [compaction.md](compaction.md) is where to read. Giving the rest up is the right way round,
@@ -6223,7 +6263,7 @@ cancel kills it rather than asking it to stop.
   the same figure as the rounds that profited from it.
 
 - **An ephemeral cache entry expires on inactivity, and nothing here tracks it.** Unless the
-  `promptCacheTtl` setting chooses a lifetime, the conversation's breakpoint is kept for the
+  `promptCacheTtl` setting chooses a lifetime, the conversation's breakpoints are kept for the
   provider's default of a few minutes and the schemas and the prompt for an hour (BACKEND-27,
   BACKEND-32). The longer lifetime is charged at a higher write rate, which is why it is not put on
   the conversation until a person chooses. A wait the tool offers is bounded under the lifetime in force (BACKEND-27), so
@@ -6258,6 +6298,57 @@ cancel kills it rather than asking it to stop.
   exactly as they answer an unmarked one. Nothing in BACKEND-32 rests on this holding: a service
   that begins reading the field gets what it asks for, and one that refuses it is the paragraph
   above.
+
+  The inertness is a finding about the aichat server read at that commit. This spec does not hold it
+  for the premium host ([PREM-11](premium-credentials.md#PREM-11)), which the benchmark of #4524 used
+  as "Brave's premium gateway" and whose replies state a cache read and a cache write, which the
+  aichat server's do not. On that route a breakpoint on the newest tool result cut the median cost of
+  `multi_turn` by 9.3% over three complete repeats (a fourth timed out) and of `fix_bug` by 1.7%,
+  while on OpenRouter the same change moved `multi_turn` by +0.3% and `fix_bug` by -0.4%. An inert
+  mark could not move a cost, so a mark that cut it was read by the service that took it. Both
+  statements can hold, as they are about different services: the mark is dropped by the aichat
+  server as read, and the premium gateway is not shown to drop it. Whether the 9.3% is an effect of
+  the mark is not settled, since no spread between repeats is recorded here and the experiment was a
+  patch outside this tree. In the run of 2026-12-08 on the same route, later requests read 14,535 to
+  14,771 tokens, through the answer the previous turn ended in, so a mark on an assistant part was read
+  by the premium gateway there. The retry without breakpoints is what protects a service that refuses
+  them, as before.
+
+- **A request in the OpenAI-compatible format costs a little more than a native one on a multi-turn
+  conversation, and the tool-call turn still pays for its own call and result at the fresh rate.**
+  Issue #4524 measured Sonnet 5.5 at build `afa31023c` with the marks of BACKEND-32 as they were
+  before they included an assistant message, three repeats, `--safe`: the median `multi_turn` cost was
+  24,448 on Bedrock and 24,869 on the Anthropic API, and 31,692 on Brave's premium gateway and 32,440
+  on OpenRouter, which is 30% more on the two routes that take this format. The other scenarios agreed
+  within 1%. A later turn read 31,338 to 31,517 tokens and wrote about 1,800 to 2,350 on those two
+  routes, against 33,151 read and 181 to 537 written on the native ones. After BACKEND-32 marked the
+  answer the previous turn ended in, one run of three repeats on 2026-12-08 (`bravebot 0.25.0`,
+  `c2134d041`, modified, Sonnet 5.5, `--safe`) gave a median `multi_turn` cost of 14,194 on the
+  Anthropic API, 14,757 on OpenRouter (+4%) and 14,946 on Brave's premium gateway (+5%). The two builds
+  have different prompt sizes, so those percentages are not comparable with the 30%, and no run of the
+  code before the change was made on the later build. Later turns on the two routes read 14,535 to
+  14,775 tokens and wrote 292 to 296 on turns 2 to 4, against 14,535 read and 299 to 537 written on the
+  native route. A run of the earlier form of the mark, which sat on a call after the last user turn,
+  cost +57% on OpenRouter and +75% on Brave on the later build.
+
+  What is left. The turn that makes the tool call still carries about 1,640 fresh tokens on both
+  routes against about 6 on the native route, because the call and its result sit after the only mark
+  of that turn's second request and a `tool` message cannot carry one (BACKEND-32). That turn costs
+  about the same as the native one, 4,850 against 5,264, since the native route writes those tokens at
+  1.25 and these routes pay 1.0 for them. The turn after the first answer writes the whole
+  conversation once, 1,813 on Brave and 1,995 on OpenRouter against 181, since no mark stood on the
+  answer when the earlier requests were sent. Turns 2 to 4 cost less than native on these routes (about
+  126 to 500 units less per turn on OpenRouter), which offsets part of that, and the remaining gap is
+  +563 units on OpenRouter and +752 on Brave.
+
+  Not measured. Bedrock was not run on the later build. The result is one run, where the benchmark's
+  README suggests five repeats, and one native repeat and one Brave repeat were cold-prefix outliers
+  that the median leaves out. Whether a service other than Brave's premium gateway and OpenRouter
+  (Amazon Bedrock behind it) accepts a `cache_control` on an assistant part is not known: none refused
+  it in this run, and a service that does is asked again without any breakpoint, so the worst case for
+  such a service is the prompt's mark lost too. No test sends that retry with an assistant message in
+  the body. The measurement is `contrib/token-bench/bench.py run` with `--scenarios multi_turn` on one
+  build for every route.
 
 - **A refusal remembered from one status may not have been about the breakpoints.** A gateway
   answers an invalid-request status for reasons of its own, an upstream failure it reports as one
