@@ -2221,7 +2221,7 @@ mod tests {
     /// The deadline is 200ms away and the read takes 200ms.
     ///
     /// It rejects a pause taken from the time left before the read, which asks for [`READ_PAUSE`]
-    /// after the deadline and reads again.
+    /// after the deadline.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
