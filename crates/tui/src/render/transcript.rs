@@ -1806,15 +1806,7 @@ impl Rows {
     /// The first and last row of the logical line holding transcript row `row`, from the line
     /// starts this already holds, so no row is drawn to find them (MOUSE-6). `None` past the end.
     pub(crate) fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
-        let row = usize::from(row);
-        let total = self.starts.last().copied().unwrap_or(0);
-        if row >= total {
-            return None;
-        }
-        let index = self.starts.partition_point(|&start| start <= row) - 1;
-        let first = u16::try_from(self.starts[index]).ok()?;
-        let last = u16::try_from(self.starts[index + 1] - 1).unwrap_or(u16::MAX);
-        Some((first, last))
+        crate::select::paragraph_among(&self.starts, row)
     }
 
     /// The rows from `first` to `last`, drawn in the columns they have on the screen. Rows past the

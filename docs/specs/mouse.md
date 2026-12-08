@@ -228,6 +228,9 @@ single press.
 `verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_wrapped_paragraphs`
 `verified-by: bravebot_tui::select::a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows`
 `verified-by: bravebot_tui::select::a_long_wrapped_paragraph_expands_in_chunked_render_windows`
+`verified-by: bravebot_tui::select::a_paragraph_has_the_same_bounds_from_either_index_of_line_starts`
+`verified-by: bravebot_tui::select::a_paragraph_ending_past_the_last_countable_row_ends_on_it`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_drag_between_two_wrapped_paragraphs_highlights_and_copies_both_whole`
 `verified-by: bravebot_tui::render::transcript::a_triple_click_after_a_long_reply_draws_only_its_own_paragraph`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_in_the_scroller_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`

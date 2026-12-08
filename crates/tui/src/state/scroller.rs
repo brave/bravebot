@@ -93,19 +93,7 @@ impl Laid {
     /// The first and last transcript rows of the logical line containing `row`, when `line_starts`
     /// was recorded for the transcript.
     pub fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
-        if self.line_starts.len() < 2 {
-            return None;
-        }
-        let next_index = self.line_starts.partition_point(|&start| start <= row);
-        if next_index == 0 || next_index >= self.line_starts.len() {
-            return None;
-        }
-        let first = self.line_starts[next_index - 1];
-        let next = self.line_starts[next_index];
-        if next <= first {
-            return None;
-        }
-        Some((first, next - 1))
+        crate::select::paragraph_among(&self.line_starts, row)
     }
 
     /// How many of the transcript's first rows hold text, which is all of them but the blank ones that

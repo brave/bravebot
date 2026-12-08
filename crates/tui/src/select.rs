@@ -1045,6 +1045,33 @@ pub fn text_without_chrome(
 /// selection of any length holds in memory.
 const ROWS_AT_ONCE: u16 = 256;
 
+/// The first and last row of the logical line holding transcript row `row`, from `starts`: the row
+/// each line begins at, ending with the row after the last line.
+///
+/// The one place a paragraph's inclusive bounds are worked out, so the highlight a selection is
+/// drawn with and the text a copy reads take the same rows. Rows are counted in `u16`, and a row
+/// past what `u16` holds is the last one it does. `None` for a row before the first line or at or
+/// after the end, and where `starts` holds no line.
+pub fn paragraph_among<T: Copy + Into<usize>>(starts: &[T], row: u16) -> Option<(u16, u16)> {
+    let row = usize::from(row);
+    let after = starts.partition_point(|&start| {
+        let at: usize = start.into();
+        at <= row
+    });
+    if after == 0 || after >= starts.len() {
+        return None;
+    }
+    let first: usize = starts[after - 1].into();
+    let next: usize = starts[after].into();
+    if next <= first {
+        return None;
+    }
+    Some((
+        u16::try_from(first).ok()?,
+        u16::try_from(next - 1).unwrap_or(u16::MAX),
+    ))
+}
+
 /// Rows of the transcript drawn on their own.
 #[derive(Debug)]
 pub struct Rendered {
@@ -2429,5 +2456,37 @@ mod tests {
             drawn.iter().all(|&(first, _)| first >= 1),
             "a row above the paragraph was drawn: {drawn:?}"
         );
+    }
+
+    /// MOUSE-6. Highlighting indexes line starts as `u16` and copying as `usize`, and both take a
+    /// paragraph's bounds from one function, so a row gets the same bounds from either index and a
+    /// row outside the lines gets none from either. Rejects two separate computations that differ
+    /// at the first line, at the last row of a line, or past the end.
+    #[test]
+    fn a_paragraph_has_the_same_bounds_from_either_index_of_line_starts() {
+        let narrow: [u16; 4] = [0, 3, 4, 9];
+        let wide: [usize; 4] = [0, 3, 4, 9];
+        for row in 0..12 {
+            assert_eq!(
+                paragraph_among(&narrow, row),
+                paragraph_among(&wide, row),
+                "row {row}"
+            );
+        }
+        assert_eq!(paragraph_among(&narrow, 0), Some((0, 2)));
+        assert_eq!(paragraph_among(&narrow, 2), Some((0, 2)));
+        assert_eq!(paragraph_among(&narrow, 3), Some((3, 3)));
+        assert_eq!(paragraph_among(&narrow, 8), Some((4, 8)));
+        assert_eq!(paragraph_among(&narrow, 9), None);
+        assert_eq!(paragraph_among::<u16>(&[], 0), None);
+        assert_eq!(paragraph_among(&[5u16], 5), None);
+    }
+
+    /// MOUSE-6. A line that ends past the last row `u16` can hold ends at that row.
+    #[test]
+    fn a_paragraph_ending_past_the_last_countable_row_ends_on_it() {
+        let starts: [usize; 3] = [0, 70_000, 80_000];
+        assert_eq!(paragraph_among(&starts, 10), Some((0, u16::MAX)));
+        assert_eq!(paragraph_among(&starts, u16::MAX), Some((0, u16::MAX)));
     }
 }

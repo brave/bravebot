@@ -115,6 +115,77 @@ fn a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_par
     assert_eq!(painted[(0, last)].style().bg, marked, "last row marked");
 }
 
+/// MOUSE-6. A triple click on a wrapped paragraph of the transcript and a drag to another wrapped
+/// paragraph, through the mouse handler, highlights and copies both paragraphs whole. The ends are
+/// resolved against the indexed line starts of the transcript, as a real drag resolves them, and
+/// not against the cells of the screen. The regression it rejects is an end that stops at the
+/// screen row the pointer was on, which leaves the rest of that paragraph out.
+#[test]
+fn a_triple_click_drag_between_two_wrapped_paragraphs_highlights_and_copies_both_whole() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const FIRST: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const SECOND: &str = "pack my box with five dozen liquor jugs while the sphinx of black quartz \
+                          judges my vow and the wizards quickly jinx the gnomes";
+
+    let _held = crate::theme::exclusive();
+    let mut session = Session::new("none");
+    session.complete(FIRST.to_string(), Vec::new(), 0);
+    session.complete(SECOND.to_string(), Vec::new(), 0);
+    let mut terminal = Terminal::new(TestBackend::new(40, 24)).expect("terminal");
+    let mut redraw = |session: &mut Session| {
+        let mut laid = crate::state::Laid::default();
+        terminal
+            .draw(|frame| laid = render::draw(frame, session))
+            .expect("draw");
+        session.note_layout(laid);
+        terminal.backend().buffer().clone()
+    };
+    let buffer = redraw(&mut session);
+    let (first_top, _) = find_on(&buffer, "the quick");
+    let (first_middle, _) = find_on(&buffer, "lazy dog");
+    let (first_bottom, _) = find_on(&buffer, "far fence");
+    let (second_top, _) = find_on(&buffer, "pack my box");
+    let (second_middle, _) = find_on(&buffer, "black quartz");
+    let (second_bottom, _) = find_on(&buffer, "the gnomes");
+    assert!(first_top < first_middle && first_middle < first_bottom);
+    assert!(second_top < second_middle && second_middle < second_bottom);
+
+    // Triple click in the middle of the first paragraph, then drag to the middle of the second.
+    for _ in 0..3 {
+        press(&mut session, first_middle, 2, KeyModifiers::NONE);
+    }
+    handle_mouse(
+        &mut session,
+        drag(MouseEventKind::Drag(MouseButton::Left), second_middle, 2),
+    );
+    let buffer = redraw(&mut session);
+    assert!(
+        session.laid.line_starts.len() > 2,
+        "the frame recorded no line starts for the selection"
+    );
+    let marked = crate::theme::picked_out().bg;
+    for row in [
+        first_top,
+        first_middle,
+        first_bottom,
+        second_top,
+        second_middle,
+        second_bottom,
+    ] {
+        assert_eq!(buffer[(0, row)].style().bg, marked, "row {row} not marked");
+    }
+
+    let handed = let_go(&mut session, (40, 24), second_middle, 2);
+    let [copied] = handed.as_slice() else {
+        panic!("the clipboard was handed {handed:?}");
+    };
+    assert!(copied.contains(FIRST), "{copied:?}");
+    assert!(copied.contains(SECOND), "{copied:?}");
+}
+
 /// MOUSE-6. Triple-clicking the first row of a wrapped paragraph and scrolling that row above
 /// the viewport keeps the remaining visible continuation rows highlighted and still copies the
 /// whole wrapped paragraph.
