@@ -949,8 +949,8 @@ check-ui-walkthrough:
 # The two drivers that take turns through the built bridge before the window opens, and so share
 # drive-world.mjs's `bridge`. Both use a disposable HOME and a model service the script serves, so
 # they need no credentials. They run after check-ui-build, which builds the bridge and the app they
-# launch. Linux only: they run under `xvfb-run`, and drive-open-loops.mjs fails on a macOS desktop
-# (its chat does not reach its end within 10 s), which is why check-ui does not run this target.
+# launch. Linux only: they run under `xvfb-run`, so `make check-ui`, which also runs on a macOS
+# desktop, does not run this target.
 .PHONY: check-ui-linux-drivers
 check-ui-linux-drivers:
 	cd ui && xvfb-run -a node scripts/drive-project-actions.mjs && \

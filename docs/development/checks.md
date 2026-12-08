@@ -259,8 +259,8 @@ installs `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`. CI uses the same b
 and walkthrough targets, with a separate timeout for the walkthrough. After the walkthrough the
 Front end job runs `make check-ui-linux-drivers`, which drives `ui/scripts/drive-project-actions.mjs`
 and `ui/scripts/drive-open-loops.mjs` under `xvfb-run`. Both use a disposable home and a model
-service of their own, so they need no credentials. `make check-ui` does not run them, because the
-open-loops driver does not pass on a macOS desktop.
+service of their own, so they need no credentials. `make check-ui` does not run them, because
+they need `xvfb-run`, which exists only on Linux.
 The check build leaves out backend credentials, even when your development build has
 them, so the walkthrough can test the unconfigured app without using your account.
 Run `pnpm --dir ui run build` afterwards to restore a configured development build.

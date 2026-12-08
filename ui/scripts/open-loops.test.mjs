@@ -4,6 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 const require = createRequire(import.meta.url)
 // Resolved from this file, so the test runs from the repository root as well as from `ui/`.
@@ -46,6 +47,14 @@ test('turn.error carries the line the same way', () => {
   assert.equal(entries[1].text, 'open: changes not built (planner)')
   assert.deepEqual(fold(failed({ openLoops: null }), 'turn.error').map((entry) => entry.kind), ['error'])
   assert.deepEqual(fold(failed({}), 'turn.error').map((entry) => entry.kind), ['error'])
+})
+
+test('a wrapped session notice keeps its icon on the first line, over the narration row rule that centres it', () => {
+  const css = readFileSync(new URL('../src/renderer/styles/transcript.css', import.meta.url), 'utf8')
+  // `.open-loops leo-icon` centres the icon of the line under a turn. The notice shares the class, so
+  // a rule at higher specificity has to put its icon back at the start of the row.
+  assert.match(css, /\.open-loops leo-icon \{[^}]*align-self: center/)
+  assert.match(css, /\.session-notice\.open-loops > leo-icon \{ align-self: flex-start; \}/)
 })
 
 test('a turn that failed reads as failed with its open-loops line after the error', () => {

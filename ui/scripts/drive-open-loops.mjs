@@ -99,9 +99,6 @@ let app, page
 try {
   const launched = await launchWorld({ profile: world.profile, env: world.env, viewport: { width: 1350, height: 900 } })
   app = launched.app; page = launched.page
-  // The transcript follows its end with a smooth scroll unless reduced motion is asked for, and on
-  // a slow host (CI's virtual display) that animation had not finished 10 s after the chat opened.
-  await page.emulateMedia({ reducedMotion: 'reduce' })
   const list = page.locator('.session-list').first()
   const rowOf = (title) => list.locator('.session-row').filter({ hasText: title })
   const show = async (title) => {
@@ -129,9 +126,14 @@ try {
   assert.equal((await notice.innerText()).trim(), LINE)
   assert.ok(!(await notice.innerText()).includes('out.txt'), 'the sentence names no path')
   await page.getByText('Paragraph 40 of what the turn found.').waitFor()
+  // At its end means only the transcript's bottom padding lies below the view. The app follows the
+  // end by scrolling its last element into view, which stops at `scroll-padding` (24px) and not
+  // at the end of the 32px `padding` under the last row, so the scroll lands up to 8px short of
+  // `scrollHeight - clientHeight`. The notice and the last paragraph are still fully in view.
   await page.waitForFunction(() => {
     const entries = document.querySelector('.entries')
-    return entries.scrollTop > 0 && entries.scrollHeight - entries.scrollTop - entries.clientHeight < 2
+    const padding = parseFloat(getComputedStyle(entries).paddingBottom)
+    return entries.scrollTop > 0 && entries.scrollHeight - entries.scrollTop - entries.clientHeight <= padding
   }, null, { timeout: 10000 }).catch((error) => {
     throw new Error(`the chat did not reach its end within 10 s of opening: ${error.message}`)
   })
