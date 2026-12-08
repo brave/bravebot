@@ -166,6 +166,7 @@ written nothing and keeps its own pointer. Every terminal is told of motion with
 `verified-by: bravebot_tui::panel::a_drag_on_the_border_moves_it_and_the_transcript_rewraps`
 `verified-by: bravebot_tui::panel::the_width_is_clamped_at_both_ends`
 `verified-by: bravebot_tui::app::tests::panel::the_panel_width_command_resizes_clamps_resets_and_works_mid_turn`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_width_command_persists_clamped_and_reset_widths`
 `verified-by: bravebot_tui::panel::a_narrowed_terminal_reclamps_without_forgetting_the_choice`
 `verified-by: bravebot_tui::panel::a_drag_from_the_border_never_selects_or_copies`
 `verified-by: bravebot_tui::app::tests::scrollbar::a_drag_of_the_panels_border_ends_when_focus_is_lost_the_terminal_resizes_or_another_press_lands`
