@@ -9061,6 +9061,7 @@ fn tab_after_panel_task_completes_the_number_of_the_one_finished_task() {
 /// interjection after starting that delegate, both while the plan is the one the turn in flight
 /// reported and once the turn ended and wrote it into the transcript.
 #[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
 fn an_interjection_after_a_delegate_started_does_not_unlink_its_task() {
     use bravebot_agent::report::{DelegateId, Delegation};
     use bravebot_core::todo::{Item, List, Status};
