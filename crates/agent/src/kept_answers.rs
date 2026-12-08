@@ -683,10 +683,7 @@ fn an_environment_assignment_or_a_redirection_added_to_an_endorsed_plan() -> boo
 /// For each answer the register cites this test for, the change it names is applied and the same
 /// effect is tried again. A case that holds is a yes covering something the person was never shown.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a table of cases, long by their count and not by any one of them"
-)]
+#[expect(clippy::too_many_lines, reason = "a table long by its own rows")]
 fn changing_the_world_under_a_yes_asks_again() {
     #[allow(
         unused_mut,
