@@ -976,23 +976,16 @@ impl Session {
     pub fn delegate_entry_for_task(&self, item: usize) -> Option<usize> {
         let number = self.plan().get(item)?.delegate?;
         let id = bravebot_agent::report::DelegateId::nth(number);
-        let (start, end) = match self.plan_entry() {
-            Some(plan_idx) => {
-                let start = self.transcript[..=plan_idx]
-                    .iter()
-                    .rposition(|entry| entry.speaker == Speaker::User)
-                    .unwrap_or(0);
-                (start, plan_idx + 1)
-            }
-            None => {
-                let start = self
-                    .transcript
-                    .iter()
-                    .rposition(|entry| entry.speaker == Speaker::User)
-                    .unwrap_or(0);
-                (start, self.transcript.len())
-            }
-        };
+        // The turn that wrote the plan begins at the prompt it recorded when it began, which is not
+        // the latest `Speaker::User` entry: an interjection the turn takes is one too.
+        let end = self.plan_entry().map_or(self.transcript.len(), |at| at + 1);
+        let start = self
+            .turn_places
+            .values()
+            .copied()
+            .filter(|&place| place < end)
+            .max()
+            .unwrap_or(0);
         let offset = self.transcript[start..end]
             .iter()
             .rposition(|entry| entry.delegate.as_ref().is_some_and(|held| held.id == id))?;
