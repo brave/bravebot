@@ -57,6 +57,40 @@ fn references_in(body: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the program printed, read on the test side from the one quarantined slot the run result
+/// `said` names, which has to hold what a program printed.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn printed_behind(said: &str, turned: &mut mock_model::Turned) -> String {
+    let mut sink = bravebot_core::event::RecordingSink::new();
+    let mut policy = bravebot_core::policy::Policy::begin(
+        {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "read what the line printed");
+            routing
+        },
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::none(),
+        &mut sink,
+    )
+    .expect("policy");
+    let named = references_in(said);
+    assert_eq!(
+        named.len(),
+        1,
+        "the run's result did not name exactly one reference: {said}"
+    );
+    let slot = bravebot_core::slot::SlotId::new(named[0].clone());
+    let quarantine = turned.conversation.quarantine();
+    assert!(
+        quarantine.is_from_command(&slot),
+        "{slot:?}, which the result names, does not hold what a program printed"
+    );
+    quarantine
+        .take_for_reading(&slot)
+        .expect("the slot the result names holds text")
+        .declassify(&policy.authorise_content_release("test", "output"))
+}
+
 /// A workspace holding a file the line finds, in a directory of this process's own so that two
 /// runs of the test at once never share or remove each other's files.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -89,10 +123,50 @@ fn the_line_is_proven(scenario: &str) {
     );
 }
 
+/// RUN-12 through an ordinary turn, in the child whose settings withhold
+/// `BRAVEBOT_UNRELATED_SETTING`, which it is started with: an approved `env` line prints what its
+/// stage was started with, and the test reads that from the slot the planner was given a
+/// reference to. The name is absent from it, and `HOME`, which nothing withholds, is there. Rejects
+/// a turn that starts its stages with the process's own environment, which the read proof's
+/// output alone would not show, since grep prints the same whether or not it is given the name.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_withheld_name_does_not_reach_a_run() {
+    let (_scratch, work) = workspace("agent-audited-line-environment-forwarded");
+    assert_eq!(
+        std::env::var("BRAVEBOT_UNRELATED_SETTING").as_deref(),
+        Ok("1"),
+        "the child was not started with the name, so its absence below says nothing"
+    );
+    let mut turned = a_scripted_turn(
+        &work,
+        vec![
+            tool_request("run", &serde_json::json!({ "command": "env" }).to_string()),
+            reply_with("done"),
+        ],
+        RunDecision::approve(),
+        |w| trust_of(w, false),
+    );
+    let said = turned.bodies.get(1).cloned().expect("the run's result");
+    assert!(
+        !turned.work.last_command_failed,
+        "env failed, so what it printed says nothing: {said}"
+    );
+    let printed = printed_behind(&said, &mut turned);
+    assert!(
+        printed.lines().any(|line| line.starts_with("HOME=")),
+        "env printed no HOME, so the stage was started with no environment to look in: {printed}"
+    );
+    assert!(
+        !printed
+            .lines()
+            .any(|line| line.starts_with("BRAVEBOT_UNRELATED_SETTING=")),
+        "a name the settings withhold reached a stage of an ordinary run: {printed}"
+    );
+}
+
 /// The case, run in a child started with `GREP_OPTIONS` set: the line is asked about, refused it
 /// shows the planner nothing, approved its output reaches the planner as a reference, and the turn
 /// counts it as a write tried.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_line_is_not_proven() {
     let (_scratch, work) = workspace("agent-audited-line-environment-case");
     let refused = a_scripted_turn(
@@ -143,39 +217,12 @@ fn the_line_is_not_proven() {
         !turned.work.last_command_failed,
         "the approved line failed, so its reference holds no answer to test"
     );
-    let mut sink = bravebot_core::event::RecordingSink::new();
-    let mut policy = bravebot_core::policy::Policy::begin(
-        {
-            let mut routing = bravebot_core::policy::Routing::new();
-            routing.insert_trusted("task", "read what the line printed");
-            routing
-        },
-        bravebot_core::policy::ReleasePlan::new(),
-        bravebot_core::capability::CapabilitySet::none(),
-        &mut sink,
-    )
-    .expect("policy");
     // The run result names the slot it hands the planner, and that slot, not merely some slot in
     // the store, has to hold what grep printed.
-    let named = references_in(&approved);
-    assert_eq!(
-        named.len(),
-        1,
-        "the approved line's result did not name exactly one reference: {approved}"
-    );
-    let slot = bravebot_core::slot::SlotId::new(named[0].clone());
-    let quarantine = turned.conversation.quarantine();
-    assert!(
-        quarantine.is_from_command(&slot),
-        "{slot:?}, which the result names, does not hold what a program printed"
-    );
-    let held = quarantine
-        .take_for_reading(&slot)
-        .expect("the slot the result names holds text")
-        .declassify(&policy.authorise_content_release("test", "output"));
+    let held = printed_behind(&approved, &mut turned);
     assert!(
         held.contains("notes.txt"),
-        "{slot:?}, which the result names, does not hold what grep found: {held:?}"
+        "the slot the result names does not hold what grep found: {held:?}"
     );
     assert!(
         approved.contains("[ref:"),
@@ -250,7 +297,7 @@ fn in_a_child(
     if let Settings::WithholdingGrepOptions = settings {
         std::fs::write(
             state.join("settings.json"),
-            r#"{"run":{"scrubEnv":["GREP_OPTIONS"]}}"#,
+            r#"{"run":{"scrubEnv":["GREP_OPTIONS", "BRAVEBOT_UNRELATED_SETTING"]}}"#,
         )
         .expect("settings");
     }
@@ -352,6 +399,7 @@ fn child_where_the_settings_withhold_grep_options() {
         return;
     }
     the_line_is_proven("withheld");
+    a_withheld_name_does_not_reach_a_run();
     println!("{}", ran("withheld"));
 }
 
