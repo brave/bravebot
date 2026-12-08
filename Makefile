@@ -1098,6 +1098,8 @@ APP_ARCHES = arm64:arm64 amd64:x64
 # files. The variables below keep the tools offline, so that anything missing is an error rather
 # than a download.
 ifdef APP_DOWNLOADS
+# make cannot handle spaces in these paths, and working around that would be hard.
+$(if $(word 2,$(APP_DOWNLOADS)),$(error APP_DOWNLOADS must not contain spaces))
 include $(APP_DOWNLOADS)/env.mk
 app-bundles: export COREPACK_ENABLE_NETWORK = 0
 app-bundles: export pnpm_config_offline = true
