@@ -1290,6 +1290,31 @@ def invocation_position(text, start, at):
     return "pattern" if seen_comma else "value"
 
 
+def closure_params_around(text, start, at):
+    """Whether the braced group `text[start:at]` is in the parameter list of a closure, so the `|`
+    after it closes that list: the nearest bar before the group opens a closure (it follows `=`,
+    an opening bracket, a comma, `;`, `{`, `move`, `async`, `static` or `return`, or opens the text)
+    and a single bar follows the group before a `;` outside every bracket. The bar before an
+    alternative follows a pattern, and `||` and `|=` are never a closure's bar."""
+    opener = text.rfind("|", 0, start)
+    if opener < 0 or text[opener - 1 : opener] == "|" or text[opener + 1 : opener + 2] in ("|", "="):
+        return False
+    if not re.search(r"(?:^|[=(\[,;{]|\b(?:move|async|static|return))\s*$", text[:opener]):
+        return False
+    depth = 0
+    for index in range(at, len(text)):
+        char = text[index]
+        if char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth = max(depth - 1, 0)
+        elif char == ";" and depth == 0:
+            return False
+        elif char == "|" and depth == 0:
+            return text[index + 1 : index + 2] not in ("|", "=") and text[index - 1] != "|"
+    return False
+
+
 def has_rest_pattern(body):
     """Whether a struct pattern's body has `..` as a whole field slot, between the commas outside
     any bracket. A literal's `hop: 0..` and `..base` fill part of a slot and are not one."""
@@ -1346,6 +1371,7 @@ def field_bindings(text, qualifier, bare):
         elif not (
             has_rest_pattern(body)
             or pattern_context_ends(text, at)
+            or closure_params_around(text, opened.start(), at)
             or in_matches_pattern(text, opened.start())
         ):
             continue
