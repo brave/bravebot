@@ -21,7 +21,8 @@
                                         failed; `comments` prints it)
     pr-fix.py push <pr>                 push over the head `start` fetched, and nothing newer; refuses to
                                         make a signed pull request unsigned
-    pr-fix.py review <pr>               ask netzenbot-reviewer to review the pull request again
+    pr-fix.py review <pr>               ask each account that has reviewed the pull request, except its
+                                        author, to review it again; netzenbot-reviewer where none has
     pr-fix.py rerun <pr> --job ID       re-run one failing job, the id ending its link in `ci`
     pr-fix.py kind <n or URL> ...       say for each whether it is a pull request or an issue
     pr-fix.py issue <issue>             for an issue with no pull request yet: stop if one is open, else
@@ -76,7 +77,8 @@ try:
 except ImportError:
     fcntl = None
 
-REVIEWER = "netzenbot-reviewer"
+# Asked for a review when no one has reviewed the pull request yet.
+DEFAULT_REVIEWER = "netzenbot-reviewer"
 TREE_STEPS = ("start", "continue", "check", "push")
 ISSUE_STEPS = ("issue", "open")
 BASE_BRANCH = "main"
@@ -145,11 +147,11 @@ LOG_LINES = 40
 WIDTH = pr_worktree.WIDTH
 BODY_WIDTH = 1500
 THREADS = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
-        pageInfo { hasNextPage }
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           isResolved isOutdated path line originalLine
           comments(first: 20) { nodes { databaseId author { login } authorAssociation body } }
@@ -298,18 +300,35 @@ def push(pr):
     return pr_worktree.push(pr, SCRIPT)
 
 
+def reviewers_of(number):
+    """The accounts to ask for a new review: each one that has submitted a review of the pull request, in the
+    order they first did, except its author, who cannot be asked. A login that is not plain letters, digits and
+    hyphens, such as a `[bot]` account, is left out. With none left, DEFAULT_REVIEWER."""
+    view = json.loads(run("gh", "pr", "view", str(number), "--repo", BASE_REPO, "--json", "author,reviews").stdout)
+    author = (view.get("author") or {}).get("login")
+    found = []
+    for one in view.get("reviews") or []:
+        login = (one.get("author") or {}).get("login") or ""
+        if one.get("state") != "PENDING" and login != author and LOGIN.fullmatch(login) and login not in found:
+            found.append(login)
+    return found or [DEFAULT_REVIEWER]
+
+
 def review(pr):
-    done = run(
-        "gh", "api", "--method", "POST",
-        f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",
-        "-f", f"reviewers[]={REVIEWER}",
-        check=False,
-    )
-    if done.returncode:
-        print(f"could not request {REVIEWER} on {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
-        return 1
-    print(f"requested {REVIEWER} on {pr.url}")
-    return 0
+    failed = 0
+    for reviewer in reviewers_of(pr.number):
+        done = run(
+            "gh", "api", "--method", "POST",
+            f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",
+            "-f", f"reviewers[]={reviewer}",
+            check=False,
+        )
+        if done.returncode:
+            failed = 1
+            print(f"could not request {reviewer} on {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
+        else:
+            print(f"requested {reviewer} on {pr.url}")
+    return failed
 
 
 def check_key(check):
@@ -379,15 +398,57 @@ def failure_log(link):
     return tail(done.stdout or done.stderr)
 
 
+class PagesCut(subprocess.TimeoutExpired):
+    """A read of the review threads that ran out of time after at least one page.
+
+    `data` is the answer built from the pages that were read. It is not the whole list, so a caller may use
+    what it holds but must not take it for every thread.
+    """
+
+    def __init__(self, command, timeout, data):
+        super().__init__(command, timeout)
+        self.data = data
+
+
 def review_data(number, timeout=None, check=True):
-    """The review threads and reviews of a pull request, as GitHub's GraphQL API answers."""
+    """The review threads and reviews of a pull request, as GitHub's GraphQL API answers.
+
+    The threads are read a page of 100 at a time until none is left, and returned as one page, so a caller
+    sees every thread. `timeout` bounds all the pages together: once it is spent no further page is requested
+    and `subprocess.TimeoutExpired` is raised. When that happens after the first page, the exception is a
+    `PagesCut` that carries the pages read so far. A page that has more after it but no cursor to continue
+    from leaves `hasNextPage` true, so `open_comments` still says the list is partial.
+    """
     owner, name = BASE_REPO.split("/")
-    return json.loads(
-        run(
+    ends = None if timeout is None else time.monotonic() + timeout
+    data, cursor = None, None
+    while True:
+        command = [
             "gh", "api", "graphql", "-f", f"query={THREADS}", "-F", f"owner={owner}", "-F", f"name={name}",
-            "-F", f"number={number}", timeout=timeout, check=check,
-        ).stdout
-    )
+            "-F", f"number={number}",
+        ]
+        if cursor is not None:
+            command += ["-f", f"after={cursor}"]
+        left = None if ends is None else ends - time.monotonic()
+        if left is not None and left <= 0:
+            raise subprocess.TimeoutExpired(command, timeout) if data is None else PagesCut(command, timeout, data)
+        try:
+            page = json.loads(run(*command, timeout=left, check=check).stdout)
+        except subprocess.TimeoutExpired as error:
+            if data is None:
+                raise
+            raise PagesCut(command, timeout, data) from error
+        threads = page["data"]["repository"]["pullRequest"]["reviewThreads"]
+        if data is None:
+            data = page
+        else:
+            merged = data["data"]["repository"]["pullRequest"]["reviewThreads"]
+            merged["nodes"].extend(threads["nodes"])
+            merged["pageInfo"] = threads["pageInfo"]
+        info = threads["pageInfo"]
+        cursor = info.get("endCursor")
+        if not info["hasNextPage"] or not cursor:
+            return data
 
 
 def feedback_ids(data):
@@ -416,23 +477,38 @@ def waiting_feedback(number, until):
 
 
 def look_for_feedback(number):
-    """`feedback_ids` for the pull request now, or None when GitHub does not answer in time or at all."""
+    """`(ids, complete)` for the pull request now: `feedback_ids` and whether every page of threads was read.
+
+    A look that times out after the first page gives the ids on the pages read and `complete` false. It is None
+    when GitHub does not answer in time or at all and no page was read.
+    """
     try:
         # A failed look prints nothing, since the check's own output is what the session reads.
-        return feedback_ids(review_data(number, timeout=POLL_SECONDS, check=False))
+        return feedback_ids(review_data(number, timeout=POLL_SECONDS, check=False)), True
+    except PagesCut as cut:
+        try:
+            return feedback_ids(cut.data), False
+        except (ValueError, KeyError, TypeError):
+            return None
     except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
 
 
 def watch_feedback(number, stop, arrived):
     """Until `stop` is set, look for review feedback every POLL_SECONDS, and print one line and set `arrived` when
-    some appears that was not there at the first look. A look GitHub does not answer is skipped."""
-    seen = look_for_feedback(number)
-    while seen is None and not stop.wait(POLL_SECONDS):
-        seen = look_for_feedback(number)
-    while not stop.wait(POLL_SECONDS):
+    some appears that was not there at the first look. A look GitHub does not answer is skipped.
+
+    The first look to read every page is the baseline, since a baseline missing the later pages would report
+    every comment on them as new. A later look that times out part way still counts for what its completed
+    pages hold, so a comment that is new there is reported.
+    """
+    first = look_for_feedback(number)
+    while (first is None or not first[1]) and not stop.wait(POLL_SECONDS):
+        first = look_for_feedback(number)
+    seen = first[0] if first is not None and first[1] else None
+    while seen is not None and not stop.wait(POLL_SECONDS):
         now = look_for_feedback(number)
-        fresh = set() if now is None else now - seen
+        fresh = set() if now is None else now[0] - seen
         if fresh:
             print(f"review feedback arrived while checking: {len(fresh)} new comment(s) or review(s); "
                   f"`{SCRIPT} comments {number}` prints them", flush=True)
@@ -455,11 +531,12 @@ def ci(pr, until):
     rollup = pr.rollup
     seen = None if until is None else waiting_feedback(pr.number, until)
     fresh = set()
+    unread = False
     while True:
         failing, pending, passing = classify(rollup)
         running = bool(pending) or not rollup
         left = None if until is None else until - time.monotonic()
-        if failing or fresh or not running or left is None or left <= 0:
+        if failing or fresh or unread or not running or left is None or left <= 0:
             break
         time.sleep(min(POLL_SECONDS, left))
         try:
@@ -474,8 +551,10 @@ def ci(pr, until):
         rollup = view.get("statusCheckRollup") or []
         now = waiting_feedback(pr.number, until)
         if now is None:
-            break
-        fresh = now - seen if seen is not None else set()
+            # The rollup just read is classified at the top of the loop before the wait ends.
+            unread = True
+        else:
+            fresh = now - seen if seen is not None else set()
     print(f"{len(passing)} passed, {len(failing)} failed, {len(pending)} pending")
     if fresh:
         print(f"review feedback arrived while waiting: {len(fresh)} new comment(s) or review(s); "
@@ -521,7 +600,7 @@ def open_comments(data):
     lines = []
     threads = request["reviewThreads"]
     if threads["pageInfo"]["hasNextPage"]:
-        lines.append("more than 100 review threads; only the first 100 are shown")
+        lines.append("the list of review threads is partial: GitHub gave no cursor for its next page")
     for thread in threads["nodes"]:
         if thread["isResolved"]:
             continue

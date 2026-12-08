@@ -226,8 +226,10 @@ of its commits unsigned than it has now.
    each reply written in step 4, so that a reply naming a commit names one the pull request holds:
    `... reply <pr> --thread <id> --body-file <file>` answers under that thread, and
    `... reply <pr> --body-file <file>` comments on the pull request, for a review that has no thread.
-   Then `... review <pr>` asks netzenbot-reviewer to review the new head, since a review it already
-   gave covers the old one. Run it when the push sent commits, when a reply was posted, and when steps
+   Then `... review <pr>` asks each account that has reviewed the pull request, except its author, to
+   review the new head again (`netzenbot-reviewer` where none has), since a review already given covers
+   the old head. It asks each account in a request of its own, prints one line for each, and exits 1
+   if GitHub refused any. Run it when the push sent commits, when a reply was posted, and when steps
    3 and 4 found nothing to change (no failing check, no open thread, no review asking for changes),
    where the pull request needs only a new review. Then `... ci <pr> --wait`
    with `deadline_seconds: 600` on the `run` call, since the default of 300 seconds stops it first.
