@@ -644,8 +644,11 @@ straight onto its own exchange.
 Capturing this needs a backend that holds the turn's own reply back, since the capture has to be
 taken while the turn is still running. The configured backend and a plain local `aichat` both
 answer as soon as they can, so a stand-in that reads the request and parks rather than answering is
-what the session needs for this one script; `crates/ui-bridge/tests/asking_aside.rs`'s `stub_service`
-is a raw-socket one built for the same reason, and answers `/btw`'s own request at once.
+what the session needs for this one script. `contrib/hold-a-turn.py` is a runnable one: it never
+answers a request whose last message is the prompt below, answers everything else, including
+`/btw`'s own request, at once, and prints the endpoint it is listening on
+(`crates/ui-bridge/tests/asking_aside.rs`'s `stub_service` speaks the same protocol, for the Rust
+side's own tests).
 
 ```
 # Answer the trust prompt, start a turn the stand-in holds forever, ask /btw beside it, and open
@@ -658,9 +661,19 @@ is a raw-socket one built for the same reason, and answers `/btw`'s own request 
 ```
 
 ```sh
-contrib/drive_tui.py session.txt --raw capture.txt --cols 100 --rows 22 -- target/debug/bravebot
+contrib/hold-a-turn.py > endpoint.txt &
+backend=$!
+until [ -s endpoint.txt ]; do sleep 0.1; done
+home=$(mktemp -d)
+HOME="$home" BRAVEBOT_DEFAULT_MODEL=stub-model BRAVE_AI_CHAT_ENDPOINT="$(cat endpoint.txt)" \
+  contrib/drive_tui.py session.txt --raw capture.txt --cols 100 --rows 22 -- target/debug/bravebot
 contrib/terminal-screenshot.py capture.txt --cols 100 --rows 22 --strict
+kill "$backend"
 ```
+
+A fresh `HOME`, since a saved `/model` pick in the person's own settings file ranks above
+`BRAVEBOT_DEFAULT_MODEL` (`resolve_model` in `crates/config/src/lib.rs`) and would otherwise reach a
+model the stand-in does not list and cannot hold.
 
 ```
 ⏺ a question asked beside the work
