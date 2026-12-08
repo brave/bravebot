@@ -821,7 +821,7 @@ pub fn start(
         path,
         selectors,
         std::env::vars_os(),
-        &outside_stage_writable,
+        &Judge::recorded(),
     )
 }
 
@@ -1078,7 +1078,10 @@ pub fn python_user_site_off_when_writable(
 /// judged by the nearest existing directory above it below `home`, since whoever may write that
 /// directory can make the path; a row inside that directory cannot make it, so only whether it
 /// lies inside a row is asked. `home` itself is judged by the caller.
-fn under_home_outside_stage_writable(
+///
+/// Public so that a client that reads paths of its own under `home`, as the browser opener does,
+/// passes them here and does not keep a second copy of the walk.
+pub fn under_home_outside_stage_writable(
     home: &Path,
     under: &[&str],
     outside_stage_writable: &impl StageWritable,
@@ -1148,6 +1151,9 @@ pub fn outside_stage_writable_with(
 pub struct Judge {
     out: Rows,
     held: Rows,
+    /// Whether the account can write a path, which decides whether a row held where the account
+    /// can write counts as inside a directory ([`Judge::holds_no_row`]).
+    writes: fn(&Path) -> bool,
 }
 
 impl Judge {
@@ -1165,6 +1171,21 @@ impl Judge {
         Self {
             out: Rows::new(kept_out(writable)),
             held: Rows::new(where_the_account_can.to_vec()),
+            writes: the_account_owns_or_can_write,
+        }
+    }
+
+    /// [`Judge::given`] with `writes` answering whether the account can write a path, for a test
+    /// that names which rows count and does not depend on the account's permissions on the host.
+    #[cfg(test)]
+    fn given_where(
+        writable: &[PathBuf],
+        where_the_account_can: &[PathBuf],
+        writes: fn(&Path) -> bool,
+    ) -> Self {
+        Self {
+            writes,
+            ..Self::given(writable, where_the_account_can)
         }
     }
 
@@ -1202,8 +1223,8 @@ impl Judge {
             return false;
         };
         !resolved.is_dir()
-            || !(holds_any(&resolved, &self.out, |_| true)
-                || holds_any(&resolved, &self.held, the_account_owns_or_can_write))
+            || !(holds_any(directory, &resolved, &self.out, |_| true)
+                || holds_any(directory, &resolved, &self.held, self.writes))
     }
 }
 
@@ -1242,26 +1263,31 @@ impl StageWritable for Judge {
 /// Whether a row that `counts` lies inside `directory`, by the names and then by the directories
 /// they reach.
 ///
-/// A row is compared as it was recorded and as it resolves now, since a record is taken as written
-/// and a link in it may lead elsewhere. A volume that opens two spellings of a name as one
+/// `directory` is compared as it was given and as it `resolved`, and a row as it was recorded and
+/// as it resolves now, since a record is taken as written and a link in it may lead elsewhere: a
+/// row recorded under a link to `directory` whose last component leads outside it is inside
+/// `directory` under the first spelling only. A volume that opens two spellings of a name as one
 /// directory holds a row under the spelling `directory` was given, so the directories above each
-/// row are compared by identity as well ([`within_any`] does the same for the other direction).
-fn holds_any(directory: &Path, rows: &Rows, counts: fn(&Path) -> bool) -> bool {
-    let reached = (rows.identity)(directory);
+/// row, as it was recorded and as it resolves, are compared by identity as well ([`within_any`]
+/// does the same for the other direction).
+fn holds_any(directory: &Path, resolved: &Path, rows: &Rows, counts: fn(&Path) -> bool) -> bool {
+    let reached = (rows.identity)(resolved);
     rows.directories
         .iter()
         .filter(|row| counts(row))
         .any(|row| {
-            within(row, directory)
-                || resolve_existing(row).is_some_and(|resolved| {
-                    within(&resolved, directory)
-                        || reached.is_some_and(|reached| {
-                            resolved
-                                .ancestors()
-                                .filter_map(rows.identity)
-                                .any(|above| above == reached)
-                        })
-                })
+            let followed = resolve_existing(row);
+            [directory, resolved].into_iter().any(|spelling| {
+                within(row, spelling)
+                    || followed
+                        .as_deref()
+                        .is_some_and(|followed| within(followed, spelling))
+            }) || reached.is_some_and(|reached| {
+                row.ancestors()
+                    .chain(followed.as_deref().into_iter().flat_map(Path::ancestors))
+                    .filter_map(rows.identity)
+                    .any(|above| above == reached)
+            })
         })
 }
 
@@ -3223,13 +3249,66 @@ mod tests {
             !judge.holds_no_row(&directory),
             "a row the account owns, inside the directory"
         );
-        if the_account_owns_or_can_write(Path::new("/usr/bin")) {
-            return;
-        }
-        let judge = Judge::given(&[], &[PathBuf::from("/usr/bin")]);
+        // The same row where the account can write nothing is a machine row, which does not count.
+        // The permission answer is given, so the host's own directories and its temporary
+        // directory do not decide this.
+        let judge = Judge::given_where(&[], std::slice::from_ref(&own), |_| false);
         assert!(
-            judge.holds_no_row(Path::new("/usr")),
+            judge.holds_no_row(&directory),
             "a machine row the account cannot write was counted"
+        );
+        let judge = Judge::given_where(&[], std::slice::from_ref(&own), |_| true);
+        assert!(!judge.holds_no_row(&directory));
+    }
+
+    /// SANDBOX-30. The regression it rejects: a row compared only with the spelling the directory
+    /// resolves to, so a row recorded below a link to the directory, whose own last component leads
+    /// outside it, is not found when the directory is named through the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_row_recorded_below_a_link_to_the_directory_is_inside_it_though_it_leads_elsewhere() {
+        let parent = scratch_dir("programs-holds-row-linked");
+        let directory = parent.join("pyhome");
+        let elsewhere = parent.join("elsewhere");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let alias = parent.join("alias");
+        std::os::unix::fs::symlink(&directory, &alias).unwrap();
+        let row = alias.join("leaves");
+        std::os::unix::fs::symlink(&elsewhere, &row).unwrap();
+
+        let judge = Judge::given(std::slice::from_ref(&row), &[]);
+        assert!(
+            !judge.holds_no_row(&alias),
+            "a row below the link, named through the link, was missed"
+        );
+        assert!(
+            !judge.holds_no_row(&directory),
+            "the same directory named by its own path was kept"
+        );
+        let beside = Judge::given(std::slice::from_ref(&elsewhere.join("other")), &[]);
+        assert!(beside.holds_no_row(&alias));
+    }
+
+    /// SANDBOX-30, PATH-003. The regression it rejects: a row below a directory compared by a lossy
+    /// rendering of its name, so a row inside the directory whose name is not text also refuses the
+    /// directory whose name is that rendering.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_row_below_a_directory_that_is_not_text_does_not_refuse_its_lossy_lookalike() {
+        use std::os::unix::ffi::OsStrExt;
+        let parent = scratch_dir("programs-holds-row-bytes");
+        let bytes = parent.join(OsStr::from_bytes(b"d\xff"));
+        let lookalike = parent.join("d\u{FFFD}");
+        let row = bytes.join("row");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::create_dir_all(&lookalike).unwrap();
+
+        let judge = Judge::given(std::slice::from_ref(&row), &[]);
+        assert!(!judge.holds_no_row(&bytes), "the directory holding the row");
+        assert!(
+            judge.holds_no_row(&lookalike),
+            "the lossy lookalike was refused for a row it does not hold"
         );
     }
 

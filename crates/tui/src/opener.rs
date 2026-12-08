@@ -303,23 +303,11 @@ fn home_reads_outside_stage_writable(
     home: &Path,
     outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> bool {
-    READ_UNDER_HOME.iter().all(|under| {
-        let named = home.join(under);
-        let mut path = named.clone();
-        while path != home {
-            if path.symlink_metadata().is_ok() {
-                return if path == named {
-                    outside_stage_writable.holds_no_row(&path)
-                } else {
-                    outside_stage_writable.outside(&path)
-                };
-            }
-            if !path.pop() {
-                break;
-            }
-        }
-        true
-    })
+    bravebot_sandbox::programs::under_home_outside_stage_writable(
+        home,
+        &READ_UNDER_HOME,
+        outside_stage_writable,
+    )
 }
 
 #[cfg(test)]

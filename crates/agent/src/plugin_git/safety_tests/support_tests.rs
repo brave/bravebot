@@ -52,7 +52,7 @@ pub(super) fn as_if_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
-    let made = command_against(git, held.clone(), &outside_stage_writable);
+    let made = command_against(git, held.clone(), &Judge::recorded());
     let mut environment: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     environment.extend(held);
     for (name, value) in made.get_envs() {
@@ -88,7 +88,7 @@ pub(super) fn with_only_held(git: &Resolved, parent: &[(&str, String)]) -> Comma
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
-    let mut made = command_against(git, held.clone(), &outside_stage_writable);
+    let mut made = command_against(git, held.clone(), &Judge::recorded());
     let mut environment: BTreeMap<OsString, OsString> = BTreeMap::new();
     environment.insert(OsString::from("PATH"), OsString::from("/usr/bin:/bin"));
     environment.extend(held);

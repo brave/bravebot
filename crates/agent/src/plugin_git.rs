@@ -19,7 +19,7 @@
 use crate::plugin_source::{Commit, GitSource, Source};
 use crate::plugins::{Refusal, Staged, stage_directory};
 use bravebot_sandbox::programs::{
-    CodeSelectors, Inherits, Names, Resolved, SearchPath, outside_stage_writable, start_against,
+    CodeSelectors, Inherits, Judge, Names, Resolved, SearchPath, StageWritable, start_against,
 };
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -117,7 +117,7 @@ pub(crate) fn locate() -> Option<Resolved> {
 fn command_against(
     git: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside: &impl Fn(&Path) -> bool,
+    outside: &impl StageWritable,
 ) -> Command {
     let mut command = start_against(
         git,
@@ -135,7 +135,7 @@ fn command_against(
 }
 
 fn command(git: &Resolved) -> Command {
-    command_against(git, std::env::vars_os(), &outside_stage_writable)
+    command_against(git, std::env::vars_os(), &Judge::recorded())
 }
 
 /// A step's command: `base`, the pinned configuration, then the protocols `allow` names, then

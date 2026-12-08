@@ -57,7 +57,7 @@ pub const WINDOWS_NAMES: [(&str, Names); 11] = [
 /// A name the request does not carry or carries as `null` is not set, and is not in the answer. A
 /// value that is not text is a `bad_request`.
 pub fn judge(request: &Request) -> Result<Value, Failure> {
-    judge_with(request, &programs::outside_stage_writable)
+    judge_with(request, &programs::Judge::recorded())
 }
 
 /// [`judge`] against a given judgment of which files are outside the directories a stage may write.
@@ -307,6 +307,13 @@ mod tests {
 
         let answer = judge(&asked(json!({
             "XDG_RUNTIME_DIR": session_path.to_str().unwrap(),
+        })))
+        .unwrap();
+        assert_eq!(answer, json!({ "remove": ["XDG_RUNTIME_DIR"] }));
+        // A runtime directory that is the parent of the session directory holds a directory a
+        // stage may write, and is deleted though it is not inside one.
+        let answer = judge(&asked(json!({
+            "XDG_RUNTIME_DIR": scratch.canonicalize().unwrap().to_str().unwrap(),
         })))
         .unwrap();
         assert_eq!(answer, json!({ "remove": ["XDG_RUNTIME_DIR"] }));
