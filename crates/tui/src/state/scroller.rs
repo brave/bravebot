@@ -50,7 +50,7 @@ pub struct Laid {
     /// The first transcript row of each logical line, ending with the total row count.
     /// Used to resolve a `Unit::Line` selection's paragraph bounds even after the clicked row
     /// has scrolled out of the viewport.
-    pub line_starts: Vec<u16>,
+    pub line_starts: Vec<usize>,
     /// The item the list offered under the box started at, where the room under the box held fewer
     /// rows than the list had (CMD-6).
     pub offered_first: usize,

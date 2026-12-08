@@ -1335,17 +1335,13 @@ pub(super) const SCROLLBAR_THUMB: &str = "\u{2590}";
 
 /// The row each logical line of the transcript begins at, the lines kept first and then the tail,
 /// with the row after the last, so a row's line is found by a binary search.
-fn line_starts_of(starts: &[usize], tail: &[(Line<'static>, usize)]) -> Vec<u16> {
+fn line_starts_of(starts: &[usize], tail: &[(Line<'static>, usize)]) -> Vec<usize> {
     let mut line_starts = Vec::with_capacity(starts.len() + tail.len());
-    line_starts.extend(
-        starts
-            .iter()
-            .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
-    );
+    line_starts.extend_from_slice(starts);
     let mut tail_at = *starts.last().unwrap_or(&0);
     for (_, rows) in tail {
         tail_at += rows;
-        line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
+        line_starts.push(tail_at);
     }
     line_starts
 }
@@ -2470,7 +2466,7 @@ pub(super) fn draw_transcript(frame: &mut Frame, area: Rect, session: &Session) 
 
     let (mut at, height) = (0usize, usize::from(area.height));
     let mut line_starts = Vec::with_capacity(line_rows.len() + 1);
-    line_starts.push(0u16);
+    line_starts.push(0usize);
     for (rows, line) in line_rows {
         if at < usize::from(offset) + height {
             note_continued(
@@ -2484,7 +2480,7 @@ pub(super) fn draw_transcript(frame: &mut Frame, area: Rect, session: &Session) 
             );
         }
         at += rows;
-        line_starts.push(u16::try_from(at).unwrap_or(u16::MAX));
+        line_starts.push(at);
     }
     laid.line_starts = line_starts;
 
@@ -3394,11 +3390,10 @@ mod tests {
         }
     }
 
-    /// MOUSE-6. The highlight's index of line starts (`line_starts_of`, which clips each start to
-    /// `u16::MAX`) and the copy's index (`Rows`, which holds them whole) give a row the same paragraph
-    /// bounds across the last row `u16` can count. Rejects a bounds calculation that reads the clipped
-    /// and the whole starts differently, which ends a paragraph at a different row for the highlight
-    /// than for the copy.
+    /// MOUSE-6. The highlight's index of line starts (`line_starts_of`) and the copy's index (`Rows`)
+    /// give a row the same paragraph bounds across the last row `u16` can count, and the paragraph
+    /// that spans that row includes it. Rejects an index that clips its starts to `u16`, which ends
+    /// the paragraph one row short for the highlight or for the copy.
     #[test]
     fn highlighting_and_copying_find_the_same_paragraph_across_the_u16_boundary() {
         let starts: Vec<usize> = vec![0, 60_000, 70_000];
@@ -3422,8 +3417,8 @@ mod tests {
         }
         assert_eq!(
             copy.paragraph_bounds(60_000),
-            Some((60_000, u16::MAX - 1)),
-            "the last paragraph ends on the last row u16 can count"
+            Some((60_000, u16::MAX)),
+            "the paragraph that spans the last countable row includes it"
         );
     }
 

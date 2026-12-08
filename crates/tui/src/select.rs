@@ -1050,23 +1050,22 @@ const ROWS_AT_ONCE: u16 = 256;
 ///
 /// The one place a paragraph's inclusive bounds are worked out, so the highlight a selection is
 /// drawn with and the text a copy reads take the same rows. Rows are counted in `u16`, and a row
-/// past what `u16` holds is the last one it does. Each start is clipped to `u16::MAX` before it is
-/// compared, as the highlight's index clips them when it is made, so the same lines give the same
-/// bounds whether `starts` holds `u16` or `usize` offsets. `None` for a row before the first line or
-/// at or after the end, and where `starts` holds no line.
-pub fn paragraph_among<T: Copy + Into<usize>>(starts: &[T], row: u16) -> Option<(u16, u16)> {
-    let clipped = |start: T| -> usize { start.into().min(usize::from(u16::MAX)) };
+/// past what `u16` holds is the last one it does. `starts` holds the whole offsets, not ones clipped
+/// to `u16`, so the inclusive end of a line that runs past the last countable row is that row and
+/// the row is part of the paragraph. `None` for a row before the first line or at or after the end,
+/// and where `starts` holds no line.
+pub fn paragraph_among(starts: &[usize], row: u16) -> Option<(u16, u16)> {
     let row = usize::from(row);
-    let after = starts.partition_point(|&start| clipped(start) <= row);
+    let after = starts.partition_point(|&start| start <= row);
     if after == 0 || after >= starts.len() {
         return None;
     }
-    let first = clipped(starts[after - 1]);
-    let next = clipped(starts[after]);
+    let (first, next) = (starts[after - 1], starts[after]);
     if next <= first {
         return None;
     }
-    Some((u16::try_from(first).ok()?, u16::try_from(next - 1).ok()?))
+    let last = u16::try_from(next - 1).unwrap_or(u16::MAX);
+    Some((u16::try_from(first).ok()?, last))
 }
 
 /// Rows of the transcript drawn on their own.
@@ -2455,46 +2454,42 @@ mod tests {
         );
     }
 
-    /// MOUSE-6. Highlighting indexes line starts as `u16` and copying as `usize`, and both take a
-    /// paragraph's bounds from one function, so a row gets the same bounds from either index and a
-    /// row outside the lines gets none from either. Rejects two separate computations that differ
-    /// at the first line, at the last row of a line, or past the end.
+    /// MOUSE-6. Both indices of line starts hold whole offsets, so a row gets the bounds of its line
+    /// whichever one is read, and a row outside the lines gets none.
     #[test]
     fn a_paragraph_has_the_same_bounds_from_either_index_of_line_starts() {
-        let narrow: [u16; 4] = [0, 3, 4, 9];
-        let wide: [usize; 4] = [0, 3, 4, 9];
-        for row in 0..12 {
-            assert_eq!(
-                paragraph_among(&narrow, row),
-                paragraph_among(&wide, row),
-                "row {row}"
-            );
-        }
-        assert_eq!(paragraph_among(&narrow, 0), Some((0, 2)));
-        assert_eq!(paragraph_among(&narrow, 2), Some((0, 2)));
-        assert_eq!(paragraph_among(&narrow, 3), Some((3, 3)));
-        assert_eq!(paragraph_among(&narrow, 8), Some((4, 8)));
-        assert_eq!(paragraph_among(&narrow, 9), None);
-        assert_eq!(paragraph_among::<u16>(&[], 0), None);
-        assert_eq!(paragraph_among(&[5u16], 5), None);
+        let starts: [usize; 4] = [0, 3, 4, 9];
+        assert_eq!(paragraph_among(&starts, 0), Some((0, 2)));
+        assert_eq!(paragraph_among(&starts, 2), Some((0, 2)));
+        assert_eq!(paragraph_among(&starts, 3), Some((3, 3)));
+        assert_eq!(paragraph_among(&starts, 8), Some((4, 8)));
+        assert_eq!(paragraph_among(&starts, 9), None);
+        assert_eq!(paragraph_among(&[], 0), None);
+        assert_eq!(paragraph_among(&[5], 5), None);
     }
 
-    /// MOUSE-6. A line that ends past the last row `u16` can hold ends on that row, and the
-    /// highlight's index, which clips each start to `u16::MAX`, gives the same bounds as the copy's
-    /// index of the unclipped starts.
+    /// MOUSE-6. A paragraph that spans the last row `u16` can count ends on that row, so the row is
+    /// part of the paragraph, and a copy of a triple click on it reaches the clipboard with that
+    /// row's text. Rejects a start clipped to `u16::MAX` before the end is taken, which ends the
+    /// paragraph one row short and drops the row.
     #[test]
-    fn a_paragraph_ending_past_the_last_countable_row_ends_on_it() {
-        let starts: [usize; 3] = [0, 70_000, 80_000];
-        assert_eq!(paragraph_among(&starts, 10), Some((0, u16::MAX - 1)));
-        let clipped: [u16; 3] = [0, 60_000, u16::MAX];
-        let wide: [usize; 3] = [0, 60_000, 70_000];
-        for row in [0, 59_999, 60_000, 65_000, u16::MAX - 1, u16::MAX] {
-            assert_eq!(
-                paragraph_among(&clipped, row),
-                paragraph_among(&wide, row),
-                "row {row}"
-            );
+    fn a_paragraph_spanning_the_last_countable_row_copies_that_row() {
+        let starts: [usize; 3] = [0, 65_530, 70_000];
+        assert_eq!(paragraph_among(&starts, 10), Some((0, 65_529)));
+        for row in [65_530, 65_534, u16::MAX] {
+            assert_eq!(paragraph_among(&starts, row), Some((65_530, u16::MAX)));
         }
-        assert_eq!(paragraph_among(&wide, 60_000), Some((60_000, u16::MAX - 1)));
+        let wrapped: Vec<(u16, bool)> = (65_531..=u16::MAX).map(|row| (row, true)).collect();
+        let window = in_view(Rect::new(0, 0, 20, 10), 65_530);
+        let selection = Selection::in_transcript(65_533, 2, window).by(Unit::Line);
+        let copied = text_of_transcript(
+            &selection,
+            |first, last| drawn_rows(first, last, |row| format!("row {row}"), &wrapped),
+            |row| paragraph_among(&starts, row),
+        );
+        assert_eq!(
+            copied,
+            "row 65530 row 65531 row 65532 row 65533 row 65534 row 65535"
+        );
     }
 }
