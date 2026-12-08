@@ -161,8 +161,10 @@ of its steps and says why. This skill's other calls take these:
 
 - `gh api -X GET search/issues`, and every `...` step the pr-fix skill gives `scopes: ["remote"]`
   (`kind`, `issue <n>`, `ci`, `comments`, `reply`, `review`): `scopes: ["remote"]`.
-- `... issue <n> --branch`, `... open`, `... start`, `... continue`, `... check`, `... push`: as the
-  pr-fix skill gives them, which is `unconfined: true` on macOS.
+- `... issue <n> --branch`, `... open`, `... start`, `... continue`, `... push`: as the pr-fix skill
+  gives them, which is `unconfined: true` on macOS.
+- `... check`: as the pr-fix skill gives it, which is `scopes: ["remote", "loopback"]` on macOS, so
+  a selected test may listen on a port of this machine, and `scopes: ["remote"]` elsewhere.
 - `git fetch upstream`: `scopes: ["remote"]`.
 - `git commit`, `git cherry-pick`, `git rebase`: no remote. They sign, so where nothing holds `.git`
   back give them `scopes: ["signing"]`; on macOS they run confined, as the pr-fix skill says of

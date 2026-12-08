@@ -4278,42 +4278,36 @@ fn doctor_starts_no_aws_from_a_directory_an_earlier_process_granted() {
 /// CRED-14 over the process: this agent's signing key and key id are not in the environment of
 /// `ssh-keygen`, `ssh` or `git`, which run unconfined with the person's access to `~/.ssh`. Each
 /// stand-in reports what it was handed in the part of its answer the report shows.
+///
+/// SANDBOX-30 over the same process: `ssh-keygen` and `ssh` are not handed an `OPENSSL_MODULES`
+/// inside the temporary directory a stage may write, and are handed an `OPENSSL_CONF` that names a
+/// file outside every such directory. They record only whether each name was set.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it_starts() {
     let scratch = Scratch::new("cli-running-doctor-push-identity-credentials");
-    let home = scratch.path.join("home");
-    std::fs::create_dir_all(home.join(".ssh")).unwrap();
-    std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
-    let work = checkout_in(&scratch);
-    let tools = scratch.path.join("tools");
-    stand_in(
-        &tools,
-        "ssh-keygen",
-        r#"echo "256 SHA256:key${SERVICES_KEY_AICHAT:-withheld} c (ED25519)""#,
-    );
-    stand_in(
-        &tools,
-        "ssh",
-        r#"echo "Hi id${BRAVE_SERVICES_KEY_ID:-withheld}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#,
-    );
-    stand_in(
-        &tools,
-        "git",
-        r#"echo "git@github.com:owner${SERVICES_KEY_AICHAT:-withheld}/repo.git""#,
-    );
-    let path = format!("{}:/usr/bin:/bin", tools.display());
+    let (home, work, tools, path) = doctor_push_identity_stand_ins(&scratch);
+    let modules = a_temporary_directory_beside(&home).join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    let configuration = scratch.path.join("openssl.cnf");
+    std::fs::write(&configuration, "").unwrap();
 
-    let output = bravebot_started_in(
+    let output = prepared(
         &home,
-        &work,
+        Some(&work),
         &[
-            ("PATH", &path),
             ("SERVICES_KEY_AICHAT", "livesigningkey"),
             ("BRAVE_SERVICES_KEY_ID", "liveid"),
+            ("OPENSSL_MODULES", modules.to_str().unwrap()),
+            ("OPENSSL_CONF", configuration.to_str().unwrap()),
         ],
         &["doctor", "--push-identity"],
-    );
+    )
+    .env("PATH", &path)
+    .output()
+    .expect("the built binary runs");
 
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
@@ -4324,6 +4318,122 @@ fn doctor_push_identity_hands_none_of_this_agents_credentials_to_the_programs_it
     assert!(stdout.contains("SHA256:keywithheld"), "{stdout}");
     assert!(stdout.contains("idwithheld"), "{stdout}");
     assert!(stdout.contains("github.com/ownerwithheld"), "{stdout}");
+    for program in ["ssh-keygen", "ssh"] {
+        let recorded = std::fs::read_to_string(tools.join(format!("{program}.environment")))
+            .unwrap_or_else(|error| panic!("{program} recorded nothing: {error}"));
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert!(
+            lines.contains(&"OPENSSL_MODULES=absent")
+                && !lines.contains(&"OPENSSL_MODULES=present"),
+            "{program} was handed an OPENSSL_MODULES a stage may write: {recorded}"
+        );
+        assert!(
+            lines.contains(&"OPENSSL_CONF=present") && !lines.contains(&"OPENSSL_CONF=absent"),
+            "{program} was not handed an OPENSSL_CONF outside every writable directory: {recorded}"
+        );
+    }
+}
+
+/// SANDBOX-30 and PATH-003 over the same process: an `OPENSSL_CONF` that is not UTF-8 is judged
+/// as the bytes it is. The file it names does not exist, and the file its lossy rendering names
+/// (`openssl-\u{FFFD}.cnf`) exists outside every directory a stage may write, so `ssh-keygen` and
+/// `ssh` are handed no `OPENSSL_CONF`. A lossy conversion would keep the value.
+///
+/// Linux only, since the macOS file system refuses a name that is not UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the process is being ended after a failure, and a failed kill or wait changes nothing the test reports"
+)]
+fn doctor_push_identity_judges_an_openssl_conf_that_is_not_text_by_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = Scratch::new("cli-running-doctor-push-identity-non-text");
+    let (home, work, tools, path) = doctor_push_identity_stand_ins(&scratch);
+    let odd = scratch
+        .path
+        .join(std::ffi::OsStr::from_bytes(b"openssl-\xff.cnf"));
+    let lookalike = scratch.path.join("openssl-\u{FFFD}.cnf");
+    std::fs::write(&lookalike, "").unwrap();
+    assert!(!odd.exists(), "the name that is not UTF-8 is on disk");
+
+    let written = scratch.path.join("doctor.stdout");
+    let errors = scratch.path.join("doctor.stderr");
+    let mut doctor = prepared(&home, Some(&work), &[], &["doctor", "--push-identity"])
+        .env("PATH", &path)
+        .env("OPENSSL_CONF", odd.as_os_str())
+        .stdout(std::fs::File::create(&written).unwrap())
+        .stderr(std::fs::File::create(&errors).unwrap())
+        .spawn()
+        .expect("doctor --push-identity starts");
+    let Some(status) = ended_within(&mut doctor, Duration::from_secs(60)) else {
+        let _ = doctor.kill();
+        let _ = doctor.wait();
+        panic!("doctor --push-identity did not exit within 60 seconds");
+    };
+    let output = Output {
+        status,
+        stdout: std::fs::read(&written).unwrap(),
+        stderr: std::fs::read(&errors).unwrap(),
+    };
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    for program in ["ssh-keygen", "ssh"] {
+        let recorded = std::fs::read_to_string(tools.join(format!("{program}.environment")))
+            .unwrap_or_else(|error| panic!("{program} recorded nothing: {error}"));
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert!(
+            lines.contains(&"OPENSSL_CONF=absent") && !lines.contains(&"OPENSSL_CONF=present"),
+            "{program} was handed an OPENSSL_CONF that names no file: {recorded}"
+        );
+    }
+}
+
+/// A home with a public key, a checkout, and stand-ins for `ssh-keygen`, `ssh` and `git` in a
+/// `tools` directory, for `doctor --push-identity`. `ssh-keygen` and `ssh` append to
+/// `<tools>/<program>.environment` whether `OPENSSL_MODULES` and `OPENSSL_CONF` were set, and
+/// never their values. Returns the home, the checkout, the tools directory and the `PATH` that
+/// finds the stand-ins, as an OS string so a scratch path that is not UTF-8 is carried as it is.
+#[cfg(unix)]
+fn doctor_push_identity_stand_ins(
+    scratch: &Scratch,
+) -> (PathBuf, PathBuf, PathBuf, std::ffi::OsString) {
+    let home = scratch.path.join("home");
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519.pub"), "ssh-ed25519 AAAA c\n").unwrap();
+    let work = checkout_in(scratch);
+    let tools = scratch.path.join("tools");
+    let markers: String = ["OPENSSL_MODULES", "OPENSSL_CONF"]
+        .iter()
+        .map(|name| {
+            format!(
+                "if [ -n \"${{{name}+x}}\" ]; then echo {name}=present; else echo {name}=absent; fi >> \"$0.environment\"\n"
+            )
+        })
+        .collect();
+    stand_in(
+        &tools,
+        "ssh-keygen",
+        &format!(r#"{markers}echo "256 SHA256:key${{SERVICES_KEY_AICHAT:-withheld}} c (ED25519)""#),
+    );
+    stand_in(
+        &tools,
+        "ssh",
+        &format!(
+            r#"{markers}echo "Hi id${{BRAVE_SERVICES_KEY_ID:-withheld}}! You've successfully authenticated, but GitHub does not provide shell access." >&2"#
+        ),
+    );
+    stand_in(
+        &tools,
+        "git",
+        r#"echo "git@github.com:owner${SERVICES_KEY_AICHAT:-withheld}/repo.git""#,
+    );
+    let path =
+        std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    (home, work, tools, path)
 }
 
 /// SANDBOX-16 over the argument list: an argument that is not `<host>/<owner>` is refused before
