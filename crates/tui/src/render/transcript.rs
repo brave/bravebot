@@ -3394,6 +3394,39 @@ mod tests {
         }
     }
 
+    /// MOUSE-6. The highlight's index of line starts (`line_starts_of`, which clips each start to
+    /// `u16::MAX`) and the copy's index (`Rows`, which holds them whole) give a row the same paragraph
+    /// bounds across the last row `u16` can count. Rejects a bounds calculation that reads the clipped
+    /// and the whole starts differently, which ends a paragraph at a different row for the highlight
+    /// than for the copy.
+    #[test]
+    fn highlighting_and_copying_find_the_same_paragraph_across_the_u16_boundary() {
+        let starts: Vec<usize> = vec![0, 60_000, 70_000];
+        let highlight = crate::state::Laid {
+            line_starts: line_starts_of(&starts, &[]),
+            ..crate::state::Laid::default()
+        };
+        let copy = Rows {
+            lines: Vec::new(),
+            starts,
+            chrome: Vec::new(),
+            x: 0,
+            width: 1,
+        };
+        for row in [0, 59_999, 60_000, 65_000, u16::MAX - 1, u16::MAX] {
+            assert_eq!(
+                highlight.paragraph_bounds(row),
+                copy.paragraph_bounds(row),
+                "row {row}"
+            );
+        }
+        assert_eq!(
+            copy.paragraph_bounds(60_000),
+            Some((60_000, u16::MAX - 1)),
+            "the last paragraph ends on the last row u16 can count"
+        );
+    }
+
     /// MOUSE-6. A triple click on a one-row paragraph that follows a very long wrapped reply copies
     /// the one paragraph and asks `Rows` to draw only its own row, so no row of the reply above it
     /// is drawn to find where the clicked paragraph begins. Rejects walking up through the
