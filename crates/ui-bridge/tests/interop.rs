@@ -51,6 +51,7 @@ fn a_record_written_here_is_read_back_by_the_agents_own_reader() {
             as_the_planner_had_it: "read the parser".into(),
             marker: "[x]",
             status: Status::Done,
+            delegate: None,
         }],
     );
 

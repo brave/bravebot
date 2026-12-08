@@ -21,31 +21,9 @@ use std::path::{Path, PathBuf};
 /// The variable names `webSearch.env` listed, in the order written.
 ///
 /// A name is a string the person wrote, and one pasted into the wrong field is the key itself, so a
-/// `Debug` of this says how many names there are and nothing of them. Every reader takes the list as
-/// a slice, which is what this dereferences to, so what is read is the same as for a `Vec`.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Variables(Vec<String>);
-
-impl Variables {
-    /// The names, as written.
-    pub fn new(names: Vec<String>) -> Self {
-        Self(names)
-    }
-}
-
-impl std::ops::Deref for Variables {
-    type Target = [String];
-
-    fn deref(&self) -> &[String] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Variables {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Variables(<{} withheld>)", self.0.len())
-    }
-}
+/// `Debug` of this says how many names there are and nothing of them
+/// ([`crate::withheld::Withheld`]).
+pub type Variables = crate::withheld::Withheld;
 
 /// The path `webSearch.keyFile` named.
 ///

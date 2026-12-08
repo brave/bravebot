@@ -1705,6 +1705,170 @@ mod tests {
         );
     }
 
+    /// The same bound on Windows, where only the program the command started is ended. The
+    /// regression it rejects: the deadline path of [`crate::testutil::wait_within`] not
+    /// returning on Windows, so a `powershell` that never exits stalls the run, not naming the
+    /// run that timed out, or leaving the program it started running. A deadline that only
+    /// reports the timeout while the program keeps running would pass a check on the message
+    /// alone, so the test also checks that the exact process it started is gone. A command that
+    /// ends in time returns its exit code.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_command_that_does_not_end_is_killed_at_the_deadline_and_one_that_ends_is_not() {
+        // The quick command is waited on from a thread, so a helper that does not return for it
+        // fails this test at a deadline of its own, named for this check, and does not stall the
+        // run before the second check starts.
+        let (quick_sender, quick_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut quick = std::process::Command::new("cmd");
+            quick.args(["/D", "/C", "exit 3"]);
+            let status = crate::testutil::status_within(
+                &mut quick,
+                std::time::Duration::from_secs(60),
+                "a quick command",
+            );
+            let _ = quick_sender.send(status);
+        });
+        let status = quick_receiver
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .unwrap_or_else(|error| panic!("no status for the quick command in 120s: {error}"));
+        assert_eq!(status.code(), Some(3));
+
+        // The test starts the program that never ends and keeps its id, so that the test thread
+        // can end exactly that program if the thread that waits on it stalls.
+        let mut never = std::process::Command::new("ping");
+        never
+            .args(["-n", "600", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = never.spawn().expect("ping started");
+        let id = child.id();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let entered = std::time::Instant::now();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::testutil::wait_within(
+                    &mut child,
+                    std::time::Duration::from_millis(500),
+                    "a command that never ends",
+                )
+            }));
+            let waited = entered.elapsed();
+            // `child` is still held here, so the same handle that started the program reports
+            // whether it ended. Only `Ok(Some(_))` is proof that it ended: a program still
+            // running (`Ok(None)`) and a failed query (`Err`) both fail the test, and the
+            // program is killed and waited on so that neither leaves it running.
+            let ended = match child.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err("the program was still running after the deadline".to_string()),
+                Err(error) => Err(format!("the state of the program was not read: {error}")),
+            };
+            if ended.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = sender.send((result, waited, ended));
+        });
+        let (failed, waited, ended) = receiver
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|_| {
+                // The thread that waits on the program is stuck and still owns the handle, so
+                // the program is ended by its id from here before the test fails. The cleanup
+                // has a deadline of its own, so a `taskkill` that stalls cannot keep the test
+                // from reporting the timeout, and a cleanup that fails is named in the report.
+                let cleanup = (|| -> Result<(), String> {
+                    let mut killer = std::process::Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &id.to_string()])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map_err(|error| format!("taskkill was not started: {error}"))?;
+                    let cleanup_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    // Ends `killer` and confirms its exit within a deadline, so that a
+                    // `taskkill` that cannot be ended does not block the report either. What
+                    // is returned says what was not confirmed, or is empty.
+                    let end = |killer: &mut std::process::Child| -> String {
+                        let kill_error = killer
+                            .kill()
+                            .err()
+                            .map(|error| format!("; taskkill was not ended: {error}"))
+                            .unwrap_or_default();
+                        let until =
+                            std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        loop {
+                            match killer.try_wait() {
+                                Ok(Some(_)) => return kill_error,
+                                Ok(None) if std::time::Instant::now() < until => {
+                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                }
+                                Ok(None) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not confirmed within 5s"
+                                    );
+                                }
+                                Err(error) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not read: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    };
+                    loop {
+                        match killer.try_wait() {
+                            Ok(Some(status)) if status.success() => return Ok(()),
+                            Ok(Some(status)) => {
+                                return Err(format!("taskkill exited with {status}"));
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                let unconfirmed = end(&mut killer);
+                                return Err(format!("taskkill was not polled: {error}{unconfirmed}"));
+                            }
+                        }
+                        if std::time::Instant::now() >= cleanup_deadline {
+                            let unconfirmed = end(&mut killer);
+                            return Err(format!("taskkill did not end within 5s{unconfirmed}"));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                })();
+                match cleanup {
+                    Ok(()) => {
+                        panic!("a command with a deadline of 500ms was waited on for 60s")
+                    }
+                    Err(problem) => panic!(
+                        "a command with a deadline of 500ms was waited on for 60s; the cleanup of process {id} failed: {problem}"
+                    ),
+                }
+            });
+        if let Err(problem) = ended {
+            panic!("{problem}");
+        }
+        let message = match failed {
+            Ok(status) => panic!("a command that never ends returned {status:?}"),
+            Err(payload) => payload
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        // The wait is timed from the thread's entry to the call, so the 60 second bound above is
+        // only the failsafe. A deadline of 500ms is enforced late if it takes more than the
+        // deadline plus 10 seconds of scheduling.
+        let late = std::time::Duration::from_millis(500) + std::time::Duration::from_secs(10);
+        assert!(
+            waited >= std::time::Duration::from_millis(500) && waited < late,
+            "a deadline of 500ms ended the wait after {waited:?}"
+        );
+        assert!(
+            message.contains("a command that never ends did not end within 500ms"),
+            "{message}"
+        );
+    }
+
     /// SANDBOX-30, through the installed `xdg-open` under KDE (`XDG_CURRENT_DESKTOP=KDE` and
     /// `KDE_FULL_SESSION=true`), which hands the address to `kde-open` (package `kde-cli-tools`),
     /// or to `kde-open5` when `KDE_SESSION_VERSION` is `5`. The regression it rejects: the opener

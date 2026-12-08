@@ -331,7 +331,9 @@ fn click_on(session: &mut Session, target: Target, presses: u8, mouse: MouseEven
             None => false,
         },
         Hit::Link(index) => return click_a_link(session, index, mouse.modifiers),
-        Hit::Panel(_) | Hit::Footer(_) => return click_shortcut(session, target.hit),
+        Hit::Panel(_) | Hit::Footer(_) => {
+            return click_shortcut(session, target.hit, mouse.modifiers);
+        }
         // A click in the prompt box puts the caret where it landed (MOUSE-16).
         Hit::Text { .. } => {
             let on_a_marker = session.click_on_a_marker(row, column);
@@ -444,7 +446,7 @@ fn click_ended_by(session: &Session, mouse: MouseEvent) -> Option<u8> {
 
 /// What a click on a row of the info panel, a control of its files state or a hint under the box
 /// does.
-fn click_shortcut(session: &mut Session, hit: Hit) -> Action {
+fn click_shortcut(session: &mut Session, hit: Hit, modifiers: KeyModifiers) -> Action {
     session.clear_selection();
     match hit {
         Hit::Footer(footer) => click_footer(session, footer),
@@ -492,9 +494,14 @@ fn click_shortcut(session: &mut Session, hit: Hit) -> Action {
             session.toggle_plan_detail(task);
             Action::Redraw
         }
-        // The view goes to the turn that wrote the task (MOUSE-31).
+        // A click on a task moves the view to the turn that wrote it (PANEL-10). Where the task is
+        // linked to a delegate in that turn, Ctrl-click opens the delegate's view instead
+        // (MOUSE-31).
         Hit::Panel(crate::panel::Target::Task(task)) => {
-            session.go_to_task(task, render::plan_item_row);
+            if !(modifiers.contains(KeyModifiers::CONTROL) && session.open_delegate_for_task(task))
+            {
+                session.go_to_task(task, render::plan_item_row);
+            }
             Action::Redraw
         }
         // The address of a row of the Pull requests or Issues section: the one `/pr` or `/issue` set,

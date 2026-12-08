@@ -1209,7 +1209,9 @@ impl Server {
     fn send_open(&mut self, path: &str, uri: &str) -> LspResult<()> {
         let text = std::fs::read_to_string(path).map_err(|e| LspError::Transport {
             language: self.served.clone(),
-            detail: format!("could not read {path} to open it: {e}"),
+            // No path in the sentence: `path` is where a link landed, a name whoever made the link
+            // chose, and this error is told to the planner (LABEL-3). An I/O error names none.
+            detail: format!("could not read the file to open it: {e}"),
         })?;
 
         let language_id = match &self.served {
@@ -1249,7 +1251,7 @@ impl Server {
         };
         let text = std::fs::read_to_string(path).map_err(|e| LspError::Transport {
             language: self.served.clone(),
-            detail: format!("could not read {path} to send it: {e}"),
+            detail: format!("could not read the file to send it: {e}"),
         })?;
         self.notify(
             "textDocument/didChange",
@@ -3330,6 +3332,9 @@ done
     #[cfg(unix)]
     const REJECTS_WITH_PROSE: &str = "bravebot-lsp-rejects-with-prose";
 
+    #[cfg(unix)]
+    const CANNOT_READ_THE_FILE: &str = "bravebot-lsp-cannot-read-the-file";
+
     /// Serialises the tests that write a server and then launch it.
     ///
     /// Linux refuses to execute a file any process holds open for writing. A child forked while a
@@ -3365,6 +3370,11 @@ done
     #[cfg(unix)]
     fn the_server_that_rejects_with_prose(_: &str) -> Option<PathBuf> {
         Some(crate::testutil::scratch_dir(REJECTS_WITH_PROSE).join("server"))
+    }
+
+    #[cfg(unix)]
+    fn the_server_beside_a_file_that_cannot_be_read(_: &str) -> Option<PathBuf> {
+        Some(crate::testutil::scratch_dir(CANNOT_READ_THE_FILE).join("server"))
     }
 
     /// A workspace of one nine-line Rust file, with the script above beside it as its server.
@@ -3641,6 +3651,83 @@ done
                 "{said} repeats the server's own words: {wrote}"
             );
         }
+    }
+
+    /// LABEL-3: a file this process cannot read is reported without its path. `path` is the landing
+    /// of a link when the planner named one, a name whoever made the link chose, and the sentence
+    /// is told to the planner. Only a `diagnostics` question surfaces it, since a position question
+    /// puts its question anyway when the file cannot be opened. Driven against a process because the
+    /// string under test is the one the client builds when the read fails after the server started.
+    ///
+    /// The client reads the file in two places, each with its own sentence: to open a file the
+    /// server has not seen, and to send a changed one it has. The first question opens the file
+    /// while it is valid text, so the second reaches the read that sends it. Both reads are
+    /// `read_to_string`, so bytes that are not UTF-8 fail them whatever the process may read, which
+    /// a file with no permission bits does not (root reads it).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_reported_without_its_path() {
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(CANNOT_READ_THE_FILE);
+        let valid = std::fs::read(&file).unwrap();
+        let not_utf8: &[u8] = &[0xff, 0xfe, 0xfd];
+        let question = Question {
+            operation: Operation::Diagnostics,
+            path: file.to_str().unwrap(),
+            line: 1,
+            character: 1,
+            query: None,
+        };
+        let a_failure_without_the_path = |refused: LspResult<Answer>, sentence: &str| {
+            assert!(
+                refused.is_err(),
+                "a file that cannot be read is a failure: {refused:?}"
+            );
+            let error = refused.unwrap_err();
+            assert!(
+                matches!(error, LspError::Transport { .. }),
+                "a read that failed is a transport failure, got {error:?}"
+            );
+            let said = error.to_string();
+            assert!(said.contains(sentence), "{said}");
+            for landing in [file.to_str().unwrap(), "a.rs"] {
+                assert!(
+                    !said.contains(landing),
+                    "{said} names the file it was given: {landing}"
+                );
+            }
+        };
+
+        std::fs::write(&file, not_utf8).unwrap();
+        let mut servers = Servers::new(
+            scratch.to_path_buf(),
+            None,
+            the_server_beside_a_file_that_cannot_be_read,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+
+        // A fresh server has no entry for the file, so this is the read that opens it.
+        a_failure_without_the_path(
+            ask_with_the_server_approved(&mut servers, &question),
+            "could not read the file to open it",
+        );
+
+        // Valid once, so the server holds the file as opened. The server publishes nothing, so
+        // this question ends without a report, after the file was sent.
+        std::fs::write(&file, &valid).unwrap();
+        let opened = ask_with_the_server_approved(&mut servers, &question);
+        assert!(
+            matches!(opened, Err(LspError::NoReport { .. })),
+            "the readable file was sent and the server said nothing: {opened:?}"
+        );
+
+        // Not text again, and now already opened: this is the read that sends a changed file.
+        std::fs::write(&file, not_utf8).unwrap();
+        a_failure_without_the_path(
+            ask_with_the_server_approved(&mut servers, &question),
+            "could not read the file to send it",
+        );
     }
 
     /// A language server that records where it was told to keep its index, then answers.

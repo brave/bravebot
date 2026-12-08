@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -560,6 +562,58 @@ def test_only_a_review_comment_still_waiting_on_a_change_is_shown():
     assert "first thoughts" not in text and "looks good" not in text, "an approval is not a request"
 
 
+def test_review_threads_are_read_page_by_page_until_none_is_left():
+    def page(threads, more, cursor=None):
+        info = {"hasNextPage": more} if cursor is None else {"hasNextPage": more, "endCursor": cursor}
+        data = {"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"pageInfo": info, "nodes": threads}, "reviews": {"nodes": []},
+        }}}}
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    pages = {
+        None: page([thread(100, False, False, "a.rs", 1, ("ann", "first page"))], True, "c1"),
+        "c1": page([thread(200, False, False, "b.rs", 2, ("ann", "second page"))], False, "c2"),
+    }
+    asked = []
+
+    def fake(*args, **kwargs):
+        document = [one for one in args if one.startswith("query=")]
+        assert len(document) == 1, "each request carries the query document"
+        assert "reviewThreads(first: 100, after: $after)" in document[0], "the query binds the cursor to the threads"
+        assert re.search(r"\$after: String(?!!)", document[0]), "the query declares the cursor as an optional String"
+        after = [one.split("=", 1)[1] for one in args if one.startswith("after=")]
+        expected = [[], ["c1"]][len(asked)] if len(asked) < 2 else None
+        assert after == expected, f"request {len(asked) + 1} asked for after={after}, expected {expected}"
+        asked.append(after)
+        return pages[after[0] if after else None]
+
+    with mock.patch.object(pr_fix, "run", fake):
+        data = pr_fix.review_data(7)
+    assert asked == [[], ["c1"]], asked
+    text = "\n".join(pr_fix.open_comments(data))
+    assert "thread 100 on a.rs:1" in text and "thread 200 on b.rs:2" in text, text
+    assert "partial" not in text, "every page was read"
+    assert ("comment", 200) in pr_fix.feedback_ids(data), "a wait sees a comment on a later page"
+
+
+def test_a_next_page_with_no_cursor_leaves_the_list_marked_partial():
+    data = {"data": {"repository": {"pullRequest": {
+        "reviewThreads": {"pageInfo": {"hasNextPage": True, "endCursor": None}, "nodes": []},
+        "reviews": {"nodes": []},
+    }}}}
+    calls = []
+
+    def fake(*args, **kwargs):
+        assert not calls, "no cursor, so no second request"
+        calls.append(args)
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    with mock.patch.object(pr_fix, "run", fake):
+        got = pr_fix.review_data(7)
+    assert len(calls) == 1, "no cursor, so no second request"
+    assert "partial" in "\n".join(pr_fix.open_comments(got))
+
+
 def test_all_lists_the_open_pull_requests_of_the_configured_user():
     with tempfile.TemporaryDirectory() as tmp:
         clone = Path(tmp)
@@ -583,25 +637,124 @@ def test_all_lists_the_open_pull_requests_of_the_configured_user():
         assert gh[gh.index("--author") + 1] == "netzenbot" and gh[gh.index("--repo") + 1] == "brave/bravebot", gh
 
 
-def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api():
-    calls = []
-    real = pr_fix.run
+LOOKUP = ("gh", "pr", "view", "12", "--repo", "brave/bravebot", "--json", "author,reviews")
 
-    def fake(*args, **kwargs):
+
+def review_runner(view, calls, refuse=(), lookup_error=None):
+    """A stand-in for `subprocess.run`, beneath the real `run`, so a failing command exits the step unless the
+    caller passed `check=False`. It answers the lookup of pull request 12 with `view`, or fails it with
+    `lookup_error`, and records each requested_reviewers call. Any other `gh pr view` fails the test, and a
+    reviewer named in `refuse` is refused with HTTP 422."""
+
+    def fake(command, **kwargs):
+        args = tuple(command)
+        if args[:3] == ("gh", "pr", "view"):
+            assert args == LOOKUP, args
+            if lookup_error:
+                return SimpleNamespace(stdout="", stderr=lookup_error, returncode=1)
+            return SimpleNamespace(stdout=json.dumps(view), stderr="", returncode=0)
         calls.append(args)
-        return SimpleNamespace(stdout="", stderr="", returncode=0)
+        refused = args[-1].removeprefix("reviewers[]=") in refuse
+        return SimpleNamespace(stdout="", stderr="HTTP 422" if refused else "", returncode=1 if refused else 0)
 
-    pr_fix.run = fake
-    try:
+    return fake
+
+
+def review_with(view, refuse=(), lookup_error=None):
+    calls = []
+    with mock.patch.object(pr_fix.pr_worktree.subprocess, "run", review_runner(view, calls, refuse, lookup_error)):
         code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="https://github.com/brave/bravebot/pull/12"))
-    finally:
-        pr_fix.run = real
-    assert code == 0 and calls == [
+    return code, out, [one[-1] for one in calls], calls
+
+
+def submitted(login, state="COMMENTED"):
+    return {"author": {"login": login}, "state": state}
+
+
+def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api_when_no_one_has_reviewed():
+    code, out, asked, calls = review_with({"author": {"login": "netzenbot"}, "reviews": []})
+    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer"], (asked, out)
+    assert calls == [
         (
             "gh", "api", "--method", "POST", "repos/brave/bravebot/pulls/12/requested_reviewers",
             "-f", "reviewers[]=netzenbot-reviewer",
         )
     ], (calls, out)
+
+
+def test_review_asks_each_account_whose_latest_review_asks_for_changes_in_the_order_they_asked():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [
+            submitted("ann", "CHANGES_REQUESTED"), submitted("bob", "CHANGES_REQUESTED"),
+            submitted("netzenbot-reviewer", "APPROVED"), submitted("ann", "CHANGES_REQUESTED"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=bob", "reviewers[]=ann"], (asked, out)
+    assert "requested bob on" in out and "requested ann on" in out, out
+    assert "netzenbot-reviewer" not in out, out
+
+
+def test_review_skips_an_account_that_approved_or_was_dismissed_after_asking_for_changes():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [
+            submitted("ann", "CHANGES_REQUESTED"), submitted("ann", "APPROVED"),
+            submitted("bob", "CHANGES_REQUESTED"), submitted("bob", "DISMISSED"),
+            submitted("cy", "CHANGES_REQUESTED"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=cy"], (asked, out)
+
+
+def test_a_comment_or_pending_review_after_a_request_for_changes_does_not_lift_it():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [submitted("ann", "CHANGES_REQUESTED"), submitted("ann"), submitted("ann", "PENDING")],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=ann"], (asked, out)
+
+
+def test_review_asks_netzenbot_reviewer_where_no_account_asks_for_changes():
+    for reviews in (
+        [submitted("ann")], [submitted("ann", "APPROVED")], [submitted("ann", "CHANGES_REQUESTED"), submitted("ann", "APPROVED")],
+    ):
+        code, out, asked, _ = review_with({"author": {"login": "netzenbot"}, "reviews": reviews})
+        assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer"], (reviews, asked, out)
+
+
+def test_review_does_not_ask_the_author_a_bot_a_deleted_account_or_a_pending_review():
+    view = {
+        "author": {"login": "ann"},
+        "reviews": [
+            submitted("ann", "CHANGES_REQUESTED"), submitted("github-actions[bot]", "CHANGES_REQUESTED"),
+            {"author": None, "state": "CHANGES_REQUESTED"}, submitted("bob", "PENDING"),
+            submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer-2"], (asked, out)
+
+
+def test_review_never_asks_the_author_even_when_the_author_is_the_default_reviewer():
+    for reviews in ([], [submitted("ann", "APPROVED")], [submitted("netzenbot-reviewer", "CHANGES_REQUESTED")]):
+        view = {"author": {"login": "netzenbot-reviewer"}, "reviews": reviews}
+        code, out, asked, calls = review_with(view)
+        assert code == 0 and asked == [] and calls == [], (reviews, asked, out)
+        assert "no account to ask" in out, out
+
+
+def test_a_reviewer_github_refuses_does_not_stop_the_others_and_fails_the_step():
+    view = {
+        "author": {"login": "ann"},
+        "reviews": [submitted("bob", "CHANGES_REQUESTED"), submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED")],
+    }
+    code, out, asked, _ = review_with(view, refuse={"bob"})
+    assert code == 1 and asked == ["reviewers[]=bob", "reviewers[]=netzenbot-reviewer-2"], (asked, out)
+    assert "could not request bob on" in out and "requested netzenbot-reviewer-2 on" in out, out
 
 
 def reply_with(text, thread, runner):
@@ -718,14 +871,15 @@ def test_rerun_takes_one_job_of_one_pull_request_and_only_it_takes_a_job():
             assert code == 2 and said in out, (argv, out)
 
 
+def test_a_failed_reviewer_lookup_stops_the_step_before_any_request_is_sent():
+    code, out, asked, calls = review_with(None, lookup_error="HTTP 502 Bad Gateway")
+    assert code == 1 and "HTTP 502 Bad Gateway" in out, out
+    assert asked == [] and calls == [], (calls, "a failed lookup must not fall back to the default reviewer")
+
+
 def test_a_refused_review_request_fails_the_step():
-    real = pr_fix.run
-    pr_fix.run = lambda *args, **kwargs: SimpleNamespace(stdout="", stderr="HTTP 403", returncode=1)
-    try:
-        code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="u"))
-    finally:
-        pr_fix.run = real
-    assert code == 1 and "HTTP 403" in out, out
+    code, out, _, _ = review_with({"author": {"login": "ann"}, "reviews": []}, refuse={"netzenbot-reviewer"})
+    assert code == 1 and "HTTP 422" in out, out
 
 
 def test_a_refused_review_request_prints_the_reason_gh_api_writes_to_stdout_and_its_status_line():
@@ -734,7 +888,13 @@ def test_a_refused_review_request_prints_the_reason_gh_api_writes_to_stdout_and_
     reason = {"message": "Validation Failed", "errors": ["Review cannot be requested from pull request author."]}
 
     def refused(stderr, stdout):
-        return lambda *args, **kwargs: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1)
+        def fake(*args, **kwargs):
+            if args[:3] == ("gh", "pr", "view"):
+                assert args == LOOKUP, args
+                return SimpleNamespace(stdout=json.dumps({"author": {"login": "ann"}, "reviews": []}), stderr="", returncode=0)
+            return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1)
+
+        return fake
 
     real = pr_fix.run
     try:
@@ -845,9 +1005,9 @@ PENDING = [{"__typename": "CheckRun", "name": "test", "workflowName": "CI", "sta
 PASSING = [{"__typename": "CheckRun", "name": "test", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SUCCESS"}]
 
 
-def feedback_answer(*started, review=None):
+def feedback_answer(*started, review=None, cursor=None):
     """What the GraphQL query answers when each id in `started` begins an unresolved thread, and `review`, if given, is
-    the id of a reviewer's latest change-asking review."""
+    the id of a reviewer's latest change-asking review. With `cursor`, the page says another page follows it."""
     reviews = [] if review is None else [
         {"databaseId": review, "author": {"login": "ann"}, "authorAssociation": "MEMBER", "state": "CHANGES_REQUESTED", "body": "split this"}
     ]
@@ -859,7 +1019,8 @@ def feedback_answer(*started, review=None):
         for one in started
     ]
     data = {"data": {"repository": {"pullRequest": {
-        "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": threads}, "reviews": {"nodes": reviews},
+        "reviewThreads": {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": threads},
+        "reviews": {"nodes": reviews},
     }}}}
     return SimpleNamespace(stdout=json.dumps(data), returncode=0)
 
@@ -967,11 +1128,39 @@ def test_a_failing_check_outranks_review_feedback_in_the_exit_code():
     assert code == 1 and "failed (failure): bad u" in out, (code, out)
 
 
-def check_with(looks, failed=0, answered=3):
+def test_a_check_that_failed_is_reported_when_the_feedback_read_after_it_times_out():
+    failing = [{"__typename": "StatusContext", "context": "bad", "state": "FAILURE", "targetUrl": "u"}]
+    for name, steps in {
+        "on a later page": (FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None),
+        "on the first page": (FIRST_PAGE, EMPTY_SECOND_PAGE, None),
+    }.items():
+        looks, count, timed_out = paged_looks(*steps), [], []
+
+        def feedback():
+            count.append(1)
+            try:
+                return looks(len(count))
+            except subprocess.TimeoutExpired:
+                timed_out.append(len(count))
+                raise
+
+        code, out, _, _ = wait_on(still_open(failing), feedback=feedback)
+        assert timed_out and timed_out[0] == len(steps), \
+            (name, "the read after the checks was not cut short by the scripted timeout", timed_out, len(count))
+        assert code == 1, (name, code, out)
+        assert "0 passed, 1 failed, 0 pending" in out and "failed (failure): bad u" in out, (name, out)
+        assert "pending:" not in out, (name, out)
+
+
+def check_with(looks, failed=0, answered=3, paged=False, until_feedback=False):
     """Run `check 7 --target t` while the review query answers each look with `looks(n)` for the n-th look,
     the checks running until `answered` looks have been made, or a second has passed, and exiting with `failed`.
+    With `until_feedback`, the checks run until the feedback watcher reports feedback instead, and the call fails
+    with a message saying so if it has not by five seconds.
+    With `paged`, the clock stands still so that every page of a look is requested inside its time limit.
     Returns the exit code, what was printed and how many looks were made."""
-    count, enough = [], threading.Event()
+    count, enough, started, watchers, notified = [], threading.Event(), threading.Event(), [], []
+    real_watch = pr_fix.watch_feedback
 
     def feedback():
         count.append(1)
@@ -979,16 +1168,79 @@ def check_with(looks, failed=0, answered=3):
             enough.set()
         return looks(len(count))
 
+    def watching(number, stop, arrived):
+        watchers.append(arrived)
+        started.set()
+        return real_watch(number, stop, arrived)
+
     def commands(tree, run, log):
-        enough.wait(1)
+        if until_feedback:
+            deadline = time.monotonic() + 5
+            notified.append(started.wait(5) and watchers[0].wait(max(0.0, deadline - time.monotonic())))
+        else:
+            enough.wait(1)
         return failed
 
     pr = SimpleNamespace(number=7, tree=Path("/nonexistent"))
+    frozen = Clock().time if paged else pr_fix.time
     with mock.patch.object(pr_fix, "POLL_SECONDS", 0.01), mock.patch.object(pr_fix, "rebase_dir", lambda tree: None), \
+            mock.patch.object(pr_fix, "time", frozen), mock.patch.object(pr_fix, "watch_feedback", watching), \
             mock.patch.object(pr_fix.pr_worktree, "run_commands", commands), \
             mock.patch.object(pr_fix, "run", gh(lambda *a, **k: None, feedback)):
         code, out = quietly(pr_fix.check, pr, ["t"])
+    if until_feedback:
+        assert notified == [True], \
+            f"the feedback watcher had not reported feedback after five seconds ({len(count)} looks made)\n{out}"
     return code, out, len(count)
+
+
+def paged_looks(*steps):
+    """The answer to the n-th request of the review query, one step per request: `(started, cursor)` is a page of
+    threads starting with the ids in `started` that says another page follows when `cursor` is given, and None is a
+    request that times out. The last step answers every request after the script."""
+
+    def looks(n):
+        step = steps[min(n, len(steps)) - 1]
+        if step is None:
+            raise subprocess.TimeoutExpired("gh", 1)
+        started, cursor = step
+        return feedback_answer(*started, cursor=cursor)
+
+    return looks
+
+
+FIRST_PAGE = ((500,), "c1")
+EMPTY_SECOND_PAGE = ((), None)
+
+
+def test_a_check_reports_a_comment_that_appears_only_on_the_second_page_of_threads():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, ((600,), None))
+    code, out, _ = check_with(looks, paged=True, until_feedback=True)
+    assert code == 3, (code, out)
+    assert "review feedback arrived while checking: 1 new comment(s)" in out and "comments 7" in out, out
+
+
+def test_a_look_that_times_out_on_a_later_page_is_skipped_quietly_and_a_later_look_reports_page_two():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, FIRST_PAGE, None, FIRST_PAGE, ((600,), None))
+    code, out, made = check_with(looks, paged=True, until_feedback=True)
+    assert code == 3, (code, out, made)
+    assert out.count("review feedback arrived") == 1 and "1 new comment(s)" in out, out
+    assert "Timeout" not in out and "timed out" not in out, out
+
+
+def test_a_later_page_timing_out_still_reports_the_new_feedback_on_the_pages_it_read():
+    looks = paged_looks(FIRST_PAGE, EMPTY_SECOND_PAGE, ((500, 501), "c1"), None)
+    code, out, _ = check_with(looks, paged=True, until_feedback=True)
+    assert code == 3, (code, out)
+    assert "review feedback arrived while checking: 1 new comment(s)" in out, out
+
+
+def test_a_first_look_cut_short_by_a_timeout_is_not_the_baseline():
+    # Page two holds comment 600 from the start. A baseline of page one alone would report it as new.
+    looks = paged_looks(FIRST_PAGE, None, FIRST_PAGE, ((600,), None), FIRST_PAGE, ((600,), None))
+    code, out, made = check_with(looks, answered=8, paged=True)
+    assert code == 0 and "review feedback" not in out, (code, out)
+    assert made >= 6, made
 
 
 def test_a_check_says_when_a_reviewer_writes_while_it_runs():
@@ -1049,6 +1301,39 @@ def test_a_poll_that_hangs_is_given_no_more_time_than_the_wait_has_left():
     assert code == 2 and "0 passed, 0 failed, 1 pending" in out, (code, out)
     assert [one["timeout"] for one in asked] == [70], f"the wait has 100 - 30 s left at the first poll: {asked}"
     assert elapsed <= 100, f"stopped at {elapsed}s, after the 100 s the wait was given"
+
+
+def test_review_threads_stop_being_requested_once_the_shared_budget_is_spent():
+    clock, asked = Clock(), []
+
+    def page(threads, cursor):
+        info = {"hasNextPage": cursor is not None, "endCursor": cursor}
+        data = {"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"pageInfo": info, "nodes": threads}, "reviews": {"nodes": []},
+        }}}}
+        return SimpleNamespace(stdout=json.dumps(data), returncode=0)
+
+    def slow(cost):
+        def fake(*args, **kwargs):
+            assert len(asked) < 2, "a request was started after the budget was spent"
+            asked.append(kwargs["timeout"])
+            clock.now += cost
+            if len(asked) == 1:
+                return page([thread(100, False, False, "a.rs", 1, ("ann", "first"))], "c1")
+            return page([thread(200, False, False, "b.rs", 2, ("ann", "second"))], None)
+
+        return fake
+
+    with mock.patch.object(pr_fix, "time", clock.time), mock.patch.object(pr_fix, "run", slow(40)):
+        found = pr_fix.waiting_feedback(7, clock.now + 100)
+    assert asked == [100, 60] and ("comment", 200) in found, (asked, found)
+    assert clock.now <= 100, "a comment on a later page is seen within the budget"
+
+    asked.clear()
+    clock.now = 0.0
+    with mock.patch.object(pr_fix, "time", clock.time), mock.patch.object(pr_fix, "run", slow(100)):
+        assert pr_fix.waiting_feedback(7, 100) is None, "a spent budget ends the look as timed out"
+    assert asked == [100], "no second page was requested after the budget was spent"
 
 
 def test_pull_requests_that_wait_share_what_is_left_of_one_wait():
@@ -1924,6 +2209,18 @@ def test_the_issue_steps_take_one_issue_and_only_open_takes_a_title_and_a_body()
             with mock.patch.object(sys, "argv", ["pr-fix.py", *argv]):
                 code, out = quietly(pr_fix.main)
             assert code == 2 and said in out, (argv, out)
+
+
+def test_the_skill_gives_check_the_remote_and_loopback_scopes_on_macos_and_not_an_unconfined_run():
+    text = (HERE / "SKILL.md").read_text()
+    bullets = [" ".join(one.split()) for one in text.split("\n- ") if one.startswith("On macOS, ")]
+    unconfined = [one for one in bullets if "`unconfined: true`" in one.split(". ")[0]]
+    scoped = [one for one in bullets if "`check`" in one.split(":")[0]]
+    assert unconfined and scoped, bullets
+    for one in unconfined:
+        assert "`check`" not in one.split(":")[0], one
+    for one in scoped:
+        assert '`scopes: ["remote", "loopback"]`' in one.split(". ")[0] and "`unconfined: true`" not in one, one
 
 
 def main():

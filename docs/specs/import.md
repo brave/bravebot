@@ -651,7 +651,9 @@ again.
   the variable, and does not stop the session: its models answer once the variable is exported,
   since a gateway's credential is read when a request needs it ([backends.md](backends.md)).
 - Otherwise the refusal for that case is shown. Where the source named no default model, that is
-  the one naming the `model` key.
+  the one naming the `model` key. The exception is an import that turns Bedrock on with a valid
+  region and no tier model: the account then holds no model, and the refusal is the one for that
+  case, which names the tier variables and the import remedy.
 
 **Why.** It re-reads rather than using what it just built, because the file on disk is what every
 later start reads. The first session then runs on the same configuration as the ones after it, and
@@ -663,6 +665,7 @@ working, and ending over one would refuse a service that answers.
 `verified-by: bravebot_cli::running::an_unset_variable_after_an_import_is_named_before_the_session_opens`
 `verified-by: bravebot_cli::running::an_unset_variable_for_another_entry_is_said_and_the_session_opens`
 `verified-by: bravebot_cli::running::an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case`
+`verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 
 <a id="IMPORT-10"></a>
 ### IMPORT-10: a running Ollama is asked on this machine, within a bound, and says nothing where it does not answer

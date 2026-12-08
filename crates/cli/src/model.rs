@@ -199,6 +199,10 @@ pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accoun
 /// (BACKEND-39): nothing serves the model in force, no model was named on the command line, a
 /// Bedrock or gateway block is configured, and no account is stored, since the question over the
 /// accounts' models is asked where one is.
+///
+/// A Bedrock account that holds no tier model asks too: a named AWS account beside it may list
+/// models, and the question offers those. Where none is listed the question offers nothing and the
+/// start goes on to the refusal that names the missing tier model.
 pub(crate) fn asks_which_of_the_configured_models(
     serving: &bravebot_agent::backend::Serving,
     named: Option<&str>,
@@ -206,12 +210,13 @@ pub(crate) fn asks_which_of_the_configured_models(
     named.is_none()
         && matches!(
             serving,
-            bravebot_agent::backend::Serving::NothingConfigured {
-                a_service_is_configured: true,
-                chatgpt: AccountFile::NotStored,
-                xai: AccountFile::NotStored,
-                ..
-            }
+            bravebot_agent::backend::Serving::BedrockWithoutAModel
+                | bravebot_agent::backend::Serving::NothingConfigured {
+                    a_service_is_configured: true,
+                    chatgpt: AccountFile::NotStored,
+                    xai: AccountFile::NotStored,
+                    ..
+                }
         )
 }
 
@@ -353,6 +358,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
             &import::looked(a_service_is_configured),
             None,
         )),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            Some(crate::auth::no_bedrock_model())
+        }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             Some(managed_refusal(model, file.as_deref(), why))
         }
@@ -397,17 +405,11 @@ pub(crate) fn put_processor_model_in_force(
             bravebot_agent::backend::Serving::Refused { file, why } => {
                 return Err(managed_refusal(&model, file.as_deref(), why));
             }
-            bravebot_agent::backend::Serving::NothingConfigured { .. } => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::NotServed(model),
-                ));
+            other => {
+                if let Some(refusal) = bravebot_agent::compact::side_model_refusal(other, &model) {
+                    return Err(bravebot_agent::report::processor_model_refusal(&refusal));
+                }
             }
-            bravebot_agent::backend::Serving::Unconfigured { id } => {
-                return Err(bravebot_agent::report::processor_model_refusal(
-                    &bravebot_agent::compact::SideModelRefusal::Unconfigured { model, id },
-                ));
-            }
-            bravebot_agent::backend::Serving::Configured => {}
         }
     }
     config.processor_model = named;

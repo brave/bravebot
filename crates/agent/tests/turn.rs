@@ -33345,6 +33345,121 @@ fn a_symbol_query_is_recorded_as_the_models_choice() {
     );
 }
 
+/// LSP-4, LABEL-3: the refusal for a file no server is configured for is the driver's own sentence,
+/// so it names the path as the planner typed it. `src/lib.rs` is a link to a file whose name the
+/// tree's author chose and whose extension no server serves; the server is still given where the
+/// link lands, and the planner is not told that name.
+#[cfg(unix)]
+#[test]
+fn a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing() {
+    let scratch = Scratch::new("lsp-linked-no-server");
+    std::fs::create_dir_all(scratch.path.join("src")).unwrap();
+    std::fs::create_dir_all(scratch.path.join("vendor")).unwrap();
+    std::fs::write(scratch.path.join("vendor/INJECTED_MARKER.txt"), "text\n").unwrap();
+    std::os::unix::fs::symlink(
+        "../vendor/INJECTED_MARKER.txt",
+        scratch.path.join("src/lib.rs"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request(
+            "lsp",
+            r#"{"operation":"goToDefinition","path":"src/lib.rs","line":1,"character":1}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find the definition at the start of src/lib.rs").offering_every_tool_in_full(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    // The mock records a request before it replies, so a turn that sent the tool result back has
+    // both queued once it returns, and a missing one is reported instead of waited for.
+    let requests = every_request(&received);
+    assert!(
+        requests.len() >= 2,
+        "the turn returned without sending the refusal back to the planner: {} request(s) queued",
+        requests.len()
+    );
+    let second = &requests[1];
+    assert!(
+        second.contains("no language server is configured for src/lib.rs"),
+        "the refusal does not name the path as typed: {second}"
+    );
+    assert!(
+        !second.contains("INJECTED_MARKER"),
+        "a name the link lands on reached the planner as the driver's words: {second}"
+    );
+}
+
+/// LSP-4, PATH-003: a link whose landing is a name that is not text is refused before a server is
+/// asked. The lossy rendering of `x-\xff.rs` is `x-\u{FFFD}.rs`, which exists here as a different
+/// file, so an implementation that handed the server the rendering would ask about that file.
+/// The refusal is not the one a request that got as far as the server is given.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_landing_on_a_name_that_is_not_text_is_refused_and_its_lookalike_is_not_asked() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let scratch = Scratch::new("lsp-linked-not-text");
+    std::fs::create_dir_all(scratch.path.join("src")).unwrap();
+    let landing = scratch.path.join(std::ffi::OsStr::from_bytes(b"x-\xff.rs"));
+    std::fs::write(&landing, "fn landed() {}\n").unwrap();
+    std::fs::write(scratch.path.join("x-\u{FFFD}.rs"), "fn lookalike() {}\n").unwrap();
+    std::os::unix::fs::symlink(&landing, scratch.path.join("src/lib.rs")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request(
+            "lsp",
+            r#"{"operation":"goToDefinition","path":"src/lib.rs","line":1,"character":1}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find the definition at the start of src/lib.rs").offering_every_tool_in_full(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    let requests = every_request(&received);
+    assert!(
+        requests.len() >= 2,
+        "the turn returned without sending the refusal back to the planner: {} request(s) queued",
+        requests.len()
+    );
+    let second = &requests[1];
+    assert!(
+        second.contains("src/lib.rs leads to a file whose name is not text"),
+        "the landing that is not text was not refused by name as typed: {second}"
+    );
+    assert!(
+        !second.contains("no language server") && !second.contains("x-\u{FFFD}"),
+        "the request went on to a server, or the lookalike file was asked about: {second}"
+    );
+}
+
 /// The property the feature rests on. AGENTS.md is instructions, and instructions from a
 /// directory nobody vouched for are exactly what this design refuses to put in front of the
 /// planner. There is no wrapper that makes it safe, so it is left out.
@@ -33859,6 +33974,45 @@ fn the_planner_is_told_to_spawn_before_doing_the_work_itself() {
     assert!(
         body.contains("answer with nothing and wait"),
         "the planner was not told what its round back is for"
+    );
+}
+
+/// A planner that does not read the request as a source of answers asks whether to do what it was
+/// asked, or asks something the request already said. A recorded session asked "How should the
+/// email be sent?" after the request said to send it from Gmail.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_told_not_to_ask_what_the_request_already_answered() {
+    let scratch = Scratch::new("ask-user-request-already-answered");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(&reply_with("the answer"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("do the work"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let body = received.recv().expect("request body");
+    assert!(
+        body.contains("start the work instead of asking for the go-ahead it already gave you"),
+        "the planner was not told that a request already decided whether to act on it: {body}"
+    );
+    assert!(
+        body.contains(
+            "asking it back wastes a round and reads as though you had not read the \
+                       request"
+        ),
+        "the planner was not told not to ask what the request already said: {body}"
     );
 }
 
@@ -43372,6 +43526,18 @@ fn a_push_answered_asking(
     answer: bravebot_agent::RunDecision,
     scopes: serde_json::Value,
 ) -> (String, Vec<bravebot_agent::RunRequest>) {
+    a_push_answered_registering(name, profile, state, answer, scopes, &[])
+}
+
+/// `a_push_answered_asking` in a session whose person registered `registered` as private values.
+fn a_push_answered_registering(
+    name: &str,
+    profile: &std::path::Path,
+    state: &std::path::Path,
+    answer: bravebot_agent::RunDecision,
+    scopes: serde_json::Value,
+    registered: &[&str],
+) -> (String, Vec<bravebot_agent::RunRequest>) {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_sequence(vec![
@@ -43387,12 +43553,17 @@ fn a_push_answered_asking(
     ]);
     let mut person = AskedAboutRuns::answering(answer);
     let seen = person.seen.clone();
-    let task = Task::new("push it")
+    let mut task = Task::new("push it")
         .with_profile(Some(profile.to_path_buf()))
         .with_confined_runs(true)
         .with_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite)
         .with_home(Some(state.to_path_buf()))
         .remembering(Some("a-session".to_string()));
+    if !registered.is_empty() {
+        task = task.with_permissions(rules(&[], &[], &[]).with_private_values(
+            bravebot_core::private_values::PrivateValues::new(registered),
+        ));
+    }
     let outcome = turn::resume(
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
@@ -43490,6 +43661,97 @@ fn a_key_chosen_at_the_run_prompt_is_offered_and_remembered_and_one_not_numbered
         message_from(&said, "Result of run").contains("offered whichever key ssh tried first"),
         "{said}"
     );
+}
+
+/// CRED-27, SANDBOX-16: a push line carrying a registered value is not offered the choice of an ssh
+/// key, because the choice writes the address's host and owner to the reach store, and the same
+/// push registering nothing the line carries is offered it. Run through `run`, with two keys and
+/// a state directory in both cases, so the unmarked control shows the choice is available and the
+/// marked case is refused by the register and by nothing else in the fixture. The regression it
+/// rejects: the owner of a marked line written to disk by a digit at the prompt.
+#[test]
+fn a_push_carrying_a_registered_value_is_not_offered_a_key_choice() {
+    use bravebot_agent::confirm::KeyAnswer;
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-choice");
+    for (case, registered, offered) in [
+        ("marked", ["acme"], false),
+        ("unmarked", ["nobody@example.test"], true),
+    ] {
+        let state = Scratch::new(&format!("key-choice-{case}-state"));
+        let (_, seen) = a_push_answered_registering(
+            &format!("key-choice-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_with_key(KeyAnswer::Candidate(1)),
+            serde_json::json!([]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, !offered, "{case}");
+        assert_eq!(seen[0].key_choice.is_some(), offered, "{case}");
+        assert_eq!(
+            bravebot_agent::reach::Store::new(&state.path)
+                .chosen_keys()
+                .len(),
+            usize::from(offered),
+            "{case}: a key choice was written or not written against what the prompt offered"
+        );
+    }
+}
+
+/// CRED-27, SANDBOX-27: a push line carrying a registered value, asking for a scope that is
+/// normally kept, is not offered `m` or `e`, and a front end sending the answer back anyway writes
+/// nothing to the reach store while the one-time approval still runs the line. The same push
+/// registering nothing the line carries is offered the answer and the answer writes the grant. Run
+/// through `run` with the same scope, key and state directory in both cases, so the register is the
+/// only difference. The regression it rejects: the owner of a marked line, which a grant copies as
+/// its operation, written to disk by a remember-scope answer.
+#[test]
+fn a_run_carrying_a_registered_value_is_not_offered_or_obeyed_a_keep_reach_answer() {
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-keep-reach");
+    for (case, registered, marked) in [
+        ("marked", ["acme"], true),
+        ("unmarked", ["nobody@example.test"], false),
+    ] {
+        let state = Scratch::new(&format!("keep-reach-{case}-state"));
+        let (said, seen) = a_push_answered_registering(
+            &format!("keep-reach-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_and_keep_reach(
+                bravebot_agent::reach::Lasting::EverySession,
+            ),
+            serde_json::json!(["aws"]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, marked, "{case}");
+        assert_eq!(
+            seen[0].reach_record.is_some(),
+            !marked,
+            "{case}: the keep-reach choice did not match the register"
+        );
+        assert_eq!(seen[0].offers_to_keep_reach(), !marked, "{case}");
+        let result = message_from(&said, "Result of run");
+        assert!(
+            result.contains("step 1 exited"),
+            "{case}: the approved line did not start, so no exit status was reported: {said}"
+        );
+        assert!(!result.contains("did not approve"), "{case}: {said}");
+        let store = bravebot_agent::reach::Store::new(&state.path);
+        let written = std::fs::read_to_string(store.path()).unwrap_or_default();
+        assert_eq!(
+            written.contains("aws"),
+            !marked,
+            "{case}: the reach store did not match what the prompt offered: {written}"
+        );
+    }
 }
 
 /// SANDBOX-16, SANDBOX-26: after a key was chosen for an owner, a push that asks for `ssh-key` puts
@@ -46500,8 +46762,11 @@ fn roles_and_contents(request: &serde_json::Value) -> Vec<(&str, &serde_json::Va
 /// no tool list and nothing of the planner's conversation, and the driver's words last. The
 /// tests on the constants cannot see which order `vet::run` sends them in, or that nothing else
 /// was added, so a check that was given tools or the task, or whose closing words moved ahead of
-/// the content, would pass every one of them.
+/// the content, would pass every one of them. The content carries U+0085, U+2028 and U+2029, which
+/// JSON allows raw and a reader may take as the end of a line, so the message the checker decodes
+/// must hold them as escapes and no line break of its own.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() {
     const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
     const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
@@ -46512,7 +46777,7 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     std::fs::write(
         scratch.path.join("where.txt"),
-        "SENTINEL-XYZZY\nSECOND-LINE-UVWXY\n",
+        "SENTINEL-XYZZY\u{85}NEL-PART\u{2028}LS-PART\u{2029}PS-PART\nSECOND-LINE-UVWXY\n",
     )
     .unwrap();
 
@@ -46597,6 +46862,16 @@ fn a_check_is_sent_as_three_messages_with_no_tools_and_the_drivers_words_last() 
     assert!(
         matches!(lines_with_the_second_line.as_slice(), [line] if line.contains("SENTINEL-XYZZY")),
         "a newline in the content started a line of its own: {facts_and_content}"
+    );
+    assert!(
+        facts_and_content.contains(
+            r"SENTINEL-XYZZY\u0085NEL-PART\u2028LS-PART\u2029PS-PART\nSECOND-LINE-UVWXY\n"
+        ),
+        "a separator in the content was not written as an escape: {facts_and_content}"
+    );
+    assert!(
+        !facts_and_content.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the content reached the check as the character: {facts_and_content}"
     );
 
     assert!(
@@ -48102,6 +48377,93 @@ fn a_check_over_a_file_carries_it_in_a_part_between_the_facts_and_the_closing_wo
             "{name}: a check over a file was told the content is a string in a block: {rules}"
         );
     }
+}
+
+/// CHECK-2 at the request a check over a file goes out in. The file is a part of its own, so the
+/// text part holds only the driver's facts, and the planner's `expects` and the origin in them are
+/// the strings that can carry U+0085, U+2028 and U+2029. JSON allows them raw and a reader may take
+/// each as the end of a line, so the text the checker decodes must hold them as escapes. The tests
+/// on the encoder and the composer say what the facts are before they are put in a part, and none
+/// says the part that goes out still holds them that way.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_check_over_a_file_carries_the_separators_in_its_facts_as_escapes() {
+    const BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
+    const ENDS: &str = "======== END TRUSTED METADATA ========";
+    const NAME: &str = "odd\u{85}NEL\u{2028}LS\u{2029}PS.png";
+    let scratch = Scratch::new("vet-file-separators");
+    std::fs::write(scratch.path.join(NAME), a_png()).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(A_SAFE_VERDICT)],
+        vec![
+            tool_request(
+                "read_file",
+                r#"{"path":"odd\u0085NEL\u2028LS\u2029PS.png"}"#,
+            ),
+            tool_request(
+                "vet_content",
+                r#"{"ref":"ref:1","expects":"a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the screenshot"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ShownAfterAVet::new(false),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let parts = messages[1]
+        .1
+        .as_array()
+        .unwrap_or_else(|| panic!("the file and the facts are not a message of parts: {check}"));
+    let facts = parts[0]["text"].as_str().expect("the facts are text");
+
+    assert!(
+        facts.contains(r#""expects": "a screenshot\u0085NEL-PART\u2028LS-PART\u2029PS-PART""#),
+        "a separator in what the planner expects was not written as an escape: {facts}"
+    );
+    assert!(
+        !facts.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator reached the check's facts as the character: {facts}"
+    );
+    assert!(
+        facts.contains(r"odd\u0085NEL\u2028LS\u2029PS.png"),
+        "a separator in the origin was not written as an escape: {facts}"
+    );
+    let record = facts
+        .strip_prefix(BEGINS)
+        .and_then(|rest| rest.split_once(ENDS))
+        .and_then(|(between, _)| between.strip_prefix('\n')?.strip_suffix('\n'))
+        .expect("the facts open and close with the driver's markers");
+    let record: serde_json::Value =
+        serde_json::from_str(record).expect("the trusted metadata is a JSON record");
+    assert_eq!(
+        record["origin"].as_str(),
+        Some(NAME),
+        "the origin does not parse back to the file's name: {record}"
+    );
 }
 
 /// VET-2: a delegate is sent `vet_content` in its parent's list, and a call it makes by name is
@@ -53995,6 +54357,99 @@ fn a_stop_during_the_vouch_check_of_a_respelled_read_keeps_the_respelling_note()
     assert!(
         request.contains("differs only in the kind of space"),
         "the stopped read lost the note that another spelling was read: {request}"
+    );
+}
+
+/// The check before a vouch prompt names the file it is about as the origin of its content, and a
+/// path the planner typed can hold U+0085, U+2028 and U+2029, which JSON allows raw and a reader
+/// may take as the end of a line. The message the checker decodes must hold them as escapes, on
+/// the path that reads a file before anything is vouched for, which does not go through a slot.
+///
+/// Faults it rejects: an origin written with the characters in it, and an origin that is dropped
+/// from the message or put on a line of its own. The trusted metadata must be one physical line,
+/// and that line must be a JSON record whose `origin` is the file's name.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_path_with_line_separators_reaches_the_check_before_a_vouch_as_escapes() {
+    const TRUSTED_METADATA_BEGINS: &str = "======== BEGIN TRUSTED METADATA ========";
+    const TRUSTED_METADATA_ENDS: &str = "======== END TRUSTED METADATA ========";
+    const NAME: &str = "odd\u{85}NEL\u{2028}LS\u{2029}PS.md";
+
+    let scratch = Scratch::new("vouch-check-origin-separators");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join(NAME), "SENTINEL-XYZZY\n").unwrap();
+
+    let (endpoint, received) = serve_sequence_answering_checks_with(
+        vec![reply_with(
+            r#"{"verdict": "safe", "reason": "a note and nothing else"}"#,
+        )],
+        vec![
+            tool_request("read_file", r#"{"path":"odd\u0085NEL\u2028LS\u2029PS.md"}"#),
+            reply_with("done"),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ShownAfterAVet::new(true);
+    let vouched = confirmer.vouched.clone();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("summarise the note"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new(workspace.root()),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    assert_eq!(
+        vouched.lock().unwrap().len(),
+        1,
+        "the file was not checked and asked about, so nothing below was exercised"
+    );
+    let sent: Vec<String> = received.try_iter().collect();
+    let check = the_check_sent(&sent);
+    let messages = roles_and_contents(&check);
+    let facts_and_content = words_of(messages[1].1);
+    assert!(
+        facts_and_content.contains(r"odd\u0085NEL\u2028LS\u2029PS.md"),
+        "a separator in the path was not written as an escape: {facts_and_content}"
+    );
+    // The facts are the text between the two markers: one line break after the opening marker,
+    // the record on one physical line, and one line break before the closing marker.
+    let between_the_markers = facts_and_content
+        .strip_prefix(TRUSTED_METADATA_BEGINS)
+        .and_then(|rest| rest.split_once(TRUSTED_METADATA_ENDS))
+        .map(|(facts, _)| facts)
+        .expect("the message opens with the driver's facts and closes them");
+    let record = between_the_markers
+        .strip_prefix('\n')
+        .and_then(|facts| facts.strip_suffix('\n'))
+        .expect("the facts are between the markers, each on lines of its own");
+    assert!(
+        !record.contains('\n'),
+        "the trusted metadata is not one physical line: {between_the_markers:?}"
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(record).expect("the trusted metadata is a JSON record");
+    assert_eq!(
+        record["origin"].as_str(),
+        Some(NAME),
+        "the file's name is not the record's origin: {record}"
+    );
+    assert!(
+        !check
+            .to_string()
+            .contains(['\u{85}', '\u{2028}', '\u{2029}']),
+        "a separator in the path reached the check as the character: {check}"
     );
 }
 
@@ -77825,6 +78280,74 @@ fn a_redirect_off_the_approved_host_is_put_to_the_person_and_followed_on_a_yes()
     );
 }
 
+/// CRED-27: the question put for a redirect's host says so when the URL being fetched carries a
+/// registered private value, and does not say so for a URL that carries none. The regression it
+/// rejects is the redirect question built with the flag left false, which sends a URL carrying the
+/// person's address on to a host the server chose with the sentence about it missing from the
+/// prompt. The control URL is allowed by a rule and carries no value, so the first question is not
+/// asked and the hop's flag is read from a request the fixture can tell apart from the other.
+#[test]
+fn a_redirect_question_says_when_the_url_carries_a_registered_value() {
+    let allow = ["WebFetch(domain:127.0.0.1)"];
+    let registered = ["person@example.test"];
+
+    for (path, carries) in [
+        ("/start?e=person%40example.test", true),
+        ("/start?e=nobody", false),
+    ] {
+        let scratch = Scratch::new(&format!("fetch-hop-private-{carries}"));
+        let workspace = Workspace::new(&scratch.path).unwrap();
+
+        // Never reached: the person declines the hop before anything is sent to it.
+        let (site, _requests) =
+            serve_pages(vec![moved_to("https://sentinel-redirect.test/landed")]);
+        let (endpoint, _received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}{path}"}}"#)),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut confirmer = ApprovesFetchesAndWrites {
+            declines_hops: true,
+            ..ApprovesFetchesAndWrites::default()
+        };
+        let task = Task::new("read the start page").with_permissions(
+            rules(&[], &[], &allow).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(registered),
+            ),
+        );
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            confirmer.hops.len(),
+            1,
+            "{path}: the redirect was not put to the person, so nothing here was tested"
+        );
+        assert_eq!(
+            confirmer.hop_private_values,
+            [carries],
+            "{path}: the redirect question did not match what the URL carried"
+        );
+        assert_eq!(
+            confirmer.asked_private_values,
+            if carries { vec![true] } else { Vec::new() },
+            "{path}: the first question did not match what the URL carried, or an allow rule \
+             did not answer the control"
+        );
+    }
+}
+
 /// FETCH-3, FETCH-4: a redirect's question is asked with a yes and a no. The host a server
 /// chose is not one a person was shown in the planner's URL, so it is never kept for the session,
 /// and a fetch of it later is asked again. `localhost` is a name other than the `127.0.0.1` the
@@ -79695,6 +80218,10 @@ struct ApprovesFetchesAndWrites {
     declines_hops: bool,
     /// The URL each of those questions carried: the one that was approved, not where it led.
     hop_urls: Vec<String>,
+    /// Whether each question about a planner's URL said it carries a registered private value.
+    asked_private_values: Vec<bool>,
+    /// Whether each question about a redirect's host said the same.
+    hop_private_values: Vec<bool>,
     /// Words sent with each answer to a write.
     note: Option<&'static str>,
     /// Run when a write is put to it, as something else on the machine can act while a person
@@ -79793,6 +80320,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         if let Some(from) = &request.redirected_from {
             self.hops.push((request.host.clone(), from.clone()));
             self.hop_urls.push(request.url.clone());
+            self.hop_private_values.push(request.private_value);
             return if self.declines_hops {
                 bravebot_agent::Decision::Reject
             } else {
@@ -79801,6 +80329,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         }
         self.asked.push(request.url.clone());
         self.hosts.push(request.host.clone());
+        self.asked_private_values.push(request.private_value);
         bravebot_agent::Decision::Approve
     }
 
@@ -103118,6 +103647,88 @@ fn auto_answers_a_fetch_on_the_classifiers_allow_word_and_asks_the_person_otherw
     }
 }
 
+/// AUTO-3, CRED-27: in auto, a line or a first-hop URL that carries a registered value is never
+/// put to the classifier, so no request is sent to it, and a line or URL that carries none is. The
+/// consultations are counted through the real `run` and `fetch_url` paths, and each paired control
+/// carries no value and is consulted once, so the zero comes from the register and from nothing
+/// else in the fixture. The classifier says no, so nothing runs or goes out. The regression it
+/// rejects: a marked question sent to the classifier and its verdict then ignored.
+#[test]
+fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value() {
+    use bravebot_agent::PermissionMode;
+    let confinable = bravebot_sandbox::base::Prelude::current().is_some();
+    for (tool, input, carries) in [
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=person%40example.test"}"#,
+            true,
+        ),
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=nobody"}"#,
+            false,
+        ),
+        (
+            "run",
+            r#"{"command":"./probe.sh person@example.test"}"#,
+            true,
+        ),
+        ("run", r#"{"command":"./probe.sh nobody"}"#, false),
+    ] {
+        // The run cases use a script the test writes, which needs a Unix host, so neither case
+        // depends on a program the host happens to have.
+        if tool == "run" && (!confinable || cfg!(windows)) {
+            continue;
+        }
+        let scratch = Scratch::new(&format!("auto-classifier-private-{tool}-{carries}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let program = scratch.path.join("probe.sh");
+            std::fs::write(&program, "#!/bin/sh\ntouch ran\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_sequence_answering_checks_with(
+            vec![reply_with("deny")],
+            vec![tool_request_2(tool, input), reply_with("done")],
+        );
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let live = bravebot_agent::LiveMode::new(PermissionMode::Auto);
+        let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+        let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
+        let task = Task::new("look at the guide")
+            .with_permission_mode(live)
+            .with_confined_runs(true)
+            .with_permissions(rules(&[], &[], &[]).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(["person@example.test"]),
+            ));
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+
+        let consulted = received
+            .try_iter()
+            .filter(|body| body.contains(A_CLASSIFIER_ASKING))
+            .count();
+        assert_eq!(
+            consulted,
+            usize::from(!carries),
+            "{tool} {input}: the classifier was consulted {consulted} times"
+        );
+    }
+}
+
 /// AUTO-6: in a turn, a context that has met something untrusted runs no line on the classifier's
 /// word and sends the classifier nothing, whatever else it holds. The argument gate refuses the
 /// planner's `run.command` in such a context before the run is asked about, so this pins the
@@ -114153,6 +114764,167 @@ fn a_deny_rule_refusal_does_not_spell_the_names_a_glob_matched_to_the_planner() 
         !bodies.iter().any(|body| body.contains(HOSTILE_NAME)),
         "a deny rule's refusal spelled a name a glob matched: {bodies:?}"
     );
+}
+
+/// The request bodies of a turn in a workspace nobody vouched for whose `incoming/` holds
+/// `names`, where the planner writes `command` (a line whose patterns name files in `incoming/`)
+/// under the `deny` command rules, and how many runs the person was asked about. The person
+/// declines each one, so a line that reaches the prompt is told so and nothing runs.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bodies_of_a_glob_line_under_deny_rules(
+    tag: &str,
+    names: &[&str],
+    deny: &[&str],
+    command: &str,
+) -> (Vec<String>, usize) {
+    let scratch = Scratch::new(tag);
+    std::fs::create_dir(scratch.path.join("incoming")).unwrap();
+    for name in names {
+        std::fs::write(scratch.path.join("incoming").join(name), "one\n").unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", &json!({ "command": command }).to_string()),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut person = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = person.seen.clone();
+
+    let task = Task::new("work with the files")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(deny, &[], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut person,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+    )
+    .expect("turn runs");
+    let asked = seen.lock().expect("the confirmer's record").len();
+    (received.try_iter().collect(), asked)
+}
+
+/// A deny rule that constrains an operand is matched against the names the line's pattern expanded
+/// to, so whether the line is refused depends on names in a directory nobody vouched for. The
+/// refusal spells no name (CMDLINE-4, PERM-1, the known cost in labels.md). Matching the words as
+/// the planner wrote them would pass `cat incoming/a*` under `Bash(cat *.pem)` whatever the
+/// directory holds.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none() {
+    const REFUSAL: &str = "a deny rule in the settings file covers a `cat` command line";
+    // What the planner is told when a line reaches the run prompt and the person (here a double
+    // that declines every run) does not approve it.
+    const AT_THE_PROMPT: &str = "the user did not approve running this";
+
+    let (holding_a_pem, asked_with_a_pem) = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-pem",
+        &["a.pem"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+    let (holding_a_txt, asked_with_a_txt) = bodies_of_a_glob_line_under_deny_rules(
+        "glob-deny-operand-txt",
+        &["a.txt"],
+        &["Bash(cat *.pem)"],
+        "cat incoming/a*",
+    );
+
+    let refused = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        refused.contains(REFUSAL),
+        "a name the pattern matched did not make the rule refuse the line: {refused}"
+    );
+    let not_refused = holding_a_txt.last().expect("the round after the call");
+    assert!(
+        !not_refused.contains(REFUSAL),
+        "a rule about `*.pem` refused a line whose pattern matched no such name: {not_refused}"
+    );
+    assert!(
+        not_refused.contains(AT_THE_PROMPT),
+        "a line whose pattern matched no name the rule covers did not reach the run prompt: {not_refused}"
+    );
+    assert!(
+        !refused.contains(AT_THE_PROMPT),
+        "a line the rule refused was also told to the planner as declined at the prompt: {refused}"
+    );
+    assert_eq!(
+        asked_with_a_pem, 0,
+        "a line the rule refused was also put to the person"
+    );
+    assert_eq!(
+        asked_with_a_txt, 1,
+        "the line no rule covers was not put to the person, so the zero above proves nothing"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
+}
+
+/// On a line of several stages the refusal names the first stage a deny rule covers, so names in a
+/// directory nobody vouched for decide which of the line's programs the refusal names, and the
+/// information per call is bounded by the number of stages plus the outcome with no refusal
+/// (CMDLINE-4, PERM-1, the known cost in labels.md). With `Bash(wc *)` listed before
+/// `Bash(cat *.pem)` on `cat incoming/a* | wc -l`, a directory holding `a.pem` gets the refusal
+/// that names `cat`, and one holding only `a.txt` gets the refusal that names `wc`. The order of the
+/// stages in the line decides, and the order of the rules in the settings does not. No body spells
+/// either name.
+///
+/// Faults it rejects: a refusal that names the first stage of the line whatever the directory
+/// holds (it would name `cat` for `a.txt`), a refusal that names the last stage whatever the
+/// directory holds (it would name `wc` for `a.pem`), and a refusal or any other body that spells a
+/// name the pattern matched.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover() {
+    const NAMES_CAT: &str = "a deny rule in the settings file covers a `cat` command line";
+    const NAMES_WC: &str = "a deny rule in the settings file covers a `wc` command line";
+    let deny = ["Bash(wc *)", "Bash(cat *.pem)"];
+    let line = "cat incoming/a* | wc -l";
+
+    let (holding_a_pem, asked_with_a_pem) =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-pem", &["a.pem"], &deny, line);
+    let (holding_a_txt, asked_with_a_txt) =
+        bodies_of_a_glob_line_under_deny_rules("glob-deny-stages-txt", &["a.txt"], &deny, line);
+
+    let first = holding_a_pem.last().expect("the round after the refusal");
+    assert!(
+        first.contains(NAMES_CAT) && !first.contains(NAMES_WC),
+        "a name the first stage's pattern matched did not make the refusal name `cat`: {first}"
+    );
+    let second = holding_a_txt.last().expect("the round after the refusal");
+    assert!(
+        second.contains(NAMES_WC) && !second.contains(NAMES_CAT),
+        "with no name the first stage's rule covers, the refusal did not name `wc`: {second}"
+    );
+    assert_eq!(
+        (asked_with_a_pem, asked_with_a_txt),
+        (0, 0),
+        "a line a rule refused was put to the person"
+    );
+    for bodies in [&holding_a_pem, &holding_a_txt] {
+        assert!(
+            !bodies
+                .iter()
+                .any(|body| body.contains("a.pem") || body.contains("a.txt")),
+            "a name a glob matched in an unvouched tree reached the planner: {bodies:?}"
+        );
+    }
 }
 
 /// A job started from a line with a pattern is accounted for in the planner's words when it ends.

@@ -1355,6 +1355,12 @@ fn table(
                                     "description": "One in_progress at a time; waiting for a \
                                                     task still open whose next step is not \
                                                     yours; cancelled for one you dropped."
+                                },
+                                "delegate": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "description": "Optional 1-based number of the spawned \
+                                                    delegate working on this task."
                                 }
                             },
                             "required": ["content", "status"]
