@@ -982,32 +982,74 @@ fn a_script(path: &Path, body: &str) {
 }
 
 /// Whether a script written in `dir` can be started. A directory on a `noexec` mount accepts mode
-/// 0755 and refuses to start the file, which a turn would report as a failed line and not as a
-/// fixture that cannot run.
+/// 0755 and refuses to start the file with a permission error, which a turn would report as a
+/// failed line and not as a fixture that cannot run. Only that error means the directory cannot
+/// run a script. Any other failure to start the probe, a probe that exits unsuccessfully and a
+/// probe that does not exit within 10 seconds each fail the test with their cause, so a fixture
+/// problem is not reported as a skip. The probe is ended and collected before the test fails.
 fn cannot_start_a_script_in(dir: &Path) -> bool {
     let probe = dir.join("probe-exec");
     a_script(&probe, "exit 0");
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the probe starts the fixture itself, as the turn's run will, and is not a program bravebot starts"
     )]
-    let started = {
+    let spawned = {
+        // The guard is held to start the program and released before the wait, so a probe that
+        // does not end cannot keep another test from writing its script.
         let _starting = SCRIPT_WRITES
             .read()
             .unwrap_or_else(|held| held.into_inner());
-        std::process::Command::new(&probe).status()
+        std::process::Command::new(&probe).spawn()
     };
-    let _ = std::fs::remove_file(&probe);
-    match started {
-        Ok(status) => !status.success(),
-        Err(error) => {
+    let verdict: Result<bool, String> = match spawned {
+        Ok(mut child) => {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) if status.success() => break Ok(false),
+                    Ok(Some(status)) => {
+                        break Err(format!(
+                            "the probe script in {} started and exited with {status}",
+                            dir.display()
+                        ));
+                    }
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Ok(None) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(format!(
+                            "the probe script in {} did not exit within 10s",
+                            dir.display()
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(format!(
+                            "the exit of the probe script in {} was not read: {error}",
+                            dir.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
             eprintln!(
                 "cannot start a script written in {}: {error}",
                 dir.display()
             );
-            true
+            Ok(true)
         }
-    }
+        Err(error) => Err(format!(
+            "the probe script in {} could not be started for a reason other than a permission error: {error}",
+            dir.display()
+        )),
+    };
+    let _ = std::fs::remove_file(&probe);
+    verdict.unwrap_or_else(|problem| panic!("{problem}"))
 }
 
 /// A test that cannot run on this machine says so. On a CI machine it fails instead, since a skip
