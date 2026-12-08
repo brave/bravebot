@@ -230,6 +230,7 @@ single press.
 `verified-by: bravebot_tui::select::a_long_wrapped_paragraph_expands_in_chunked_render_windows`
 `verified-by: bravebot_tui::render::transcript::a_triple_click_after_a_long_reply_draws_only_its_own_paragraph`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_in_the_scroller_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`
 `verified-by: bravebot_tui::select::a_word_never_leaves_its_pane`
 `verified-by: bravebot_tui::select::a_press_counts_as_part_of_a_run_only_on_the_same_cell_in_time`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_double_click_selects_a_word_and_a_triple_click_a_row`

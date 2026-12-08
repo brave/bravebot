@@ -119,8 +119,20 @@ fn a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_par
 /// the viewport keeps the remaining visible continuation rows highlighted and still copies the
 /// whole wrapped paragraph.
 #[test]
-#[expect(clippy::expect_used, reason = "test fixture setup")]
 fn a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out() {
+    a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(false);
+}
+
+/// MOUSE-6. The same in the scroller, which records the starts of the lines it draws in a loop of
+/// its own.
+#[test]
+fn a_triple_click_in_the_scroller_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out()
+ {
+    a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(true);
+}
+
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn a_triple_clicked_paragraph_survives_its_clicked_row_scrolling_out(scroller: bool) {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -134,6 +146,10 @@ fn a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_
     session.complete(REPLY.to_string(), Vec::new(), 0);
     for i in 0..12 {
         session.complete(format!("filler line {i}"), Vec::new(), 0);
+    }
+    if scroller {
+        session.open_scroller();
+        assert!(session.scrolling());
     }
 
     let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");

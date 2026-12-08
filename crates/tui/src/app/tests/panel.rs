@@ -1148,7 +1148,6 @@ fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and
         Item::new("Still working on this task", Status::Active),
     ])));
 
-    // Expanding task 2 shows its full wrapped words in the rendered panel while task 1 stays folded.
     dispatch_command(&mut session, commanded("/panel task 2"));
     assert!(!session.plan_detail_open(0));
     assert!(session.plan_detail_open(1));
@@ -1166,7 +1165,6 @@ fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and
         "task 1 was expanded unexpectedly:\n{rendered}"
     );
 
-    // Every invalid /panel task command leaves task 2 open and appends a fresh localized note.
     for (bad, expected_fragment) in [
         ("/panel task 0", "out of range".to_string()),
         ("/panel task 4", "out of range".to_string()),
