@@ -765,13 +765,22 @@ impl SeatbeltSandbox {
 /// retention window, but a `Command` about to be spawned like any other (SANDBOX-35).
 ///
 /// Called from [`crate::process::confined_command_about_to_spawn`], which every backend's
-/// `Command` passes through on its way to being spawned: a `Command` with no `-f` argument, or
-/// one naming a path this module never wrote, is read for nothing this looks for and the call
-/// does nothing.
+/// `Command` passes through on its way to being spawned, including an unconfined step's own
+/// plain command (`crates/agent/src/confine.rs::begin`'s `Launch::Command`): a `Command` is only
+/// read as naming a profile this module wrote when its program is `sandbox-exec` itself, so a
+/// plain command that happens to take its own `-f` (`tail -f`, `make -f`) is never read as one.
+/// [`profile_file::names_a_profile`] narrows further, to a path inside the profile directory
+/// named with the suffix every profile gets; a `Command` with no `-f` argument, one `sandbox-exec`
+/// did not itself receive, or one naming any other path, is read for nothing this looks for and
+/// the call does nothing.
 pub(crate) fn confirm_spawned_from(command: &Command) {
+    if command.get_program() != OsStr::new(SANDBOX_EXEC) {
+        return;
+    }
     let args: Vec<&OsStr> = command.get_args().collect();
     if let Some(at) = args.iter().position(|arg| *arg == OsStr::new("-f"))
         && let Some(path) = args.get(at + 1)
+        && profile_file::names_a_profile(Path::new(path))
     {
         profile_file::confirm_spawned(Path::new(path));
     }
@@ -813,12 +822,20 @@ mod profile_file {
     /// the life of the account.
     pub(super) const RETAINED_WHILE_PENDING: Duration = Duration::from_secs(3600);
 
-    /// The suffix [`marker_for`] appends. A profile's marker is a second, empty file beside it
-    /// rather than a process-local record of which paths are pending (SANDBOX-35): the profile
-    /// directory is the account's, shared by every same-user Bravebot process that sweeps it, and
-    /// a process-local record is invisible to a sweep a different process runs. A file in the
-    /// same directory is not: whichever process's write sweeps next sees the same marker.
-    const MARKER_SUFFIX: &[u8] = b".pending";
+    /// A profile's marker is a second, empty file beside it rather than a process-local record of
+    /// which paths are pending (SANDBOX-35): the profile directory is the account's, shared by
+    /// every same-user Bravebot process that sweeps it, and a process-local record is invisible
+    /// to a sweep a different process runs. A file in the same directory is not: whichever
+    /// process's write sweeps next sees the same marker.
+    ///
+    /// [`MARKER_SUFFIX`] is this with the leading `.`, for [`marker_for`], which builds a name
+    /// byte-wise rather than through [`Path::with_extension`] (PATH-003); this bare form is for
+    /// [`is_marker`], which reads a name's extension back through [`Path::extension`] (CMP-001)
+    /// and so compares against a form with no leading `.` of its own.
+    const MARKER_EXTENSION: &str = "pending";
+
+    /// The suffix [`marker_for`] appends, [`MARKER_EXTENSION`] with its leading `.`.
+    const MARKER_SUFFIX: &str = ".pending";
 
     /// `path`'s marker file: present from the moment [`write_in`] creates it until
     /// [`confirm_spawned`] removes it, or until [`sweep`] removes both once `path` itself is
@@ -827,23 +844,29 @@ mod profile_file {
     /// fixed ASCII suffix to arbitrary bytes never depends on the bytes decoding as text.
     pub(super) fn marker_for(path: &Path) -> PathBuf {
         let mut bytes = path.as_os_str().as_bytes().to_vec();
-        bytes.extend_from_slice(MARKER_SUFFIX);
+        bytes.extend_from_slice(MARKER_SUFFIX.as_bytes());
         PathBuf::from(OsStr::from_bytes(&bytes))
     }
 
-    /// Whether `path` is a marker file [`marker_for`] could have built, by its name alone.
+    /// Whether `path` is a marker file [`marker_for`] could have built, by its name alone. This
+    /// decides whether [`sweep`] applies the ordinary retention window or treats `path` as an
+    /// orphan to remove on its own, so it is read with `Path`'s own extension accessor rather
+    /// than by comparing the whole path as a string (CMP-001): a profile that merely ends in the
+    /// same bytes without a `.` before them is not a marker.
     fn is_marker(path: &Path) -> bool {
-        path.as_os_str().as_bytes().ends_with(MARKER_SUFFIX)
+        path.extension() == Some(OsStr::new(MARKER_EXTENSION))
     }
 
-    /// The profile path a marker file at `path` was built for, the inverse of [`marker_for`].
-    /// Only called once [`is_marker`] has confirmed `path` carries the suffix [`marker_for`]
-    /// appends, so the slice this strips always exists.
+    /// The profile path a marker file at `path` was built for, the inverse of [`marker_for`]:
+    /// the final extension stripped and rejoined with the same parent, both read through `Path`'s
+    /// own accessors (CMP-001) rather than by slicing bytes, so this holds for a `path` that is
+    /// not UTF-8 (PATH-003) with no arithmetic on its length to state a contract for.
     fn profile_for_marker(path: &Path) -> PathBuf {
-        let bytes = path.as_os_str().as_bytes();
-        PathBuf::from(OsStr::from_bytes(
-            &bytes[..bytes.len() - MARKER_SUFFIX.len()],
-        ))
+        let stem = path.file_stem().unwrap_or_else(|| OsStr::new(""));
+        match path.parent() {
+            Some(parent) => parent.join(stem),
+            None => PathBuf::from(stem),
+        }
     }
 
     // A test's override of `directory`, set by `testing_in` and read on the same thread alone.
@@ -1016,6 +1039,20 @@ mod profile_file {
         std::fs::remove_file(marker_for(path)).ok();
     }
 
+    /// Whether `path` could be one [`write_in`] returned: directly inside the profile directory,
+    /// named with the `.sb` suffix every profile gets. [`super::confirm_spawned_from`] checks
+    /// this before ever calling [`confirm_spawned`] on a path read from a `Command`'s own
+    /// argument, rather than from this crate's own return value, so a plain command whose `-f`
+    /// names something else entirely (`tail -f`, `make -f`) is never read as naming a profile
+    /// this crate wrote (SANDBOX-35). [`resolve_directory`] creates nothing, so asking this about
+    /// an unrelated path never creates the profile directory as a side effect.
+    pub(super) fn names_a_profile(path: &Path) -> bool {
+        let Ok(directory) = resolve_directory() else {
+            return false;
+        };
+        path.parent() == Some(directory.as_path()) && path.extension() == Some(OsStr::new("sb"))
+    }
+
     /// [`directory`], for a test outside this module that checks what is in it.
     ///
     /// Its only caller is `super::tests` (macOS's own integration tests, gated to that platform
@@ -1169,21 +1206,51 @@ mod profile_file {
         }
 
         /// PATH-002: a profile directory that is not text is refused before anything is written,
-        /// rather than rendered lossily into the `deny_write` row `wrapping` adds for it. `-f`'s
-        /// own argument carries any byte sequence; the profile's text cannot, so the refusal has
-        /// to happen before that text is ever built, not after.
+        /// rather than rendered lossily into the `deny_write` row `wrapping` adds for it, and
+        /// before the directory is even created: a refused path exists no more afterwards than
+        /// before. The lossy lookalike of the same bytes, valid UTF-8 and otherwise identical, is
+        /// passed through the same validation and accepted, so this pins the validator reading
+        /// the bytes for validity rather than rejecting every name this test could build
+        /// (PATH-003): one that refused `U+FFFD` itself would fail this too.
         #[test]
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn a_profile_directory_that_is_not_text_is_refused_before_anything_is_written() {
-            let not_text = PathBuf::from(OsStr::from_bytes(b"/tmp/\xffbravebot-seatbelt-profiles"));
-            let _in_scratch = testing_in(not_text);
+            let scratch =
+                crate::testutil::scratch_dir("seatbelt-profile-directory-text-validation");
+            std::fs::remove_dir_all(&scratch).ok();
+            std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
 
-            let error = directory().expect_err("a non-UTF-8 directory should be refused");
-            let message = error.to_string();
-            assert!(
-                message.contains("not text"),
-                "the refusal should name why it refused: {message}"
+            let raw_name = OsStr::from_bytes(b"\xffbravebot-seatbelt-profiles");
+            let not_text = scratch.join(raw_name);
+            let lossy = scratch.join(String::from_utf8_lossy(raw_name.as_bytes()).into_owned());
+            assert_ne!(
+                not_text, lossy,
+                "the fixture and its lossy lookalike should not already name the same path"
             );
+
+            let in_not_text = testing_in(not_text.clone());
+            let error = directory().expect_err("a non-UTF-8 directory should be refused");
+            assert!(
+                error.to_string().contains("not text"),
+                "the refusal should name why it refused: {error}"
+            );
+            assert!(
+                !not_text.exists(),
+                "a refused directory should never be created"
+            );
+            drop(in_not_text);
+
+            let in_lossy = testing_in(lossy.clone());
+            let resolved =
+                directory().expect("the lossy lookalike is valid UTF-8 and should be accepted");
+            assert_eq!(
+                resolved, lossy,
+                "directory() should hand back the path it was given"
+            );
+            assert!(lossy.exists(), "the accepted directory should be created");
+            drop(in_lossy);
+
+            std::fs::remove_dir_all(&scratch).ok();
         }
 
         /// SANDBOX-35: sweeping a profile removes its marker with it, so an abandoned launch
@@ -1802,6 +1869,79 @@ mod argument_tests {
              under way, the control this assertion would fail without"
         );
 
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-35: `confined_command_about_to_spawn` calls `confirm_spawned_from` on every
+    /// `Command` `launch` is about to spawn, including an unconfined step's own plain command
+    /// (`crates/agent/src/confine.rs::begin`'s `Launch::Command`), not only one a backend wrote a
+    /// profile for. The regression this rejects: an earlier version read any `-f` argument as
+    /// naming a profile, so a plain command that happens to take its own `-f`, such as `tail -f`
+    /// or `make -f`, had its own argument's `.pending` sibling deleted out from under it, were
+    /// one to exist there by coincidence. `confirm_spawned_from` must check the command itself is
+    /// `sandbox-exec` before reading its `-f` argument at all.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn confirm_spawned_from_leaves_a_plain_commands_f_argument_alone() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-profile-unrelated-command");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        let _in_scratch = profile_file::testing_in(scratch.clone());
+
+        let unrelated = scratch.join("x");
+        let marker = profile_file::marker_for(&unrelated);
+        std::fs::write(&marker, b"").expect("should write the marker");
+
+        let mut command = Command::new("/usr/bin/tail");
+        command.arg("-f").arg(&unrelated);
+        confirm_spawned_from(&command);
+
+        assert!(
+            marker.exists(),
+            "a plain command's own -f argument should not be read as naming a profile"
+        );
+
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-35: even a `sandbox-exec` command's `-f` argument is only read as naming a
+    /// profile when the path it names is inside the profile directory and carries the `.sb`
+    /// suffix every profile gets, not merely because the program happens to match. A path
+    /// outside the directory, or one inside it without that suffix, leaves its marker alone the
+    /// same way a plain command's own `-f` does.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn confirm_spawned_from_leaves_a_path_that_is_not_a_profile_alone_even_under_sandbox_exec() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-profile-not-a-profile-path");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        let _in_scratch = profile_file::testing_in(scratch.clone());
+
+        let wrong_extension = scratch.join("x");
+        let wrong_extension_marker = profile_file::marker_for(&wrong_extension);
+        std::fs::write(&wrong_extension_marker, b"").expect("should write the marker");
+        let mut same_directory_wrong_extension = Command::new(SANDBOX_EXEC);
+        same_directory_wrong_extension
+            .arg("-f")
+            .arg(&wrong_extension);
+        confirm_spawned_from(&same_directory_wrong_extension);
+        assert!(
+            wrong_extension_marker.exists(),
+            "a path inside the profile directory without the .sb suffix should not be confirmed"
+        );
+
+        let elsewhere = scratch.parent().expect("has a parent").join("elsewhere.sb");
+        let elsewhere_marker = profile_file::marker_for(&elsewhere);
+        std::fs::write(&elsewhere_marker, b"").expect("should write the marker");
+        let mut outside_directory = Command::new(SANDBOX_EXEC);
+        outside_directory.arg("-f").arg(&elsewhere);
+        confirm_spawned_from(&outside_directory);
+        assert!(
+            elsewhere_marker.exists(),
+            "a path outside the profile directory should not be confirmed"
+        );
+
+        std::fs::remove_file(&elsewhere_marker).ok();
         std::fs::remove_dir_all(&scratch).ok();
     }
 

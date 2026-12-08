@@ -8199,7 +8199,10 @@ replace it before `sandbox-exec` opens it, and holds nothing secret a stage's ow
 would not have held just as readably as `-p`. The directory is resolved to an absolute path: a
 relative `HOME` would still be one after joining, and the parent's own working directory need not
 be the one `sandbox-exec` resolves the `-f` argument against, which is the confined program's,
-set by `SandboxPolicy::starting_in`. "No confined stage can write" is a property of the profile
+set by `SandboxPolicy::starting_in`. A directory whose resolved path is not valid UTF-8 is refused
+outright, before anything is written and before the directory itself is created: its own row is
+rendered into the profile as the text of a `deny_write` subpath, which a path that cannot be read
+as text would only name lossily. "No confined stage can write" is a property of the profile
 `wrapping` renders and not only of the directory's own mode: whatever write access a policy grants
 elsewhere, including the near-whole-filesystem grant a bypass `run` stage's
 `writable_without_a_request` builds ([SANDBOX-28](#SANDBOX-28)), `wrapping` adds a `deny_write` row
@@ -8217,18 +8220,26 @@ not yet opened under it is still allowed to be read.
 
 `command()` hands the `Command` back to a caller that spawns it at a point this crate does not see
 (`crates/agent/src/confine.rs::wrap`), so nothing here can remove that file itself, and every write
-instead sweeps the directory first, removing a file that has sat untouched for ten minutes. A
-profile is pending from the moment it is written until `crates/agent/src/exec.rs`'s `launch`, right
-before it spawns a `Command`, confirms it through
+instead sweeps the directory first, removing a file that has sat untouched for ten minutes.
+Pending-ness is a second, empty file beside the profile, named with a `.pending` suffix, rather
+than a record this process alone keeps: the directory is the account's, shared by every same-user
+Bravebot process that sweeps it, so a sweep run by a different process honours a marker this one
+wrote the same way, and removes it together with the profile once either is swept. A profile is
+pending from the moment it is written until `crates/agent/src/exec.rs`'s `launch`, right before it
+spawns a `Command`, confirms it through
 `bravebot_sandbox::process::confined_command_about_to_spawn`, called on every `Command` this crate
 hands back whether or not it names a profile; a backend's own `spawn()` confirms its profile the
-same way as soon as it has attempted to spawn it, whether or not that succeeded. A pending profile
-is swept only past one hour rather than ten minutes: `exec.rs` can spend an unbounded time opening
-a step's own redirections between `wrap` returning and `launch` reaching that confirmation, which
-ten minutes could read as abandonment of a launch still under way. The longer window is still
-finite, so a `Command` a step error keeps from ever reaching a spawn does not sit here for the life
-of the account either. Both windows are far longer than any path that does reach a spawn normally
-takes, so a profile swept under either one was never going to be read.
+same way as soon as it has attempted to spawn it, whether or not that succeeded. That confirmation
+reads a `Command`'s own `-f` argument, so it is only taken from a `Command` whose program is
+`sandbox-exec` itself, naming a path inside the profile directory with the suffix every profile
+gets: a plain, unconfined command `launch` spawns the same way, whose own argument happens to be
+named `-f` (`tail -f`, `make -f`), is read for nothing this looks for. A pending profile is swept
+only past one hour rather than ten minutes: `exec.rs` can spend an unbounded time opening a step's
+own redirections between `wrap` returning and `launch` reaching that confirmation, which ten
+minutes could read as abandonment of a launch still under way. The longer window is still finite,
+so a `Command` a step error keeps from ever reaching a spawn does not sit here for the life of the
+account either. Both windows are far longer than any path that does reach a spawn normally takes,
+so a profile swept under either one was never going to be read.
 
 A file a signal kills `bravebot` itself before any removal runs is left, the same known cost
 [STATE-4](state-directory.md#STATE-4) already accepts for the OpenShell policy file it does not
@@ -8248,6 +8259,8 @@ apart.
 `verified-by: bravebot_sandbox::macos::a_profile_directory_that_is_not_text_is_refused_before_anything_is_written`
 `verified-by: bravebot_sandbox::macos::confirm_spawned_from_reads_the_f_argument_of_a_command_wrapping_built`
 `verified-by: bravebot_sandbox::macos::confirm_spawned_from_does_not_confuse_a_non_utf8_profile_with_its_lossy_lookalike`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_leaves_a_plain_commands_f_argument_alone`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_leaves_a_path_that_is_not_a_profile_alone_even_under_sandbox_exec`
 `verified-by: bravebot_sandbox::macos::a_spawned_processs_profile_file_is_removed_once_it_is_waited_for`
 `verified-by: bravebot_sandbox::macos::a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not`
 `verified-by: bravebot_sandbox::macos::a_pending_profile_outlives_the_ordinary_window_but_not_the_pending_one`
