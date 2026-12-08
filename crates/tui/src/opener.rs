@@ -1787,6 +1787,36 @@ mod tests {
                         .map_err(|error| format!("taskkill was not started: {error}"))?;
                     let cleanup_deadline =
                         std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    // Ends `killer` and confirms its exit within a deadline, so that a
+                    // `taskkill` that cannot be ended does not block the report either. What
+                    // is returned says what was not confirmed, or is empty.
+                    let end = |killer: &mut std::process::Child| -> String {
+                        let kill_error = killer
+                            .kill()
+                            .err()
+                            .map(|error| format!("; taskkill was not ended: {error}"))
+                            .unwrap_or_default();
+                        let until =
+                            std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        loop {
+                            match killer.try_wait() {
+                                Ok(Some(_)) => return kill_error,
+                                Ok(None) if std::time::Instant::now() < until => {
+                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                }
+                                Ok(None) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not confirmed within 5s"
+                                    );
+                                }
+                                Err(error) => {
+                                    return format!(
+                                        "{kill_error}; the exit of taskkill was not read: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    };
                     loop {
                         match killer.try_wait() {
                             Ok(Some(status)) if status.success() => return Ok(()),
@@ -1795,15 +1825,13 @@ mod tests {
                             }
                             Ok(None) => {}
                             Err(error) => {
-                                let _ = killer.kill();
-                                let _ = killer.wait();
-                                return Err(format!("taskkill was not polled: {error}"));
+                                let unconfirmed = end(&mut killer);
+                                return Err(format!("taskkill was not polled: {error}{unconfirmed}"));
                             }
                         }
                         if std::time::Instant::now() >= cleanup_deadline {
-                            let _ = killer.kill();
-                            let _ = killer.wait();
-                            return Err("taskkill did not end within 5s".to_string());
+                            let unconfirmed = end(&mut killer);
+                            return Err(format!("taskkill did not end within 5s{unconfirmed}"));
                         }
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }
