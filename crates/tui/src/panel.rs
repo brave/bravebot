@@ -416,6 +416,12 @@ fn section(body: &mut Vec<Line<'static>>, title: String, rows: Vec<Line<'static>
 /// Whether a frame `columns` by `lines` draws the row of task `task` of the plan in the panel, from
 /// the layout of the ordinary state [`draw`] uses, so the answer is what the next frame shows once
 /// the files or peek state, if one is open, has ended.
+///
+/// Property a contract would state (VER-001; `bravebot-tui` is not set up for Verus): the height
+/// given to the layout is `max(lines - 1, 0)`, computed with a saturating subtraction so a frame of
+/// zero rows does not underflow, and it reserves the one hint row the frame layout takes below the
+/// body (`Constraint::Min(1)` above `Constraint::Length(1)` in `render.rs`). A height of 0 draws no
+/// task, so the answer is `false` before the layout is asked.
 pub fn draws_task(session: &Session, columns: u16, lines: u16, task: usize) -> bool {
     // The panel takes every row above the hint line. A files or peek state laid over the panel is
     // asked about the ordinary state it returns to, since that is what a command queued behind it

@@ -2454,10 +2454,10 @@ mod tests {
         );
     }
 
-    /// MOUSE-6. Both indices of line starts hold whole offsets, so a row gets the bounds of its line
-    /// whichever one is read, and a row outside the lines gets none.
+    /// MOUSE-6. A row gets the first and last row of the line it is in, and a row outside the lines,
+    /// or any row of a list with no line, gets none.
     #[test]
-    fn a_paragraph_has_the_same_bounds_from_either_index_of_line_starts() {
+    fn a_row_gets_its_lines_bounds_and_a_row_outside_the_lines_gets_none() {
         let starts: [usize; 4] = [0, 3, 4, 9];
         assert_eq!(paragraph_among(&starts, 0), Some((0, 2)));
         assert_eq!(paragraph_among(&starts, 2), Some((0, 2)));

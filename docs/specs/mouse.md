@@ -228,7 +228,7 @@ single press.
 `verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_wrapped_paragraphs`
 `verified-by: bravebot_tui::select::a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows`
 `verified-by: bravebot_tui::select::a_long_wrapped_paragraph_expands_in_chunked_render_windows`
-`verified-by: bravebot_tui::select::a_paragraph_has_the_same_bounds_from_either_index_of_line_starts`
+`verified-by: bravebot_tui::select::a_row_gets_its_lines_bounds_and_a_row_outside_the_lines_gets_none`
 `verified-by: bravebot_tui::select::a_paragraph_spanning_the_last_countable_row_copies_that_row`
 `verified-by: bravebot_tui::render::transcript::highlighting_and_copying_find_the_same_paragraph_across_the_u16_boundary`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_drag_between_two_wrapped_paragraphs_highlights_and_copies_both_whole`
