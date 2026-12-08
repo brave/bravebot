@@ -1706,6 +1706,57 @@ mod tests {
         assert!(models.iter().all(|model| model.reads_effort));
     }
 
+    /// A refusal is remembered for the id a request sends. Remembering it for the map key would
+    /// leave the alias row offering a level the upstream model has turned down, and would take the
+    /// level from a row whose sent id was not refused.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_named_gateway_row_reads_a_level_for_the_sent_id() {
+        let serde_json::Value::Object(root) = serde_json::from_str(
+            r#"{"provider": {"openrouter": {
+                "options": {"baseURL": "https://alias-effort.example.invalid/api/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "name": "Coding"},
+                    "plain": {}
+                }
+            }}}"#,
+        )
+        .expect("json") else {
+            panic!("not an object");
+        };
+        let provider = bravebot_config::provider::Provider::all(&root)
+            .pop()
+            .expect("one provider");
+        crate::remember(
+            &crate::learned_key(&provider.completion_url(), "gpt-4o"),
+            crate::Refusals {
+                caching: false,
+                cache_ttl: false,
+                effort: true,
+                ..crate::Refusals::default()
+            },
+        );
+
+        let rows = rows_for_named_models(&provider);
+        let coding = rows
+            .iter()
+            .find(|row| row.key == "openrouter/coding-default")
+            .expect("the alias row");
+        let plain = rows
+            .iter()
+            .find(|row| row.key == "openrouter/plain")
+            .expect("the other row");
+        assert!(
+            !coding.reads_effort,
+            "a refusal of the sent id left the alias reading a level"
+        );
+        assert!(
+            plain.reads_effort,
+            "a refusal of one sent id took the level from another row"
+        );
+    }
+
     /// A roster describing no parameters leaves the level to be judged by the service, and the
     /// judgment is the only description of the field there is. A row that went on claiming a level
     /// is read after the service refused it would show somebody a charge they chose and stopped

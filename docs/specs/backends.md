@@ -1026,11 +1026,16 @@ otherwise the key the entry is listed under. Surrounding space is removed before
 and a value that is empty after that is absent. The picker row's label is `name` on the same
 reading, otherwise the key. The row's key is the gateway id, a slash, and the map key.
 
-The options, the variants, the stated context window, and the stated output limit are that entry's,
-read by the map key. Two keys may name one sent id and still send different option bodies. A name
-selects an entry only when the part after the gateway id, or the whole bare name, is that map key.
-A sent id that is not also a key does not select the entry. A qualified remainder that is not a key
-is sent as written.
+The options, the variants, and the stated context window are that entry's, read by the map key. The
+stated output limit is that entry's, read by the map key, where [BACKEND-41](#BACKEND-41) gives the
+request a ceiling. A Chat Completions request carries no ceiling, so the entry's limit does not
+reach it. Two keys may name one sent id and still send different option bodies. A name selects an
+entry only when the part after the gateway id, or the whole bare name, is that map key. A sent id
+that is not also a key does not select the entry. A qualified remainder that is not a key is sent
+as written.
+
+Whether a row reads an effort level is asked of the sent id, on the terms
+[BACKEND-22](#BACKEND-22) gives a refusal.
 
 `doctor` shows the key when it is the sent id, and `key (sent id)` when the two differ.
 
@@ -1060,6 +1065,7 @@ keys can share one sent id and still be different requests.
 `verified-by: bravebot_agent::backend::the_backend_sends_an_alias_id_and_the_keys_options`
 `verified-by: bravebot_tui::app::tests::backends_models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
 `verified-by: bravebot_ui_bridge::models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_aichat::models::a_named_gateway_row_reads_a_level_for_the_sent_id`
 `verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
 `verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
