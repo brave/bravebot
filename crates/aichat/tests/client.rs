@@ -1786,6 +1786,7 @@ fn a_request_refused_on_its_contents_is_asked_again_without_the_breakpoints() {
 /// Rejects a retry that keeps the mark on the answer, and one that leaves the answer's content as
 /// a block list.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_refused_request_carrying_the_answers_mark_is_asked_again_with_the_answer_unmarked() {
     let (endpoint, received) = serve_attempts(vec![
         Attempt::Status(400),
