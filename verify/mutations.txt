@@ -1241,3 +1241,43 @@ replace: raw || any_hit(spans) => any_hit(spans)
 mutation: any_hit never finds a span that carries a registered value
 file: crates/core/src/private_values.rs
 replace: if hits[at] { => if false {
+
+mutation: Policy::environment_admits proves a step whatever its program inherits
+file: crates/core/src/policy.rs
+replace: crate::compare::inherits_none(held, names, crate::compare::FOLD_CASE) => true
+
+mutation: Policy::environment_admits proves a step where nobody said what it inherits
+file: crates/core/src/policy.rs
+replace: let Some(held) = self.inherited_names() else { => let Some(held) = Some(self.inherited_names().unwrap_or(&[])) else {
+
+mutation: Policy::environment_admits proves a program the audited table has no entry for
+file: crates/core/src/policy.rs
+replace: let Some(names) = environment_of(program) else { => let Some(names) = Some(environment_of(program).unwrap_or(&[])) else {
+
+mutation: inherits_none ignores an inherited name the entry lists
+file: crates/core/src/compare.rs
+replace: let inherited = inherits(held, names[at], fold); => let inherited = false;
+
+mutation: inherits reads a held name as absent
+file: crates/core/src/compare.rs
+replace: if same_variable(&held[at], name, fold) { => if false {
+
+mutation: audited_name takes the whole path off Windows, so a program under a directory whose name is not text has no entry
+file: crates/core/src/policy.rs
+replace: let whole = cfg!(windows); => let whole = true;
+
+mutation: audited_name takes the whole path for the file name, so a program off Windows is looked up by its whole path
+file: crates/core/src/policy.rs
+replace: file_name_as_text(resolved) => path_as_text(resolved)
+
+mutation: same_variable folds case where the host tells names apart
+file: crates/core/src/compare.rs
+replace: if !fold { => if false {
+
+mutation: same_variable reads two names of one length as the same
+file: crates/core/src/compare.rs
+replace: let differs = ascii_folded(left[at]) != ascii_folded(right[at]); => let differs = false;
+
+mutation: ascii_folded leaves a capital as it is, so grep_options is not GREP_OPTIONS
+file: crates/core/src/compare.rs
+replace: c as u32 + 32 => c as u32
