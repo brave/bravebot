@@ -2855,8 +2855,8 @@ def field_scanner_checks():
             declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 1 << 2]>,\n{\n    hop: T,\n}\n"),
         ),
         (
-            "a field is declared after a bound whose array length is an unbraced comparison",
-            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 1 > 2]>,\n{\n    hop: T,\n}\n"),
+            "a field is declared after a bound whose array length is an unbraced less-than comparison",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 1 < 2]>,\n{\n    hop: T,\n}\n"),
         ),
         (
             "a tuple struct whose bound has an array length shift declares nothing, whatever follows it",
@@ -3021,6 +3021,21 @@ def field_access_checks():
         governs=[], allowlists={"Holder::hop": ["crates/demo/a\\b.rs: 1", "crates/demo/lib.rs: 2"]}
     )
     watched_forms = check.watched(pinned_spec)
+    named_spec = SimpleNamespace(rel="docs/specs/pinned.md", governs=[], allowlists=pinned_spec.allowlists)
+    unrelated_spec = SimpleNamespace(rel="docs/specs/other.md", governs=["crates/other/*.rs"], allowlists={})
+
+    def chosen_when_changed(*files):
+        real = check.changed_files
+        check.changed_files = lambda base: iter(files)
+        try:
+            chosen, _missing = check.select([named_spec, unrelated_spec], [], "main")
+        finally:
+            check.changed_files = real
+        return [one.rel for one in chosen]
+
+    selected_by_backslash = chosen_when_changed("crates/demo/a\\b.rs")
+    selected_by_slash = chosen_when_changed("crates/demo/a/b.rs")
+    selected_by_unrelated = chosen_when_changed("crates/demo/unpinned.rs")
     shifted = "struct Holder<const N: usize = { 1 << 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
     compared = "struct Holder<const N: bool = { 1 > 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
     return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
@@ -3056,6 +3071,18 @@ def field_access_checks():
         (
             "a watched pin with a backslash keeps the name as written beside its slash form",
             "crates/demo/a\\b.rs" in watched_forms and "crates/demo/a/b.rs" in watched_forms,
+        ),
+        (
+            "a changed file named with a backslash selects the spec that pins it in a changed-only run",
+            selected_by_backslash == ["docs/specs/pinned.md"],
+        ),
+        (
+            "a changed file named with a slash selects the spec that pins the backslash name in a changed-only run",
+            selected_by_slash == ["docs/specs/pinned.md"],
+        ),
+        (
+            "a changed file no spec pins or governs selects none in a changed-only run",
+            selected_by_unrelated == [],
         ),
     ]
 
