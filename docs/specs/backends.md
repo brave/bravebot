@@ -6393,8 +6393,9 @@ cancel kills it rather than asking it to stop.
 
   The tools entry can miss inside its lifetime for a reason that is not found. The usage event
   holds each request's own read and write and the time since the previous request, so the request
-  that missed is found and whether it came after more than the lifetime is read from the stream.
-  The reason for a miss inside the lifetime is still not found.
+  that missed is found. That time is the gap between two requests, not the age of the entry that
+  missed, so it does not say whether the entry had expired. The reason for the miss is still not
+  found.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

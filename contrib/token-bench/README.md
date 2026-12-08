@@ -46,7 +46,7 @@ The tools differ in ways that would skew the numbers if read raw. `bench.py` han
   cache mark on the system prompt and the last message.
 
 The selftest runs the parsers on output captured from the real tools, with totals checked by hand.
-For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one, so a cache miss can be read against the cache lifetime. It is `null` for the first request of a turn.
+For bravebot the row also holds `requests_detail`, a list with one `{input, output, cache_read, cache_write, delegate_depth, since_previous_request_ms}` entry per model request, read from the `request` object of each `--json-stream` `usage` event. `since_previous_request_ms` is the time from the end of the latest earlier request of the turn, a delegate's included, to the start of this one. It is a diagnostic of the spacing between requests: it does not hold how long the earlier request ran or when the missed cache entry was last touched. It is `null` for the first request of a turn.
 
 ## Score
 

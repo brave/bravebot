@@ -1264,9 +1264,11 @@ and no question, and nothing is written.
 **What is not measured.** The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) holds each
 request's own cache read and write and the time since the previous request, and
 `contrib/token-bench/bench.py` keeps them in a row's
-`requests_detail` where its stdout holds the events. The time is read across the parent and its
-delegates, since they share one cache, so a delegate's miss after a long parent request is told from
-one inside the lifetime. A
+`requests_detail` where its stdout holds the events. The time is the gap from the end of the latest
+earlier request, the parent's or a delegate's, to the start of this one. It is a diagnostic of the
+spacing between requests. It does not hold how long the earlier request ran, and it does not say
+that the earlier request read or wrote the entry a later request missed, so a delegate that starts
+as soon as a long parent request ends reports a small value. A
 delegate's first request starts with the parent's bytes, and its cache write is told from the
 parent's by the byte-count test
 `a_delegates_first_request_starts_with_its_parents_tools_and_system_message` and by the `request`

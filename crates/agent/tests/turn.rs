@@ -2177,6 +2177,7 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
 /// `from` left as the request had it, so every delegate's request is read as the turn's own.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
     let scratch = Scratch::new("request-from-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
