@@ -1052,10 +1052,12 @@ def header_opener(text, at):
     `<` and `>` are a comparison or a shift and are not counted, and the group count of the type
     around it is saved on entering and restored on leaving, as `invocation_position` does. The
     length of an array type (after the `;` in `[u8; 1 << 2]`) is an expression too, so a `<` or
-    `>` there is a shift or a comparison and is not counted."""
+    `>` there is a shift or a comparison and is not counted. A `(` or `[` opened inside that
+    expression (`[u8; (1 << 2)]`) is part of it, so its `<` and `>` are not counted either."""
     depth = 0
     saved = []
-    # The kind of each open `(` or `[`; a `[` becomes `L` at its `;`, which starts a length.
+    # The kind of each open `(` or `[`; a `[` becomes `L` at its `;`, which starts a length, and a
+    # bracket opened inside a length is `E`, an expression.
     brackets = []
     for index in range(at, len(text)):
         char = text[index]
@@ -1077,12 +1079,13 @@ def header_opener(text, at):
         if char == ";" and brackets and brackets[-1] == "[":
             brackets[-1] = "L"
             continue
-        if char in "<>" and brackets and brackets[-1] == "L":
+        expression = bool(brackets) and brackets[-1] in "LE"
+        if char in "<>" and expression:
             continue
         if char in "([<":
             depth += 1
             if char != "<":
-                brackets.append(char)
+                brackets.append("E" if expression else char)
         elif char in ")]" or (char == ">" and text[index - 1] != "-"):
             depth = max(depth - 1, 0)
             if char != ">" and brackets:

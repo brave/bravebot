@@ -2863,6 +2863,18 @@ def field_scanner_checks():
             not declared("struct Holder<T>(T) where T: AsRef<[u8; 1 << 2]>;\nstruct Other { hop: u8 }\n"),
         ),
         (
+            "a field is declared after a where bound whose array length is a parenthesized left shift",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; (1 << 2)]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a field is declared after a bound whose array length shifts inside nested brackets",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; ((1 << 2) + [0u8; 1 >> 0].len())]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a tuple struct whose bound has a parenthesized length shift declares nothing, whatever follows it",
+            not declared("struct Holder<T>(T) where T: AsRef<[u8; (1 << 2)]>;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
             "a field is declared after a function type bound with an arrow in the header",
             declared("struct Holder<F: Fn() -> u8> {\n    hop: F,\n}\n"),
         ),
