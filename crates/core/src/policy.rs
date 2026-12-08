@@ -975,6 +975,19 @@ fn shown_to_the_planner(label: Label, picture: bool) -> bool {
     trusted && !picture
 }
 
+/// Whether [`Policy::before_image_generate`] may release a prompt to an image-generation service
+/// given the conversation's effective `context` confidentiality (IMAGEGEN-4).
+///
+/// Returns `false` whenever either `prompt.confidentiality` or `context` is
+/// `Confidentiality::Private`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::image_prompt_may_be_sent(prompt, context),
+))]
+fn image_prompt_may_be_sent(prompt: Label, context: Confidentiality) -> bool {
+    prompt.confidentiality.join(context) == Confidentiality::Public
+}
+
 /// The refusal for a capability that produces no observation to label.
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 fn no_observation(capability: &Capability) -> Denial {
@@ -6151,12 +6164,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// so private content is refused here before any approval prompt or network request. The
     /// release or refusal is recorded with the effective label and none of the prompt's words.
     pub fn before_image_generate(&mut self, prompt: &Labelled<String>) -> Gated<String> {
-        let confidentiality = prompt
-            .label()
-            .confidentiality
-            .join(self.context_confidentiality());
-        let effective = Label::new(prompt.label().integrity, confidentiality);
-        if effective.confidentiality == Confidentiality::Private {
+        let context = self.context_confidentiality();
+        let effective = Label::new(
+            prompt.label().integrity,
+            prompt.label().confidentiality.join(context),
+        );
+        if !image_prompt_may_be_sent(prompt.label(), context) {
             return Err(self.deny(
                 "image_generate",
                 Principle::Confinement,
@@ -29245,7 +29258,7 @@ five
         use crate::delegate::{ADDRESSED, Definition, Definitions, Kind};
 
         /// Every tool name a turn might be offered that the tests below turn on.
-        const OFFERED: [&str; 19] = [
+        const OFFERED: [&str; 20] = [
             "read_file",
             "list_files",
             "write_file",
@@ -29259,6 +29272,7 @@ five
             "fetch_url",
             "web_search",
             "download_url",
+            "image_generate",
             "vet_content",
             "remember",
             "recall",
@@ -29300,6 +29314,7 @@ five
                         "fetch_url",
                         "web_search",
                         "download_url",
+                        "image_generate",
                         "vet_content",
                         "remember",
                         "recall",

@@ -2574,7 +2574,72 @@ impl Config {
             .as_deref()
             .map(|name| self.model_named(name))
     }
+}
 
+/// Why a model cannot serve OpenAI-style `/images/generations` requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageProviderError<'a> {
+    /// Refused by machine settings or because the model retrieves from the web.
+    Refused(Option<&'a std::path::Path>, ModelRefusal),
+    /// Served by a sign-in or Bedrock route that `image_generate` does not support.
+    NonApiKeyRoute,
+    /// No configured API-key provider serves the model.
+    NoProvider,
+    /// The provider's protocol does not serve OpenAI-style `/images/generations`.
+    UnsupportedProtocol,
+}
+
+impl Config {
+    /// The effective image model, combining an optional session override with
+    /// [`Config::image_model`].
+    ///
+    /// - `Some(explicit)`: trims whitespace; empty or whitespace-only disables `image_generate`
+    ///   (`None`), otherwise uses the trimmed override.
+    /// - `None`: falls back to [`Config::image_model`], also trimmed and treating empty as `None`.
+    pub fn effective_image_model<'a>(&'a self, override_model: Option<&'a str>) -> Option<&'a str> {
+        match override_model {
+            Some(explicit) => {
+                let trimmed = explicit.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }
+            None => self
+                .image_model()
+                .map(str::trim)
+                .filter(|model| !model.is_empty()),
+        }
+    }
+
+    /// Validate that `model` can serve OpenAI-style `/images/generations` requests, returning its
+    /// configured API-key provider and wire model name.
+    pub fn image_provider_for<'a>(
+        &'a self,
+        model: &'a str,
+    ) -> Result<(&'a provider::Provider, &'a str), ImageProviderError<'a>> {
+        if let Some((file, why)) = self.model_refused(model) {
+            return Err(ImageProviderError::Refused(file, why));
+        }
+        let Some((provider, wire_model)) = self.provider_for(model) else {
+            let non_api_route = self.chatgpt_model(model).is_some()
+                || self.xai_model(model).is_some()
+                || model.starts_with("amazon-bedrock/")
+                || model.starts_with("bedrock/");
+            return Err(if non_api_route {
+                ImageProviderError::NonApiKeyRoute
+            } else {
+                ImageProviderError::NoProvider
+            });
+        };
+        if !matches!(
+            provider.protocol(),
+            provider::Protocol::ChatCompletions | provider::Protocol::Responses
+        ) {
+            return Err(ImageProviderError::UnsupportedProtocol);
+        }
+        Ok((provider, wire_model))
+    }
+}
+
+impl Config {
     /// The model the settings in force name for `image_generate`, if they name one.
     pub fn image_model(&self) -> Option<&str> {
         self.image_model.as_deref()

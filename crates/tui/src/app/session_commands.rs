@@ -358,24 +358,25 @@ pub(super) fn set_image_model(session: &mut Session, config: &mut Config, word: 
         return;
     }
     let model = config.model_named(word);
-    if let Some((file, why)) = config.model_refused(&model) {
-        session.note(t!(
-            managed_model_refused,
-            model = model,
-            reason = bravebot_agent::backend::refusal_reason(file, why)
-        ));
-        return;
-    }
-    let Some((provider, _)) = config.provider_for(&model) else {
-        session.note(t!(session_image_model_not_supported, model = model));
-        return;
-    };
-    if !matches!(
-        provider.protocol(),
-        bravebot_config::provider::Protocol::ChatCompletions
-            | bravebot_config::provider::Protocol::Responses
-    ) {
-        session.note(t!(session_image_model_not_supported, model = model));
+    if let Err(err) = config.image_provider_for(&model) {
+        match err {
+            bravebot_config::ImageProviderError::Refused(file, why) => {
+                let reason = bravebot_agent::backend::refusal_reason(file, why);
+                session.note(t!(
+                    managed_model_refused,
+                    model = model.as_str(),
+                    reason = reason
+                ));
+            }
+            bravebot_config::ImageProviderError::NonApiKeyRoute
+            | bravebot_config::ImageProviderError::NoProvider
+            | bravebot_config::ImageProviderError::UnsupportedProtocol => {
+                session.note(t!(
+                    session_image_model_not_supported,
+                    model = model.as_str()
+                ));
+            }
+        }
         return;
     }
     session.choose_image_model(Some(model.clone()));

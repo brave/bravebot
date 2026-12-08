@@ -710,6 +710,20 @@ impl Unasked {
         }
     }
 
+    /// The answer to a write that requires personal per-call approval (`IMAGEGEN-6`), or `None`
+    /// where a person is to be asked. Only `Plan` (refuses) and `Bypass` (approves, `MODE-4`)
+    /// answer unasked; `Ask`, `AcceptEdits`, `Auto`, and `AcceptRuns` all ask the person.
+    pub fn personal_write_noting_the_mode(&self) -> Option<(WriteDecision, &'static str)> {
+        match self.mode.get() {
+            mode @ PermissionMode::Plan => Some((WriteDecision::reject(), mode.name())),
+            mode @ PermissionMode::Bypass => Some((WriteDecision::approve(), mode.name())),
+            PermissionMode::Ask
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
+        }
+    }
+
     /// See [`Confining::confirm_run`].
     pub fn run(&self, request: &RunRequest) -> Option<RunDecision> {
         self.mode
@@ -932,6 +946,19 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
         request: &WriteRequest,
     ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
         match self.unasked.write_noting_the_mode(request) {
+            Some((answer, mode)) => (answer, Some(crate::confirm::WhoAnswered::Mode(mode))),
+            None => (
+                self.asking().confirm_write(request),
+                Some(crate::confirm::WhoAnswered::Person),
+            ),
+        }
+    }
+
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
+        match self.unasked.personal_write_noting_the_mode() {
             Some((answer, mode)) => (answer, Some(crate::confirm::WhoAnswered::Mode(mode))),
             None => (
                 self.asking().confirm_write(request),

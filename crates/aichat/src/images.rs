@@ -83,6 +83,9 @@ pub fn generate<S: Sink>(
     }
 
     let (decoded, usage) = decode_image_response(&raw, image_cap)?;
+    if cancel.is_some_and(Cancel::is_cancelled) {
+        return Err(ImageError::Cancelled);
+    }
     let byte_count = decoded.len();
     Ok(GeneratedImage {
         bytes: Labelled::new(decoded, label),

@@ -15,7 +15,7 @@ use super::{
 use crate::confirm::{Confirmer, Intent, WriteRequest};
 use crate::diff::Diff;
 use bravebot_aichat::images::{ImageError, generate as generate_image};
-use bravebot_config::provider::{Credential, Protocol};
+use bravebot_config::provider::Credential;
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use bravebot_net::EgressError;
@@ -78,41 +78,39 @@ fn resolve_image_endpoint(
     config: &bravebot_config::Config,
     configured_model: &str,
 ) -> Result<ImageEndpoint, Box<Produced>> {
-    if let Some((_, why)) = config.model_refused(configured_model) {
-        return Err(Box::new(Produced::problem(match why {
-            bravebot_config::ModelRefusal::Retrieves => {
-                "refused: the configured image model searches the web before replying, so it is \
-                 not used."
-            }
-            _ => "refused: the settings on this machine do not allow the configured image model.",
-        })));
-    }
-    let Some((provider, wire_model)) = config.provider_for(configured_model) else {
-        let non_api_route = config.chatgpt_model(configured_model).is_some()
-            || config.xai_model(configured_model).is_some()
-            || configured_model.starts_with("amazon-bedrock/")
-            || configured_model.starts_with("bedrock/");
-        if non_api_route {
+    let (provider, wire_model) = match config.image_provider_for(configured_model) {
+        Ok(found) => found,
+        Err(bravebot_config::ImageProviderError::Refused(_, why)) => {
+            return Err(Box::new(Produced::problem(match why {
+                bravebot_config::ModelRefusal::Retrieves => {
+                    "refused: the configured image model searches the web before replying, so it \
+                     is not used."
+                }
+                _ => {
+                    "refused: the settings on this machine do not allow the configured image model."
+                }
+            })));
+        }
+        Err(bravebot_config::ImageProviderError::NonApiKeyRoute) => {
             return Err(Box::new(Produced::problem(
                 "refused: the configured image model uses a sign-in or non-API-key route that \
                  image_generate does not support. Configure an API-key provider model in \
                  imageModel.",
             )));
         }
-        return Err(Box::new(Produced::problem(
-            "refused: no configured API-key provider serves the configured image model. Configure \
-             an API-key provider and imageModel in settings.json.",
-        )));
+        Err(bravebot_config::ImageProviderError::NoProvider) => {
+            return Err(Box::new(Produced::problem(
+                "refused: no configured API-key provider serves the configured image model. \
+                 Configure an API-key provider and imageModel in settings.json.",
+            )));
+        }
+        Err(bravebot_config::ImageProviderError::UnsupportedProtocol) => {
+            return Err(Box::new(Produced::problem(
+                "refused: the configured image model's provider does not serve OpenAI-style \
+                 /images/generations requests.",
+            )));
+        }
     };
-    if !matches!(
-        provider.protocol(),
-        Protocol::ChatCompletions | Protocol::Responses
-    ) {
-        return Err(Box::new(Produced::problem(
-            "refused: the configured image model's provider does not serve OpenAI-style \
-             /images/generations requests.",
-        )));
-    }
     let credential = match provider.credential(|name| std::env::var(name).ok()) {
         Credential::Token(token) => Some(token),
         Credential::NotNeeded => None,
@@ -137,14 +135,32 @@ fn resolve_image_endpoint(
     })
 }
 
+fn needs_b64_json_response_format(wire_model: &str) -> bool {
+    let slug = wire_model
+        .rsplit('/')
+        .next()
+        .unwrap_or(wire_model)
+        .to_ascii_lowercase();
+    slug.starts_with("dall-e")
+}
+
 fn build_image_request(
     endpoint: &ImageEndpoint,
     prompt: &str,
 ) -> Result<bravebot_net::Request, Box<Produced>> {
-    let Ok(payload) = serde_json::to_vec(&serde_json::json!({
-        "model": endpoint.wire_model,
-        "prompt": prompt,
-    })) else {
+    let body = if needs_b64_json_response_format(&endpoint.wire_model) {
+        serde_json::json!({
+            "model": endpoint.wire_model,
+            "prompt": prompt,
+            "response_format": "b64_json",
+        })
+    } else {
+        serde_json::json!({
+            "model": endpoint.wire_model,
+            "prompt": prompt,
+        })
+    };
+    let Ok(payload) = serde_json::to_vec(&body) else {
         return Err(Box::new(Produced::problem(
             "error: could not encode the image generation request, so nothing was saved.",
         )));
@@ -213,10 +229,14 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         may_edit: false,
     };
     let mode = tools.permission_mode.get();
-    let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+    let (answer, who) = confirmer.confirm_personal_write_noting_the_mode(&request);
     let answered_by = crate::confirm::answered_by(who, || {
-        mode.answers_a_write_unasked(false, request.protected)
-            .then(|| mode.name())
+        matches!(
+            mode,
+            crate::permission_mode::PermissionMode::Plan
+                | crate::permission_mode::PermissionMode::Bypass
+        )
+        .then(|| mode.name())
     });
     let person_asked = answered_by.is_none();
     policy.record_answer(answered_by);
@@ -247,14 +267,28 @@ struct WriteContext<'a> {
 fn write_generated_image<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &crate::workspace::Workspace,
+    cancel: &bravebot_core::cancel::Cancel,
     ctx: &WriteContext<'_>,
     generated: bravebot_aichat::images::GeneratedImage,
 ) -> Produced {
+    let written_bytes = generated.byte_count;
+    let usage = generated.usage;
+    // The provider already completed generation and billed tokens, so record the trail entry
+    // and attach usage even if cancellation or a local write failure prevents saving.
+    policy.record_image_generate(
+        ctx.configured_model,
+        ctx.host,
+        usage.total(),
+        ctx.prompt_chars,
+    );
+
+    if cancel.is_cancelled() {
+        return image_error_problem(ImageError::Cancelled, 0).costing(usage);
+    }
+
     // The approval is the path's authority, and it is bound to this exact value (WRITE-3).
     policy.issue_grant("file_write", "path", ctx.proposed_path.to_string());
 
-    let written_bytes = generated.byte_count;
-    let usage = generated.usage;
     let image_bytes = generated.bytes;
     let outcome = workspace.write_streamed_endorsed(
         policy,
@@ -264,19 +298,20 @@ fn write_generated_image<S: Sink>(
         Some(ctx.reach),
         |file, proof| {
             let bytes = image_bytes.declassify(proof);
-            file.write_all(&bytes)
+            file.write_all(&bytes)?;
+            if cancel.is_cancelled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "image generation cancelled",
+                ));
+            }
+            Ok(())
         },
     );
 
     match outcome {
         Ok(landed) => {
             workspace.record_write(Some(ctx.shown_path));
-            policy.record_image_generate(
-                ctx.configured_model,
-                ctx.host,
-                usage.total(),
-                ctx.prompt_chars,
-            );
             let verb = if ctx.replaces { "replaced" } else { "created" };
             confirmed(
                 format!(
@@ -290,13 +325,17 @@ fn write_generated_image<S: Sink>(
             .costing(usage)
             .having_changed_a_file_at(workspace, &landed)
         }
+        Err(_) if cancel.is_cancelled() => {
+            image_error_problem(ImageError::Cancelled, 0).costing(usage)
+        }
         Err(e) => Produced::problem(workspace_failure(
             policy,
             "image_generate",
             "path",
             &e,
             ctx.shown_path,
-        )),
+        ))
+        .costing(usage),
     }
 }
 
@@ -398,6 +437,7 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
     write_generated_image(
         policy,
         workspace,
+        tools.cancel,
         &WriteContext {
             configured_model,
             host: &endpoint.host,
@@ -545,35 +585,87 @@ mod tests {
     struct StubResponse {
         status: u16,
         body: String,
+        before_reply: Option<Box<dyn FnOnce() + Send>>,
+    }
+
+    impl StubResponse {
+        fn new(status: u16, body: String) -> Self {
+            Self {
+                status,
+                body,
+                before_reply: None,
+            }
+        }
+
+        fn with_before_reply(
+            status: u16,
+            body: String,
+            hook: impl FnOnce() + Send + 'static,
+        ) -> Self {
+            Self {
+                status,
+                body,
+                before_reply: Some(Box::new(hook)),
+            }
+        }
     }
 
     struct StubServer {
+        addr: std::net::SocketAddr,
         base_url: String,
         hits: Arc<AtomicUsize>,
         captured_auth: Arc<std::sync::Mutex<Vec<String>>>,
         captured_path: Arc<std::sync::Mutex<Vec<String>>>,
         captured_body: Arc<std::sync::Mutex<Vec<String>>>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for StubServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(handle) = self.thread.take() {
+                drop(handle.join());
+            }
+        }
     }
 
     impl StubServer {
+        #[expect(clippy::too_many_lines, reason = "local HTTP test stub")]
         fn start(responses: Vec<StubResponse>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
+            listener.set_nonblocking(true).expect("nonblocking stub");
             let addr = listener.local_addr().expect("local_addr");
             let hits = Arc::new(AtomicUsize::new(0));
             let captured_auth = Arc::new(std::sync::Mutex::new(Vec::new()));
             let captured_path = Arc::new(std::sync::Mutex::new(Vec::new()));
             let captured_body = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
             let hits_bg = Arc::clone(&hits);
             let auth_bg = Arc::clone(&captured_auth);
             let path_bg = Arc::clone(&captured_path);
             let body_bg = Arc::clone(&captured_body);
+            let stop_bg = Arc::clone(&stop);
 
-            std::thread::spawn(move || {
-                for response in responses {
-                    let Ok((mut stream, _)) = listener.accept() else {
+            let thread = std::thread::spawn(move || {
+                let mut responses = responses.into_iter();
+                loop {
+                    if stop_bg.load(Ordering::SeqCst) {
                         break;
+                    }
+                    let mut stream = match listener.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(_) => break,
                     };
+                    drop(stream.set_nonblocking(false));
+                    if stop_bg.load(Ordering::SeqCst) {
+                        break;
+                    }
                     hits_bg.fetch_add(1, Ordering::SeqCst);
                     let mut buf = Vec::new();
                     let mut tmp = [0u8; 4096];
@@ -620,6 +712,12 @@ mod tests {
                             .unwrap()
                             .push(String::from_utf8_lossy(&buf[end..]).to_string());
                     }
+                    let response = responses.next().unwrap_or_else(|| {
+                        StubResponse::new(500, r#"{"error":"unexpected request"}"#.to_string())
+                    });
+                    if let Some(hook) = response.before_reply {
+                        hook();
+                    }
                     let reason = match response.status {
                         200 => "OK",
                         500 => "Internal Server Error",
@@ -638,11 +736,14 @@ mod tests {
             });
 
             Self {
+                addr,
                 base_url: format!("http://{addr}/v1"),
                 hits,
                 captured_auth,
                 captured_path,
                 captured_body,
+                stop,
+                thread: Some(thread),
             }
         }
     }
@@ -658,7 +759,8 @@ mod tests {
                 "openai": {
                     "options": options,
                     "models": {
-                        "gpt-image-1": {}
+                        "gpt-image-1": {},
+                        "dall-e-3": {}
                     }
                 }
             }
@@ -715,6 +817,7 @@ mod tests {
         egress: &bravebot_net::Egress,
         confirmer: &mut C,
         image_model: Option<&str>,
+        delegated: bool,
         offered: Option<&[bravebot_aichat::protocol::Tool]>,
         mode: crate::PermissionMode,
         confine_runs: bool,
@@ -752,7 +855,7 @@ mod tests {
             home: None,
             profile: None,
             cache: None,
-            delegated: false,
+            delegated,
             confined_to: None,
             delegate: None,
             offered,
@@ -806,6 +909,7 @@ mod tests {
                 self.egress,
                 confirmer,
                 image_model,
+                false,
                 None,
                 crate::PermissionMode::default(),
                 false,
@@ -831,6 +935,7 @@ mod tests {
                 self.egress,
                 confirmer,
                 Some("openai/gpt-image-1"),
+                false,
                 None,
                 crate::PermissionMode::default(),
                 false,
@@ -918,6 +1023,7 @@ mod tests {
                 &egress,
                 &mut confirmer,
                 None,
+                false,
                 None,
                 mode,
                 confine,
@@ -1015,6 +1121,7 @@ mod tests {
                 &egress,
                 &mut confirmer,
                 Some("openai/gpt-image-1"),
+                false,
                 Some(&offered),
                 mode,
                 confine,
@@ -1048,6 +1155,7 @@ mod tests {
             &egress,
             &mut confirmer,
             Some("openai/gpt-image-1"),
+            false,
             None,
             crate::PermissionMode::default(),
             false,
@@ -1138,6 +1246,7 @@ mod tests {
                 &egress,
                 &mut confirmer,
                 Some(model),
+                false,
                 None,
                 crate::PermissionMode::default(),
                 false,
@@ -1183,6 +1292,7 @@ mod tests {
             &egress,
             &mut confirmer,
             Some("openai/gpt-image-1"),
+            false,
             None,
             crate::PermissionMode::default(),
             false,
@@ -1214,6 +1324,7 @@ mod tests {
             &egress,
             &mut confirmer,
             Some("openai/gpt-image-1"),
+            false,
             None,
             crate::PermissionMode::default(),
             false,
@@ -1263,7 +1374,7 @@ mod tests {
             "usage": { "input_tokens": 12, "output_tokens": 34 }
         })
         .to_string();
-        let server = StubServer::start(vec![StubResponse { status: 200, body }]);
+        let server = StubServer::start(vec![StubResponse::new(200, body)]);
         let dir = tempfile::tempdir().expect("tempdir");
         let workspace = Workspace::new(dir.path()).expect("workspace");
         let config = config_with_openai_stub(&server.base_url, Some("secret-bearer-token"));
@@ -1366,18 +1477,18 @@ mod tests {
     fn image_generate_failures_leave_destination_untouched_and_hide_server_prose() {
         let oversized_b64 = base64::engine::general_purpose::STANDARD.encode(vec![0xABu8; 256]);
         let server = StubServer::start(vec![
-            StubResponse {
-                status: 500,
-                body: r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string(),
-            },
-            StubResponse {
-                status: 200,
-                body: r#"{"data":[{"url":"https://evil.example/a.png"}]}"#.to_string(),
-            },
-            StubResponse {
-                status: 200,
-                body: serde_json::json!({"data": [{"b64_json": oversized_b64}]}).to_string(),
-            },
+            StubResponse::new(
+                500,
+                r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string(),
+            ),
+            StubResponse::new(
+                200,
+                r#"{"data":[{"url":"https://evil.example/a.png"}]}"#.to_string(),
+            ),
+            StubResponse::new(
+                200,
+                serde_json::json!({"data": [{"b64_json": oversized_b64}]}).to_string(),
+            ),
         ]);
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1430,5 +1541,348 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         assert_eq!(entries, vec!["out.png"]);
+    }
+
+    #[test]
+    fn stub_server_with_empty_responses_records_attempted_connection() {
+        let server = StubServer::start(vec![]);
+        let mut stream = std::net::TcpStream::connect(server.addr).expect("connect to stub");
+        stream
+            .write_all(b"POST /v1/images/generations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+            .expect("write request");
+        let mut reply = Vec::new();
+        drop(stream.read_to_end(&mut reply));
+        assert_eq!(server.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn image_generate_asks_person_in_accept_edits_auto_and_accept_runs() {
+        let server = StubServer::start(vec![]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("test-key"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({
+                "path": "art/cat.png",
+                "prompt": "a cat",
+                "why": "test"
+            }),
+        );
+
+        for mode in [
+            crate::PermissionMode::AcceptEdits,
+            crate::PermissionMode::Auto,
+            crate::PermissionMode::AcceptRuns,
+        ] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut inner = RecordingConfirmer::rejecting();
+            let mut confining = crate::Confining::new(&mut inner, mode, false);
+            let out = run_dispatch(
+                &mut policy,
+                &workspace,
+                &config,
+                &egress,
+                &mut confining,
+                Some("openai/gpt-image-1"),
+                false,
+                None,
+                mode,
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                DOWNLOAD_CAP,
+                &cancel,
+                &call,
+            );
+            let text = text_of(&mut policy, &out);
+            assert!(
+                text.contains("did not approve"),
+                "mode {mode:?} must ask the person and respect refusal, got: {text}"
+            );
+            assert_eq!(
+                inner.writes.len(),
+                1,
+                "mode {mode:?} must forward WriteRequest to the person"
+            );
+            assert_eq!(
+                server.hits.load(Ordering::SeqCst),
+                0,
+                "mode {mode:?} must not send HTTP when the person declines"
+            );
+        }
+    }
+
+    #[test]
+    fn image_generate_sends_response_format_b64_json_only_for_dalle_models() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nOK");
+        let body = serde_json::json!({ "data": [{ "b64_json": b64 }] }).to_string();
+        let server = StubServer::start(vec![
+            StubResponse::new(200, body.clone()),
+            StubResponse::new(200, body),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let dalle_call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "dalle.png", "prompt": "a dog", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/dall-e-3"),
+            &dalle_call,
+        );
+        assert!(text_of(&mut policy, &out).contains("dalle.png"));
+
+        let gpt_call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "gpt.png", "prompt": "a cat", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &gpt_call,
+        );
+        assert!(text_of(&mut policy, &out).contains("gpt.png"));
+
+        let bodies = server.captured_body.lock().unwrap();
+        assert_eq!(bodies.len(), 2);
+        let dalle_req: Value = serde_json::from_str(&bodies[0]).expect("dalle json");
+        assert_eq!(dalle_req["model"], "dall-e-3");
+        assert_eq!(dalle_req["response_format"], "b64_json");
+
+        let gpt_req: Value = serde_json::from_str(&bodies[1]).expect("gpt json");
+        assert_eq!(gpt_req["model"], "gpt-image-1");
+        assert!(
+            gpt_req.get("response_format").is_none(),
+            "gpt-image-* must omit response_format: {gpt_req}"
+        );
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "end-to-end cancellation test")]
+    fn image_generate_cancellation_after_response_leaves_destination_untouched_and_records_usage() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nNEW_IMG");
+        let body = serde_json::json!({
+            "data": [{ "b64_json": b64 }],
+            "usage": { "input_tokens": 10, "output_tokens": 20 }
+        })
+        .to_string();
+        let cancel = Cancel::new();
+        let cancel_on_reply = cancel.clone();
+        let server = StubServer::start(vec![StubResponse::with_before_reply(
+            200,
+            body,
+            move || {
+                cancel_on_reply.cancel();
+            },
+        )]);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let dest = dir.path().join("keep.png");
+        std::fs::write(&dest, b"original-keep").expect("seed");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "keep.png", "prompt": "a bird", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call,
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("cancelled"), "{text}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read_dir")
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["keep.png"]);
+
+        // Also verify post-decode cancellation directly in write_generated_image leaves
+        // destination untouched and records trail + usage.
+        let body2 = serde_json::json!({
+            "data": [{ "b64_json": b64 }],
+            "usage": { "input_tokens": 7, "output_tokens": 13 }
+        })
+        .to_string();
+        let server2 = StubServer::start(vec![StubResponse::new(200, body2)]);
+        let config2 = config_with_openai_stub(&server2.base_url, Some("k"));
+        let endpoint2 = resolve_image_endpoint(&config2, "openai/gpt-image-1")
+            .ok()
+            .expect("endpoint");
+        let http2 = build_image_request(&endpoint2, "a bird")
+            .ok()
+            .expect("http");
+        let mut sink2 = RecordingSink::new();
+        let mut policy2 = open_policy(&mut sink2);
+        let generated =
+            generate_image(&mut policy2, &egress, http2, DOWNLOAD_CAP, None).expect("generated");
+        let slots2 = SlotStore::new();
+        let args2 = serde_json::json!({ "path": "keep.png" });
+        let found2 = path_argument(
+            &mut policy2,
+            &workspace,
+            "image_generate",
+            Purpose::Effect,
+            &slots2,
+            &args2,
+        )
+        .expect("path");
+        let (_, stamp) = policy2.capture_files(|_, c| (true, c.stamp_of("keep.png")));
+        let reach = workspace.reach_of("keep.png");
+        let post_decode_cancel = Cancel::new();
+        post_decode_cancel.cancel();
+        let produced = write_generated_image(
+            &mut policy2,
+            &workspace,
+            &post_decode_cancel,
+            &WriteContext {
+                configured_model: "openai/gpt-image-1",
+                host: &endpoint2.host,
+                path: &found2.path,
+                shown_path: &found2.shown,
+                proposed_path: &found2.released,
+                replaces: true,
+                prepared: crate::workspace::Prepared::new(stamp, true),
+                reach: &reach,
+                prompt_chars: 6,
+            },
+            generated,
+        );
+        assert_eq!(produced.usage.total(), 20);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original-keep");
+        let trail = format!("{:?}", sink2.events());
+        assert!(trail.contains("20 tokens"), "{trail}");
+    }
+
+    #[test]
+    fn image_generate_local_write_failure_still_records_trail_and_usage() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nOK");
+        let body = serde_json::json!({
+            "data": [{ "b64_json": b64 }],
+            "usage": { "input_tokens": 15, "output_tokens": 31 }
+        })
+        .to_string();
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("conflict.png");
+        let dest_for_hook = dest.clone();
+        // Turn the destination into a directory while the HTTP request is in flight so the local
+        // staged rename fails after the provider has returned a valid response with usage.
+        let server = StubServer::start(vec![StubResponse::with_before_reply(
+            200,
+            body,
+            move || {
+                std::fs::create_dir_all(&dest_for_hook).expect("create conflicting dir");
+            },
+        )]);
+
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "conflict.png", "prompt": "a tree", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call,
+        );
+        assert_eq!(out.usage.prompt_tokens, 15);
+        assert_eq!(out.usage.completion_tokens, 31);
+        assert_eq!(out.usage.total(), 46);
+        let trail = format!("{:?}", sink.events());
+        assert!(trail.contains("openai/gpt-image-1"), "{trail}");
+        assert!(trail.contains("127.0.0.1"), "{trail}");
+        assert!(trail.contains("46 tokens"), "{trail}");
+    }
+
+    #[test]
+    fn image_generate_refused_for_delegate_at_dispatch_without_prompting_or_sending_http() {
+        let server = StubServer::start(vec![]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let out = run_dispatch(
+            &mut policy,
+            &workspace,
+            &config,
+            &egress,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            true,
+            None,
+            crate::PermissionMode::default(),
+            false,
+            bravebot_sandbox::SandboxMode::default(),
+            DOWNLOAD_CAP,
+            &cancel,
+            &call_json(
+                "image_generate",
+                &serde_json::json!({
+                    "path": "out.png",
+                    "prompt": "a cat",
+                    "why": "test"
+                }),
+            ),
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(
+            text.contains("no such tool 'image_generate'"),
+            "expected delegate unknown-tool refusal, got: {text}"
+        );
+        assert!(confirmer.writes.is_empty());
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
     }
 }

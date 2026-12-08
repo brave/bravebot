@@ -581,7 +581,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: IMAGE_MODEL_COMMAND,
-            argument: "[session | model | off]",
+            argument: "[model | off]",
             description: t!(command_image_model),
             mid_turn: MidTurn::Changes,
         },

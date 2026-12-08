@@ -3470,4 +3470,34 @@ mod tests {
             row_holding(&screen, name);
         }
     }
+
+    #[test]
+    fn image_picker_renders_image_specific_heading_and_updates_on_tab() {
+        let mut picker = Picker::new(offered(), None).for_image_models();
+        let before = rendered_at(&picker, 80, 20);
+        assert!(
+            before.contains(t!(image_model_picker_heading_every_session)),
+            "expected image every-session heading before Tab, got:\n{before}"
+        );
+        assert!(
+            !before.contains(t!(model_picker_heading_every_session)),
+            "image picker must not render the ordinary model heading:\n{before}"
+        );
+
+        let outcome = handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(outcome, Outcome::Continue);
+        let after = rendered_at(&picker, 80, 20);
+        assert!(
+            after.contains(t!(image_model_picker_heading_this_session)),
+            "expected image this-session heading after Tab, got:\n{after}"
+        );
+        assert!(
+            !after.contains(t!(image_model_picker_heading_every_session)),
+            "stale every-session heading remained after Tab:\n{after}"
+        );
+        assert!(
+            !after.contains(t!(model_picker_heading_this_session)),
+            "image picker must not render the ordinary this-session heading:\n{after}"
+        );
+    }
 }

@@ -2627,13 +2627,9 @@ fn image_model_for(task: &Task, config: &Config) -> Option<String> {
     if task.delegate.is_some() {
         return None;
     }
-    match task.image_model.as_deref() {
-        Some(explicit) => {
-            let trimmed = explicit.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
-        }
-        None => config.image_model().map(str::to_string),
-    }
+    config
+        .effective_image_model(task.image_model.as_deref())
+        .map(str::to_string)
 }
 
 /// What a turn reads and never changes, taken by `one_turn` and by the two functions it hands the
@@ -12744,5 +12740,116 @@ mod tests {
         assert!(with_tool.contains("search_skills"), "{with_tool}");
         assert!(!without_tool.contains("search_skills"), "{without_tool}");
         assert!(without_tool.contains("alpha, beta"), "{without_tool}");
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn image_model_for_handles_off_fallback_override_and_delegate() {
+        let mut config = Config::from_lookup(|key| match key {
+            bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key".to_string()),
+            bravebot_config::env_var::KEY_ID => Some("test-key-id".to_string()),
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .expect("config");
+        config.image_model = Some("openai/gpt-image-1".to_string());
+
+        // 1. `/image-model off` (`Some("")` or whitespace) disables it even when `imageModel` is set.
+        let off = Task::new("draw").with_image_model(Some(String::new()));
+        assert_eq!(image_model_for(&off, &config), None);
+        let blank = Task::new("draw").with_image_model(Some("   ".to_string()));
+        assert_eq!(image_model_for(&blank, &config), None);
+
+        // 2. `None` falls back to `config.image_model`.
+        let inherited = Task::new("draw");
+        assert_eq!(
+            image_model_for(&inherited, &config).as_deref(),
+            Some("openai/gpt-image-1")
+        );
+
+        // 3. Explicit session override takes precedence and trims whitespace.
+        let overridden = Task::new("draw").with_image_model(Some(" openai/dall-e-3 ".to_string()));
+        assert_eq!(
+            image_model_for(&overridden, &config).as_deref(),
+            Some("openai/dall-e-3")
+        );
+
+        // 4. Delegate task yields `None` even when both task and config name an image model.
+        let held = CapabilitySet::from_iter([
+            Capability::FileRead,
+            Capability::FileWrite,
+            Capability::WebFetch,
+        ]);
+        let mut delegate_task =
+            Task::new("draw").with_image_model(Some("openai/dall-e-3".to_string()));
+        delegate_task.delegate = Some(a_delegate_spec("worker", held));
+        assert_eq!(image_model_for(&delegate_task, &config), None);
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn turn_setup_offers_image_generate_via_load_tool_only_when_effective_model_is_set() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let delegates = bravebot_core::delegate::Definitions::default();
+        let mut config = Config::from_lookup(|key| match key {
+            bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key".to_string()),
+            bravebot_config::env_var::KEY_ID => Some("test-key-id".to_string()),
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .expect("config");
+
+        let check_offer = |task: &Task, cfg: &Config| -> (bool, bool) {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "draw");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([
+                    Capability::FileRead,
+                    Capability::FileWrite,
+                    Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .expect("policy");
+            let resolved = image_model_for(task, cfg);
+            let (_, mut offered) = setup::offered_tools(
+                task,
+                &workspace,
+                &delegates,
+                None,
+                resolved.as_deref(),
+                tools::Scheduling::ArrangingALook,
+                crate::watch::Arming::Allowed { free: 1 },
+                &mut policy,
+                false,
+            )
+            .expect("offered_tools");
+            let deferred = tools::Deferred::split(&mut offered, &[]);
+            let in_core = offered.iter().any(|t| t.function.name == "image_generate");
+            let in_deferred = deferred.is_unloaded("image_generate");
+            (in_core, in_deferred)
+        };
+
+        // Unconfigured: neither in core nor deferred.
+        config.image_model = None;
+        assert_eq!(check_offer(&Task::new("draw"), &config), (false, false));
+
+        // Configured in settings: deferred under `load_tool`, not in core.
+        config.image_model = Some("openai/gpt-image-1".to_string());
+        assert_eq!(check_offer(&Task::new("draw"), &config), (false, true));
+
+        // Session override when settings has none: deferred under `load_tool`.
+        config.image_model = None;
+        let session_override = Task::new("draw").with_image_model(Some("openai/dall-e-3".into()));
+        assert_eq!(check_offer(&session_override, &config), (false, true));
+
+        // `/image-model off` removes it even when `config.image_model` is set.
+        config.image_model = Some("openai/gpt-image-1".to_string());
+        let off = Task::new("draw").with_image_model(Some(String::new()));
+        assert_eq!(check_offer(&off, &config), (false, false));
     }
 }

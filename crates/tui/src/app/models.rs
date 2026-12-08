@@ -938,17 +938,7 @@ pub(super) fn filter_image_models(
     models
         .into_iter()
         .filter(|model| {
-            model.supports_image_generation()
-                && config.model_refused(&model.key).is_none()
-                && config
-                    .provider_for(&model.key)
-                    .is_some_and(|(provider, _)| {
-                        matches!(
-                            provider.protocol(),
-                            bravebot_config::provider::Protocol::ChatCompletions
-                                | bravebot_config::provider::Protocol::Responses
-                        )
-                    })
+            model.supports_image_generation() && config.image_provider_for(&model.key).is_ok()
         })
         .collect()
 }
@@ -1053,10 +1043,43 @@ pub(super) fn persist_image_model_to_file(
 
 /// Persist `"imageModel"` to `~/.bravebot/settings.json`.
 pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(path) = scripted_image_settings::path() {
+        return persist_image_model_to_file(&path, model);
+    }
     let home = bravebot_agent::home::directory()
         .ok_or_else(|| t!(session_image_model_home_not_found).to_string())?;
     let path = bravebot_config::user_settings_file(&home);
     persist_image_model_to_file(&path, model)
+}
+
+/// Thread-local override for the settings file path used by [`persist_image_model_in_settings`]
+/// in unit tests so persistence tests exercise the real `EverySession` caller path without
+/// touching `$HOME`.
+#[cfg(test)]
+pub(super) mod scripted_image_settings {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn with_path<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                PATH.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        PATH.with(|cell| *cell.borrow_mut() = Some(path));
+        let _reset = Reset;
+        body()
+    }
+
+    pub(super) fn path() -> Option<PathBuf> {
+        PATH.with(|cell| cell.borrow().clone())
+    }
 }
 
 /// Put the picked image model in force, persisting `"imageModel"` to `~/.bravebot/settings.json`

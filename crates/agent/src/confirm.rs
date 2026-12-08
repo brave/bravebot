@@ -2565,6 +2565,17 @@ pub trait Confirmer {
         (self.confirm_write(request), None)
     }
 
+    /// Ask a person about a write that edit/auto/run mode shortcuts do not answer (`IMAGEGEN-6`).
+    ///
+    /// `Plan` still refuses unasked and `Bypass` still answers unasked (`MODE-4`); `Ask`,
+    /// `AcceptEdits`, `Auto`, and `AcceptRuns` all forward the question to the person.
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        (self.confirm_write(request), None)
+    }
+
     /// Ask about running a pipeline. Implementations must default to refusal when they cannot ask.
     ///
     /// Separate from [`Confirmer::confirm_write`] because the two are not the same question and a
@@ -3835,6 +3846,13 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         request: &WriteRequest,
     ) -> (WriteDecision, Option<WhoAnswered>) {
         self.timing(|inner| inner.confirm_write_noting_the_mode(request))
+    }
+
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        self.timing(|inner| inner.confirm_personal_write_noting_the_mode(request))
     }
 
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {

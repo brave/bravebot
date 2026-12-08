@@ -138,29 +138,58 @@ fn image_model_pick_persists_every_session_and_preserves_other_keys() {
     )
     .expect("seed settings");
 
-    persist_image_model_to_file(&settings_path, Some("openai/gpt-image-1"))
-        .expect("persist imageModel");
+    // Exercise a real persisting EverySession pick through `carry_out_pick` against the temp file.
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = Session::new("test").with_stored_history();
+    assert!(session.persists());
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    scripted_image_settings::with_path(settings_path.clone(), || {
+        carry_out_pick(&mut session, &mut config, picked);
+    });
+    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+
     let raw = std::fs::read_to_string(&settings_path).expect("read settings");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
     assert_eq!(parsed["imageModel"], "openai/gpt-image-1");
     assert_eq!(parsed["advisorModel"], "anthropic/claude-opus-4-5");
     assert_eq!(parsed["download"]["maxBytes"], 4096);
 
-    // Picking in EverySession updates both session and config (without touching real $HOME in tests).
-    let mut config = test_config();
-    config.image_model = None;
-    let mut session = Session::new("test");
-    assert!(
-        !session.persists(),
-        "test sessions must not write real $HOME"
-    );
-    let picked = crate::picking::Picked::ImageModel(
+    // A save failure keeps `config.image_model` unchanged and records the localized failure note.
+    let broken_path = dir.path().join("broken-settings.json");
+    std::fs::write(&broken_path, "{not valid json").expect("seed broken settings");
+    let mut failing_config = test_config();
+    failing_config.image_model = None;
+    let mut failing_session = Session::new("test").with_stored_history();
+    assert!(failing_session.persists());
+    let picked_fail = crate::picking::Picked::ImageModel(
         candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
         crate::model_prompt::Scope::EverySession,
     );
-    carry_out_pick(&mut session, &mut config, picked);
-    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
-    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+    scripted_image_settings::with_path(broken_path, || {
+        carry_out_pick(&mut failing_session, &mut failing_config, picked_fail);
+    });
+    assert_eq!(
+        failing_config.image_model(),
+        None,
+        "failed save must not claim config.image_model was updated"
+    );
+    let note = failing_session
+        .transcript
+        .iter()
+        .rev()
+        .find(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.as_str())
+        .expect("failure note");
+    assert!(
+        note.contains("openai/gpt-image-1")
+            && note.contains("saving ~/.bravebot/settings.json failed"),
+        "expected localized save failure note, got: {note}"
+    );
 }
 
 #[test]

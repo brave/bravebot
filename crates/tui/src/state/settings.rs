@@ -324,11 +324,7 @@ impl Session {
         &'a self,
         config: &'a bravebot_config::Config,
     ) -> Option<&'a str> {
-        match self.image_model.as_deref() {
-            Some("") => None,
-            Some(model) => Some(model),
-            None => config.image_model(),
-        }
+        config.effective_image_model(self.image_model.as_deref())
     }
 
     /// Whether this session writes persistent user choices to disk (false in incognito and tests).
