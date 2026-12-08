@@ -201,6 +201,7 @@ fr:panel-command-takes
 fr:panel-rename-line-in-use
 fr:panel-sandbox
 fr:panel-task-no-plan
+fr:panel-task-no-room
 fr:panel-task-not-done
 fr:panel-task-out-of-range
 fr:panel-task-plan-hidden
