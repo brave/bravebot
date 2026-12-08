@@ -1338,7 +1338,10 @@ through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program a
 line asking for a scope.
 
 Only the person's own file and the file `--settings` names register a value ([CLI-13](cli.md#CLI-13)): a
-project or local file naming `privateValues` is not obeyed and is reported. A register with no entries decides nothing. A session starts with an
+project or local file naming `privateValues` is not obeyed and is reported. The managed file is not read for it
+either, and `doctor` names the managed file and the key wherever the file states `privateValues`,
+whatever the key holds, and never prints an entry ([backends.md](backends.md), as for
+`permissions.startInAuto`, [AUTO-1](auto-mode.md#AUTO-1)). A register with no entries decides nothing. A session starts with an
 empty register when those files register nothing, and with the registered values when they
 do.
 
@@ -1377,6 +1380,7 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_config::private_values::debug_withholds_every_entry`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_register_a_private_value`
 `verified-by: bravebot_config::settings::a_private_value_is_trimmed_and_never_printed`
+`verified-by: bravebot_cli::doctor::doctor_says_a_managed_file_naming_the_private_values_setting_decides_nothing`
 `verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
 `verified-by: bravebot_agent::permission_mode::a_line_carrying_a_registered_value_offers_nothing_to_remember`
 `verified-by: bravebot_agent::tools::tests::private_values::a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host`
