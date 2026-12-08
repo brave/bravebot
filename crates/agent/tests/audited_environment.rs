@@ -195,6 +195,25 @@ fn the_line_is_not_proven() {
 /// three or four turns against a local mock, which take well under a second each.
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// This process's `PATH` with its relative entries left out, so a name resolves to the same file
+/// whichever directory it is looked up from.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn absolute_path() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::env::split_paths(&path).filter(|entry| entry.is_absolute()))
+        .expect("entries split from PATH join again")
+}
+
+/// The first `grep` on `path`, which with absolute entries alone is the same file from any
+/// directory. Each entry's `grep` is asked of [`bravebot_agent::programs::find`] by its full path,
+/// which takes the same test a lookup on `PATH` takes, so `PATH` is never changed here.
+fn find_grep_on(path: &std::ffi::OsStr) -> Option<bravebot_agent::programs::Found> {
+    let anywhere = std::env::temp_dir();
+    std::env::split_paths(path).find_map(|directory| {
+        bravebot_agent::programs::find(directory.join("grep").to_str()?, &anywhere)
+    })
+}
+
 /// The settings a child's state directory holds: none, or a `run.scrubEnv` that withholds
 /// `GREP_OPTIONS` from every stage.
 #[derive(Clone, Copy)]
@@ -208,7 +227,13 @@ enum Settings {
 /// [`CHILD_DEADLINE`] and said it ran `scenario`. A child still running at the deadline is killed
 /// and reaped, and the failure names the scenario.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>, settings: Settings) {
+fn in_a_child(
+    path: &std::ffi::OsStr,
+    test: &str,
+    scenario: &str,
+    grep_options: Option<&str>,
+    settings: Settings,
+) {
     // The child writes to files rather than pipes, so it never blocks on a full pipe the parent
     // is not reading, and reading the report after it ends cannot wait on anything.
     let scratch = Scratch::new(&format!(
@@ -241,6 +266,7 @@ fn in_a_child(test: &str, scenario: &str, grep_options: Option<&str>, settings: 
         ])
         .env(SCENARIO, scenario)
         .env("BRAVEBOT_HOME", &state)
+        .env("PATH", path)
         // Filtering on, as it is by default, so a runner that turned it off does not decide
         // whether the settings withhold a name.
         .env_remove(bravebot_config::env_var::SUBPROCESS_ENV_SCRUB)
@@ -364,9 +390,12 @@ fn child_where_grep_inherits_grep_options() {
 fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
     // The audit is of the program a name resolves to, and a `grep` that is a link to a file of
     // another name, such as a multicall `busybox`, is never proven whatever it inherits. The test
-    // is of the environment, so it needs a `grep` that resolves to a file called `grep`.
-    let started_in = std::env::temp_dir();
-    let Some(found) = bravebot_agent::programs::find("grep", &started_in) else {
+    // is of the environment, so it needs a `grep` that resolves to a file called `grep`. A
+    // relative entry of `PATH` is read under the directory a line runs in, which is a different
+    // workspace in each child, so the children are given `PATH`'s absolute entries alone and the
+    // `grep` here is looked up in exactly those.
+    let path = absolute_path();
+    let Some(found) = find_grep_on(&path) else {
         eprintln!("skipped: no grep on PATH");
         return;
     };
@@ -378,18 +407,21 @@ fn an_audited_line_inheriting_a_variable_its_entry_names_is_asked_about() {
         return;
     }
     in_a_child(
+        &path,
         "child_where_no_listed_variable_is_inherited",
         "proven",
         None,
         Settings::Empty,
     );
     in_a_child(
+        &path,
         "child_where_grep_inherits_grep_options",
         "unproven",
         Some(GREP_OPTIONS),
         Settings::Empty,
     );
     in_a_child(
+        &path,
         "child_where_the_settings_withhold_grep_options",
         "withheld",
         Some(GREP_OPTIONS),
