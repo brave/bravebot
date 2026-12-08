@@ -124,19 +124,20 @@ fn the_line_is_proven(scenario: &str) {
 }
 
 /// RUN-12 through an ordinary turn, in the child whose settings withhold
-/// `BRAVEBOT_UNRELATED_SETTING`, which it is started with: an approved `env` line prints what its
-/// stage was started with, and the test reads that from the slot the planner was given a
-/// reference to. The name is absent from it, and `HOME`, which nothing withholds, is there. Rejects
-/// a turn that starts its stages with the process's own environment, which the read proof's
-/// output alone would not show, since grep prints the same whether or not it is given the name.
+/// `BRAVEBOT_UNRELATED_SETTING`, which it is started with: an approved [`REPORT`] line says whether
+/// its stage was started with that name and with `HOME`, in the foreground and as a background
+/// job, and the test reads that from the slot the planner was given a reference to. The name is
+/// absent and `HOME`, which nothing withholds, is there. Rejects a turn that starts its stages, on
+/// either road, with the process's own environment, which the read proof's output alone would not
+/// show, since grep prints the same whether or not it is given the name.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_withheld_name_does_not_reach_a_run() {
-    let (_scratch, work) = workspace("agent-audited-line-environment-forwarded");
     assert_eq!(
         std::env::var("BRAVEBOT_UNRELATED_SETTING").as_deref(),
         Ok("1"),
         "the child was not started with the name, so its absence below says nothing"
     );
+    let (_scratch, work) = workspace("agent-audited-line-environment-forwarded");
     let mut turned = a_scripted_turn(
         &work,
         vec![
@@ -147,21 +148,45 @@ fn a_withheld_name_does_not_reach_a_run() {
         |w| trust_of(w, false),
     );
     let said = turned.bodies.get(1).cloned().expect("the run's result");
-    assert!(
-        !turned.work.last_command_failed,
-        "the line that reports the two names failed, so what it printed says nothing"
+    reported_without_the_withheld_name("the foreground", &said, &mut turned);
+
+    // The background road starts its job with the list `run_line` hands it, apart from the two
+    // roads above, and its output comes back through `job_output`, quarantined as theirs is.
+    let (_scratch, work) = workspace("agent-audited-line-environment-forwarded-job");
+    let mut turned = a_scripted_turn(
+        &work,
+        vec![
+            tool_request(
+                "run",
+                &serde_json::json!({ "command": REPORT, "background": true }).to_string(),
+            ),
+            tool_request(
+                "job_output",
+                &serde_json::json!({ "job": "job:1", "wait_seconds": 30, "until_exit": true })
+                    .to_string(),
+            ),
+            reply_with("done"),
+        ],
+        RunDecision::approve(),
+        |w| trust_of(w, false),
     );
-    // The line prints one word for each name and no value of anything, so the assertions below
-    // show nothing of the environment the child inherited from the runner.
-    let printed = printed_behind(&said, &mut turned);
+    let said = turned.bodies.get(2).cloned().expect("the job's output");
+    reported_without_the_withheld_name("a background job", &said, &mut turned);
+}
+
+/// What [`REPORT`] printed on `road`, read from the slot the result `said` names: `HOME` reached
+/// the stage and `BRAVEBOT_UNRELATED_SETTING` did not. The report carries no value, so a failure
+/// shows nothing of the environment the child inherited from the runner.
+fn reported_without_the_withheld_name(road: &str, said: &str, turned: &mut mock_model::Turned) {
+    let printed = printed_behind(said, turned);
     assert!(
         printed.contains("HOME=present"),
-        "no HOME reached the stage, so the stage was started with no environment to look in: \
-         {printed:?}"
+        "{road}: no HOME reached the stage, so the stage was started with no environment to look \
+         in: {printed:?}"
     );
     assert!(
         printed.contains("BRAVEBOT_UNRELATED_SETTING=absent"),
-        "a name the settings withhold reached a stage of an ordinary run: {printed:?}"
+        "{road}: a name the settings withhold reached a stage of an ordinary run: {printed:?}"
     );
 }
 
@@ -403,10 +428,14 @@ fn child_where_no_listed_variable_is_inherited() {
 #[test]
 #[ignore = "run as a child process by the test that prepares its environment"]
 fn child_where_the_settings_withhold_grep_options() {
+    // The driver starts this child with `BRAVEBOT_UNRELATED_SETTING` and with settings that
+    // withhold it and `GREP_OPTIONS`. A run that is not given all of that is not this child.
+    let withheld = bravebot_config::scrub::withheld();
     if !is_the_child_for("withheld", Some(GREP_OPTIONS))
-        || !bravebot_config::scrub::withheld()
+        || std::env::var("BRAVEBOT_UNRELATED_SETTING").as_deref() != Ok("1")
+        || !["GREP_OPTIONS", "BRAVEBOT_UNRELATED_SETTING"]
             .iter()
-            .any(|name| name == "GREP_OPTIONS")
+            .all(|name| withheld.iter().any(|held| held == name))
     {
         return;
     }
