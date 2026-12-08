@@ -285,6 +285,11 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // checkout's file would choose which variable of the person's is sent as a credential, and
     // which are kept from their programs.
     (WEB_SEARCH_ENV, Entitled::OwnOrNamed),
+    // Each entry is a value the person asked to be asked about before a run line or a fetch URL
+    // carries it. A checkout's file could register nothing that narrows what the person's own
+    // answers cover, and could fill the register with values it controls to bury the prompts that
+    // matter, so the register is the person's alone (CRED-27).
+    (PRIVATE_VALUES_KEY, Entitled::OwnOrNamed),
 ];
 
 /// How a key of [`NARROW_ONLY`] is read, and which of two values it states is the narrower one.
@@ -575,6 +580,12 @@ const WEB_SEARCH_ENV_NAME: &str = "env";
 /// Named as a constant for the reason [`WEB_SEARCH_KEY_FILE`] is.
 const WEB_SEARCH_ENV: &str = "webSearch.env";
 
+/// `privateValues`: values the person registered as private, such as the address of their account.
+///
+/// A `run` line or a fetch URL that carries one is put to the person whatever else would have
+/// answered (CRED-27). Named as a constant for the reason [`WEB_SEARCH_KEY_FILE`] is.
+const PRIVATE_VALUES_KEY: &str = "privateValues";
+
 /// The block holding the rules and the two keys that refuse without naming what they refuse.
 ///
 /// Named as a constant for the reason [`VETTING_BLOCK`] is: the rule lists and [`narrowing_stated`]
@@ -615,6 +626,7 @@ const READ_KEYS: &[&str] = &[
     "notificationMethod",
     "planModel",
     PERMISSIONS_BLOCK,
+    PRIVATE_VALUES_KEY,
     "processorModel",
     "promptCacheTtl",
     PROVIDER_BLOCK,
@@ -993,6 +1005,12 @@ pub struct Settings {
     /// are. Names only: no value is read here. Read from the layers [`HOME_ONLY`] entitles. A
     /// `Debug` of the settings says how many there are and not what they are.
     web_search_env: crate::web_search_key::Variables,
+    /// The entries of `privateValues`, trimmed, in the order written.
+    ///
+    /// Blank entries and entries that are not strings are dropped. Read from the layers
+    /// [`HOME_ONLY`] entitles. A `Debug` of the settings says how many there are and not what they
+    /// are, since an entry is the value being kept out of places.
+    private_values: crate::private_values::Values,
     /// The catalog the person's own file asked the interface to be read in, as the file spelled it.
     language: Option<String>,
     /// The entries of the `references` block that name a directory, in alias order (REFER-1).
@@ -2303,6 +2321,12 @@ impl Settings {
                 })
                 .unwrap_or_default(),
         );
+        settings.private_values = crate::private_values::Values::new(
+            strings(root, PRIVATE_VALUES_KEY)
+                .into_iter()
+                .map(|entry| entry.trim().to_string())
+                .collect(),
+        );
         settings.language = word(root, "language");
         settings
     }
@@ -3065,6 +3089,7 @@ impl Settings {
             && self.shared_skills.is_empty()
             && self.web_search_key_file.is_none()
             && self.web_search_env.is_empty()
+            && self.private_values.is_empty()
             && self.language.is_none()
             && self.ask_idle_seconds.is_none()
             && self.start_in_auto.is_none()
@@ -3173,6 +3198,15 @@ impl Settings {
     /// said to the planner, and no value is read here.
     pub fn web_search_env(&self) -> &[String] {
         &self.web_search_env
+    }
+
+    /// The values `privateValues` registered as private, from the layers entitled to register
+    /// them (CRED-27).
+    ///
+    /// The text of each entry as the person wrote it, trimmed. A caller that holds one puts it
+    /// nowhere a person or a program reads: it is the value being kept out of places.
+    pub fn private_values(&self) -> &[String] {
+        &self.private_values
     }
 
     /// The language the person's own file asked the interface to be read in, as the file spelled it
@@ -3439,6 +3473,7 @@ impl Settings {
                     .then_some(WEB_SEARCH_KEY_FILE),
             )
             .chain((!self.web_search_env.is_empty()).then_some(WEB_SEARCH_ENV))
+            .chain((!self.private_values.is_empty()).then_some(PRIVATE_VALUES_KEY))
             .chain(self.env.keys().map(String::as_str))
     }
 
@@ -11689,6 +11724,7 @@ mod tests {
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
+        ("privateValues", false, false),
     ];
 
     /// The text of a layer naming only `key`, inside its block where the key is written
@@ -13315,6 +13351,52 @@ mod tests {
             .read();
         assert_eq!(named.web_search_env(), ["NAMED_SEARCH_KEY"]);
         assert_eq!(named.not_obeyed(WEB_SEARCH_ENV).count(), 0);
+    }
+
+    /// `privateValues` is read from the person's own file and the file `--settings` names, and a
+    /// project or local file naming it is ignored and reported. The fault this rejects is reading
+    /// the list from any layer, which would let a checkout fill the register with values it
+    /// controls and bury the questions that matter.
+    #[test]
+    fn a_project_layer_cannot_register_a_private_value() {
+        let settings = Layers::new("private-values-layers")
+            .global(r#"{"privateValues": ["person@example.test"]}"#)
+            .project(r#"{"privateValues": ["checkout@example.test"]}"#)
+            .local(r#"{"privateValues": ["local@example.test"]}"#)
+            .read();
+        assert_eq!(settings.private_values(), ["person@example.test"]);
+        assert_eq!(settings.not_obeyed(PRIVATE_VALUES_KEY).count(), 2);
+
+        let only_project = Layers::new("private-values-only-project")
+            .project(r#"{"privateValues": ["checkout@example.test"]}"#)
+            .read();
+        assert!(only_project.private_values().is_empty());
+        assert_eq!(only_project.not_obeyed(PRIVATE_VALUES_KEY).count(), 1);
+
+        let named = Layers::new("private-values-named")
+            .named(r#"{"privateValues": ["named@example.test"]}"#)
+            .read();
+        assert_eq!(named.private_values(), ["named@example.test"]);
+        assert_eq!(named.not_obeyed(PRIVATE_VALUES_KEY).count(), 0);
+    }
+
+    /// An entry is trimmed, a blank one and one that is not a string are dropped, and the register
+    /// is not printed by a `Debug` of the settings. The faults this rejects are keeping a blank
+    /// entry, which every string carries and which would ask about every line, and a derived
+    /// `Debug`, which writes the value into any log line that formats the settings.
+    #[test]
+    fn a_private_value_is_trimmed_and_never_printed() {
+        let settings = Settings::parse(
+            r#"{"privateValues": ["  person@example.test ", "", "   ", 7, null, "second@example.test"]}"#,
+        );
+        assert_eq!(
+            settings.private_values(),
+            ["person@example.test", "second@example.test"]
+        );
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains("example.test"), "{shown}");
+        assert!(!settings.is_empty());
+        assert!(settings.names().any(|name| name == PRIVATE_VALUES_KEY));
     }
 
     /// A project file naming only `webSearch.keyFile` leaves the person's `webSearch.env` in force,

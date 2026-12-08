@@ -300,6 +300,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
+        "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
@@ -1217,6 +1218,11 @@ fn report_serving(config: &Config, ending: &mut Ending) {
                     None,
                 )
             );
+        }
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!("{}", crate::auth::no_bedrock_model());
         }
         bravebot_agent::backend::Serving::Refused { file, why } => {
             *ending = ends_on(*ending, Ending::Configuration);
@@ -2276,6 +2282,15 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
         lines.push(aligned(
             t!(doctor_settings_ignored),
             t!(doctor_settings_slash_commands_ignored, path = &path),
+            FACT,
+        ));
+    }
+    // The managed file is not one of the layers `privateValues` is read from, so it is said here
+    // for the reason above. Only the key and the file are named, never an entry (CRED-27).
+    if managed.names_private_values() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_private_values_ignored, path = &path),
             FACT,
         ));
     }
@@ -4212,6 +4227,48 @@ mod tests {
             let said = managed_layer(&Managed::at(&path)).join("\n");
             assert!(
                 !said.contains("permissions.startInAuto"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
+    /// CRED-27: a managed file that states `privateValues` decides nothing, and `doctor` says so,
+    /// names the file and the key, and does not print the value, since an administrator who wrote
+    /// it believes it binds. The key is named whatever it holds: an empty list, a list with no
+    /// usable entry and a value that is not an array are reported with no entry text. A file
+    /// without the key is not reported. Rejects: the line missing, a file that states the key but
+    /// registers nothing going unreported, and the sentence carrying a listed value.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn doctor_says_a_managed_file_naming_the_private_values_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-private-values");
+        let path = scratch.path.join("managed.json");
+        for text in [
+            r#"{"privateValues": ["hunter2-not-for-print"]}"#,
+            r#"{"privateValues": []}"#,
+            r#"{"privateValues": ["", "  ", 5, null]}"#,
+            r#"{"privateValues": "hunter2-not-for-print"}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            let line = said
+                .lines()
+                .find(|line| line.contains("privateValues"))
+                .unwrap_or_else(|| panic!("{text} was not reported: {said}"));
+            assert!(line.contains("not obeyed"), "{text}: {line}");
+            assert!(line.contains(&path.display().to_string()), "{text}: {line}");
+            assert!(!said.contains("hunter2-not-for-print"), "{said}");
+        }
+
+        for text in ["{}", r#"{"permissions": {"allow": []}}"#] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("privateValues"),
                 "{text} was reported: {said}"
             );
         }

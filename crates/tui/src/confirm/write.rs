@@ -104,11 +104,15 @@ impl Noted<WriteAnswer> {
 ///
 /// A caller that cannot hand the person an editor uses this one, and the request does not offer
 /// one where it is for such a caller ([`ask_editing`] is the other).
-pub fn ask<B: Backend>(terminal: &mut Terminal<B>, request: &WriteRequest) -> Noted<WriteAnswer> {
+pub fn ask<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &WriteRequest,
+) -> Noted<WriteAnswer> {
     ask_reading(
         terminal,
         request,
-        super::next_press,
+        || super::next_press(wheel_rows),
         crate::input::the_last_event_arrived_alone,
     )
 }
@@ -171,13 +175,14 @@ impl Asked {
 /// fails look the same.
 pub fn ask_editing<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     request: &WriteRequest,
     edit: impl FnMut(&mut Terminal<B>, &str, &str) -> Result<String, String>,
 ) -> Asked {
     ask_editing_reading(
         terminal,
         request,
-        super::next_press,
+        || super::next_press(wheel_rows),
         crate::input::the_last_event_arrived_alone,
         edit,
     )

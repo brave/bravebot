@@ -482,8 +482,8 @@ pub struct Model {
     /// else sends one, so for every other gateway it is carried and unused.
     pub output_limit: Option<u64>,
     /// Whatever `options` held, merged into the request body. Except for the key names a client
-    /// holds back (BACKEND-15) and, for `plugins` at a chat-completions gateway, the `id` of each
-    /// entry, the program reads none of it.
+    /// holds back (BACKEND-15) and, for `plugins` at a chat-completions or Responses gateway, the
+    /// `id` of each entry, the program reads none of it.
     ///
     /// Opaque on purpose: a gateway's routing controls are its own invention, and a schema
     /// enumerating them is a schema that changes when the gateway adds a field. Trusted exactly as
@@ -518,10 +518,10 @@ impl Model {
     /// nothing, so a pick made for one model does not reach another. `None` where there is nothing
     /// to add.
     ///
-    /// Nothing is reserved here: the keys come back as the person wrote them. A client skips the
-    /// ones that name a request's tools, and the chat-completions client also skips the ones that
-    /// switch on the service's own web retrieval (BACKEND-15), since only a client knows the names
-    /// its wire uses.
+    /// Nothing is reserved here: the keys come back as the person wrote them. The chat-completions
+    /// client skips the ones that name a request's tools, the Responses client skips the fields it
+    /// owns, and both skip the ones that switch on the service's own web retrieval (BACKEND-15),
+    /// since only a client knows the names its wire uses.
     pub fn request_options(
         &self,
         variant: Option<&str>,
@@ -1615,9 +1615,9 @@ impl Provider {
     ///
     /// Empty for an entry reached in the Responses protocol, where search is a tool a request has to
     /// ask for and a model's options cannot add (the fields [BACKEND-61] lists as the request's own
-    /// include its tools). The list holds ids only: over chat completions the request keys that
-    /// switch the service's search on are held back from a model's options by the client, not named
-    /// here ([BACKEND-15]). Every entry reached over chat completions has the list, whatever its
+    /// include its tools). The list holds ids only: on both routes the request keys that switch the
+    /// service's search on are held back from a model's options by the client, not named here
+    /// ([BACKEND-15]). Every entry reached over chat completions has the list, whatever its
     /// host: a proxy that relays a search model searches as OpenAI's own API does, and the entry that
     /// names the model is the person's own configuration.
     ///

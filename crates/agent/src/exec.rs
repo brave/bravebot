@@ -633,7 +633,10 @@ pub enum StartedBefore {
 }
 
 impl ExecError {
-    /// This error with `before` recorded, where it is one a program that did not start gives.
+    /// This error with `before` recorded, where it is one a program that did not start gives, or
+    /// where it is a [`SubstitutionFailure::Inside`] wrapping one. `before` is what the outer
+    /// line had started, not what the substitution's own pipeline had, since the outer line is
+    /// what reaches the planner (SANDBOX-29).
     fn started_before(self, before: StartedBefore) -> Self {
         match self {
             Self::NotStarted {
@@ -655,6 +658,13 @@ impl ExecError {
                 before,
                 network_closed,
                 entry,
+            },
+            Self::Substitution {
+                source,
+                failure: SubstitutionFailure::Inside(inner),
+            } => Self::Substitution {
+                source,
+                failure: SubstitutionFailure::Inside(Box::new(inner.started_before(before))),
             },
             other => other,
         }
@@ -766,6 +776,10 @@ impl std::error::Error for ExecError {}
 ///
 /// [`FileCapture::begin`]: bravebot_core::file_authority::FileCapture::begin
 /// [RUN-3]: ../../../docs/specs/tools/run.md
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's own arguments and the names every step of it is started without"
+)]
 pub fn run_plan_observed(
     plan: &Plan,
     cancel: &Cancel,
@@ -773,9 +787,10 @@ pub fn run_plan_observed(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     entering: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
 ) -> Result<Ran, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin, withheld);
     running.confinement = confinement;
     running.entering = Some(entering);
     running.finish(&plan.steps)
@@ -796,10 +811,11 @@ pub fn run_plan_observed_reading(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     entering: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
     reading: &mut dyn FnMut(&std::path::Path) -> Result<(), ExecError>,
 ) -> Result<Ran, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, stdin, withheld);
     running.confinement = confinement;
     running.entering = Some(entering);
     running.reading = Some(reading);
@@ -844,8 +860,9 @@ pub fn run_plan_movable(
     limit: Duration,
     scratch: Option<&std::path::Path>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
 ) -> Result<Waited, ExecError> {
-    let mut running = Running::new(&plan.directory, cancel, limit, scratch, None);
+    let mut running = Running::new(&plan.directory, cancel, limit, scratch, None, withheld);
     running.confinement = confinement;
     running.handoff = plan.steps.unrouted_pipeline().map(|_| handoff);
     let ended_well = running.run(&plan.steps)?;
@@ -920,6 +937,9 @@ struct Running<'a> {
     moved: Option<Moved>,
     /// What each step is confined to, where the session asked for it.
     confinement: Option<&'a Confinement>,
+    /// The names every step of the line is started without, worked out once for the line by its
+    /// caller, so the list the policy judged the line with is the list it runs with.
+    withheld: &'a [String],
     /// Whether a program of this line, or of a `$(...)` it read, has been started.
     started_any: bool,
 }
@@ -946,6 +966,7 @@ impl<'a> Running<'a> {
         limit: Duration,
         scratch: Option<&'a std::path::Path>,
         stdin: Option<&'a str>,
+        withheld: &'a [String],
     ) -> Self {
         Self {
             entering: None,
@@ -967,6 +988,7 @@ impl<'a> Running<'a> {
             handoff: None,
             moved: None,
             confinement: None,
+            withheld,
             started_any: false,
         }
     }
@@ -1032,7 +1054,14 @@ impl<'a> Running<'a> {
         };
         let ended_in = |words: &str| failed(SubstitutionFailure::Ended(words.to_string()));
         let remaining = self.limit.saturating_sub(self.started.elapsed());
-        let mut inner = Running::new(self.directory, self.cancel, remaining, self.scratch, None);
+        let mut inner = Running::new(
+            self.directory,
+            self.cancel,
+            remaining,
+            self.scratch,
+            None,
+            self.withheld,
+        );
         inner.raw_stdout = Some(Vec::new());
         inner.confinement = self.confinement;
         inner.entering = self.entering.take();
@@ -1143,7 +1172,9 @@ impl<'a> Running<'a> {
         // variable that is unset or withheld, or a substitution that fails, refuses the pipeline
         // with nothing of it running. The values live in `expanded` and reach `command_for` and
         // nothing else.
-        let expanded = self.expand_all(steps)?;
+        let expanded = self
+            .expand_all(steps)
+            .map_err(|error| error.started_before(self.before_this_pipeline()))?;
 
         let mut children = ForegroundChildren(Vec::with_capacity(steps.len()));
         // Nothing is typed at a program bravebot started, so a step with nothing upstream reads an
@@ -1175,8 +1206,14 @@ impl<'a> Running<'a> {
         let last = steps.len() - 1;
 
         for (index, step) in steps.iter().enumerate() {
-            let command = command_for(step, self.directory, self.scratch, &expanded[index])
-                .map_err(|error| error.started_before(self.before_stage(&children)))?;
+            let command = command_for(
+                step,
+                self.directory,
+                self.scratch,
+                &expanded[index],
+                self.withheld,
+            )
+            .map_err(|error| error.started_before(self.before_stage(&children)))?;
             // Decided before a redirection's file is opened, so a step the platform will not
             // confine is refused ahead of every effect its line has.
             let launching = crate::confine::begin(self.confinement, command, step, self.directory)
@@ -2278,6 +2315,7 @@ fn command_for(
     directory: &std::path::Path,
     scratch: Option<&std::path::Path>,
     expanded: &[(String, Secret)],
+    withheld: &[String],
 ) -> Result<Command, ExecError> {
     // Exhaustive so that a field added to `Step` stops the build here. This is where a step
     // becomes a real process, so a field this applies that no standing answer's key holds
@@ -2302,9 +2340,10 @@ fn command_for(
     //
     // Every step, not only the first, is started without this agent's own credentials. One
     // is as reachable from the middle of a pipeline as from the front, and one step spared
-    // would be the whole of the hole.
-    let withheld = bravebot_config::scrub::withheld();
-    let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
+    // would be the whole of the hole. The list is the caller's, read once for the line, so a
+    // settings file changed while it runs does not start a step with names the policy judged it
+    // without.
+    let inherits = bravebot_sandbox::programs::Inherits::Without(withheld);
     // A `started_as` with no separator was not returned by a lookup, which gives an absolute path
     // ([`Step::started_as`]). It is refused rather than left to the operating system's search of
     // `PATH` (SANDBOX-30), as a program that is not there is.
@@ -2370,6 +2409,7 @@ pub fn start_steps_within(
     directory: &std::path::Path,
     scratch: Option<&std::path::Path>,
     confinement: Option<&Confinement>,
+    withheld: &[String],
     cancel: &Cancel,
     limit: Duration,
 ) -> Result<Background, ExecError> {
@@ -2380,9 +2420,11 @@ pub fn start_steps_within(
     still_approved(steps)?;
     // Worked out before the first step starts, as in the foreground, under the caller's
     // cancellation and deadline.
-    let mut resolving = Running::new(directory, cancel, limit, scratch, None);
+    let mut resolving = Running::new(directory, cancel, limit, scratch, None, withheld);
     resolving.confinement = confinement;
-    let expanded = resolving.expand_all(steps)?;
+    let expanded = resolving
+        .expand_all(steps)
+        .map_err(|error| error.started_before(resolving.before_this_pipeline()))?;
     let mut children: Vec<Process> = Vec::with_capacity(steps.len());
     let mut upstream: Option<Handle> = None;
     let mut tail: Option<Drain> = None;
@@ -2390,7 +2432,7 @@ pub fn start_steps_within(
     let last = steps.len() - 1;
 
     for (index, step) in steps.iter().enumerate() {
-        let command = match command_for(step, directory, scratch, &expanded[index]) {
+        let command = match command_for(step, directory, scratch, &expanded[index], withheld) {
             Ok(command) => command,
             Err(error) => {
                 let before = resolving.before_stage(&children);
@@ -2452,4 +2494,79 @@ pub fn start_steps_within(
         started: Instant::now(),
         exited: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExecError, StartedBefore, SubstitutionFailure};
+
+    /// The `before` of a `NotConfined` found through zero or more `Substitution`/`Inside`
+    /// wrappers, or `None` where the shape is not that at all.
+    fn before_of_the_notconfined_within(error: &ExecError) -> Option<StartedBefore> {
+        match error {
+            ExecError::NotConfined { before, .. } => Some(*before),
+            ExecError::Substitution {
+                failure: SubstitutionFailure::Inside(inner),
+                ..
+            } => before_of_the_notconfined_within(inner),
+            _ => None,
+        }
+    }
+
+    /// SANDBOX-29: `started_before` recurses through a `Substitution`'s `Inside` cause to set the
+    /// `before` of the `NotConfined` (or `NotStarted`) it wraps, carrying the outer line's own
+    /// `before` down to it. The regression it rejects is the wrapped refusal retaining the
+    /// substitution's own `StartedBefore` instead of the outer line's: the inner error left at
+    /// whatever `before` it was given when it was made, rather than the value this call passes.
+    #[test]
+    fn started_before_recurses_through_a_substitution_to_the_notconfined_it_wraps() {
+        let not_confined = ExecError::NotConfined {
+            program: "python3".into(),
+            detail: "the network is closed for this session (run.network)".into(),
+            before: StartedBefore::Nothing,
+            network_closed: false,
+            entry: None,
+        };
+        let wrapped = ExecError::Substitution {
+            source: "python3 -c pass".into(),
+            failure: SubstitutionFailure::Inside(Box::new(not_confined)),
+        };
+
+        let after = wrapped.started_before(StartedBefore::EarlierPart);
+
+        assert_eq!(
+            before_of_the_notconfined_within(&after),
+            Some(StartedBefore::EarlierPart),
+            "{after:?}"
+        );
+    }
+
+    /// The same for a nested substitution, two `Inside` wrappers deep, so the recursion reaches a
+    /// `NotConfined` whatever its depth and not only one `Inside` down.
+    #[test]
+    fn started_before_recurses_through_a_substitution_nested_two_deep() {
+        let not_confined = ExecError::NotConfined {
+            program: "python3".into(),
+            detail: "could not be confined".into(),
+            before: StartedBefore::Nothing,
+            network_closed: false,
+            entry: None,
+        };
+        let inner_wrap = ExecError::Substitution {
+            source: "inner".into(),
+            failure: SubstitutionFailure::Inside(Box::new(not_confined)),
+        };
+        let outer_wrap = ExecError::Substitution {
+            source: "outer".into(),
+            failure: SubstitutionFailure::Inside(Box::new(inner_wrap)),
+        };
+
+        let after = outer_wrap.started_before(StartedBefore::EarlierStages);
+
+        assert_eq!(
+            before_of_the_notconfined_within(&after),
+            Some(StartedBefore::EarlierStages),
+            "{after:?}"
+        );
+    }
 }

@@ -1004,6 +1004,11 @@ export interface FetchRequest {
    * bridge, which offers no such answer.
    */
   maySession?: boolean
+  /**
+   * Whether the URL contains a value the person registered as private (CRED-27). The card says so,
+   * and `maySession` is false for it. Absent from an older bridge.
+   */
+  privateValue?: boolean
   ambient?: Ambient[]
   summary: string
 }
@@ -1299,6 +1304,12 @@ export interface RunRequest {
    * governing.
    */
   releasesPrivate: boolean
+  /**
+   * Whether the line contains a value the person registered as private (CRED-27). The card says
+   * so. The bridge offers no answer that outlasts the line, so `canBeRemembered` is false for it.
+   * Absent from an older bridge.
+   */
+  privateValue?: boolean
   /**
    * What the stages are confined to, or `null` where the turn does not confine them.
    * `shownDirectories` is `directories` spelled as `shownWrites` is. Draw it and not `directories`.
