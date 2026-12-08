@@ -46,7 +46,7 @@ Rows are **grouped under the service that answers them**, one heading per servic
 the section you are scrolling through is held on the top line. Left folds the section the cursor is in
 down to its heading and Right opens it again, and PageDown and PageUp move a screenful at a time.
 
-The list is exactly what the endpoint returns, and nothing is added to it. With no choice made,
+The list is the models the endpoint returns that can call tools, less the retired routing names, and nothing is added to it. With no choice made,
 requests name `claude-3-haiku`. The model requested is not necessarily the model used: some entries
 are weighted ensembles that resolve per request.
 
