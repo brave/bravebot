@@ -23,9 +23,9 @@ if [ $# -ne 2 ]; then
     echo "usage: $0 <ui> <downloads>" >&2
     exit 2
 fi
-ui="$(cd "$1" && pwd)"
+ui="$(realpath -- "$1")"
 mkdir -p "$2"
-downloads="$(cd "$2" && pwd)"
+downloads="$(realpath -- "$2")"
 
 version="$(sed -nE 's/^  electron@([^:(]*):$/\1/p' "$ui/pnpm-lock.yaml")"
 case "$version" in
