@@ -1782,8 +1782,17 @@ line, to stdout as each of these happens, in the order they happen:
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
   an object of that request's own `input` (the prompt it sent, the cache read and written figures
-  included), `output`, `cache_read` and `cache_written`, and `delegate_depth` where a delegate made
-  the request (1 for one the turn spawned); `tokens` stays the cumulative counts. A request that
+  included), `output`, `cache_read` and `cache_written`, `delegate_depth` where a delegate made
+  the request (1 for one the turn spawned), and `since_previous_request_ms` for every request but
+  the first of the turn; `tokens` stays the cumulative counts. `since_previous_request_ms` is the
+  whole milliseconds from the end of the latest earlier request of the turn, a delegate's included
+  because the turn and its delegates share one prompt cache, to the start of this one. It is 0
+  where the two overlapped, it is left out for the turn's first request and not written as 0, and it
+  is not the gap between two turns of a run given `--input-format lines`, whose first request has
+  none. The driver measures it from its own clock at the moments each request starts and ends, so
+  nothing a model wrote reaches it and nothing a request does depends on it. A request that failed,
+  and a request with no clock reading, reports no value and does not move the latest request end
+  that the next request is measured from. A request that
   leaves the cumulative counts unchanged, such as all-zero usage from a backend that reports none,
   produces no usage event, so the requests the stream holds are the ones that moved the totals.
 
@@ -1812,6 +1821,8 @@ would otherwise receive several lines it never expected.
 `verified-by: bravebot_cli::running::a_stream_writes_each_event_as_it_happens_and_ends_on_the_result_object`
 `verified-by: bravebot_cli::progress::each_request_usage_event_carries_that_requests_own_figures_and_not_the_cumulative_ones`
 `verified-by: bravebot_agent::turn::each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figures`
+`verified-by: bravebot_agent::shared::a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate`
+`verified-by: bravebot_agent::shared::the_outermost_handles_request_reading_is_the_one_that_reaches_the_reporter`
 `verified-by: bravebot_cli::running::a_streamed_run_that_stops_before_the_turn_writes_only_the_result_object`
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`

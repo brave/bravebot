@@ -4488,6 +4488,7 @@ where
             delegates,
             waits,
             &request,
+            interval,
             &mut completion,
         )? {
             round_steps::AfterReply::Continue => continue,

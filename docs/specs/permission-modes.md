@@ -617,9 +617,9 @@ would be granted ([SANDBOX-28](sandboxing.md#SANDBOX-28)), and a `checker` or `w
 restriction it was started with: its kind (a `reader` holds no `run` and writes nothing), a `tools:`
 line (a call to a tool the line leaves out is refused at dispatch with a text that names the tool
 and says the kind may not call it ([DELEGATE-35](delegation.md#DELEGATE-35),
-[DELEGATE-19](delegation.md#DELEGATE-19)); `write_file` and `edit_file`, left out of the line
-where the delegate holds file-write, are answered `error: no such tool '<name>'` instead, as the
-known cost of [DELEGATE-35](delegation.md#DELEGATE-35) says), a `writes:` limit
+[DELEGATE-19](delegation.md#DELEGATE-19)); that holds for `write_file` and `edit_file` too where the
+delegate holds file-write, while a kind that holds none is told it writes nothing
+([DELEGATE-31](delegation.md#DELEGATE-31))), a `writes:` limit
 ([DELEGATE-28](delegation.md#DELEGATE-28)) that refuses a file its patterns do
 not cover wherever the file is, a checkout that keeps it out of the working directory and every other
 checkout ([CHECKOUT-7](checkouts.md#CHECKOUT-7)), the sandbox mode, and any `denyRead`, `denyWrite` or

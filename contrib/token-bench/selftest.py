@@ -1209,17 +1209,21 @@ def selftest():
 
     # A `--json-stream` run writes a `usage` event per request before the result object. Each
     # event's `request` is that request's own figures, in order, with `delegate_depth` where a
-    # delegate made it. Events without `request` leave the detail None.
+    # delegate made it and `since_previous_request_ms` for every request but the first. Events
+    # without `request` leave the detail None.
     stream = "\n".join([
         json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
                                                   "cache_written": 900}}),
         json.dumps({"event": "usage", "request": {"input": 20, "output": 7, "cache_read": 900,
-                                                  "cache_written": 100, "delegate_depth": 1}}),
+                                                  "cache_written": 100, "delegate_depth": 1,
+                                                  "since_previous_request_ms": 2500}}),
         BRAVEBOT_SAMPLE])
     brave, _ = bench.parse_bravebot(stream)
     assert brave.requests_detail == [
-        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "delegate_depth": None},
-        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "delegate_depth": 1},
+        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "delegate_depth": None,
+         "since_previous_request_ms": None},
+        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "delegate_depth": 1,
+         "since_previous_request_ms": 2500},
     ], brave.requests_detail
     bare = "\n".join([json.dumps({"event": "usage", "total": 1}), BRAVEBOT_SAMPLE])
     assert bench.parse_bravebot(bare)[0].requests_detail is None

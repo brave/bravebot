@@ -6385,13 +6385,16 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established. A request does not record the time since the previous one,
-  and nothing a request does depends on it. A request's own cache read and write figures are in the
-  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
+  from one that was never established. A request records the time since the previous request of
+  its turn, a delegate's included, and nothing a request does depends on it. The first request of a
+  turn has none, so the gap between two turns is not recorded. A failed request, and a request with
+  no clock reading, records no value and does not move the latest request end. A request's own cache read and write
+  figures and that time are in the `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
 
   The tools entry can miss inside its lifetime for a reason that is not found. The usage event
-  holds each request's own read and write, so the request that missed is found, and no field
-  records the time since the previous request.
+  holds each request's own read and write and the time since the previous request, so the request
+  that missed is found and whether it came after more than the lifetime is read from the stream.
+  The reason for a miss inside the lifetime is still not found.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

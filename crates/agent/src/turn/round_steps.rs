@@ -635,6 +635,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     delegates: &mut Vec<Working<'_>>,
     waits: &mut crate::timing::DelegateWait,
     request: &ChatRequest,
+    interval: crate::timing::Interval,
     completion: &mut Completion,
 ) -> Result<AfterReply, TurnError> {
     let Inputs { task, cancel, .. } = inputs;
@@ -651,6 +652,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         crate::report::Request {
             usage: completion.usage,
             from: None,
+            interval: Some(interval),
+            since_previous_request_ms: None,
         },
         crate::outcome::Spent {
             timing: state.spent.finish(&state.account),

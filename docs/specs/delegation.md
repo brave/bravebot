@@ -190,7 +190,9 @@ is not scanned for credentials, no change is displayed, nobody is asked and no g
 same holds for a worker or a definition whose held set leaves writing out
 ([DELEGATE-5](#DELEGATE-5)). The refusal says that this kind of delegate writes nothing and that
 its content belongs in its report to the run that started it, and tells it not to retry. It names
-no capability.
+no capability. A worker whose held set includes writing but whose `tools:` line leaves the tool out
+is not refused by this clause: it is refused as any tool outside the line is, with one
+`delegate_tools` denial and no question ([DELEGATE-35](#DELEGATE-35)).
 
 The trail records the refusal once, as a denial under the capability principle, in the place the
 refusals of a write in a mode that refuses writes and in a read-only sandbox are recorded: before
@@ -210,6 +212,7 @@ the run ([DELEGATE-4](#DELEGATE-4)). It reads nothing the run met, so no decisio
 untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 
 `verified-by: bravebot_agent::turn::a_reader_or_checker_delegate_naming_a_write_tool_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`
 
 `the_main_session_and_an_addressed_worker_still_write_after_the_capability_check` and
 `a_delegates_write_is_approved_on_its_own` in `crates/agent/tests/turn.rs` are the controls for a
@@ -1154,6 +1157,11 @@ task, so a compaction that sends the task again sends the kind, the body, the li
 checkout sentence too ([COMPACT-19](compaction.md#COMPACT-19)). The working directory line of the
 system prompt says that the first message names the checkout, and does not give the path.
 
+A delegate run with no inherited system prompt is given a fallback system prompt built by
+`prompt_for_beside` in `crates/agent/src/delegate.rs`. That fallback keeps its own order and is not
+the order above. The order above is the one a delegate that inherits its parent's system prompt is
+sent, and `brief_for` builds it.
+
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
 may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
 or removed from a list to make two lists alike, and a nested delegate or a delegate of another
@@ -1181,13 +1189,16 @@ does.
 workspace is a checkout, the definition's `tools:` line, the command line's tool limit
 (`bravebot_core::tool_set::allows(name)`) and the tool name. All but the name are
 fixed by the driver before the run, and the name selects a row and is compared with constants
-only. It reads no path, no argument and no result.
+only. It reads no path, no argument and no result. For `write_file` and `edit_file` it also reads
+whether the held capability set contains the file-write capability, which is a driver-held input
+fixed at approval ([DELEGATE-4](#DELEGATE-4)) and not a byte any file, page or model wrote.
 
 **Review against the rule.** Under the four shapes of
 `docs/development/reviewing-for-the-rule.md`:
 
 1. No branch on untrusted bytes. No `if` or `match` condition in the check derives from a byte a
-   file, a page or a model wrote. The inputs are the ones listed above.
+   file, a page or a model wrote. The inputs are the ones listed above, and the file-write
+   capability the check reads for the two write tools is a driver-held input among them.
 2. The same branch is not moved into the kernel. The check sits beside the existing unknown-name
    and [DELEGATE-31](#DELEGATE-31) arms and takes the same driver inputs, so it relocates no
    decision.
@@ -1236,15 +1247,19 @@ planner request holds the messages of the one before it unchanged and adds to th
 `each_planner_request_of_a_goal_run_extends_the_one_before_it` pins this on the gateway stand-in, and
 it does not measure the tokens a bench scenario writes.
 
-**Known cost.** The dispatch refusal skips `write_file` and `edit_file`, which keep the
-[DELEGATE-31](#DELEGATE-31) refusal. Where a definition's `tools:` line leaves one of them out and
-the delegate holds file-write, the call is refused by the arm that answers a name outside the
-line, with `error: no such tool '<name>'` and not the text above, and nothing is written. That arm
-calls no policy method, so it records no `delegate_tools` denial.
+**The write tools.** The dispatch refusal skips `write_file` and `edit_file` only for a delegate that
+holds no file-write capability. Those two keep the [DELEGATE-31](#DELEGATE-31) refusal there, which
+says that kind of delegate writes nothing and records its own denial. A delegate that holds
+file-write and whose definition's `tools:` line leaves one of them out is refused by the dispatch
+refusal above, with the same text as any other tool outside the line, one `delegate_tools` denial
+and no question, and nothing is written.
 
 **What is not measured.** The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) holds each
-request's own cache read and write, and `contrib/token-bench/bench.py` keeps them in a row's
-`requests_detail` where its stdout holds the events. A
+request's own cache read and write and the time since the previous request, and
+`contrib/token-bench/bench.py` keeps them in a row's
+`requests_detail` where its stdout holds the events. The time is read across the parent and its
+delegates, since they share one cache, so a delegate's miss after a long parent request is told from
+one inside the lifetime. A
 delegate's first request starts with the parent's bytes, and its cache write is told from the
 parent's by the byte-count test
 `a_delegates_first_request_starts_with_its_parents_tools_and_system_message` and by the `request`

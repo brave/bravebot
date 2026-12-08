@@ -2154,6 +2154,19 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
         (33_000, 33_010),
         "the running total no longer holds the sum"
     );
+    // Measured by the driver between the two requests of this turn: the first has none, the second
+    // started after the first ended, and the whole turn is far shorter than a minute.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(since[0], None, "the first request has no earlier one");
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the second request was not given the time since the first: {since:?}"
+    );
 }
 
 /// DELEGATE-35, CLI-24. A model request a delegate makes reaches the turn's reporter named for that
@@ -75760,11 +75773,14 @@ fn a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_bl
 /// cannot displace them.
 ///
 /// Rejects: the brief written into the system message, which ends the prefix the delegate shares
-/// with its parent; the brief put after the task; the limits put before the body or memory.
+/// with its parent; the brief put after the task; the limits put before the body or memory; the
+/// cannot-fetch or not-the-addressed-role sentence moved out of the place DELEGATE-5 and
+/// DELEGATE-35 give it (after the budget sentence, before the body).
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 #[expect(clippy::string_slice, reason = "the offset is where find matched")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let scratch = Scratch::new("delegate-brief-order");
     let home = Scratch::new("delegate-brief-order-home");
@@ -75837,6 +75853,7 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let kind = at("You are a delegated agent");
     let delegating = at("You can hand parts of the task");
     let budget = at("Your tokens are bounded too");
+    let fetch = at("You cannot fetch a URL");
     let role = at("not the agent of any definition, skill or role");
     let body = at("READ-THE-NOTES-BODY");
     let memory = at("keeps its memory in");
@@ -75851,6 +75868,11 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
             && limits < cannot_call,
         "the brief is not in the order kind, may-delegate, budget, body, memory, limits, tools it \
          cannot call: {brief}"
+    );
+    assert!(
+        budget < fetch && fetch < role && role < body,
+        "the brief is not in the order budget, cannot-fetch-a-URL, not-the-addressed-role, body \
+         (DELEGATE-5, DELEGATE-35): {brief}"
     );
     assert!(
         role < cannot_call,

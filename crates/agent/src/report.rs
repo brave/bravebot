@@ -1094,6 +1094,18 @@ pub struct Request {
     /// The delegate that made the request. `None` where the turn's own handle reports it: a
     /// delegate's handle names itself as the report passes through it.
     pub from: Option<DelegateId>,
+    /// When the request was asked and when its reply was complete, on the driver's clock, retries
+    /// included. `None` where the caller kept no clock. The turn's shared handle reads it to settle
+    /// [`Request::since_previous_request_ms`] and nothing else does.
+    pub interval: Option<crate::timing::Interval>,
+    /// Whole milliseconds from the end of the latest earlier request of this turn, a delegate's
+    /// included, to the start of this one, held at zero where the two overlapped. `None` for the
+    /// first request, which has no earlier one to measure from. Set by the turn's shared handle
+    /// and `None` as a request leaves the round that made it.
+    ///
+    /// Read from the driver's own clock between two requests and from nothing a model wrote, so it
+    /// is a count and not content.
+    pub since_previous_request_ms: Option<u64>,
 }
 
 impl Request {
