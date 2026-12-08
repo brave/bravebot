@@ -285,7 +285,10 @@ async function main() {
     overwrite: true,
     prune: true,
     asar: true,
-    download: { checksums: electronChecksums() },
+    // Electron's installer caches the zips where electron_config_cache says. Packaging looks there
+    // too, so that it can use zips downloaded before it ran. XDG_CACHE_HOME would not do, because
+    // `@electron/get` ignores it on macOS.
+    download: { checksums: electronChecksums(), cacheRoot: process.env.electron_config_cache },
     extraResource: [profile.agent, profile.files, ...(platform === 'darwin' ? ['build/Assets.car'] : [])],
     // What not to carry. `target` is the Rust build directory and is gigabytes of object
     // files; `src` and `crates` are sources whose output is already in `out/`. Leaving any of
