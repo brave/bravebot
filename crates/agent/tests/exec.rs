@@ -3823,6 +3823,60 @@ fn an_expanded_substitution_reaches_the_spawned_program_with_trailing_newlines_t
     assert_eq!(run_expanding(&plan).expect("the line runs").stdout, "17");
 }
 
+/// RUN-12 and CMDLINE-8: a `$(...)` in a step's assignment runs under the same list as the line,
+/// the one its caller gave, and not one read again from the settings for the substitution. The
+/// substitution prints what it was started with into the outer step's variable, so the outer step
+/// shows whether the nested one held `BRAVEBOT_ONLY_THE_CALLERS` back and kept the settings'
+/// `ACME_GATEWAY_TOKEN`. Rejects a nested runner that works its list out for itself.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_substitution_is_started_without_the_names_its_caller_gave_for_the_line() {
+    let scratch = Scratch::new("withheld-given-for-a-substitution");
+    let _guard = with_a_gateway_token_and(&scratch, &[("BRAVEBOT_ONLY_THE_CALLERS", Some("held"))]);
+    let print = script(&scratch.path, "print.sh", PRINT_VARIABLE);
+    let report = script(
+        &scratch.path,
+        "report.sh",
+        "#!/bin/sh\nprintf 'callers=%s gateway=%s' \"${BRAVEBOT_ONLY_THE_CALLERS-absent}\" \"${ACME_GATEWAY_TOKEN-absent}\"\n",
+    );
+    assert!(
+        bravebot_config::scrub::withheld()
+            .iter()
+            .any(|name| name == "ACME_GATEWAY_TOKEN"),
+        "the settings do not withhold the gateway's token, so the list given differs in nothing"
+    );
+    let plan = plan_of(
+        &scratch.path,
+        vec![expanding(
+            &print,
+            &["BRAVEBOT_TEST_TARGET"],
+            vec![expansion(
+                "BRAVEBOT_TEST_TARGET",
+                vec![substitution("report", expanding(&report, &[], Vec::new()))],
+            )],
+        )],
+    );
+    let given = vec!["BRAVEBOT_ONLY_THE_CALLERS".to_string()];
+    let ran = past_text_file_busy(|| {
+        exec::run_plan_observed(
+            &plan,
+            &Cancel::new(),
+            exec::LIMIT,
+            None,
+            None,
+            None,
+            &given,
+            &mut |_| Ok(()),
+        )
+    })
+    .expect("it runs");
+    assert_eq!(
+        ran.stdout, "callers=absent gateway=a-live-gateway-token",
+        "the substitution was not started without exactly the line's list"
+    );
+}
+
 /// A background start has its own path to the spawn, separate from the foreground run. If only the
 /// foreground resolved assignments, a job started with `background` would get no value, or the
 /// literal `$NAME`, and nothing else in the foreground tests would notice.

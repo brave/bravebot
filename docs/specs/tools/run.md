@@ -1009,6 +1009,7 @@ as their own terminal does, and nothing else about it is gated either.
 `verified-by: bravebot_agent::exec::this_agents_own_credentials_do_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::exec::no_stage_of_a_pipeline_sees_this_agents_credentials`
 `verified-by: bravebot_agent::exec::every_step_is_started_without_the_names_its_caller_gave_for_the_line`
+`verified-by: bravebot_agent::exec::a_substitution_is_started_without_the_names_its_caller_gave_for_the_line`
 `verified-by: bravebot_agent::exec::the_users_own_environment_still_reaches_a_program`
 `verified-by: bravebot_agent::exec::the_plumbing_a_program_needs_is_still_inherited`
 `verified-by: bravebot_agent::exec::the_filtering_can_be_switched_off_by_its_documented_spelling_only`
