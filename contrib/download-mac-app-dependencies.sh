@@ -1,7 +1,8 @@
 #!/bin/sh
 # The release build treats bravebot's code as untrusted. It therefore
 #
-#  1. downloads the dependencies with network, without running any of their code, and then
+#  1. downloads the dependencies with network, running none of their code but Electron's installer,
+#     and then
 #  2. runs bravebot's build code without network, in an isolated environment.
 #
 # This script performs step 1 for the Mac app, which `make app-tars` builds. It must not run any
@@ -59,7 +60,9 @@ cp "$ui/package.json" "$ui/pnpm-lock.yaml" "$ui/pnpm-workspace.yaml" "$work/"
 #
 # We name the package here, at the version the lockfile gives it, instead of installing it from the
 # lockfile. That way the install.js that runs is Electron's, and not that of whatever package the
-# lockfile calls `electron`.
+# lockfile calls `electron`. npm resolves the packages install.js uses from their version ranges,
+# not from the lockfile. We accept that because the packager later checks each zip against the
+# hashes in the electron package that the lockfile pins.
 #
 # install.js does nothing if it has already unpacked a Mac runtime, and both architectures unpack to
 # the same path. So each architecture is installed into its own directory, $work/electron-<arch>.
