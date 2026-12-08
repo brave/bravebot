@@ -191,6 +191,15 @@ Front matter, then numbered clauses. Everything outside a clause is commentary a
   then takes from what was released. A count rather than a line number, so moving a call inside a
   file changes nothing, while adding or removing one is an edit to this spec that a reviewer
   sees. `make check-spec` prints the number it found, which is the number to record.
+  An entry that says `field: yes` guards a field of a struct instead of a method, as `Policy::fetch_hop`
+  does. It has to pin `sites:`, and a `struct` of the qualifier has to declare the field, or the entry
+  fails as missing. The count is of `.field` accesses that are not calls, in every file under `crates/`
+  whether or not it spells the struct, and of struct patterns of the type or `Self` that bind the field
+  (`let Type { field, .. } = value`, a `match` arm, a `for` loop pattern, a pattern nested in
+  another): a read, a write, a clear, a clone and a binding each count once, and
+  the declaration and a struct literal do not. A function added that reads
+  the field raises its file's count, so `make check-spec` fails until the spec records it. `field: yes`
+  and `every-spelling: yes` do not combine.
   Within one spec, either every entry pins its sites or none does: an unpinned entry beside pinned
   ones reads as though it were checked too.
 - **`documented-by`** names the pages under `docs/website/docs/` that describe this spec to somebody

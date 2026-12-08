@@ -16486,7 +16486,16 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
             Ok(landed) => landed,
             Err(e) => return file_tool_problem(policy, "lsp", "path", &e, &named),
         };
-        (named, Some(landed))
+        // The server is given the landing as text, and the lossy rendering of a name that is not
+        // UTF-8 is the name of a different file (PATH-003), so such a landing is refused here
+        // and no server is asked about its lookalike.
+        let Some(text) = landed.to_str().map(str::to_owned) else {
+            return Produced::problem(format!(
+                "refused: {named} leads to a file whose name is not text, so a language server \
+                 cannot be asked about it."
+            ));
+        };
+        (named, Some((landed, text)))
     } else {
         (String::new(), None)
     };
@@ -16509,11 +16518,9 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
     // The server is given the path it can open, which is the one the workspace resolved. What the
     // planner is shown is rendered back against the root by the lsp module.
     let root = servers.root().to_path_buf();
-    let file = landed.unwrap_or_else(|| root.join(&relative));
-    let absolute = if relative.is_empty() {
-        String::new()
-    } else {
-        file.to_string_lossy().into_owned()
+    let (file, absolute) = match landed {
+        Some(landed) => landed,
+        None => (root.join(&relative), String::new()),
     };
 
     // A file that is not there has nothing to check, and the person should not be asked to start a
@@ -16540,7 +16547,20 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
         Ok(answer) => answer,
         // LSP-6: every one of these says which failure it was, and none of them reads as a
         // statement about the code. A planner told "no references" deletes a function.
-        Err(error) => return Produced::problem(format!("refused: {error}")),
+        // The sentence is the driver's own words, so it names the path as the planner typed it.
+        // The server was given the landing of a link, which is a name whoever made the link chose
+        // (LABEL-3, LABEL-8). The only error that carries a file's path is `NoServerFor`, and it
+        // is built again from `relative`. No other variant holds one, so no error text is searched.
+        Err(error) => {
+            let said = match error {
+                bravebot_lsp::LspError::NoServerFor { .. } => bravebot_lsp::LspError::NoServerFor {
+                    path: relative.clone(),
+                }
+                .to_string(),
+                other => other.to_string(),
+            };
+            return Produced::problem(format!("refused: {said}"));
+        }
     };
 
     let answer = crate::lsp::without_denied(answer, &root, tools.workspace, policy);
