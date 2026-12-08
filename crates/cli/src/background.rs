@@ -1863,15 +1863,20 @@ mod the_reply_answer {
     #[test]
     fn a_session_that_takes_the_reply_and_stays_silent_fails_at_the_deadline_and_says_so() {
         let (client, mut session) = UnixStream::pair().expect("a pair");
+        session
+            .set_read_timeout(Some(WATCHDOG))
+            .expect("a bound on the read");
         let started = Instant::now();
         let heard = replied_on_a_thread(client, Duration::from_millis(300));
-        let mut asked = [0u8; 64];
-        let read = session.read(&mut asked).expect("the request");
+        // The watchdog result comes first, so a reply that never wrote fails here and the read of
+        // the request below is not left waiting for bytes that were never sent.
         let (told, ended) = heard.expect("the reply ended with no answer from the peer");
+        let mut asked = [0u8; 19];
+        session.read_exact(&mut asked).expect("the request");
         drop(session);
         let told = told.expect_err("no answer is a failed reply");
         let took = ended.duration_since(started);
-        assert_eq!(&asked[..read], b"secret\nreply\nhello\n");
+        assert_eq!(&asked, b"secret\nreply\nhello\n");
         assert_eq!(told, not_answered());
         assert!(told.contains("build"), "{told}");
         assert_ne!(told, not_sent());
@@ -1990,10 +1995,13 @@ mod the_reply_answer {
         let (client, mut session) = UnixStream::pair().expect("a pair");
         // As the host does: read the request, write the word and drop the stream.
         let host = std::thread::spawn(move || {
-            let mut asked = [0u8; 64];
-            let read = session.read(&mut asked).expect("the request");
+            session
+                .set_read_timeout(Some(WATCHDOG))
+                .expect("a bound on the read");
+            let mut asked = [0u8; 19];
+            session.read_exact(&mut asked).expect("the request");
             std::io::Write::write_all(&mut session, b"ok\n").expect("the answer");
-            asked[..read].to_vec()
+            asked.to_vec()
         });
         let told = reply_over(client, "secret", "hello", "build", "3f2a9c1e", LONG);
         assert_eq!(

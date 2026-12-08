@@ -440,14 +440,13 @@ input and is not a line a person typed.
 A reply never answers a held prompt, including a question the planner asked.
 
 `bravebot reply` waits for the process to answer `ok`, `working`, `needs-input` or `stopping`
-([BG-13](#BG-13)), and the wait ends at one fixed deadline of ten seconds (`REPLY_ANSWER_WITHIN`),
+([BG-13](#BG-13)), and the wait ends at one fixed deadline of ten seconds,
 counted from just before the request is written. The write of the request is not bounded, as the
 write of the first line of an attachment is not ([BG-9](#BG-9)). The deadline covers the whole read
 of the answer's first line, so a process that sends bytes and never ends the line is cut off at the
 same time as one that sends nothing, and each byte received leaves the deadline where it was. The
-read is the one `bravebot attach` makes, `host::line_before`'s, taken through
-`host::last_line_before`. It reads the socket without waiting, pausing for at most ten
-milliseconds between reads, so a terminal that was suspended and resumed after the deadline makes
+read is the one `bravebot attach` makes. It reads the socket without waiting, pausing for at most
+ten milliseconds between reads, so a terminal that was suspended and resumed after the deadline makes
 no read that waits. There are three outcomes:
 
 - The deadline passes. `reply` closes the connection and fails with a sentence that names the

@@ -182,7 +182,7 @@ roster gains no field for a message and nothing about one.
 The call answers that the message was queued in the receiver's process. It does not say the receiver
 has read it.
 
-The answer to a delivery is read under one deadline, `PATIENCE` (five seconds), counted from just
+The answer to a delivery is read under one deadline of five seconds, counted from just
 before the message is written, and the deadline covers the whole first line of the answer. A process
 that sends bytes and never ends the line is cut off at the same time as one that sends nothing. The
 read is the one `bravebot attach` and `bravebot reply` make ([BG-9](background-sessions.md#BG-9),
@@ -190,7 +190,7 @@ read is the one `bravebot attach` and `bravebot reply` make ([BG-9](background-s
 refusal of that change by a process that answered and closed cannot turn a queued message into one
 that was not reached. A process that stays silent, one that trickles bytes without ending the line,
 one that closes with no whole line, and a socket that cannot be made to read without waiting or to
-write within the five seconds are each `not reached` (`Delivery::Unreached`). A socket that cannot
+write within the five seconds are each `not reached`. A socket that cannot
 be made to read without waiting is not read, and one whose write wait cannot be set is not written
 to. The sender is told the process did not answer and that it is not known whether the message was
 queued.

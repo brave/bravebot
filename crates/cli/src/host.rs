@@ -3038,11 +3038,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(roster_root(&roster));
     }
 
-    /// A stream that answers `ok` and can be made to return at once only where `polling_allowed`,
-    /// and counts the reads made of it.
+    /// A stream that answers `ok`, can be made to return at once only where `polling_allowed`, can
+    /// be put back to waiting only where `waiting_allowed`, and counts the reads made of it.
     #[cfg(unix)]
     struct Answering {
         polling_allowed: bool,
+        waiting_allowed: bool,
         reads: std::rc::Rc<std::cell::Cell<usize>>,
         answer: std::io::Cursor<&'static [u8]>,
     }
@@ -3072,8 +3073,8 @@ mod tests {
             Ok(())
         }
 
-        fn set_polling(&self, _: bool) -> std::io::Result<()> {
-            if self.polling_allowed {
+        fn set_polling(&self, polling: bool) -> std::io::Result<()> {
+            if (polling && self.polling_allowed) || (!polling && self.waiting_allowed) {
                 Ok(())
             } else {
                 Err(std::io::ErrorKind::InvalidInput.into())
@@ -3083,18 +3084,24 @@ mod tests {
 
     /// MSG-5: a stream that cannot be made to return at once is not read, and the delivery is not
     /// reached, though the process had its `ok` ready. The same stream, with the mode allowed, is
-    /// read and the message is queued.
+    /// read and the message is queued, including where the stream then refuses to be put back to
+    /// waiting, which does not undo an `ok` that was read.
     ///
-    /// It rejects ignoring the refusal, which reads the stream with no bound.
+    /// It rejects ignoring the refusal to return at once, which reads the stream with no bound, and
+    /// reading the answer through the reader that restores the mode, which turns the refusal to
+    /// restore it into a delivery that was not reached.
     #[cfg(unix)]
     #[test]
     fn a_stream_that_cannot_be_made_to_return_at_once_is_not_read_and_is_not_reached() {
-        for (polling_allowed, reads, delivery) in
-            [(false, 0, Delivery::Unreached), (true, 1, Delivery::Queued)]
-        {
+        for (polling_allowed, waiting_allowed, reads, delivery) in [
+            (false, false, 0, Delivery::Unreached),
+            (true, true, 1, Delivery::Queued),
+            (true, false, 1, Delivery::Queued),
+        ] {
             let seen = std::rc::Rc::new(std::cell::Cell::new(0));
             let stream = Answering {
                 polling_allowed,
+                waiting_allowed,
                 reads: std::rc::Rc::clone(&seen),
                 answer: std::io::Cursor::new(b"ok\n"),
             };
@@ -3106,8 +3113,10 @@ mod tests {
                 "hi",
                 Duration::from_secs(20),
             );
-            assert_eq!(offered, delivery, "polling allowed: {polling_allowed}");
-            assert_eq!(seen.get(), reads, "polling allowed: {polling_allowed}");
+            let case =
+                format!("polling allowed: {polling_allowed}, waiting allowed: {waiting_allowed}");
+            assert_eq!(offered, delivery, "{case}");
+            assert_eq!(seen.get(), reads, "{case}");
         }
     }
 }
