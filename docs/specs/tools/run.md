@@ -322,6 +322,13 @@ part of the line made is written through as the name itself would be.
 `verified-by: bravebot_agent::turn::a_redirection_an_earlier_part_linked_to_a_protected_file_is_refused_when_opened`
 `verified-by: bravebot_agent::turn::bypassing_writes_through_a_link_an_earlier_part_made_to_a_protected_file`
 
+A line whose compiled arguments, environment assignments, program word or written line carry a value the
+person registered as private is asked about as well, whatever any of the five answers says, and the trust of
+the directory does not answer it ([CRED-27](../credential-protection.md#CRED-27)). A line that carries no
+registered value is answered by the five answers above alone.
+
+`verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_though_the_directory_is_trusted`
+
 A line this answer lets through starts with the network closed for that line, whatever the session's
 setting: the answer was given about a line the sandbox holds, and a stage with the network open is not held
 ([SANDBOX-20](../sandboxing.md#SANDBOX-20)). Under a closed session that is what every stage already had. Under

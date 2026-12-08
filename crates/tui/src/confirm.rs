@@ -602,6 +602,7 @@ mod tests {
     /// of the metadata service's address.
     pub(super) fn a_metadata_fetch_behind_a_long_userinfo() -> FetchRequest {
         FetchRequest {
+            private_value: false,
             url: format!(
                 "http://docs.example.invalid{}@169.254.169.254/latest/meta-data/",
                 "a".repeat(1_500)

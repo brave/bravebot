@@ -161,6 +161,10 @@ mutation: Plan::can_be_remembered_as lets a line into a protected path be rememb
 file: crates/core/src/command.rs
 replace: self.can_be_remembered() && !scopes && !unconfined && !protected => self.can_be_remembered() && !scopes && !unconfined
 
+mutation: run_reason lets a line carrying a registered private value through to a standing answer
+file: crates/core/src/policy.rs
+replace: if facts.private_value { => if false {
+
 mutation: run_reason lets private input through to a standing answer
 file: crates/core/src/policy.rs
 replace: if facts.releases_private { => if false {
@@ -621,6 +625,10 @@ replace: let ruled = FetchReason::Ruled(ruling); => let ruled = FetchReason::Rul
 mutation: fetch_reason answers a kept host while the context is private
 file: crates/core/src/policy.rs
 replace: return FetchReason::KeptButPrivate; => return FetchReason::KeptForTheSession;
+
+mutation: fetch_reason lets a URL carrying a registered private value through to a rule
+file: crates/core/src/policy.rs
+replace: return FetchReason::PrivateValue; => let _unused = ();
 
 mutation: fetch_reason answers a host nobody kept as kept
 file: crates/core/src/policy.rs
@@ -1217,3 +1225,19 @@ replace: return Some((host_end, None)); => return None;
 mutation: split_at_port refuses an authority with a valid written port
 file: crates/core/src/url.rs
 replace: Some((host_end, Some(port))) => None
+
+mutation: is_http_bytes admits a URL whose eighth byte is not a slash, so https:/x is sent
+file: crates/core/src/url.rs
+replace: && url[7] == b'/'; => && true;
+
+mutation: is_http_bytes refuses http:// and admits only https://
+file: crates/core/src/url.rs
+replace: tls || plain => tls
+
+mutation: carried ignores a registered value in the text as written and reads only the decoded spans
+file: crates/core/src/private_values.rs
+replace: raw || any_hit(spans) => any_hit(spans)
+
+mutation: any_hit never finds a span that carries a registered value
+file: crates/core/src/private_values.rs
+replace: if hits[at] { => if false {

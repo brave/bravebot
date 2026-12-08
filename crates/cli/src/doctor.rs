@@ -300,6 +300,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
+        "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),

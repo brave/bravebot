@@ -799,6 +799,7 @@ fn a_watch(
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_approved_fetch_tells_the_scope_watch_before_the_yes_is_acted_on() {
     let fetch = || bravebot_agent::confirm::FetchRequest {
+        private_value: false,
         url: "https://example.com/".into(),
         host: "example.com".into(),
         redirected_from: None,
@@ -884,6 +885,7 @@ fn a_window_answer_for_the_session_keeps_the_host_and_a_redirect_answer_keeps_no
         let mut confirmer = turn.confirmer.take().expect("the confirmer is free");
         // No redirect either way, so the flag is the whole of what decides.
         let request = bravebot_agent::confirm::FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".into(),
             host: "docs.example.com".into(),
             redirected_from: None,
@@ -1120,6 +1122,7 @@ fn a_redirected_fetch_is_refused_unasked_where_only_a_device_could_answer_it() {
             .expect("the confirmer is free")
             .answered_locally_by(Some(locally));
         let fetch = bravebot_agent::confirm::FetchRequest {
+            private_value: false,
             url: "https://elsewhere.example/".into(),
             host: "elsewhere.example".into(),
             redirected_from: redirected.clone(),

@@ -12281,6 +12281,7 @@ fn consult_about_a_run<S: Sink>(
     protected: bool,
 ) -> crate::confirm::Classified {
     if unconfined
+        || policy.names_a_private_value(plan)
         || profile_of(confinement, plan) != Profile::Holding
         || tools.permission_mode.get() != crate::PermissionMode::Auto
     {
@@ -12328,7 +12329,9 @@ fn consult_about_a_fetch<S: Sink>(
     url: &str,
     host: &str,
 ) -> crate::confirm::Classified {
-    if tools.permission_mode.get() != crate::PermissionMode::Auto {
+    if tools.permission_mode.get() != crate::PermissionMode::Auto
+        || policy.fetch_names_a_private_value(url)
+    {
         return crate::confirm::Classified::NotAsked;
     }
     let Some(classifying) = tools.classifying.as_ref() else {
@@ -12375,6 +12378,9 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // argument list, so the order is a matter of reading rather than of correctness.
     let varied = policy.arguments_have_varied(plan);
     policy.asked_about(plan);
+    // Whether the line carries a value the person registered as private (CRED-27). Worked out
+    // from the compiled plan the prompt draws, so the question and the flag cannot disagree.
+    let private_value = policy.names_a_private_value(plan);
     // Whether a stage is lent a credential scope the person's own record holds, worked out from
     // the confinement the prompt is drawn from and the compiled steps, as the policy was told.
     let lent_a_kept_scope = is_lent_a_kept_scope(confinement.as_ref(), plan);
@@ -12434,19 +12440,23 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
             .map(|confinement| confinement.describe(&plan.steps())),
         // Offered only for a line that asked for something to remember, in a session with a
         // state directory, a session to key the answer to and a mode that may add to that
-        // directory. The path is what the prompt shows, for the reason `record` is.
+        // directory. The path is what the prompt shows, for the reason `record` is. Not for a
+        // line naming a registered private value: a grant copies the first argument of a stage
+        // as its operation, and that text may be the registered value.
         reach_record: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to())
+            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to() && !private_value)
             .map(|(home, _)| crate::reach::Store::new(home).path().to_path_buf()),
         unconfined,
         // Offered where the answer can be written down, for the reason `reach_record` is: a
-        // choice the next session forgets is a question asked again on every push.
+        // choice the next session forgets is a question asked again on every push. Not for a
+        // line naming a registered private value: the choice writes the destination's host and
+        // owner to the reach store, and that text may be the registered value.
         key_choice: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| crate::reach::may_be_added_to())
+            .filter(|_| crate::reach::may_be_added_to() && !private_value)
             .zip(confinement.as_ref())
             .and_then(|((home, _), confinement)| {
                 confinement.key_choice(&plan.steps(), crate::reach::Store::new(home).path())
@@ -12455,6 +12465,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         classified,
         protected,
         destinations,
+        private_value,
     };
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
@@ -12489,6 +12500,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // omission: an entry names the directory it was given in, so a line outside the workspace
     // root is one an entry can hold as written, and it grants there and nowhere else.
     if answer.remember
+        && !private_value
         && let Some(vouch) = plan.vouch(request.asked())
     {
         policy.remember_vouch(vouch);
@@ -12501,6 +12513,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     if let (Some(lasting), Some(home), Some(session)) =
         (answer.remember_reach, tools.home, tools.remembering)
         && !requested.is_empty()
+        && !private_value
     {
         let scopes = request.requested_credential_scopes();
         crate::reach::keep_requested(
@@ -14019,19 +14032,23 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     if !policy.fetch_needs_approval_keeping(url, &kept) {
         return None;
     }
+    let private_value = policy.fetch_names_a_private_value(url);
     let request = crate::confirm::FetchRequest {
         url: url.to_string(),
         host: host.to_string(),
         redirected_from: None,
         classified,
-        may_keep_host: keeping.is_some(),
+        may_keep_host: keeping.is_some() && !private_value,
+        private_value,
     };
     let crate::confirm::FetchDecision {
         decision: answer,
         keep_host,
     } = confirmer.confirm_fetch_for_the_session(&request);
     // A keep is taken only where the question offered it, whatever a front end sent back.
-    if let Some(workspace) = keeping.filter(|_| keep_host && answer == Decision::Approve) {
+    if let Some(workspace) =
+        keeping.filter(|_| keep_host && answer == Decision::Approve && !private_value)
+    {
         workspace.keep_fetch_host(host);
         policy.record_fetch_host_kept(host);
     }
@@ -14083,6 +14100,13 @@ fn fetch_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to fetch from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, since nobody can usefully approve a request the egress will not
+    // send. The egress checks the scheme again when the request goes out.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be fetched"
+        ));
+    }
 
     if let Some(refusal) = fetch_rules_refusal(policy, &url) {
         return refusal;
@@ -14193,6 +14217,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
         may_keep_host: false,
+        private_value: policy.fetch_names_a_private_value(url),
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch("fetch_url");
@@ -14279,6 +14304,12 @@ fn download_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to download from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, as in `fetch_url`; the egress checks the scheme again.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be downloaded"
+        ));
+    }
 
     // Before anybody is asked, for the reason it is in `fetch_url`: a rule is a statement that
     // something does not happen.
@@ -17550,6 +17581,8 @@ mod tests {
     /// PANEL-16: the issues and pull requests the planner's own arguments name, read after the gate
     /// that reads them and only in a context that has met nothing untrusted.
     mod references;
+
+    mod private_values;
 
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;

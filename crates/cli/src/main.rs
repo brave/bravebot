@@ -4429,6 +4429,7 @@ mod tests {
         let mut unattended = OneShot::new(&b"y\n"[..], &mut shown, false);
         unattended.confirm_manifest(&a_plan());
         unattended.confirm_fetch(&bravebot_agent::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.invalid/a".to_string(),
             host: "example.invalid".to_string(),
             redirected_from: None,
@@ -4481,6 +4482,7 @@ mod tests {
         let mut unattended = OneShot::new(&b"y\n"[..], &mut shown, false);
         unattended.confirm_write(&write);
         unattended.confirm_fetch(&bravebot_agent::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.invalid/a".to_string(),
             host: "example.invalid".to_string(),
             redirected_from: None,

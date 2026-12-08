@@ -54,6 +54,7 @@ pub mod message;
 pub mod paging;
 pub mod permissions;
 pub mod policy;
+pub mod private_values;
 pub mod processor;
 pub mod programs;
 pub mod protected;

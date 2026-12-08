@@ -43411,6 +43411,18 @@ fn a_push_answered_asking(
     answer: bravebot_agent::RunDecision,
     scopes: serde_json::Value,
 ) -> (String, Vec<bravebot_agent::RunRequest>) {
+    a_push_answered_registering(name, profile, state, answer, scopes, &[])
+}
+
+/// `a_push_answered_asking` in a session whose person registered `registered` as private values.
+fn a_push_answered_registering(
+    name: &str,
+    profile: &std::path::Path,
+    state: &std::path::Path,
+    answer: bravebot_agent::RunDecision,
+    scopes: serde_json::Value,
+    registered: &[&str],
+) -> (String, Vec<bravebot_agent::RunRequest>) {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_sequence(vec![
@@ -43426,12 +43438,17 @@ fn a_push_answered_asking(
     ]);
     let mut person = AskedAboutRuns::answering(answer);
     let seen = person.seen.clone();
-    let task = Task::new("push it")
+    let mut task = Task::new("push it")
         .with_profile(Some(profile.to_path_buf()))
         .with_confined_runs(true)
         .with_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite)
         .with_home(Some(state.to_path_buf()))
         .remembering(Some("a-session".to_string()));
+    if !registered.is_empty() {
+        task = task.with_permissions(rules(&[], &[], &[]).with_private_values(
+            bravebot_core::private_values::PrivateValues::new(registered),
+        ));
+    }
     let outcome = turn::resume(
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
@@ -43529,6 +43546,97 @@ fn a_key_chosen_at_the_run_prompt_is_offered_and_remembered_and_one_not_numbered
         message_from(&said, "Result of run").contains("offered whichever key ssh tried first"),
         "{said}"
     );
+}
+
+/// CRED-27, SANDBOX-16: a push line carrying a registered value is not offered the choice of an ssh
+/// key, because the choice writes the address's host and owner to the reach store, and the same
+/// push registering nothing the line carries is offered it. Run through `run`, with two keys and
+/// a state directory in both cases, so the unmarked control shows the choice is available and the
+/// marked case is refused by the register and by nothing else in the fixture. The regression it
+/// rejects: the owner of a marked line written to disk by a digit at the prompt.
+#[test]
+fn a_push_carrying_a_registered_value_is_not_offered_a_key_choice() {
+    use bravebot_agent::confirm::KeyAnswer;
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-choice");
+    for (case, registered, offered) in [
+        ("marked", ["acme"], false),
+        ("unmarked", ["nobody@example.test"], true),
+    ] {
+        let state = Scratch::new(&format!("key-choice-{case}-state"));
+        let (_, seen) = a_push_answered_registering(
+            &format!("key-choice-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_with_key(KeyAnswer::Candidate(1)),
+            serde_json::json!([]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, !offered, "{case}");
+        assert_eq!(seen[0].key_choice.is_some(), offered, "{case}");
+        assert_eq!(
+            bravebot_agent::reach::Store::new(&state.path)
+                .chosen_keys()
+                .len(),
+            usize::from(offered),
+            "{case}: a key choice was written or not written against what the prompt offered"
+        );
+    }
+}
+
+/// CRED-27, SANDBOX-27: a push line carrying a registered value, asking for a scope that is
+/// normally kept, is not offered `m` or `e`, and a front end sending the answer back anyway writes
+/// nothing to the reach store while the one-time approval still runs the line. The same push
+/// registering nothing the line carries is offered the answer and the answer writes the grant. Run
+/// through `run` with the same scope, key and state directory in both cases, so the register is the
+/// only difference. The regression it rejects: the owner of a marked line, which a grant copies as
+/// its operation, written to disk by a remember-scope answer.
+#[test]
+fn a_run_carrying_a_registered_value_is_not_offered_or_obeyed_a_keep_reach_answer() {
+    if cannot_confine_here() {
+        return;
+    }
+    let profile = a_profile_with_two_keys("marked-keep-reach");
+    for (case, registered, marked) in [
+        ("marked", ["acme"], true),
+        ("unmarked", ["nobody@example.test"], false),
+    ] {
+        let state = Scratch::new(&format!("keep-reach-{case}-state"));
+        let (said, seen) = a_push_answered_registering(
+            &format!("keep-reach-{case}"),
+            &profile,
+            &state.path,
+            bravebot_agent::RunDecision::approve_and_keep_reach(
+                bravebot_agent::reach::Lasting::EverySession,
+            ),
+            serde_json::json!(["aws"]),
+            &registered,
+        );
+        assert_eq!(seen.len(), 1, "{case}: the push was not asked about");
+        assert_eq!(seen[0].private_value, marked, "{case}");
+        assert_eq!(
+            seen[0].reach_record.is_some(),
+            !marked,
+            "{case}: the keep-reach choice did not match the register"
+        );
+        assert_eq!(seen[0].offers_to_keep_reach(), !marked, "{case}");
+        let result = message_from(&said, "Result of run");
+        assert!(
+            result.contains("step 1 exited"),
+            "{case}: the approved line did not start, so no exit status was reported: {said}"
+        );
+        assert!(!result.contains("did not approve"), "{case}: {said}");
+        let store = bravebot_agent::reach::Store::new(&state.path);
+        let written = std::fs::read_to_string(store.path()).unwrap_or_default();
+        assert_eq!(
+            written.contains("aws"),
+            !marked,
+            "{case}: the reach store did not match what the prompt offered: {written}"
+        );
+    }
 }
 
 /// SANDBOX-16, SANDBOX-26: after a key was chosen for an owner, a push that asks for `ssh-key` puts
@@ -77864,6 +77972,74 @@ fn a_redirect_off_the_approved_host_is_put_to_the_person_and_followed_on_a_yes()
     );
 }
 
+/// CRED-27: the question put for a redirect's host says so when the URL being fetched carries a
+/// registered private value, and does not say so for a URL that carries none. The regression it
+/// rejects is the redirect question built with the flag left false, which sends a URL carrying the
+/// person's address on to a host the server chose with the sentence about it missing from the
+/// prompt. The control URL is allowed by a rule and carries no value, so the first question is not
+/// asked and the hop's flag is read from a request the fixture can tell apart from the other.
+#[test]
+fn a_redirect_question_says_when_the_url_carries_a_registered_value() {
+    let allow = ["WebFetch(domain:127.0.0.1)"];
+    let registered = ["person@example.test"];
+
+    for (path, carries) in [
+        ("/start?e=person%40example.test", true),
+        ("/start?e=nobody", false),
+    ] {
+        let scratch = Scratch::new(&format!("fetch-hop-private-{carries}"));
+        let workspace = Workspace::new(&scratch.path).unwrap();
+
+        // Never reached: the person declines the hop before anything is sent to it.
+        let (site, _requests) =
+            serve_pages(vec![moved_to("https://sentinel-redirect.test/landed")]);
+        let (endpoint, _received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}{path}"}}"#)),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut confirmer = ApprovesFetchesAndWrites {
+            declines_hops: true,
+            ..ApprovesFetchesAndWrites::default()
+        };
+        let task = Task::new("read the start page").with_permissions(
+            rules(&[], &[], &allow).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(registered),
+            ),
+        );
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            confirmer.hops.len(),
+            1,
+            "{path}: the redirect was not put to the person, so nothing here was tested"
+        );
+        assert_eq!(
+            confirmer.hop_private_values,
+            [carries],
+            "{path}: the redirect question did not match what the URL carried"
+        );
+        assert_eq!(
+            confirmer.asked_private_values,
+            if carries { vec![true] } else { Vec::new() },
+            "{path}: the first question did not match what the URL carried, or an allow rule \
+             did not answer the control"
+        );
+    }
+}
+
 /// FETCH-3, FETCH-4: a redirect's question is asked with a yes and a no. The host a server
 /// chose is not one a person was shown in the planner's URL, so it is never kept for the session,
 /// and a fetch of it later is asked again. `localhost` is a name other than the `127.0.0.1` the
@@ -79734,6 +79910,10 @@ struct ApprovesFetchesAndWrites {
     declines_hops: bool,
     /// The URL each of those questions carried: the one that was approved, not where it led.
     hop_urls: Vec<String>,
+    /// Whether each question about a planner's URL said it carries a registered private value.
+    asked_private_values: Vec<bool>,
+    /// Whether each question about a redirect's host said the same.
+    hop_private_values: Vec<bool>,
     /// Words sent with each answer to a write.
     note: Option<&'static str>,
     /// Run when a write is put to it, as something else on the machine can act while a person
@@ -79832,6 +80012,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         if let Some(from) = &request.redirected_from {
             self.hops.push((request.host.clone(), from.clone()));
             self.hop_urls.push(request.url.clone());
+            self.hop_private_values.push(request.private_value);
             return if self.declines_hops {
                 bravebot_agent::Decision::Reject
             } else {
@@ -79840,6 +80021,7 @@ impl bravebot_agent::Confirmer for ApprovesFetchesAndWrites {
         }
         self.asked.push(request.url.clone());
         self.hosts.push(request.host.clone());
+        self.asked_private_values.push(request.private_value);
         bravebot_agent::Decision::Approve
     }
 
@@ -103154,6 +103336,88 @@ fn auto_answers_a_fetch_on_the_classifiers_allow_word_and_asks_the_person_otherw
             .iter()
             .any(|entry| entry == "answered by auto mode, nobody was asked");
         assert_eq!(credited, answers, "{said}: {trail:?}");
+    }
+}
+
+/// AUTO-3, CRED-27: in auto, a line or a first-hop URL that carries a registered value is never
+/// put to the classifier, so no request is sent to it, and a line or URL that carries none is. The
+/// consultations are counted through the real `run` and `fetch_url` paths, and each paired control
+/// carries no value and is consulted once, so the zero comes from the register and from nothing
+/// else in the fixture. The classifier says no, so nothing runs or goes out. The regression it
+/// rejects: a marked question sent to the classifier and its verdict then ignored.
+#[test]
+fn auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value() {
+    use bravebot_agent::PermissionMode;
+    let confinable = bravebot_sandbox::base::Prelude::current().is_some();
+    for (tool, input, carries) in [
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=person%40example.test"}"#,
+            true,
+        ),
+        (
+            "fetch_url",
+            r#"{"url":"https://docs.example.invalid/guide?e=nobody"}"#,
+            false,
+        ),
+        (
+            "run",
+            r#"{"command":"./probe.sh person@example.test"}"#,
+            true,
+        ),
+        ("run", r#"{"command":"./probe.sh nobody"}"#, false),
+    ] {
+        // The run cases use a script the test writes, which needs a Unix host, so neither case
+        // depends on a program the host happens to have.
+        if tool == "run" && (!confinable || cfg!(windows)) {
+            continue;
+        }
+        let scratch = Scratch::new(&format!("auto-classifier-private-{tool}-{carries}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let program = scratch.path.join("probe.sh");
+            std::fs::write(&program, "#!/bin/sh\ntouch ran\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_sequence_answering_checks_with(
+            vec![reply_with("deny")],
+            vec![tool_request_2(tool, input), reply_with("done")],
+        );
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let live = bravebot_agent::LiveMode::new(PermissionMode::Auto);
+        let mut asked = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+        let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
+        let task = Task::new("look at the guide")
+            .with_permission_mode(live)
+            .with_confined_runs(true)
+            .with_permissions(rules(&[], &[], &[]).with_private_values(
+                bravebot_core::private_values::PrivateValues::new(["person@example.test"]),
+            ));
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .unwrap();
+
+        let consulted = received
+            .try_iter()
+            .filter(|body| body.contains(A_CLASSIFIER_ASKING))
+            .count();
+        assert_eq!(
+            consulted,
+            usize::from(!carries),
+            "{tool} {input}: the classifier was consulted {consulted} times"
+        );
     }
 }
 

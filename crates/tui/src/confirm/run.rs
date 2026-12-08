@@ -739,6 +739,13 @@ fn effect_rows(request: &RunRequest, width: usize) -> Vec<Line<'static>> {
 
     // The second and independent reason to be careful, on confidentiality rather than integrity.
     // Only said when it applies, so it does not become noise that hides the case it is for.
+    if request.private_value {
+        lines.extend(indented(
+            t!(run_private_value),
+            Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
     if request.releases_private() {
         lines.push(Line::from(Span::styled(
             format!("  {}", t!(run_releases_private)),
@@ -1230,6 +1237,7 @@ mod tests {
             append: false,
         }];
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -1330,6 +1338,23 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    /// CRED-27: a run line carrying a registered value says so in the terminal prompt, and the same
+    /// request without the value does not. The regression it rejects is the sentence dropped from
+    /// the drawing, which leaves the person asked about a value with no mention of it, or drawn on
+    /// every run prompt.
+    #[test]
+    fn a_run_prompt_says_a_registered_value_is_in_the_line_only_when_it_is() {
+        let marked = RunRequest {
+            private_value: true,
+            ..a_compiled_run()
+        };
+        let sentence = words(t!(run_private_value));
+        let (marked, _) = run_screen(&marked, (160, 90), 0, &mut RowsShown::default());
+        let (unmarked, _) = run_screen(&a_compiled_run(), (160, 90), 0, &mut RowsShown::default());
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
     }
 
     /// A reviewer has to see the argv, the binary behind each name, and where it will run. All
@@ -2036,6 +2061,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2158,6 +2184,7 @@ mod tests {
             routes: Vec::new(),
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,
@@ -2551,6 +2578,7 @@ mod tests {
             }],
         };
         RunRequest {
+            private_value: false,
             confined: None,
             reach_record: None,
             unconfined: false,

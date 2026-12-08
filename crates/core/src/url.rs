@@ -35,6 +35,47 @@ pub fn web_address(text: &str) -> Option<&str> {
     (known && !host.is_empty()).then_some(text)
 }
 
+/// Whether `url` begins with `http://` or `https://`, the only schemes the egress crate sends.
+///
+/// The egress crate calls this same function before it sends, and `fetch_url` and `download_url`
+/// call it before they ask anybody, so a tool refuses a URL the egress could not send and the two
+/// cannot drift apart.
+pub fn is_http(url: &str) -> bool {
+    is_http_bytes(url.as_bytes())
+}
+
+/// Whether `url` begins with the bytes of `http://` or of `https://`, and with nothing else: no
+/// other scheme, no leading space, and no other case.
+///
+/// A prefix test over bytes, so an `ftp://`, a `file://`, a `HTTP://` and a bare host are refused,
+/// and a URL that is exactly `http://` is let through, which the parser then reads as having no
+/// host.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (crate::spec::begins_with(url@, crate::spec::https_scheme())
+            || crate::spec::begins_with(url@, crate::spec::http_scheme())),
+))]
+fn is_http_bytes(url: &[u8]) -> bool {
+    let tls = url.len() >= 8
+        && url[0] == b'h'
+        && url[1] == b't'
+        && url[2] == b't'
+        && url[3] == b'p'
+        && url[4] == b's'
+        && url[5] == b':'
+        && url[6] == b'/'
+        && url[7] == b'/';
+    let plain = url.len() >= 7
+        && url[0] == b'h'
+        && url[1] == b't'
+        && url[2] == b't'
+        && url[3] == b'p'
+        && url[4] == b':'
+        && url[5] == b'/'
+        && url[6] == b'/';
+    tls || plain
+}
+
 /// The host and port in `url`, lowercased, or `None` where it names no host.
 ///
 /// For a destination somebody wrote down in full, which is a socket rather than a name: two
@@ -470,6 +511,45 @@ mod tests {
         assert_eq!(host_of(""), None);
         assert_eq!(host_of("https:///just/a/path"), None);
         assert_eq!(host_of("file:///etc/passwd"), None);
+    }
+
+    /// `fetch_url` and `download_url` refuse a URL the egress cannot send before anybody is asked
+    /// about it, so the person is never asked to approve a request that cannot go out. The fault it
+    /// rejects is a test that admits a scheme the egress refuses, such as a prefix test on `ht` or a
+    /// test that lets `ftp://` or `file://` through, which would put a question to the person for a
+    /// URL that then fails.
+    #[test]
+    fn only_an_http_or_https_url_is_one_the_egress_sends() {
+        assert!(is_http("http://a.example/"));
+        assert!(is_http("https://a.example/"));
+        assert!(!is_http("ftp://a.example/"));
+        assert!(!is_http("file:///etc/passwd"));
+        assert!(!is_http("a.example/path"));
+        assert!(!is_http("htx://a.example/"));
+        assert!(!is_http("httpx://a.example/"));
+        assert!(!is_http(""));
+    }
+
+    /// The decision is exact: the scheme is lowercase, nothing precedes it, and `http:/`, `https:`
+    /// and a one-slash form are not it. The regression it rejects is a case-insensitive or trimming
+    /// test, which would send a URL the egress refuses or refuse one it sends.
+    #[test]
+    fn the_scheme_is_matched_exactly() {
+        for refused in [
+            "HTTP://a.example/",
+            "Https://a.example/",
+            " http://a.example/",
+            "http:/a.example/",
+            "https:a.example/",
+            "https:/a.example/",
+            "http:",
+            "https:/",
+            "xhttp://a.example/",
+        ] {
+            assert!(!is_http(refused), "{refused:?}");
+        }
+        assert!(is_http("http://"));
+        assert!(is_http("https://"));
     }
 
     /// A query or fragment before any slash must not become part of the host.

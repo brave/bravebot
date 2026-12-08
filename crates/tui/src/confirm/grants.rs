@@ -180,6 +180,15 @@ pub(super) fn draw_fetch_keeping(
             width,
         ));
     }
+    // Where the URL contains a value the person registered as private. The value is not repeated:
+    // the URL below is what is being fetched.
+    if request.private_value {
+        header.extend(indented(
+            t!(fetch_private_value),
+            Style::default().fg(theme::fail()),
+            width,
+        ));
+    }
     header.push(Line::raw(""));
 
     let mut lines = vec![
@@ -839,6 +848,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_says_what_the_metadata_service_is() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/".to_string(),
             host: "169.254.169.254".to_string(),
             redirected_from: None,
@@ -849,6 +859,27 @@ mod tests {
         assert!(drawn.contains("credentials of the role"), "{drawn}");
     }
 
+    /// CRED-27: a fetch of a URL carrying a registered value says so in the terminal prompt, and the
+    /// same fetch without the value does not. The regression it rejects is the sentence dropped from
+    /// the drawing, which leaves the person asked about a value with no mention of it, or drawn on
+    /// every fetch prompt.
+    #[test]
+    fn a_fetch_prompt_says_a_registered_value_is_in_the_url_only_when_it_is() {
+        let request = |private_value| FetchRequest {
+            private_value,
+            url: "https://docs.example.com/find?e=person%40example.test".to_string(),
+            host: "docs.example.com".to_string(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        let sentence = words(t!(fetch_private_value));
+        let (marked, _) = fetch_screen(&request(true), (160, 24), 0);
+        let (unmarked, _) = fetch_screen(&request(false), (160, 24), 0);
+        assert!(box_words(&marked).contains(&sentence), "{marked:?}");
+        assert!(!box_words(&unmarked).contains(&sentence), "{unmarked:?}");
+    }
+
     /// A connection to `[::ffff:169.254.169.254]` goes to the metadata address, so its prompt says
     /// what the metadata service is as the prompt for `169.254.169.254` does. The same prompt draws
     /// a redirect hop (FETCH-4), so a hop to that host is drawn with the warning too.
@@ -857,6 +888,7 @@ mod tests {
         for redirected_from in [None, Some("docs.example.com".to_string())] {
             let url = "http://[::ffff:169.254.169.254]/latest/meta-data/";
             let drawn = rendered_fetch(&FetchRequest {
+                private_value: false,
                 url: url.to_string(),
                 host: bravebot_core::url::host_of(url).expect("a host"),
                 redirected_from: redirected_from.clone(),
@@ -873,6 +905,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_for_a_redirect_says_where_it_was_approved_for() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "cdn.example.net".to_string(),
             redirected_from: Some("docs.example.com".to_string()),
@@ -886,6 +919,7 @@ mod tests {
         );
 
         let plain = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "docs.example.com".to_string(),
             redirected_from: None,
@@ -899,6 +933,7 @@ mod tests {
     #[test]
     fn a_fetch_prompt_says_nothing_of_the_sort_about_an_ordinary_host() {
         let drawn = rendered_fetch(&FetchRequest {
+            private_value: false,
             url: "https://example.test/page".to_string(),
             host: "example.test".to_string(),
             redirected_from: None,
@@ -914,6 +949,7 @@ mod tests {
     #[test]
     fn a_url_longer_than_the_fetch_box_keeps_the_host_above_it_and_says_how_much_is_below() {
         let request = FetchRequest {
+            private_value: false,
             url: format!("https://docs.example.invalid/{}", "section/".repeat(250)),
             host: "docs.example.invalid".to_string(),
             redirected_from: None,
@@ -1060,6 +1096,7 @@ mod tests {
     #[test]
     fn the_fetch_prompt_offers_the_session_key_with_its_own_letter_and_says_what_it_covers() {
         let request = FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/api".to_string(),
             host: "docs.example.com".to_string(),
             redirected_from: None,
@@ -1125,6 +1162,7 @@ mod tests {
     #[test]
     fn a_redirect_prompt_offers_no_session_key() {
         let redirect = FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".to_string(),
             host: "cdn.example.net".to_string(),
             redirected_from: Some("docs.example.com".to_string()),

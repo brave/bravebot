@@ -956,7 +956,7 @@ into routing, which is the whole thing labels exist to prevent.
 `verified-by: bravebot_agent::turn::an_allow_rule_reaches_the_path_it_names_and_no_other`
 
 <a id="PERM-9"></a>
-### PERM-9: five prompts no rule can answer
+### PERM-9: six prompts no rule can answer
 
 A run that would put the user's private data into a program asks whatever the rules say. A write
 whose destination is known only through a reference asks whatever the rules say. A run carrying an
@@ -974,6 +974,11 @@ space dropped. The destination is read as named, as it lands after links are fol
 each other name of a file with a hard link (PERM-7). A file with several links whose other names
 could not all be found is protected, since one of them may be a protected path. So is a file whose
 name lands on a name that is not UTF-8, which no protected-path pattern can be written about.
+
+A `run` line or a `fetch_url` or `download_url` URL carrying a value the person registered as private is
+also asked about whatever a rule, a vouched entry, a remembered line or the trust of the directory says,
+and no mode but bypassing answers it. It is a sixth question of the same kind and is specified in
+[credential-protection.md](credential-protection.md#CRED-27).
 
 The file `--settings` named is a protected path as well, wherever it sits and whatever it is called,
 because the next launch that names it reads its `allow` rules, `sandbox.mode` and `run.network` as

@@ -4,6 +4,8 @@ title: Credential protection
 status: proposed
 governs:
   - crates/core/src/ambient.rs
+  - crates/core/src/private_values.rs
+  - crates/config/src/private_values.rs
   - crates/config/src/lib.rs
   - crates/config/src/env_var.rs
   - crates/config/src/keys.rs
@@ -1312,9 +1314,102 @@ derived credentials, and nothing for the credentials issued once and held as iss
 credential is yet held in a sender-constrained form, and nothing here requests one: `Binding::SenderConstrained`
 is the value a credential takes when a form is asked for and granted.
 
+<a id="CRED-27"></a>
+### CRED-27: a run line or fetch URL carrying a value the person registered as private is asked about, whatever else would have answered
+
+A person may register values in `privateValues` in their own settings file, such as the address of
+their account. A `run` line whose compiled arguments, environment assignments, program word or
+written line carry one, and a `fetch_url` or `download_url` URL that carries one, is put to the
+person. The question comes before an `allow` rule, a vouched entry, a remembered line,
+the trust of the directory, a host kept for the session and the classifier of auto mode, and no
+mode but bypassing answers it. A `deny` rule still refuses first, before anybody is asked.
+No answer to the question records anything. The prompt offers none of these, and a front end that sends one back is not obeyed:
+
+- a vouched entry;
+- a remembered line;
+- a kept host;
+- a remembered scope (`m` and `e`, [SANDBOX-27](sandboxing.md#SANDBOX-27));
+- for a `git` push, a choice of ssh key ([SANDBOX-16](sandboxing.md#SANDBOX-16)), which would write the address's host and owner to `reach.jsonl`.
+
+The question says that the line or URL carries a registered value, and does not repeat the value. The
+plain prompt, the editor bridge, the terminal and the desktop window all say so, the first two
+through the shared `bravebot_approval::run_lines` and `fetch_lines`. A program answering over lines
+(see [cli.md](cli.md)) is not put the question: a one-shot run refuses it as it refuses a
+line asking for a scope.
+
+Only the person's own file and the file `--settings` names register a value ([CLI-13](cli.md#CLI-13)): a
+project or local file naming `privateValues` is not obeyed and is reported. A register with no entries decides nothing. A session starts with an
+empty register when those files register nothing, and with the registered values when they
+do.
+
+**Why.** Credential protection covers declared credentials. An address the person authorised the
+agent to know is not one, and a host rule or a remembered run answers for the destination and says
+nothing about what is sent to it. The question is asked on every use and says the line or URL
+carries a registered value.
+
+**Why the rule is kept.** The register is the person's own words. The other side of the
+comparison is the planner's own arguments and URL, which reach the matcher only after
+`Policy::read_planner_argument` accepted them from a context that has met nothing untrusted
+([labels.md](labels.md): untrusted bytes never decide anything). A
+context that has met untrusted content is refused there, so the matcher is never handed bytes it
+must not read. An argument a filename pattern produced is a name read out of a directory and is not
+compared. No program output, fetched body or child-process payload is compared. The answer is one
+bit and a yes only adds a question: it grants nothing and removes nothing.
+
+`verified-by: bravebot_core::private_values::a_blank_entry_is_dropped_and_the_rest_are_compared_without_case`
+`verified-by: bravebot_core::private_values::a_value_is_found_inside_a_string_and_through_a_percent_escape`
+`verified-by: bravebot_core::private_values::a_value_is_found_beside_a_byte_that_is_not_text_and_not_across_one`
+`verified-by: bravebot_core::private_values::a_value_is_found_under_unicode_case_folding_and_canonical_equivalence`
+`verified-by: bravebot_cli::plain::a_run_or_fetch_carrying_a_registered_value_is_asked_with_the_notice_and_another_is_not`
+`verified-by: bravebot_ui_bridge::acp::a_run_or_fetch_question_without_a_boolean_private_value_is_not_shown`
+`verified-by: bravebot_agent::tools::tests::private_values::a_url_that_cannot_be_sent_is_refused_before_the_person_is_asked`
+`verified-by: bravebot_agent::turn::auto_does_not_consult_the_classifier_about_a_run_or_fetch_carrying_a_registered_value`
+`verified-by: bravebot_approval::lib::the_lines_say_when_a_fetch_or_a_run_carries_a_registered_value`
+`verified-by: bravebot_cli::one_shot::a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything`
+`verified-by: bravebot_ui_bridge::phone_reads::a_marked_run_and_fetch_keep_the_mark_on_the_phone`
+`verified-by: bravebot_core::private_values::an_empty_register_finds_nothing`
+`verified-by: bravebot_core::private_values::debug_does_not_print_a_value`
+`verified-by: bravebot_core::policy::a_line_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
+`verified-by: bravebot_core::policy::a_line_loaded_from_the_saved_answers_is_asked_once_its_value_is_registered`
+`verified-by: bravebot_core::policy::a_registered_value_is_found_in_an_assignment_and_not_in_a_matched_name`
+`verified-by: bravebot_core::policy::a_url_carrying_a_registered_value_is_asked_whatever_would_have_answered_it`
+`verified-by: bravebot_core::policy::with_nothing_registered_a_value_in_a_line_or_url_asks_nothing_extra`
+`verified-by: bravebot_config::private_values::debug_withholds_every_entry`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_register_a_private_value`
+`verified-by: bravebot_config::settings::a_private_value_is_trimmed_and_never_printed`
+`verified-by: bravebot_agent::permission_mode::no_mode_but_bypassing_answers_a_question_carrying_a_registered_value`
+`verified-by: bravebot_agent::permission_mode::a_line_carrying_a_registered_value_offers_nothing_to_remember`
+`verified-by: bravebot_agent::tools::tests::private_values::a_fetch_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_the_host`
+`verified-by: bravebot_agent::tools::tests::private_values::keeping_a_host_at_a_question_about_a_registered_value_keeps_nothing`
+`verified-by: bravebot_agent::tools::tests::private_values::an_unoffered_standing_answer_to_a_marked_run_records_nothing`
+`verified-by: bravebot_agent::turn::a_push_carrying_a_registered_value_is_not_offered_a_key_choice`
+`verified-by: bravebot_agent::tools::tests::private_values::a_run_carrying_a_registered_value_is_put_to_the_person_though_a_rule_allows_it`
+`verified-by: bravebot_agent::turn::a_redirect_question_says_when_the_url_carries_a_registered_value`
+`verified-by: bravebot_agent::permissions::a_registered_private_value_reaches_the_policy_through_both_constructors`
+`verified-by: bravebot_ui_bridge::wire::a_fetch_carrying_a_registered_value_says_so_on_the_wire`
+`verified-by: bravebot_ui_bridge::wire::a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer`
+
 ## Known costs
 
 We accept these deliberately. Do not "fix" one without changing this spec first.
+
+- **A registered value is found by its spelling.** CRED-27 compares the text a person registered,
+  without regard to case and canonical form, and after one pass of percent decoding. A value the
+  line builds when it runs, writes in hex or base64, splits across two arguments or reads from a
+  file is not found. The register does not refuse or ask about a miss, so a line carrying one is
+  decided by the ordinary approval policy ([RUN-5](tools/run.md#RUN-5)) as if nothing were
+  registered: a `deny` rule refuses it, and otherwise it is answered by an `allow` rule, a vouched
+  entry, a line the person remembered, a host kept for the session, the trust of the directory the
+  line starts in, or the audited table, and asked about only when none of those answers. What a
+  miss costs is a question that was not asked.
+
+- **A value inside a longer string counts.** `x-person@example.test` carries `person@example.test`,
+  so a line or URL naming another address that ends in the registered one is asked about. The
+  direction to be wrong in is asking.
+
+- **Where nobody can be asked, a matching line or URL is refused.** An unattended run answers no
+  to the question, as it does to every question, so a line carrying a registered value does not run
+  there even where an allow rule covers it.
 
 - **The gateway variables are read when a program starts.** The set is built from the provider
   blocks in force at that moment, so a block added mid-session withholds its variable from the next

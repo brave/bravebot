@@ -183,6 +183,7 @@ fn write_question(path: &str) -> crate::remote_confirm::ToMain {
 
 fn fetch_question() -> crate::remote_confirm::ToMain {
     crate::remote_confirm::ToMain::Fetch(bravebot_agent::confirm::FetchRequest {
+        private_value: false,
         url: "https://example.test/".into(),
         host: "example.test".into(),
         redirected_from: None,

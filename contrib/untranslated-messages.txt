@@ -97,6 +97,7 @@ fr:doctor-retrieval
 fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from
 fr:doctor-retrieval-on
+fr:doctor-settings-private-values-ignored
 fr:doctor-settings-repeated
 fr:doctor-settings-repeated-key
 fr:doctor-settings-shared-skill-directories-ignored
@@ -125,6 +126,7 @@ fr:failure-transport-idle-minutes
 fr:failure-transport-idle-seconds
 fr:failure-transport-idle-variable-gap-next
 fr:failure-transport-idle-variable-next
+fr:fetch-private-value
 fr:gateway-key-file-empty
 fr:gateway-key-file-not-a-key
 fr:gateway-key-file-not-absolute
@@ -335,6 +337,7 @@ fr:processor-model-unconfigured
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
 fr:run-not-confined-checkout-entry
+fr:run-private-value
 fr:run-write-lands-on
 fr:run-write-protected
 fr:sandbox-hint-off
