@@ -852,7 +852,7 @@ fn start(
         places,
         confinement,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
     .ok_or(Started::Other)?;
 
@@ -885,7 +885,7 @@ fn stage_command(
     places: &Places,
     confinement: Option<&Confinement>,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Option<Command> {
     let withheld = bravebot_config::scrub::withheld();
     let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
@@ -1056,7 +1056,7 @@ fn login_command(
     session: &Path,
     confinement: Option<&Confinement>,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Option<Command> {
     let withheld = bravebot_config::scrub::withheld();
     let inherits = bravebot_sandbox::programs::Inherits::Without(&withheld);
@@ -1110,7 +1110,7 @@ fn ask_for_the_login(
         session,
         confinement,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
     .ok_or(Started::Other)?;
     let mut command = match confinement {
@@ -1541,15 +1541,8 @@ mod tests {
         (session, planted, genuine)
     }
 
-    fn judged(writable: &Path) -> impl Fn(&Path) -> bool {
-        let row = writable.to_path_buf();
-        move |file: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(
-                file,
-                std::slice::from_ref(&row),
-                &[],
-            )
-        }
+    fn judged(writable: &Path) -> bravebot_sandbox::programs::Judge {
+        bravebot_sandbox::programs::Judge::given(std::slice::from_ref(&writable.to_path_buf()), &[])
     }
 
     /// The command a stage's program is started with, when the environment holds `name` as `value`.

@@ -768,7 +768,7 @@ fn withhold_checked(
     command: &mut Command,
     own: &[(&str, Names)],
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) {
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     withhold_prefixed(
@@ -836,7 +836,7 @@ pub fn start_against(
     path: SearchPath,
     selectors: CodeSelectors<'_>,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) -> Command {
     #[allow(
         clippy::disallowed_methods,
@@ -934,7 +934,7 @@ fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> boo
 fn withhold_home_a_stage_may_write(
     command: &mut Command,
     held: &[(OsString, OsString)],
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) {
     let out = Rows::new(kept_out(&registered()));
     let held_where_writable = Rows::new(held_where_the_account_can());
@@ -947,7 +947,7 @@ fn withhold_home_a_stage_may_write(
     for variable in SHIM_ROOT_VARIABLES {
         for (name, value) in held.iter().filter(|(name, _)| is_variable(name, variable)) {
             let root = Path::new(value);
-            if may_be_run(Names::Directory, root, outside_stage_writable) && a_row_inside(root) {
+            if outside_stage_writable.outside(root) && a_row_inside(root) {
                 a_root_holds_a_row = true;
                 command.env_remove(name);
             }
@@ -957,7 +957,7 @@ fn withhold_home_a_stage_may_write(
         return;
     };
     let home = Path::new(home);
-    let kept = may_be_run(Names::Directory, home, outside_stage_writable)
+    let kept = may_be_run(Names::Home, home, outside_stage_writable)
         && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable)
         && !SHIM_ROOTS_UNDER_HOME
             .iter()
@@ -1030,7 +1030,7 @@ const USER_BASE_UNDER: (&str, &[&str]) = if cfg!(windows) {
 /// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
 pub fn python_user_site_may_be_written(
     held: &[(OsString, OsString)],
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) -> bool {
     let value_of = |wanted: &str| {
         held.iter()
@@ -1046,7 +1046,7 @@ pub fn python_user_site_may_be_written(
     let Some(account) = value_of(variable) else {
         return true;
     };
-    !(may_be_run(Names::Directory, account, outside_stage_writable)
+    !(may_be_run(Names::Home, account, outside_stage_writable)
         && under_home_outside_stage_writable(account, under, outside_stage_writable))
 }
 
@@ -1061,30 +1061,38 @@ pub fn python_user_site_may_be_written(
 pub fn python_user_site_off_when_writable(
     command: &mut Command,
     held: &[(OsString, OsString)],
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) {
     if python_user_site_may_be_written(held, outside_stage_writable) {
         command.env("PYTHONNOUSERSITE", "1");
     }
 }
 
-/// Whether each of the paths `under` `home` is outside the directories a stage may write.
+/// Whether each of the paths `under` `home` is outside the directories a stage may write and holds
+/// none of them.
 ///
 /// A session opened on `~/.config` or `~/.pyenv` has no row for `HOME` itself, so `HOME` alone
-/// passes while what a program reads under it can be written. Each path is judged as it is when it
-/// exists (a link counts and is followed by the judgment). One that does not exist is judged by the
-/// nearest existing directory above it below `home`, since whoever may write that directory can
-/// make the path. `home` itself is judged by the caller.
+/// passes while what a program reads under it can be written, and a session opened on
+/// `~/.pyenv/pyenv.d` has a row inside what the program reads. A path that exists is judged as
+/// [`Names::Directory`] judges one (a link counts and is followed). One that does not exist is
+/// judged by the nearest existing directory above it below `home`, since whoever may write that
+/// directory can make the path; a row inside that directory cannot make it, so only whether it
+/// lies inside a row is asked. `home` itself is judged by the caller.
 fn under_home_outside_stage_writable(
     home: &Path,
     under: &[&str],
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) -> bool {
     under.iter().all(|under| {
-        let mut path = home.join(under);
+        let named = home.join(under);
+        let mut path = named.clone();
         while path != home {
             if path.symlink_metadata().is_ok() {
-                return outside_stage_writable(&path);
+                return if path == named {
+                    outside_stage_writable.holds_no_row(&path)
+                } else {
+                    outside_stage_writable.outside(&path)
+                };
             }
             if !path.pop() {
                 break;
@@ -1111,7 +1119,7 @@ pub fn find_on(program: &OsStr, path: &OsStr) -> Option<PathBuf> {
 ///
 /// For a caller that walks a `PATH` itself, as a Windows lookup that tries each of `PATHEXT` does.
 pub fn outside_stage_writable(candidate: &Path) -> bool {
-    outside_stage_writable_with(candidate, &registered(), &held_where_the_account_can())
+    Judge::recorded().outside(candidate)
 }
 
 /// [`outside_stage_writable`] against given sets of writable directories.
@@ -1120,15 +1128,141 @@ pub fn outside_stage_writable_with(
     writable: &[PathBuf],
     where_the_account_can: &[PathBuf],
 ) -> bool {
-    let out = Rows::new(kept_out(writable));
-    let held = Rows::new(where_the_account_can.to_vec());
-    let Some(entry) = candidate.parent() else {
-        return false;
-    };
-    let Ok(resolved) = candidate.canonicalize() else {
-        return false;
-    };
-    is_searched(entry, &out, &held) && !within_any(&resolved, &out) && !planted(&resolved, &held)
+    Judge::given(writable, where_the_account_can).outside(candidate)
+}
+
+/// The directories a stage may write, as a judgment of a path asks about them.
+///
+/// A path is asked about in one of two ways. [`Judge::outside`] asks whether it lies inside a row,
+/// which is all there is to ask of a file. [`Judge::holds_no_row`] asks that and also whether a row
+/// lies inside it, which a directory a program reads code from has to pass: a directory that holds
+/// a row holds what the stage wrote there, and a program started with it reads that
+/// ([SANDBOX-30]). The rows are read once, when the judgment is made, and every question it is
+/// asked is about those.
+///
+/// Production code passes a `Judge` where a judgment is taken ([`StageWritable`]). A closure also
+/// stands for one, and answers the second question as the first, which a test of something else
+/// uses to name its own rows.
+///
+/// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
+pub struct Judge {
+    out: Rows,
+    held: Rows,
+}
+
+impl Judge {
+    /// The rows this process has recorded with [`keep_out`] and [`keep_out_where_writable`], and the
+    /// system temporary directory, which a stage is granted.
+    #[must_use]
+    pub fn recorded() -> Self {
+        Self::given(&registered(), &held_where_the_account_can())
+    }
+
+    /// The given rows, the rows held where the account can write, and the system temporary
+    /// directory.
+    #[must_use]
+    pub fn given(writable: &[PathBuf], where_the_account_can: &[PathBuf]) -> Self {
+        Self {
+            out: Rows::new(kept_out(writable)),
+            held: Rows::new(where_the_account_can.to_vec()),
+        }
+    }
+
+    /// Whether `candidate` is outside every row: its directory is searched ([`find_on`]), and so is
+    /// the file once its links are followed. A path that does not exist is not outside.
+    #[must_use]
+    pub fn outside(&self, candidate: &Path) -> bool {
+        let Some(entry) = candidate.parent() else {
+            return false;
+        };
+        let Ok(resolved) = candidate.canonicalize() else {
+            return false;
+        };
+        is_searched(entry, &self.out, &self.held)
+            && !within_any(&resolved, &self.out)
+            && !planted(&resolved, &self.held)
+    }
+
+    /// Whether `directory` is outside every row and no row lies inside it, links followed.
+    ///
+    /// A row held where the account can write counts only where the account can write it, as it does
+    /// for a path inside one ([`planted`]). A path that is not a directory holds nothing, so for it
+    /// this is [`Judge::outside`]. The system temporary directory is a row, so a directory that
+    /// holds it, such as `/`, is not accepted.
+    #[must_use]
+    pub fn holds_no_row(&self, directory: &Path) -> bool {
+        self.directory_holds_no_row(directory)
+    }
+
+    fn directory_holds_no_row(&self, directory: &Path) -> bool {
+        if !self.outside(directory) {
+            return false;
+        }
+        let Ok(resolved) = directory.canonicalize() else {
+            return false;
+        };
+        !resolved.is_dir()
+            || !(holds_any(&resolved, &self.out, |_| true)
+                || holds_any(&resolved, &self.held, the_account_owns_or_can_write))
+    }
+}
+
+/// The two questions a judgment of a path asks about the directories a stage may write.
+///
+/// [`StageWritable::outside`] is whether the path lies inside a row. [`StageWritable::holds_no_row`]
+/// is that and also whether a row lies inside the path, for a directory a program reads code from.
+/// [`Judge`] answers both. A closure from a path to a bool answers the first, and the second the
+/// same way, so it names the rows of a test about something else.
+pub trait StageWritable {
+    /// Whether `candidate` is outside every directory a stage may write.
+    fn outside(&self, candidate: &Path) -> bool;
+
+    /// Whether `directory` is outside every directory a stage may write and holds none.
+    fn holds_no_row(&self, directory: &Path) -> bool {
+        self.outside(directory)
+    }
+}
+
+impl<F: Fn(&Path) -> bool> StageWritable for F {
+    fn outside(&self, candidate: &Path) -> bool {
+        self(candidate)
+    }
+}
+
+impl StageWritable for Judge {
+    fn outside(&self, candidate: &Path) -> bool {
+        Judge::outside(self, candidate)
+    }
+
+    fn holds_no_row(&self, directory: &Path) -> bool {
+        Judge::holds_no_row(self, directory)
+    }
+}
+
+/// Whether a row that `counts` lies inside `directory`, by the names and then by the directories
+/// they reach.
+///
+/// A row is compared as it was recorded and as it resolves now, since a record is taken as written
+/// and a link in it may lead elsewhere. A volume that opens two spellings of a name as one
+/// directory holds a row under the spelling `directory` was given, so the directories above each
+/// row are compared by identity as well ([`within_any`] does the same for the other direction).
+fn holds_any(directory: &Path, rows: &Rows, counts: fn(&Path) -> bool) -> bool {
+    let reached = (rows.identity)(directory);
+    rows.directories
+        .iter()
+        .filter(|row| counts(row))
+        .any(|row| {
+            within(row, directory)
+                || resolve_existing(row).is_some_and(|resolved| {
+                    within(&resolved, directory)
+                        || reached.is_some_and(|reached| {
+                            resolved
+                                .ancestors()
+                                .filter_map(rows.identity)
+                                .any(|above| above == reached)
+                        })
+                })
+        })
 }
 
 /// What a variable that selects code to run names.
@@ -1144,8 +1278,17 @@ pub enum Names {
     /// A file the program reads and acts on, such as a configuration file that names a command to
     /// run or a library to load.
     File,
-    /// A directory the program may source a script or load a library from.
+    /// A directory the program may source a script or load a library from. It passes only when it
+    /// is outside every directory a stage may write and holds none, links followed, since a program
+    /// started with it reads what a stage wrote below it ([`Judge::holds_no_row`]).
     Directory,
+    /// The account's own directory, or a base of the account's directories, such as `HOME`,
+    /// `APPDATA`, `LOCALAPPDATA` and `USERPROFILE`. It passes when it is outside every directory a
+    /// stage may write, and not when it holds one: a session is opened below the account's
+    /// directory as a matter of course, so a row there says nothing about what the program reads.
+    /// The paths the program reads under it are judged as [`Names::Directory`] is, by the caller
+    /// that knows them ([`under_home_outside_stage_writable`]).
+    Home,
     /// A list of directories joined with the platform's path separator, as `PYTHONPATH` is. Every
     /// entry must be one [`Names::Directory`] accepts, so an empty entry, which is read as the
     /// current directory, is not.
@@ -1185,15 +1328,16 @@ pub enum Names {
 /// every entry is one program alone or with a placeholder, and a [`Names::BusAddress`] value when
 /// every entry is a socket outside the directories a stage may write. [`Names::Options`] never
 /// passes. A value that is not text never passes as commands or a bus address.
-pub fn may_be_run(
-    names: Names,
-    value: &Path,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
-) -> bool {
+pub fn may_be_run(names: Names, value: &Path, outside_stage_writable: &impl StageWritable) -> bool {
     match names {
         Names::Program if value.components().count() == 1 && !value.is_absolute() => true,
-        Names::File => value.is_absolute() && value.is_file() && outside_stage_writable(value),
-        Names::Program | Names::Directory => value.is_absolute() && outside_stage_writable(value),
+        Names::File => {
+            value.is_absolute() && value.is_file() && outside_stage_writable.outside(value)
+        }
+        Names::Program | Names::Home => {
+            value.is_absolute() && outside_stage_writable.outside(value)
+        }
+        Names::Directory => value.is_absolute() && outside_stage_writable.holds_no_row(value),
         Names::Directories => {
             let mut entries = std::env::split_paths(value.as_os_str()).peekable();
             entries.peek().is_some()
@@ -1237,7 +1381,7 @@ pub fn may_be_run(
 
 /// Whether one `transport:key=value,...` entry of a D-Bus address is a socket outside every
 /// directory a stage may write. See [`Names::BusAddress`].
-fn bus_entry_is_outside(entry: &str, outside_stage_writable: &impl Fn(&Path) -> bool) -> bool {
+fn bus_entry_is_outside(entry: &str, outside_stage_writable: &impl StageWritable) -> bool {
     let Some(("unix", keys)) = entry.split_once(':') else {
         return false;
     };
@@ -1260,7 +1404,7 @@ fn bus_entry_is_outside(entry: &str, outside_stage_writable: &impl Fn(&Path) -> 
         }
     }
     match (path, runtime) {
-        (Some(path), false) => path.is_absolute() && outside_stage_writable(path),
+        (Some(path), false) => path.is_absolute() && outside_stage_writable.outside(path),
         (None, true) => true,
         _ => false,
     }
@@ -1326,11 +1470,11 @@ fn withhold_code_selectors_with(
     command: &mut Command,
     selectors: &[(&str, Names)],
     held: impl Fn(&str) -> Option<OsString>,
-    outside_stage_writable: impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl StageWritable,
 ) {
     for &(name, names) in selectors {
         if let Some(value) = held(name)
-            && !may_be_run(names, Path::new(&value), &outside_stage_writable)
+            && !may_be_run(names, Path::new(&value), outside_stage_writable)
         {
             command.env_remove(name);
         }
@@ -2939,6 +3083,156 @@ mod tests {
         assert!(!may_be_run(Names::Directory, Path::new("safe"), &outside));
     }
 
+    /// SANDBOX-30. The regression it rejects: judging a directory only by whether it lies inside a
+    /// row, so `PYTHONHOME` or a `PYTHONPATH` entry that holds a directory a stage may write is
+    /// kept and the program reads what the stage wrote below it. Each row is the directory itself,
+    /// directly below it, several levels below it, and below it under a link's spelling. The
+    /// controls are a row beside the directory, one whose name begins with the directory's name
+    /// (which a comparison of text would take for a row inside it) and a row at the directory's
+    /// parent.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept() {
+        let parent = scratch_dir("programs-holds-row");
+        let directory = parent.join("pyhome");
+        let deep = directory
+            .join("lib")
+            .join("python3.14")
+            .join("site-packages");
+        std::fs::create_dir_all(&deep).unwrap();
+        let alias = parent.join("alias");
+        std::os::unix::fs::symlink(&directory, &alias).unwrap();
+        let beside = parent.join("beside");
+        let same_prefix = parent.join("pyhome-extra");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::create_dir_all(&same_prefix).unwrap();
+        let list = std::env::join_paths([&beside, &directory]).unwrap();
+
+        for held in [
+            directory.clone(),
+            directory.join("lib"),
+            deep.clone(),
+            alias.join("lib"),
+        ] {
+            let judge = Judge::given(std::slice::from_ref(&held), &[]);
+            assert!(
+                !may_be_run(Names::Directory, &directory, &judge),
+                "a directory holding {} was kept",
+                held.display()
+            );
+            assert!(
+                !may_be_run(Names::Directory, &alias, &judge),
+                "a link to a directory holding {} was kept",
+                held.display()
+            );
+            assert!(
+                !may_be_run(Names::Directories, Path::new(&list), &judge),
+                "a list with an entry holding {} was kept",
+                held.display()
+            );
+        }
+        // Controls: a row beside the directory, one named with the directory's name as a prefix,
+        // and one the directory lies inside. Only the last refuses it.
+        for held in [&beside, &same_prefix] {
+            let judge = Judge::given(std::slice::from_ref(held), &[]);
+            assert!(
+                may_be_run(Names::Directory, &directory, &judge),
+                "a row at {} refused the directory",
+                held.display()
+            );
+        }
+        let judge = Judge::given(std::slice::from_ref(&parent), &[]);
+        assert!(!may_be_run(Names::Directory, &directory, &judge));
+        let judge = Judge::given(std::slice::from_ref(&same_prefix), &[]);
+        assert!(may_be_run(Names::Directories, Path::new(&list), &judge));
+        let judge = Judge::given(std::slice::from_ref(&beside), &[]);
+        assert!(!may_be_run(Names::Directories, Path::new(&list), &judge));
+    }
+
+    /// SANDBOX-30. The regression it rejects: the second question asked of every directory a
+    /// start names, so `HOME` or `APPDATA`, which holds the directory a session was opened on as a
+    /// matter of course, is taken off every `aws` and opener start. A base kind passes while a
+    /// row lies inside it, and fails when it is a row or lies inside one. A file and a program are
+    /// asked the first question only.
+    #[cfg(unix)]
+    #[test]
+    fn an_account_directory_that_holds_the_session_directory_is_kept() {
+        let parent = scratch_dir("programs-home-holds-row");
+        let home = parent.join("home");
+        let session = home.join("work");
+        let program = executable(&session, "tool");
+        std::fs::create_dir_all(&session).unwrap();
+        let judge = Judge::given(std::slice::from_ref(&session), &[]);
+
+        assert!(may_be_run(Names::Home, &home, &judge));
+        assert!(!may_be_run(Names::Home, &session, &judge));
+        assert!(!may_be_run(Names::Home, &session.join("nested"), &judge));
+        assert!(!may_be_run(Names::Home, Path::new("home"), &judge));
+        assert!(!may_be_run(Names::Directory, &home, &judge));
+        assert!(!may_be_run(Names::File, &program, &judge));
+        let elsewhere = Judge::given(std::slice::from_ref(&parent.join("other")), &[]);
+        assert!(may_be_run(Names::File, &program, &elsewhere));
+        assert!(may_be_run(Names::Program, &program, &elsewhere));
+    }
+
+    /// SANDBOX-30. The regression it rejects: the second question left out of one kind of variable
+    /// in the generic table, so a name that is read as a directory or a list of them is kept when
+    /// the directory it names holds a row. Every directory name and every list name in the table
+    /// is tried with a row below the directory.
+    #[cfg(unix)]
+    #[test]
+    fn every_generic_directory_name_is_removed_when_its_directory_holds_a_row() {
+        let parent = scratch_dir("programs-table-holds-row");
+        let directory = parent.join("root");
+        let row = directory.join("lib").join("python3.14");
+        std::fs::create_dir_all(&row).unwrap();
+        let safe = scratch_dir("programs-table-holds-row-safe");
+
+        let mut tried = 0;
+        for (name, names) in CODE_SELECTORS {
+            if !matches!(names, Names::Directory | Names::Directories) {
+                continue;
+            }
+            tried += 1;
+            assert!(
+                checked(name, &directory, &row),
+                "{name} holding a row was kept"
+            );
+            assert!(
+                !checked(name, &safe, &row),
+                "{name} outside every row was removed"
+            );
+        }
+        assert!(tried >= 10, "the table holds {tried} directory names");
+    }
+
+    /// SANDBOX-30. The regression it rejects: a directory held where the account can write counted
+    /// as a row wherever the directory above it is, so a directory such as `/usr` that holds a row
+    /// that came with the whole machine is refused though the account can write none of it. A row
+    /// of the account's own is a row wherever it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_row_held_where_the_account_can_write_counts_only_where_it_can() {
+        let parent = scratch_dir("programs-holds-row-account");
+        let directory = parent.join("tree");
+        let own = directory.join("own");
+        std::fs::create_dir_all(&own).unwrap();
+
+        let judge = Judge::given(&[], std::slice::from_ref(&own));
+        assert!(
+            !judge.holds_no_row(&directory),
+            "a row the account owns, inside the directory"
+        );
+        if the_account_owns_or_can_write(Path::new("/usr/bin")) {
+            return;
+        }
+        let judge = Judge::given(&[], &[PathBuf::from("/usr/bin")]);
+        assert!(
+            judge.holds_no_row(Path::new("/usr")),
+            "a machine row the account cannot write was counted"
+        );
+    }
+
     /// SANDBOX-30: a variable that holds a list of directories is kept only when it has an entry
     /// and every entry passes as a directory, so one empty, relative, missing or stage-writable
     /// entry among good ones takes the whole value off, and a variable that holds options is never
@@ -3031,7 +3325,7 @@ mod tests {
                 ("UNSET", Names::File),
             ],
             held,
-            |file| outside_stage_writable_with(file, rows, &[]),
+            &Judge::given(rows, &[]),
         );
 
         let removed: Vec<_> = command
@@ -3054,7 +3348,7 @@ mod tests {
             SearchPath::Inherited,
             selectors,
             [(OsString::from(name), value.to_os_string())],
-            &|file: &Path| outside_stage_writable_with(file, rows, &[]),
+            &Judge::given(rows, &[]),
         );
         command
             .get_envs()
@@ -3284,7 +3578,7 @@ mod tests {
             SearchPath::Inherited,
             selectors,
             held,
-            &|file: &Path| outside_stage_writable_with(file, rows, &[]),
+            &Judge::given(rows, &[]),
         );
         command
             .get_envs()
@@ -3333,6 +3627,58 @@ mod tests {
                 shim.display()
             );
         }
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging `~/.asdf` and `~/.pyenv` only by whether they
+    /// lie inside a row, so a session opened on `~/.asdf/installs/python/3.14/bin` or on a hook
+    /// directory under `~/.pyenv` leaves `HOME` set and the shim runs the file the stage wrote. A
+    /// row at each depth below each root is tried, with a row beside the root as the control. A
+    /// `.asdf` and a `.pyenv` that hold no row are kept, so a person who has them is not penalised.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home() {
+        let (_session, safe, _planted, _genuine) = planted_and_genuine("t1i");
+        let shim = executable(&safe.join(".asdf").join("shims"), "git");
+        let home = scratch_dir("programs-selectors-t1i-home");
+        let inside = [
+            home.join(".asdf"),
+            home.join(".asdf").join("installs"),
+            home.join(".asdf")
+                .join("installs")
+                .join("python")
+                .join("3.14")
+                .join("bin"),
+            home.join(".pyenv"),
+            home.join(".pyenv").join("pyenv.d").join("exec"),
+        ];
+        for row in &inside {
+            std::fs::create_dir_all(row).unwrap();
+        }
+        let beside = home.join(".config");
+        std::fs::create_dir_all(&beside).unwrap();
+
+        for row in &inside {
+            assert!(
+                home_removed(CodeSelectors::Checked(&[]), &shim, &home, &[], row),
+                "HOME was kept with a row at {}",
+                row.display()
+            );
+        }
+        assert!(
+            !home_removed(CodeSelectors::Checked(&[]), &shim, &home, &[], &beside),
+            "a row beside what the shim reads removed HOME"
+        );
+        // The session directory is under HOME as a matter of course, so a row at a directory that
+        // is neither root and holds neither does not remove it.
+        let work = home.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        assert!(!home_removed(
+            CodeSelectors::Checked(&[]),
+            &shim,
+            &home,
+            &[],
+            &work
+        ));
     }
 
     /// SANDBOX-30. The regression it rejects: judging `HOME` alone for a shim, so a `HOME` outside
@@ -3754,9 +4100,7 @@ mod tests {
                     OsStr::from_bytes(name).to_os_string(),
                     genuine.clone().into_os_string(),
                 )],
-                &|file: &Path| {
-                    outside_stage_writable_with(file, std::slice::from_ref(&session), &[])
-                },
+                &Judge::given(std::slice::from_ref(&session), &[]),
             );
             assert!(
                 command
@@ -4110,7 +4454,7 @@ mod tests {
                 (OsString::from("LD_PRELOAD"), planted.into_os_string()),
                 (OsString::from("PYTHONHOME"), genuine.into_os_string()),
             ],
-            &|file: &Path| outside_stage_writable_with(file, std::slice::from_ref(&row), &[]),
+            &Judge::given(std::slice::from_ref(&row), &[]),
         );
         let removed: Vec<_> = command
             .get_envs()
@@ -4215,9 +4559,11 @@ mod tests {
             &anything
         ));
         assert!(!may_be_run(Names::Program, Path::new("a/b"), &anything));
-        assert!(may_be_run(Names::Program, Path::new("python3"), &|_| {
-            false
-        }));
+        assert!(may_be_run(
+            Names::Program,
+            Path::new("python3"),
+            &|_: &Path| { false }
+        ));
     }
 
     /// SANDBOX-30. The regression it rejects: a D-Bus address judged as a file (a socket is not a
@@ -4256,7 +4602,7 @@ mod tests {
         assert!(!may_be_run(
             Names::BusAddress,
             Path::new("unix:path=/safe/a"),
-            &|_| false
+            &|_: &Path| false
         ));
     }
 
@@ -4359,9 +4705,7 @@ mod tests {
             .iter()
             .map(|(name, value)| (OsString::from(name), value.as_os_str().to_os_string()))
             .collect();
-        python_user_site_may_be_written(&held, &|file: &Path| {
-            outside_stage_writable_with(file, rows, &[])
-        })
+        python_user_site_may_be_written(&held, &Judge::given(rows, &[]))
     }
 
     /// SANDBOX-30. The regression it rejects: judging only whether `HOME` itself is outside the
@@ -4486,9 +4830,7 @@ mod tests {
         let sets_it = |home: &Path| {
             let held = vec![(OsString::from("HOME"), home.as_os_str().to_os_string())];
             let mut command = Command::new("/usr/bin/true");
-            python_user_site_off_when_writable(&mut command, &held, &|file: &Path| {
-                outside_stage_writable_with(file, rows, &[])
-            });
+            python_user_site_off_when_writable(&mut command, &held, &Judge::given(rows, &[]));
             command
                 .get_envs()
                 .any(|(name, value)| name == "PYTHONNOUSERSITE" && value == Some(OsStr::new("1")))
@@ -4496,6 +4838,62 @@ mod tests {
 
         assert!(sets_it(&session));
         assert!(!sets_it(&safe));
+    }
+
+    /// SANDBOX-30. The regression it rejects: the user base judged only by whether it lies inside a
+    /// row, so a session opened on the site, or on a directory between the base and the site, leaves
+    /// `PYTHONNOUSERSITE` unset and a `usercustomize.py` the stage wrote runs in the next start.
+    /// Each row is the derived site, a directory between the base and the site, and the base
+    /// itself, for the default base under `HOME` and for a kept `PYTHONUSERBASE`. A row beside
+    /// the base is the control.
+    #[cfg(unix)]
+    #[test]
+    fn the_user_site_is_writable_when_a_stage_directory_is_inside_the_user_base() {
+        let parent = scratch_dir("programs-usersite-inside");
+        let safe = scratch_dir("programs-usersite-inside-safe");
+        let home = parent.join("home");
+        let relative = Path::new("lib").join("python3.14").join("site-packages");
+        let default_site = home.join(".local").join(&relative);
+        let base = parent.join("base");
+        let kept_site = base.join(&relative);
+        std::fs::create_dir_all(&default_site).unwrap();
+        std::fs::create_dir_all(&kept_site).unwrap();
+        let beside = home.join(".config");
+        std::fs::create_dir_all(&beside).unwrap();
+
+        for row in [
+            default_site.clone(),
+            home.join(".local").join("lib"),
+            home.join(".local"),
+        ] {
+            assert!(
+                user_site_writable(&[("HOME", &home)], &row),
+                "HOME with a row at {}",
+                row.display()
+            );
+        }
+        assert!(!user_site_writable(&[("HOME", &home)], &beside));
+        // A `PYTHONUSERBASE` that holds a row is not kept by the start, so Python falls back to
+        // `~/.local` and that is judged. Here `~/.local` is a link to the same base, so each row
+        // inside the base makes the user site writable. An implementation that keeps the base
+        // because it lies outside every row returns "not writable" for all three.
+        let linked = scratch_dir("programs-usersite-inside-linked");
+        std::os::unix::fs::symlink(&base, linked.join(".local")).unwrap();
+        for row in [kept_site.clone(), base.join("lib"), base.clone()] {
+            assert!(
+                user_site_writable(&[("HOME", &linked), ("PYTHONUSERBASE", &base)], &row),
+                "PYTHONUSERBASE with a row at {}",
+                row.display()
+            );
+        }
+        assert!(!user_site_writable(
+            &[("HOME", &linked), ("PYTHONUSERBASE", &base)],
+            &beside
+        ));
+        assert!(!user_site_writable(
+            &[("HOME", &safe), ("PYTHONUSERBASE", &base)],
+            &beside
+        ));
     }
 }
 

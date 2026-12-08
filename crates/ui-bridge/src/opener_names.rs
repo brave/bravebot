@@ -46,9 +46,9 @@ pub const WINDOWS_NAMES: [(&str, Names); 11] = [
     ("ProgramFiles", Names::Directory),
     ("ProgramW6432", Names::Directory),
     ("ProgramFiles(x86)", Names::Directory),
-    ("LOCALAPPDATA", Names::Directory),
-    ("APPDATA", Names::Directory),
-    ("USERPROFILE", Names::Directory),
+    ("LOCALAPPDATA", Names::Home),
+    ("APPDATA", Names::Home),
+    ("USERPROFILE", Names::Home),
     ("PSModulePath", Names::Directories),
 ];
 
@@ -63,7 +63,7 @@ pub fn judge(request: &Request) -> Result<Value, Failure> {
 /// [`judge`] against a given judgment of which files are outside the directories a stage may write.
 fn judge_with(
     request: &Request,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Result<Value, Failure> {
     let mut remove = Vec::new();
     for (name, names) in NAMES.into_iter().chain(WINDOWS_NAMES) {

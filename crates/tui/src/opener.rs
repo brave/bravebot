@@ -109,7 +109,7 @@ use std::process::Stdio;
 /// command in the run above. The opener does not start PowerShell.
 const CODE_SELECTORS: [(&str, Names); 32] = [
     selectors::BROWSER,
-    ("HOME", Names::Directory),
+    ("HOME", Names::Home),
     ("XDG_DATA_HOME", Names::Directory),
     ("XDG_DATA_DIRS", Names::Directories),
     ("XDG_CONFIG_HOME", Names::Directory),
@@ -136,9 +136,9 @@ const CODE_SELECTORS: [(&str, Names); 32] = [
     ("ProgramFiles", Names::Directory),
     ("ProgramW6432", Names::Directory),
     ("ProgramFiles(x86)", Names::Directory),
-    ("LOCALAPPDATA", Names::Directory),
-    ("APPDATA", Names::Directory),
-    ("USERPROFILE", Names::Directory),
+    ("LOCALAPPDATA", Names::Home),
+    ("APPDATA", Names::Home),
+    ("USERPROFILE", Names::Home),
     ("PSModulePath", Names::Directories),
 ];
 
@@ -235,7 +235,7 @@ fn opening(program: &Resolved, arguments: &[String]) -> std::process::Command {
         program,
         arguments,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -245,7 +245,7 @@ fn opening_against(
     program: &Resolved,
     arguments: &[String],
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> std::process::Command {
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     let prefixes_with_a_slash: Vec<&str> = FILE_NAME_PREFIXES
@@ -295,18 +295,24 @@ const READ_UNDER_HOME: [&str; 2] = [".config", ".local/share/applications"];
 /// where `HOME` names a directory other than the account's home, since the program then reads the
 /// account's home instead. Where `HOME` is the account's home, the persistence locations refuse the
 /// stage the writes (SANDBOX-18). Each path in [`READ_UNDER_HOME`] is judged
-/// as it is when it exists (a link counts and is followed by the judgment). One that does not exist
+/// as it is when it exists (a link counts and is followed by the judgment), and is accepted only
+/// when no directory a stage may write lies inside it. One that does not exist
 /// is judged by the nearest existing directory above it below `home`, since whoever may write that
 /// directory can make the path. `home` itself is judged by [`CODE_SELECTORS`].
 fn home_reads_outside_stage_writable(
     home: &Path,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> bool {
     READ_UNDER_HOME.iter().all(|under| {
-        let mut path = home.join(under);
+        let named = home.join(under);
+        let mut path = named.clone();
         while path != home {
             if path.symlink_metadata().is_ok() {
-                return outside_stage_writable(&path);
+                return if path == named {
+                    outside_stage_writable.holds_no_row(&path)
+                } else {
+                    outside_stage_writable.outside(&path)
+                };
             }
             if !path.pop() {
                 break;
@@ -2822,7 +2828,7 @@ mod tests {
             &Resolved::found_earlier(rundll32).expect("an absolute path"),
             &arguments,
             [],
-            &|_| true,
+            &|_: &Path| true,
         );
 
         assert_eq!(program, "rundll32");
@@ -3655,9 +3661,7 @@ mod tests {
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
                 &[],
                 [(OsString::from(name), OsString::from(value))],
-                &|path: &Path| {
-                    bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-                },
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
             )
             .get_envs()
             .any(|(set, now)| set == OsStr::new(name) && now.is_none())
@@ -3718,9 +3722,7 @@ mod tests {
         let linked_home = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &linked_home).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         let removed = |value: &Path| {
             opening_against(
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
@@ -3741,6 +3743,43 @@ mod tests {
         assert!(removed(&linked_share));
         let _ = std::fs::remove_dir_all(&session);
         let _ = std::fs::remove_dir_all(&safe);
+    }
+
+    /// SANDBOX-30, on the disk. The regression it rejects: the paths the opener reads under `HOME`
+    /// judged only by whether they lie inside a stage directory, so a session opened on
+    /// `~/.config/mimeapps` or on `~/.local/share/applications/stage` leaves `HOME` set and `gio
+    /// open` reads the handler a stage wrote there. A row beside what the opener reads, and the
+    /// directory a session is opened on under `HOME`, do not remove it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_home_is_removed_when_a_stage_directory_is_inside_what_the_opener_reads_under_it() {
+        let root = crate::testutil::scratch_dir("opener-home-inside");
+        std::fs::remove_dir_all(&root).unwrap_or_default();
+        let home = root.join("home");
+        let config_row = home.join(".config").join("mimeapps");
+        let applications_row = home.join(".local/share/applications").join("stage");
+        let unrelated = home.join("work");
+        for directory in [&config_row, &applications_row, &unrelated] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let removed = |row: &Path| {
+            let writable = vec![row.to_path_buf()];
+            opening_against(
+                &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
+                &[],
+                [(OsString::from("HOME"), home.as_os_str().to_os_string())],
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
+            )
+            .get_envs()
+            .any(|(set, now)| set == OsStr::new("HOME") && now.is_none())
+        };
+
+        assert!(removed(&config_row));
+        assert!(removed(&home.join(".config")));
+        assert!(removed(&applications_row));
+        assert!(!removed(&unrelated));
+        std::fs::remove_dir_all(&root).unwrap_or_default();
     }
 
     /// SANDBOX-30, `gio open` and `kde-open`. The regression it rejects: the opener's list left at
@@ -3856,9 +3895,7 @@ mod tests {
         let link = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &link).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         let removed_for = |name: &str, value: &OsStr| {
             opening_against(
                 &Resolved::found_earlier("/usr/bin/open").expect("an absolute path"),
@@ -3911,9 +3948,7 @@ mod tests {
         let link = safe.join("to-planted");
         std::os::unix::fs::symlink(&planted, &link).unwrap();
         let writable = vec![session.clone()];
-        let outside = |path: &Path| {
-            bravebot_sandbox::programs::outside_stage_writable_with(path, &writable, &[])
-        };
+        let outside = bravebot_sandbox::programs::Judge::given(&writable, &[]);
         // Shadows the helper above, which judges by the name `/safe` and cannot see a file on disk.
         let withheld = |name: &str, value: &Path| {
             opening_against(
