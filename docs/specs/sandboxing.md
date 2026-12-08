@@ -2718,7 +2718,7 @@ suite is the state directory's `doctor-sandbox`, and the scratch root of the tes
 `target/test-scratch` for a checkout outside the system temp directory and a directory under the
 user's cache directory for a checkout inside it. Neither is under the system temp directory a
 confined stage may write while the state directory is outside it and the tests have a root
-outside it ([checks.md](../development/checks.md#before-a-commit), which says what happens when
+outside it ([checks.md](../development/checks.md#before-a-commit-and-before-a-push), which says what happens when
 none exists). The stage writes the session
 directory and not its parent, which
 `a_confined_stage_writes_a_configuration_file_in_the_session_and_nowhere_a_start_reads_one` shows,
