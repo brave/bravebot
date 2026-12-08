@@ -2466,14 +2466,11 @@ previous turn's call, result and answer are written again by every turn. A mark 
 front of those notes, so the next turn reads through the answer and writes what came after it.
 
 The mark does not reach the end of the request. The current turn's own calls and results sit after
-the last mark of the requests that follow in that turn, and a `tool` message cannot carry one, so the
-second request of a turn that calls a tool pays for them at the fresh rate, where the native wire,
-which marks the last block, reads them from the cache. A user turn whose last block is a picture is
-left unmarked, because what a service makes of a mark on an image block is not a thing to guess at,
-and the answer in front of it is still marked, since that mark sits on words. With no earlier answer
-the system prompt and the last user turn carry the only marks, so the first turn of a conversation
-writes its whole conversation once. The turn after the first answer writes it once more, because the
-requests before the first answer had no answer to mark.
+the last mark of the requests that follow in that turn, and a `tool` message cannot carry one. A user
+turn whose last block is a picture is left unmarked, because what a service makes of a mark on an
+image block is not a thing to guess at, and the answer in front of it is still marked, since that
+mark sits on words. With no earlier answer the system prompt and the last user turn carry the only
+marks.
 
 **A conversation nothing sends again is not worth marking.** The marks on the last thing the user said
 and on the answer in front of it are worth a cache write because the request after them sends
@@ -6309,30 +6306,6 @@ cancel kills it rather than asking it to stop.
   so the premium gateway reads a mark on
   an assistant part. Both statements can hold, as they are about different services. The retry without
   breakpoints is what protects a service that refuses them.
-
-- **A request in the OpenAI-compatible format costs a little more than a native one on a multi-turn
-  conversation, and the tool-call turn still pays for its own call and result at the fresh rate.**
-  On the `multi_turn` scenario with Sonnet 5.5 and `--safe`, the last three of its five turns (turns
-  2 to 4, counting from zero) on Brave's premium gateway and OpenRouter read 14,535 to 14,775 tokens
-  and write 292 to 296, against 14,535 read and 299 to 537 written on the native wire in the same
-  turns. The median cost is 4% higher on OpenRouter and 5% higher on Brave's
-  premium gateway than on the Anthropic API.
-
-  The turn that makes the tool call carries about 1,640 fresh tokens on both routes against about 6 on
-  the native wire, because the call and its result sit after the only mark of that turn's second
-  request and a `tool` message cannot carry one (BACKEND-32). That turn costs about the same as the
-  native one, 4,850 against 5,264, since the native wire writes those tokens at 1.25 and these routes
-  pay 1.0 for them. The turn after the first answer writes the whole conversation once, 1,813 on Brave
-  and 1,995 on OpenRouter against 181 on the native wire. Turns 2 to 4 cost less than native on these
-  routes (about 126 to 500 units less per turn on OpenRouter), which offsets part of that, and the
-  remaining gap is +563 units on OpenRouter and +752 on Brave.
-
-  Not established. The figures are one run of three repeats, where the benchmark's README suggests
-  five. Amazon Bedrock reached directly has not been measured with this request format. Whether a
-  service other than Brave's premium gateway and OpenRouter (Amazon Bedrock behind it) accepts a
-  `cache_control` on an assistant part is not known. A service that refuses it is asked again without
-  any breakpoint, so such a service loses the prompt's mark too. A test sends that retry with an
-  assistant message in the body and checks that no breakpoint remains and the answer is restored.
 
 - **A refusal remembered from one status may not have been about the breakpoints.** A gateway
   answers an invalid-request status for reasons of its own, an upstream failure it reports as one
