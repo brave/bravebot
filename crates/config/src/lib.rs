@@ -2850,7 +2850,7 @@ mod tests {
     #[test]
     fn the_default_model_is_the_compiled_one() {
         let config = Config::from_lookup(complete_env).unwrap();
-        assert_eq!(config.default_model, DEFAULT_MODEL);
+        assert_eq!(config.default_model, "claude-3-haiku");
     }
 
     /// VET-4: the list decides whether a picture is refused before a check, so it may only speak
@@ -6860,6 +6860,23 @@ mod tests {
             })
             .unwrap();
             assert_eq!(config.default_model, DEFAULT_MODEL, "{retired}");
+        }
+    }
+
+    /// A settings file written when the automatic names were offered still loads, as the default.
+    #[test]
+    fn a_settings_file_naming_a_retired_automatic_model_resolves_to_haiku() {
+        for file in [
+            r#"{"model": "automatic-bravebot"}"#,
+            r#"{"model": "automatic"}"#,
+        ] {
+            let settings = Settings::parse(file);
+            let config = Config::from_lookup(|key| match key {
+                env_var::DEFAULT_MODEL => resolve_model(None, &settings, |_| None),
+                other => complete_env(other),
+            })
+            .unwrap();
+            assert_eq!(config.default_model, "claude-3-haiku", "{file}");
         }
     }
 

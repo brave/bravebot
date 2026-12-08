@@ -1056,6 +1056,9 @@ fn usable(service: &str, listed: Vec<Listed>) -> Vec<Model> {
         .filter(|entry| entry.capabilities.iter().any(|c| c == TOOLS_CAPABILITY))
         .filter_map(|entry| {
             let key = entry.key?;
+            if bravebot_config::normalize_model(&key) != key {
+                return None;
+            }
             // This roster describes what a model can do and never which request fields it
             // reads, so nothing here states the subject either way and the only answer there
             // has ever been is the one this endpoint gave a request that carried a level
@@ -1190,6 +1193,22 @@ mod tests {
                  "options":{"access":"premium"}}]"#,
         );
         assert_eq!(models, vec![], "{models:?}");
+    }
+
+    /// The routing names this product retired cannot be requested, so a listing that still
+    /// advertises them does not offer them.
+    #[test]
+    fn a_retired_routing_name_is_not_offered() {
+        let models = decoded(
+            r#"[{"key":"automatic-bravebot","display_name":"Automatic","capabilities":["chat","tools"],
+                 "options":{"access":"basic_and_premium"}},
+                {"key":"automatic","display_name":"Automatic","capabilities":["chat","tools"],
+                 "options":{"access":"basic_and_premium"}},
+                {"key":"claude-3-haiku","display_name":"Claude Haiku","capabilities":["chat","tools"],
+                 "options":{"access":"basic_and_premium"}}]"#,
+        );
+        let keys: Vec<_> = models.iter().map(|m| m.key.as_str()).collect();
+        assert_eq!(keys, vec!["claude-3-haiku"]);
     }
 
     /// A field this agent does not use must not make an entry undecodable. The endpoint grows

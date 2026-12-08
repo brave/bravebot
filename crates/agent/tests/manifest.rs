@@ -1780,6 +1780,52 @@ fn a_manifest_processor_answered_by_another_model_than_the_configured_one_says_s
     );
 }
 
+/// The default is a model like any other: a processor naming it and answered by another says so.
+#[test]
+fn a_manifest_processor_naming_the_default_and_answered_by_another_model_says_so() {
+    let scratch = Scratch::new("manifest-processor-default-substituted");
+    std::fs::write(scratch.path.join("in.md"), "raw text").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_READ", "args": {"path": "in.md", "out_slot": "raw"}},
+            {"capability": "TRANSFORM", "args": {"reads": ["raw"], "instruction": "shout", "out_slot": "loud"}},
+            {"capability": "FILE_WRITE", "args": {"path": "in.md", "from_slot": "loud"}},
+        ])),
+        // The mock answers as `test-model`, which is not the name that was asked for.
+        processor_reply("RAW TEXT"),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.processor_model = Some(bravebot_config::DEFAULT_MODEL.to_string());
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("shout in.md"),
+        skipping_permissions!(),
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the run");
+
+    let said = format!(
+        "A processor asked for {} and was answered by a different model",
+        bravebot_config::DEFAULT_MODEL
+    );
+    assert!(
+        reporter.notices.contains(&said),
+        "nobody watching was told the step was answered by another model: {:?}",
+        reporter.notices
+    );
+}
+
 /// PROC-13: a `processorModel` that needs a sign-in this machine has not made fails the manifest
 /// step. Nothing is sent to that model nor to the planner's in its place, and the file is untouched.
 #[test]

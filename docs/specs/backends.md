@@ -424,7 +424,7 @@ pick. It still displaces the key a lower file named, so with nothing recorded th
 or the build answers. Above all of it are `--model` and a model picked in the session that is
 running. The `/model` picker, at rest and during a turn, opens on the model in force and marks it as
 current: the pick where the session has one, and otherwise the model this ranking settles on, so a session
-on the `model` key marks that model, and one with nothing chosen marks the default. The same model in force is the one the roster is read for the window, the inputs and whether a
+on the `model` key marks that model, and one with nothing chosen marks the default. Where the roster omits the model in force, the cursor opens on the first selectable row if there is one and no row is marked current. The same model in force is the one the roster is read for the window, the inputs and whether a
 level is read, and the one the sign-in a session makes and the refusal of a level a turn learned are asked
 about, so none of them is read for the pick alone.
 
@@ -457,6 +457,7 @@ Claude Code's `/model` writes the person's own settings file, and the pick ranks
 The pick outranks that file's own key because both are the same person speaking at the same rung,
 and the pick is the later of the two.
 
+`verified-by: bravebot_tui::model_prompt::a_listing_without_the_default_or_without_models_still_opens`
 `verified-by: bravebot_config::lib::a_model_in_the_settings_file_outranks_the_baked_in_one`
 `verified-by: bravebot_config::lib::a_model_in_the_settings_file_outranks_an_exported_one`
 `verified-by: bravebot_config::lib::the_env_block_spelling_stays_below_the_baked_in_value`
@@ -1865,7 +1866,8 @@ is the thing that knows.
 ### BACKEND-26: the default is a concrete model, and the retired routing names resolve to it
 
 The name requested when nobody has chosen a model is a concrete model, `claude-3-haiku`, and the
-roster is exactly the models the endpoint lists. Where a settings file, an exported variable or a
+roster is the models the endpoint lists that have a key and can call tools, with no synthetic row
+for the default and none for a retired routing name. Where a settings file, an exported variable or a
 choice recorded earlier says `automatic` or `automatic-bravebot`, that name resolves to the default
 before it reaches a request. Every other name is used as written, under BACKEND-12.
 
@@ -1878,6 +1880,8 @@ endpoint, which is a working request that quietly is not what the person chose.
 `verified-by: bravebot_config::lib::the_legacy_automatic_name_becomes_the_brave_bot_default`
 `verified-by: bravebot_session::store::the_legacy_automatic_name_is_rewritten_on_read`
 `verified-by: bravebot_aichat::models::an_empty_listing_offers_nothing`
+`verified-by: bravebot_aichat::models::a_retired_routing_name_is_not_offered`
+`verified-by: bravebot_config::lib::a_settings_file_naming_a_retired_automatic_model_resolves_to_haiku`
 `verified-by: bravebot_agent::turn::without_a_choice_the_configured_default_is_requested`
 
 <a id="BACKEND-27"></a>

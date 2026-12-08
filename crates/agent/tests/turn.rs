@@ -32648,6 +32648,57 @@ fn a_processor_answered_by_another_model_than_the_configured_one_says_so() {
     );
 }
 
+/// The default is a model like any other: a processor naming it and answered by another says so.
+#[test]
+fn a_processor_naming_the_default_and_answered_by_another_model_says_so() {
+    let scratch = Scratch::new("processor-default-substituted");
+    std::fs::write(scratch.path.join("config.py"), "original\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("read_file", r#"{"path":"config.py"}"#),
+        tool_request(
+            "spawn_processor",
+            r#"{"reads":["ref:1"],"instruction":"rewrite it"}"#,
+        ),
+        // The mock answers as `test-model`, which is not the name that was asked for.
+        processor_reply("REWRITTEN"),
+        tool_request(
+            "write_file",
+            r#"{"path":"config.py","contents_ref":"ref:3"}"#,
+        ),
+        reply_with("done"),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.processor_model = Some(bravebot_config::DEFAULT_MODEL.to_string());
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("rewrite the config"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let said = format!(
+        "A processor asked for {} and was answered by a different model",
+        bravebot_config::DEFAULT_MODEL
+    );
+    assert!(
+        reporter.notices.contains(&said),
+        "nobody watching was told the processor was answered by another model: {:?}",
+        reporter.notices
+    );
+}
+
 /// PROC-1: the processor's request is built from nothing each time. It carries no tool list, none
 /// of the conversation that led to the call, and it is made once, whatever the reply asks for.
 #[test]
@@ -35670,7 +35721,7 @@ fn without_a_choice_the_configured_default_is_requested() {
 
     let body = received.recv().expect("request body");
     assert!(
-        body.contains(&format!(r#""model":"{DEFAULT_MODEL}""#)),
+        body.contains(r#""model":"claude-3-haiku""#),
         "the default was not requested: {body}"
     );
 }
@@ -63650,6 +63701,12 @@ fn an_addressed_definition_answered_by_another_model_says_so() {
         "kind: reader\nmodel: a-model-the-service-does-not-hold\n",
         "REVIEW",
     );
+    define(
+        &home,
+        "default-reviewer",
+        "kind: reader\nmodel: claude-3-haiku\n",
+        "REVIEW",
+    );
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let haiku = config_for("http://unused.invalid").model_named("haiku");
     let (endpoint, _received) = serve_by_marker(vec![
@@ -63658,11 +63715,16 @@ fn an_addressed_definition_answered_by_another_model_says_so() {
             vec![reply_with("clear").replace("test-model", &haiku)],
         ),
         ("ON-TYPO", vec![reply_with("clear")]),
+        ("ON-DEFAULT", vec![reply_with("clear")]),
     ]);
     let config = config_for(&endpoint);
 
     let mut said = Vec::new();
-    for (prompt, name) in [("ON-HAIKU", "haiku-reviewer"), ("ON-TYPO", "typo-reviewer")] {
+    for (prompt, name) in [
+        ("ON-HAIKU", "haiku-reviewer"),
+        ("ON-TYPO", "typo-reviewer"),
+        ("ON-DEFAULT", "default-reviewer"),
+    ] {
         let mut reporter = bravebot_agent::report::RecordingReporter::default();
         let outcome = turns::run_cancellable(
             &config,
@@ -63696,6 +63758,8 @@ fn an_addressed_definition_answered_by_another_model_says_so() {
         vec![
             "typo-reviewer asked for a-model-the-service-does-not-hold and was answered by a \
              different model"
+                .to_string(),
+            "default-reviewer asked for claude-3-haiku and was answered by a different model"
                 .to_string()
         ],
         "what the person watching was told"
@@ -105489,6 +105553,41 @@ fn a_skill_answered_by_a_model_other_than_its_own_says_so() {
         outcome.notices.iter().any(|said| said
             == "typo asked for a-model-the-service-does-not-hold and was answered by a \
                 different model"),
+        "the substitution was not reported: {:?}",
+        outcome.notices
+    );
+}
+
+/// The default is a model like any other: a skill naming it and answered by another says so.
+#[test]
+fn a_skill_naming_the_default_and_answered_by_another_model_says_so() {
+    let scratch = Scratch::new("skill-default-substituted");
+    write_project_skill_declaring(&scratch.path, "typo", "model: claude-3-haiku\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("load_skill", r#"{"name":"typo"}"#),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+
+    let outcome = turns::run_with_trust(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("do the work").with_model(Some("claude-3-sonnet".to_string())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert!(
+        outcome
+            .notices
+            .iter()
+            .any(|said| said
+                == "typo asked for claude-3-haiku and was answered by a different model"),
         "the substitution was not reported: {:?}",
         outcome.notices
     );

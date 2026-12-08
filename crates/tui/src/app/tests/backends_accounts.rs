@@ -1503,6 +1503,32 @@ fn a_substitution_that_carries_on_is_said_once() {
     );
 }
 
+/// The default is a model like any other: a session that never touched `/model` and was answered
+/// by a different model is told so, in the transcript and in `/status`.
+#[test]
+fn the_default_answered_by_a_different_model_is_reported_with_no_pick() {
+    let mut session = Session::new("none");
+    record_the_model_that_answered(
+        &mut session,
+        Asked {
+            name: bravebot_config::DEFAULT_MODEL.to_string(),
+            comparable: true,
+            configured: "test-model".to_string(),
+        },
+        "qwen-14b",
+        true,
+    );
+
+    assert_eq!(
+        session.substituted_model(),
+        Some(bravebot_config::DEFAULT_MODEL)
+    );
+    assert!(
+        !said_in_the_transcript(&session).is_empty(),
+        "the default answered by another model was not reported"
+    );
+}
+
 /// PREM-9: a turn that ran under an addressed definition's or a skill's model still says which
 /// tier it ran on and which model answered. Skipping the record left `/status` on "nothing sent
 /// yet", or on an earlier turn's tier, after a turn had spent a credential.

@@ -1332,6 +1332,13 @@ mod tests {
             .collect();
         let picker = Picker::new(without_default, None);
         assert!(picker.chosen().is_some());
+        assert!(
+            picker
+                .matching()
+                .into_iter()
+                .all(|row| !picker.is_current(row)),
+            "a row was marked current though the model in force is not listed"
+        );
 
         let empty = Picker::new(Vec::new(), None);
         assert!(empty.chosen().is_none());
