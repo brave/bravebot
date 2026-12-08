@@ -640,20 +640,20 @@ fn the_way_list_marks_a_held_sign_in_without_asking_gcloud() {
     environment(&mut command, &home, &stand_in);
     let mut terminal = Terminal::start(command);
     assert!(
-        terminal.shows("Which one?", BOUND),
+        terminal.shows("Enter select", BOUND),
         "{}",
         terminal.shown.text()
     );
-    terminal.end_input();
+    terminal.press("\x1b");
 
     let ran = terminal.finish(BOUND);
 
-    let line = ran
+    let after_google = ran
         .shown
-        .lines()
-        .find(|line| line.contains("7. google"))
+        .split_once("google")
+        .map(|(_, rest)| rest)
         .unwrap_or_default();
-    assert!(line.contains("(signed in)"), "{}", ran.shown);
+    assert!(after_google.contains("(signed in)"), "{}", ran.shown);
     assert!(
         home.gcloud_starts().is_empty(),
         "the CLI was started: {:?}",

@@ -6,6 +6,7 @@ use crate::progress::{printable, printable_lines};
 use bravebot_agent::chatgpt::{AccountFile, Model};
 use bravebot_config::Config;
 use bravebot_i18n::t;
+use bravebot_tui::inline_select::{SelectOption, SelectOutcome, SelectPrompt, select_inline};
 use std::io::{BufRead, Write};
 use std::path::Path;
 
@@ -160,7 +161,11 @@ pub(crate) enum Asked {
 ///
 /// Each listing is asked of the serving host with the stored sign-in, which may renew the access token
 /// and write the sign-in file as any turn does, or remove it where the sign-in has ended.
-pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accounts) -> Asked {
+pub(crate) fn ask_which_of_the_accounts_models(
+    config: &Config,
+    accounts: Accounts,
+    interactive: bool,
+) -> Asked {
     if !import::a_person_can_be_asked() {
         return Asked::Nobody;
     }
@@ -192,7 +197,7 @@ pub(crate) fn ask_which_of_the_accounts_models(config: &Config, accounts: Accoun
     if models.is_empty() {
         return Asked::NothingOffered(said.join("\n"));
     }
-    ask_among(config, &models, heading_of(offered), &said)
+    ask_among(config, &models, heading_of(offered), &said, interactive)
 }
 
 /// Whether `serving` is a start that asks which of a configured service's models to use
@@ -226,7 +231,7 @@ pub(crate) fn asks_which_of_the_configured_models(
 ///
 /// A service that lists no model, because its block names none and it could not be asked, offers
 /// nothing to choose from, and the start goes on to its refusal as a decline does.
-pub(crate) fn ask_which_of_the_configured_models(config: &Config) -> Asked {
+pub(crate) fn ask_which_of_the_configured_models(config: &Config, interactive: bool) -> Asked {
     if !import::a_person_can_be_asked() {
         return Asked::Nobody;
     }
@@ -234,7 +239,13 @@ pub(crate) fn ask_which_of_the_configured_models(config: &Config) -> Asked {
     if models.is_empty() {
         return Asked::Declined;
     }
-    ask_among(config, &models, t!(configured_start_heading), &[])
+    ask_among(
+        config,
+        &models,
+        t!(configured_start_heading),
+        &[],
+        interactive,
+    )
 }
 
 /// List `models` under `heading`, ask which, and record the pick. `above` is said first, above the
@@ -244,14 +255,57 @@ fn ask_among(
     models: &[Model],
     heading: impl AsRef<str>,
     above: &[String],
+    interactive: bool,
 ) -> Asked {
+    let chosen = if interactive {
+        let mut stderr = std::io::stderr();
+        for sentence in above {
+            let _ = writeln!(stderr, "{sentence}");
+        }
+        let options: Vec<SelectOption> = models
+            .iter()
+            .map(|model| {
+                let display = printable(&model.display_name);
+                let key = printable(&model.key);
+                let description = if display == key { String::new() } else { key };
+                SelectOption {
+                    label: display,
+                    description,
+                    badge: None,
+                }
+            })
+            .collect();
+        let prompt = SelectPrompt {
+            title: heading.as_ref(),
+            subtitle: None,
+            options: &options,
+            initial: 0,
+            footer: t!(inline_select_keys),
+        };
+        match select_inline(&prompt) {
+            SelectOutcome::Selected(idx) => Some(&models[idx]),
+            SelectOutcome::Cancelled => return Asked::Declined,
+            SelectOutcome::Unavailable => None,
+        }
+    } else {
+        None
+    };
+
     // The process's own stdin, whose buffer later readers share, as the import's question has it.
     let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
-    for sentence in above {
-        asking.say(sentence);
-    }
-    let Some(chosen) = which_of(&mut asking, models, heading.as_ref()) else {
-        return Asked::Declined;
+    let chosen = match chosen {
+        Some(model) => model,
+        None => {
+            if !interactive {
+                for sentence in above {
+                    asking.say(sentence);
+                }
+            }
+            let Some(chosen) = which_of(&mut asking, models, heading.as_ref()) else {
+                return Asked::Declined;
+            };
+            chosen
+        }
     };
     bravebot_session::store::record_model(config, &chosen.key);
     let name = printable(&chosen.display_name);

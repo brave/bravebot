@@ -61,11 +61,13 @@ hold:
 - stdin, stdout and stderr are all terminals. The question is written to stderr and answered on
   stdin, and the session it leads to draws on stdout.
 
-If a source holds something [IMPORT-3](#IMPORT-3) accepts, the start asks whether to import it
-before it says anything else. If none does, the start is refused as it was before this spec.
-
-The interface that draws and `--plain` ask in the same way, one line at a time, because the
-question comes before anything is drawn.
+If a source holds something [IMPORT-3](#IMPORT-3) accepts, the interactive terminal start presents a
+guided first-run setup list with importing those detected sources as the first recommended option,
+beside direct sign-in and API key setup options, and opens the session as soon as a service is
+configured. When nothing is detected, the interactive terminal start still presents the guided
+first-run setup list so the person can sign in, add an API key, or run import without leaving the
+program; cancelling exits cleanly. `--plain` and dumb-terminal fallbacks ask one line at a time
+without escape sequences, and refuse as before when nothing is importable or when declined.
 
 The case where a service is configured and names no model gets no offer: what is missing there is
 one key, which the refusal already names.

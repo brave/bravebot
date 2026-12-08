@@ -27,6 +27,7 @@ use bravebot_config::provider::{GOOGLE_VERTEX_ID, Provider, known_ids};
 use bravebot_config::{Config, ConfigError, Managed, Secret, Settings, env_var};
 use bravebot_i18n::t;
 use bravebot_skus::google as google_own;
+use bravebot_tui::inline_select::{SelectOption, SelectOutcome, SelectPrompt, select_inline};
 use std::fmt::Display;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
@@ -42,7 +43,7 @@ const GOOGLE_STATUS_WAIT: Duration = Duration::from_secs(20);
 
 /// A way to sign in, in the order the list shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way {
+pub(crate) enum Way {
     Brave,
     Bedrock,
     Import,
@@ -168,9 +169,31 @@ fn login(args: &[String]) -> ExitCode {
     if !at_a_terminal() {
         return refused_with_the_forms(t!(auth_needs_a_terminal));
     }
+    let directory = home::directory();
+    let options: Vec<SelectOption> = Way::ALL
+        .into_iter()
+        .map(|way| SelectOption {
+            label: way.name().to_string(),
+            description: way.description(),
+            badge: held(way, directory.as_deref()),
+        })
+        .collect();
+    let prompt = SelectPrompt {
+        title: t!(auth_ways_heading),
+        subtitle: None,
+        options: &options,
+        initial: 0,
+        footer: t!(inline_select_keys),
+    };
+    match select_inline(&prompt) {
+        SelectOutcome::Selected(idx) => return sign_in(Way::ALL[idx], &[]),
+        SelectOutcome::Cancelled => return ExitCode::SUCCESS,
+        SelectOutcome::Unavailable => {}
+    }
+
+    // Fallback for dumb terminals or where raw mode cannot be entered.
     // Scoped, so the lock on stdin is released before the way runs: `import-providers` takes its
     // own, and a second lock on stdin from the same thread waits forever.
-    let directory = home::directory();
     let picked = {
         let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
         picked(&mut asking, &|way| held(way, directory.as_deref()))
@@ -295,6 +318,11 @@ fn gateways_held(stored: Result<Keys, keys::Unreadable>) -> Option<String> {
         Ok(stored) => Some(t!(auth_gateway_held, ids = listed(stored.ids()))),
         Err(keys::Unreadable) => Some(t!(auth_gateway_held_unreadable).to_string()),
     }
+}
+
+/// Run one way directly with no extra arguments, used by first-run onboarding.
+pub(crate) fn run_way(way: Way) -> ExitCode {
+    sign_in(way, &[])
 }
 
 /// Run one way with the arguments that followed its name.
@@ -599,8 +627,9 @@ fn gateway(named: Option<&str>) -> ExitCode {
         directory: directory.as_deref(),
         lookup: &|name| std::env::var(name).ok(),
     };
-    sign_in_gateway(
+    sign_in_gateway_with_mode(
         &task,
+        true,
         || Prompting::new(std::io::stdin().lock(), std::io::stderr()),
         bravebot_tui::hidden::read,
         &mut std::io::stdout(),
@@ -718,16 +747,56 @@ fn gateway_refused(err: &mut impl Write, task: &Task<'_>, refusal: key_entry::Re
 fn asked<'a, R: BufRead, W: Write>(
     ready: &Ready<'a>,
     settings: &Path,
+    interactive: bool,
     open_questions: impl FnOnce() -> Prompting<R, W>,
     err: &mut impl Write,
 ) -> Result<Asked<'a>, Ending> {
     let named = ready.named.and_then(|at| ready.offers.get(at));
-    let mut asking = open_questions();
     let heading = offers_heading(ready.managed);
-    let picked = match which_gateway(&mut asking, &ready.offers, named, &ready.stored, &heading) {
-        Ok(Some(offer)) => offer,
-        Ok(None) => return Ok(Asked::Nothing),
-        Err(refusal) => return Err(refused(err, Ending::Argument, refusal)),
+    let inline_picked = if interactive && named.is_none() && ready.offers.len() > 1 {
+        let options: Vec<SelectOption> = ready
+            .offers
+            .iter()
+            .map(|offer| {
+                let mut description = printable(offer.provider.host());
+                if offer.provider.is_google_vertex() {
+                    description.push_str(&format!(" ({})", t!(auth_service_google_vertex)));
+                }
+                let badge = ready
+                    .stored
+                    .get(offer.id())
+                    .map(|_| t!(auth_gateway_key_stored).to_string());
+                SelectOption {
+                    label: printable(offer.id()),
+                    description,
+                    badge,
+                }
+            })
+            .collect();
+        let prompt = SelectPrompt {
+            title: &heading,
+            subtitle: None,
+            options: &options,
+            initial: 0,
+            footer: t!(inline_select_keys),
+        };
+        match select_inline(&prompt) {
+            SelectOutcome::Selected(idx) => Some(&ready.offers[idx]),
+            SelectOutcome::Cancelled => return Ok(Asked::Nothing),
+            SelectOutcome::Unavailable => None,
+        }
+    } else {
+        None
+    };
+
+    let mut asking = open_questions();
+    let picked = match inline_picked {
+        Some(offer) => offer,
+        None => match which_gateway(&mut asking, &ready.offers, named, &ready.stored, &heading) {
+            Ok(Some(offer)) => offer,
+            Ok(None) => return Ok(Asked::Nothing),
+            Err(refusal) => return Err(refused(err, Ending::Argument, refusal)),
+        },
     };
     let offer = if picked.takes_a_project() {
         cannot_record(err, picked, settings)?;
@@ -804,8 +873,20 @@ fn vertex_offer<R: BufRead, W: Write>(
 ///
 /// `open_questions` is called for the questions and what it returns is let go before the key is
 /// read, so the lock on stdin is released before the terminal is read for the key.
+#[cfg(test)]
 fn sign_in_gateway<R: BufRead, W: Write>(
     task: &Task<'_>,
+    open_questions: impl FnOnce() -> Prompting<R, W>,
+    read_key: impl FnOnce(&str) -> std::io::Result<Option<Secret>>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Ending {
+    sign_in_gateway_with_mode(task, false, open_questions, read_key, out, err)
+}
+
+fn sign_in_gateway_with_mode<R: BufRead, W: Write>(
+    task: &Task<'_>,
+    interactive: bool,
     open_questions: impl FnOnce() -> Prompting<R, W>,
     read_key: impl FnOnce(&str) -> std::io::Result<Option<Secret>>,
     out: &mut impl Write,
@@ -816,7 +897,7 @@ fn sign_in_gateway<R: BufRead, W: Write>(
         Err(ending) => return ending,
     };
     let settings = bravebot_config::user_settings_file(ready.directory);
-    let offer = match asked(&ready, &settings, open_questions, err) {
+    let offer = match asked(&ready, &settings, interactive, open_questions, err) {
         Ok(Asked::Type(offer)) => offer,
         Ok(Asked::Keep(offer)) => {
             return record_kept(&offer, ready.directory, &settings, out, err);

@@ -1057,19 +1057,38 @@ fn auth_logout_xai_forgets_the_sign_in_and_only_that_one() {
 #[test]
 fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored() {
     let stand_in = StandIn::new(vec![]);
-    let line_of = |terminal: &str| -> String {
-        terminal
+    // Collapse ANSI escapes and wrapped continuation lines for the `xai` entry up to `google`.
+    let xai_entry = |terminal: &str| -> String {
+        let mut clean = String::with_capacity(terminal.len());
+        let mut chars = terminal.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for esc in chars.by_ref() {
+                    if esc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else if c != '\r' {
+                clean.push(c);
+            }
+        }
+        let start = clean
+            .find("    xai")
+            .unwrap_or_else(|| panic!("xai is not listed: {clean}"));
+        let rest = &clean[start..];
+        let end = rest.find("\n    google").unwrap_or(rest.len());
+        rest[..end]
             .lines()
-            .map(|line| line.trim_end_matches('\r'))
-            .find(|line| line.contains("6. xai"))
-            .unwrap_or_else(|| panic!("xai is not the sixth way listed: {terminal}"))
-            .to_string()
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ")
     };
 
     let nothing = Home::new("cli-xai-list-none");
     let (terminal, status) = in_a_terminal(&nothing, &stand_in, "en-US", &["auth", "login"]);
     assert_eq!(status, Some(0), "{terminal}");
-    let line = line_of(&terminal);
+    let line = xai_entry(&terminal);
     assert!(
         line.ends_with(
             "An xAI SuperGrok subscription, signed in to with a code entered on any device"
@@ -1082,7 +1101,7 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
     let held = Home::new("cli-xai-list-held");
     held.store(1_792_703_127);
     let (terminal, _) = in_a_terminal(&held, &stand_in, "en-US", &["auth", "login"]);
-    let line = line_of(&terminal);
+    let line = xai_entry(&terminal);
     let status = bravebot(&held, &stand_in, &["auth", "status", "xai"]);
     let status_line = String::from_utf8_lossy(&status.stdout).into_owned();
     let said_by_status = status_line
@@ -1103,13 +1122,13 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
     std::fs::write(garbled.account(), "not json").expect("a garbled file");
     let (terminal, _) = in_a_terminal(&garbled, &stand_in, "en-US", &["auth", "login"]);
     assert!(
-        line_of(&terminal).ends_with("(a stored sign-in cannot be read)"),
+        xai_entry(&terminal).ends_with("(a stored sign-in cannot be read)"),
         "{terminal}"
     );
 
     let (terminal, _) = in_a_terminal(&nothing, &stand_in, "fr", &["auth", "login"]);
     assert!(
-        line_of(&terminal).contains("Un abonnement SuperGrok de xAI"),
+        xai_entry(&terminal).contains("Un abonnement SuperGrok de xAI"),
         "{terminal}"
     );
     assert!(stand_in.asked().is_empty());

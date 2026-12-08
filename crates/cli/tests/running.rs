@@ -10639,35 +10639,73 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
 }"#;
 
 /// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
-/// before it says anything else, and a start nobody answers is declined and refused as before.
+/// IMPORT-1: a first run in a terminal with Claude Code configured leads with importing it in the
+/// welcome setup list, and `--plain` asks one line at a time without escape sequences.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interface that draws, whose start is the one most people meet.
+    // The interactive terminal start shows the welcome setup list with detected import first.
     let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
-
     let (transcript, _) = said(&output);
-    assert_eq!(output.status.code(), Some(3), "{transcript}");
-    let question = transcript
-        .find("Import this from Claude Code?")
-        .unwrap_or_else(|| panic!("no import was offered: {transcript}"));
-    let refusal = transcript
-        .find("no model service is configured yet")
-        .unwrap_or_else(|| panic!("the declined start was not refused: {transcript}"));
-    assert!(question < refusal, "{transcript}");
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
+    assert!(transcript.contains("Import existing setup"), "{transcript}");
+    assert!(transcript.contains("Claude Code"), "{transcript}");
+    assert!(transcript.contains("recommended"), "{transcript}");
     assert!(
-        transcript[..question].contains(r#"env.AWS_REGION: "us-west-2""#),
-        "what would be written was not shown before the question: {transcript}"
+        !scratch.settings().exists(),
+        "a cancelled setup wrote the file"
     );
-    // Nothing was drawn before the question: it is asked in lines, before the interface exists.
-    assert!(!transcript[..question].contains('\x1b'), "{transcript:?}");
+
+    // `--plain` asks in lines with no escape sequences and refuses when declined.
+    let plain = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &["--plain"]);
+    let (plain_transcript, _) = said(&plain);
+    assert_eq!(plain.status.code(), Some(3), "{plain_transcript}");
+    let question = plain_transcript
+        .find("Import this from Claude Code?")
+        .unwrap_or_else(|| panic!("no import was offered: {plain_transcript}"));
+    let refusal = plain_transcript
+        .find("no model service is configured yet")
+        .unwrap_or_else(|| panic!("the declined start was not refused: {plain_transcript}"));
+    assert!(question < refusal, "{plain_transcript}");
+    assert!(
+        plain_transcript[..question].contains(r#"env.AWS_REGION: "us-west-2""#),
+        "what would be written was not shown before the question: {plain_transcript}"
+    );
+    assert!(
+        !plain_transcript[..question].contains('\x1b'),
+        "{plain_transcript:?}"
+    );
     assert!(
         !scratch.settings().exists(),
         "a declined import wrote the file"
     );
+}
+
+/// IMPORT-1: a first run in an interactive terminal with nothing configured shows the guided
+/// welcome setup list instead of failing immediately, and cancelling exits cleanly.
+#[cfg(unix)]
+#[test]
+fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
+    let scratch = Scratch::new("cli-running-welcome-list");
+
+    let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
+    let (transcript, _) = said(&output);
+    if cfg!(target_os = "linux") {
+        assert_eq!(output.status.code(), Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
+    assert!(transcript.contains("Sign in with ChatGPT"), "{transcript}");
+    assert!(transcript.contains("Add an API key"), "{transcript}");
+    assert!(
+        transcript.contains("Import from another tool"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("Setup cancelled"), "{transcript}");
+    assert!(!scratch.settings().exists());
 }
 
 /// IMPORT-1: a machine whose Claude Code and opencode hold nothing bravebot can use is not asked
@@ -12188,7 +12226,15 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         )
     };
 
-    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
+    let mut dumb_env = environment.clone();
+    dumb_env.push(("TERM", "dumb"));
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&cwd),
+        &dumb_env,
+        &["auth", "login"],
+        "google\nexample-project-1\n",
+    );
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(0), "{transcript}");

@@ -2690,7 +2690,7 @@ fn interactive(
         bravebot_tui::app::Start::Sending(_, asked) => asked.model.as_deref(),
         _ => None,
     };
-    if let Some(ended) = import::before_the_session(&mut config, named) {
+    if let Some(ended) = import::before_the_session_interactive(&mut config, named) {
         return ended;
     }
 

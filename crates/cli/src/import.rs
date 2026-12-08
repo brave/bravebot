@@ -15,6 +15,7 @@ use bravebot_config::import::{self, Destination, Found, Gateway, Key, Left, Reas
 use bravebot_config::provider::{Credential, Provider};
 use bravebot_config::{Config, Managed};
 use bravebot_i18n::t;
+use bravebot_tui::inline_select::{SelectOption, SelectOutcome, SelectPrompt, select_inline};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -104,6 +105,23 @@ fn named_to_begin(source: Source) -> String {
 /// service these sources configure would make the request, so every answer to the question would be
 /// refused, and the file that refused is not this person's to write (BACKEND-48).
 pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Option<ExitCode> {
+    before_the_session_with_mode(config, named, false)
+}
+
+/// Like [`before_the_session`], for an interactive terminal session: presents a guided first-run
+/// setup list when nothing is configured yet, and uses an interactive list for model selection.
+pub(crate) fn before_the_session_interactive(
+    config: &mut Config,
+    named: Option<&str>,
+) -> Option<ExitCode> {
+    before_the_session_with_mode(config, named, true)
+}
+
+fn before_the_session_with_mode(
+    config: &mut Config,
+    named: Option<&str>,
+    interactive: bool,
+) -> Option<ExitCode> {
     let model = crate::model::model_for_this_run(named, config);
     let egress = bravebot_net::Egress::new();
     let mut serving = bravebot_agent::backend::serving(config, &egress, &model);
@@ -113,7 +131,7 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
     // start reads back, the start goes on to the refusal.
     let mut why_no_model_was_offered = None;
     if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
-        match crate::model::ask_which_of_the_accounts_models(config, accounts) {
+        match crate::model::ask_which_of_the_accounts_models(config, accounts, interactive) {
             crate::model::Asked::InForce => return None,
             // Asking for the listing removes a sign-in that has ended, so what the refusal says about
             // the sign-in is read again, and says why the account offered no model.
@@ -125,7 +143,7 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
         }
     } else if crate::model::asks_which_of_the_configured_models(&serving, named)
         && matches!(
-            crate::model::ask_which_of_the_configured_models(config),
+            crate::model::ask_which_of_the_configured_models(config, interactive),
             crate::model::Asked::InForce
         )
     {
@@ -154,6 +172,13 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
             xai,
         } => (a_service_is_configured, chatgpt, xai),
     };
+    if interactive && !a_service_is_configured && a_person_can_be_asked() {
+        match first_run_setup(config, named) {
+            FirstRun::Ready => return None,
+            FirstRun::Exit(code) => return Some(code),
+            FirstRun::Fallback => {}
+        }
+    }
     match at_the_start(a_service_is_configured, named) {
         Start::Serving(imported) => {
             *config = *imported;
@@ -170,6 +195,201 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
                 why_no_model_was_offered.as_deref(),
             ),
         )),
+    }
+}
+
+/// Outcome of the interactive first-run welcome flow.
+enum FirstRun {
+    /// A model service is now configured and ready; open the session.
+    Ready,
+    /// Stop startup with this exit code (e.g. cancelled cleanly or configuration error).
+    Exit(ExitCode),
+    /// The inline selector was unavailable (e.g. `TERM=dumb`); fall back to line-based start.
+    Fallback,
+}
+
+/// Action a person can choose from the first-run welcome menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnboardingChoice {
+    ImportDetected,
+    ChatGpt,
+    Xai,
+    Gateway,
+    Google,
+    Bedrock,
+    ImportManual,
+    Brave,
+}
+
+/// Build the first-run menu choices and their rendered options.
+///
+/// When one or more importable sources are detected on the machine, importing them is placed first
+/// and marked recommended; otherwise direct sign-in/configuration routes lead and manual import
+/// remains available below.
+fn welcome_menu(detected: &[Source]) -> (Vec<OnboardingChoice>, Vec<SelectOption>) {
+    let mut choices = Vec::new();
+    let mut options = Vec::new();
+
+    if !detected.is_empty() {
+        let sources_text: Vec<String> = detected
+            .iter()
+            .enumerate()
+            .map(|(at, source)| match at {
+                0 => named_to_begin(*source),
+                _ => named(*source),
+            })
+            .collect();
+        choices.push(OnboardingChoice::ImportDetected);
+        options.push(SelectOption {
+            label: t!(onboarding_option_import_detected).to_string(),
+            description: t!(
+                onboarding_option_import_detected_desc,
+                sources = sources_text.join(", ").as_str()
+            ),
+            badge: Some(t!(onboarding_option_recommended).to_string()),
+        });
+    }
+
+    let standard = [
+        (
+            OnboardingChoice::ChatGpt,
+            t!(onboarding_option_chatgpt),
+            t!(onboarding_option_chatgpt_desc),
+        ),
+        (
+            OnboardingChoice::Xai,
+            t!(onboarding_option_xai),
+            t!(onboarding_option_xai_desc),
+        ),
+        (
+            OnboardingChoice::Gateway,
+            t!(onboarding_option_gateway),
+            t!(onboarding_option_gateway_desc),
+        ),
+        (
+            OnboardingChoice::Google,
+            t!(onboarding_option_google),
+            t!(onboarding_option_google_desc),
+        ),
+        (
+            OnboardingChoice::Bedrock,
+            t!(onboarding_option_bedrock),
+            t!(onboarding_option_bedrock_desc),
+        ),
+    ];
+    for (choice, label, desc) in standard {
+        choices.push(choice);
+        options.push(SelectOption {
+            label: label.to_string(),
+            description: desc.to_string(),
+            badge: None,
+        });
+    }
+
+    if detected.is_empty() {
+        choices.push(OnboardingChoice::ImportManual);
+        options.push(SelectOption {
+            label: t!(onboarding_option_import).to_string(),
+            description: t!(onboarding_option_import_desc).to_string(),
+            badge: None,
+        });
+    }
+
+    choices.push(OnboardingChoice::Brave);
+    options.push(SelectOption {
+        label: t!(onboarding_option_brave).to_string(),
+        description: t!(onboarding_option_brave_desc).to_string(),
+        badge: None,
+    });
+
+    (choices, options)
+}
+
+/// Interactive first-run welcome and setup loop.
+///
+/// Leads a person into importing an existing setup or signing in / adding an API key, then
+/// immediately verifies the configuration (and offers a model pick when needed) so the session
+/// opens without requiring them to re-run `bravebot`.
+fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
+    let mut detected = looked(false).importable;
+    let mut subtitle = t!(onboarding_welcome_subtitle);
+
+    loop {
+        let (choices, options) = welcome_menu(&detected);
+        let prompt = SelectPrompt {
+            title: t!(onboarding_welcome_title),
+            subtitle: Some(subtitle),
+            options: &options,
+            initial: 0,
+            footer: t!(inline_select_keys),
+        };
+        let choice = match select_inline(&prompt) {
+            SelectOutcome::Selected(idx) => choices[idx],
+            SelectOutcome::Cancelled => {
+                let _ = writeln!(std::io::stderr(), "{}", t!(onboarding_welcome_cancelled));
+                return FirstRun::Exit(ExitCode::SUCCESS);
+            }
+            SelectOutcome::Unavailable => return FirstRun::Fallback,
+        };
+
+        let _ = match choice {
+            OnboardingChoice::ImportDetected | OnboardingChoice::ImportManual => providers(&[]),
+            OnboardingChoice::ChatGpt => crate::auth::run_way(crate::auth::Way::ChatGpt),
+            OnboardingChoice::Xai => crate::auth::run_way(crate::auth::Way::Xai),
+            OnboardingChoice::Gateway => crate::auth::run_way(crate::auth::Way::Gateway),
+            OnboardingChoice::Google => crate::auth::run_way(crate::auth::Way::Google),
+            OnboardingChoice::Bedrock => crate::auth::run_way(crate::auth::Way::Bedrock),
+            OnboardingChoice::Brave => crate::auth::run_way(crate::auth::Way::Brave),
+        };
+
+        let reloaded = match Config::from_env() {
+            Ok(reloaded) => reloaded,
+            Err(err) => {
+                return FirstRun::Exit(fail(
+                    Ending::Configuration,
+                    crate::progress::printable_lines(&t!(cli_configuration_problem, problem = err)),
+                ));
+            }
+        };
+
+        let model = crate::model::model_for_this_run(named, &reloaded);
+        let egress = bravebot_net::Egress::new();
+        let serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+
+        if matches!(serving, bravebot_agent::backend::Serving::Configured) {
+            *config = reloaded;
+            return FirstRun::Ready;
+        }
+        if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named)
+            && matches!(
+                crate::model::ask_which_of_the_accounts_models(&reloaded, accounts, true),
+                crate::model::Asked::InForce
+            )
+        {
+            *config = reloaded;
+            return FirstRun::Ready;
+        }
+        if crate::model::asks_which_of_the_configured_models(&serving, named)
+            && matches!(
+                crate::model::ask_which_of_the_configured_models(&reloaded, true),
+                crate::model::Asked::InForce
+            )
+        {
+            *config = reloaded;
+            return FirstRun::Ready;
+        }
+        if let bravebot_agent::backend::Serving::Refused { file, why } = serving {
+            return FirstRun::Exit(fail(
+                Ending::Configuration,
+                crate::model::managed_refusal(&model, file.as_deref(), why),
+            ));
+        }
+
+        // The person cancelled or the chosen step did not finish configuring a usable service.
+        // Refresh detected sources and return to the welcome menu so they can try another option.
+        detected = looked(false).importable;
+        subtitle = t!(onboarding_welcome_retry);
+        let _ = writeln!(std::io::stderr());
     }
 }
 
@@ -2504,5 +2724,40 @@ mod tests {
                 .expect("a line")
                 .contains("LM Studio is running here with models bravebot can use")
         );
+    }
+
+    /// When importable sources are detected, the welcome menu puts importing first with a
+    /// recommended badge and lists the detected sources.
+    #[test]
+    fn welcome_menu_leads_with_detected_import_when_sources_are_found() {
+        let (choices, options) = welcome_menu(&[Source::ClaudeCode, Source::Ollama]);
+        assert_eq!(choices.len(), options.len());
+        assert_eq!(choices[0], OnboardingChoice::ImportDetected);
+        assert_eq!(options[0].badge.as_deref(), Some("recommended"));
+        assert!(
+            options[0].description.contains("Claude Code")
+                && options[0].description.contains("Ollama"),
+            "{:?}",
+            options[0]
+        );
+        assert!(
+            !choices.contains(&OnboardingChoice::ImportManual),
+            "manual import duplicates detected import"
+        );
+    }
+
+    /// When no importable source is detected, the welcome menu leads with direct sign-in options
+    /// and still includes a manual import option.
+    #[test]
+    fn welcome_menu_offers_direct_setup_and_manual_import_when_nothing_is_detected() {
+        let (choices, options) = welcome_menu(&[]);
+        assert_eq!(choices.len(), options.len());
+        assert_eq!(choices[0], OnboardingChoice::ChatGpt);
+        assert!(!choices.contains(&OnboardingChoice::ImportDetected));
+        assert!(choices.contains(&OnboardingChoice::ImportManual));
+        assert!(choices.contains(&OnboardingChoice::Gateway));
+        assert!(choices.contains(&OnboardingChoice::Bedrock));
+        assert!(choices.contains(&OnboardingChoice::Google));
+        assert!(choices.contains(&OnboardingChoice::Brave));
     }
 }
