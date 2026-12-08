@@ -65,6 +65,7 @@ guards:
       - crates/agent/src/turn.rs: 6
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
+      - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 75
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4

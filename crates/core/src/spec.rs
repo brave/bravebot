@@ -133,6 +133,23 @@ pub struct ExPathBuf(PathBuf);
 
 pub uninterp spec fn null_device(path: PathBuf) -> bool;
 
+/// The whole of a path as text, and the name after its last separator as text, each `None` where
+/// it is not text. Verus has no model of a path, so both are uninterpreted, and
+/// `policy::path_as_text` and `policy::file_name_as_text` are assumed to answer them.
+pub uninterp spec fn path_text(path: PathBuf) -> Option<Seq<char>>;
+pub uninterp spec fn file_name_text(path: PathBuf) -> Option<Seq<char>>;
+
+/// The name the audited table is asked about for a program resolved to `path`: off Windows the name
+/// after the last separator, and on Windows the whole path, which the table refuses since it
+/// matches the name after the last `/`. None where that is not text (CMDLINE-8).
+pub open spec fn audited_name(path: PathBuf, windows: bool) -> Option<Seq<char>> {
+    if windows {
+        path_text(path)
+    } else {
+        file_name_text(path)
+    }
+}
+
 /// A route an entry need not hold, because it opens no file: standard error joined to standard
 /// output, or a stream sent to the null device.
 pub open spec fn opens_no_file(route: Route) -> bool {
@@ -889,6 +906,49 @@ pub open spec fn is_number_between(before: Seq<char>, after: Seq<char>, seen: Se
 pub open spec fn same_environment(a: Seq<(String, String)>, b: Seq<(String, String)>) -> bool {
     a.len() == b.len() && forall|i: int|
         0 <= i < a.len() ==> (#[trigger] a[i]).0@ == b[i].0@ && a[i].1@ == b[i].1@
+}
+
+/// A character with an ASCII capital read as its small letter, and every other character as
+/// itself.
+pub open spec fn ascii_folded(c: char) -> int {
+    if 'A' <= c && c <= 'Z' {
+        c as int + 32
+    } else {
+        c as int
+    }
+}
+
+/// Two variable names are one where they differ only in the case of ASCII letters, where `fold`,
+/// and where they are the same characters, where not.
+pub open spec fn same_variable(a: Seq<char>, b: Seq<char>, fold: bool) -> bool {
+    if fold {
+        a.len() == b.len() && forall|i: int|
+            0 <= i < a.len() ==> ascii_folded(#[trigger] a[i]) == ascii_folded(b[i])
+    } else {
+        a == b
+    }
+}
+
+pub open spec fn inherits(held: Seq<String>, name: Seq<char>, fold: bool) -> bool {
+    exists|i: int| 0 <= i < held.len() && same_variable(#[trigger] held[i]@, name, fold)
+}
+
+pub open spec fn inherits_none(held: Seq<String>, names: Seq<&str>, fold: bool) -> bool {
+    forall|j: int| 0 <= j < names.len() ==> !inherits(held, #[trigger] names[j]@, fold)
+}
+
+/// A program's environment leaves an audited step proven only where the table has an entry for
+/// it, the inherited names are known, and none of them is a name the entry lists, compared without
+/// regard to ASCII case on Windows, which compares variable names so, and as written elsewhere
+/// (CMDLINE-8).
+pub open spec fn environment_admits(
+    listed: Option<Seq<&str>>,
+    inherited: Option<Seq<String>>,
+) -> bool {
+    match (listed, inherited) {
+        (Some(names), Some(held)) => inherits_none(held, names, cfg!(windows)),
+        _ => false,
+    }
 }
 
 /// Two routes are the same stream, the same way of writing it, and the same path.

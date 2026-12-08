@@ -3623,11 +3623,15 @@ fn overlay<'a>(
     held
 }
 
+/// Whether two variable names are one name. Two names that are text are compared by
+/// [`bravebot_core::same_variable`], the comparison the policy decides a read proof with, so a
+/// stage is given and denied the variables under the names the proof read. A name that is not text
+/// is compared as the platform's own string, which no lossy rendering stands in for.
 fn same_variable(left: &std::ffi::OsStr, right: &std::ffi::OsStr, fold_case: bool) -> bool {
-    if fold_case {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        left == right
+    match (left.to_str(), right.to_str()) {
+        (Some(left), Some(right)) => bravebot_core::same_variable(left, right, fold_case),
+        _ if fold_case => left.eq_ignore_ascii_case(right),
+        _ => left == right,
     }
 }
 

@@ -439,10 +439,41 @@ input and is not a line a person typed.
 
 A reply never answers a held prompt, including a question the planner asked.
 
-**Why.** An answer is to something put in front of the person who gives it. A reply is typed without
-the prompt on screen, so it could be taken for an answer to a write or a run it never showed.
+`bravebot reply` waits for the process to answer `ok`, `working`, `needs-input` or `stopping`
+([BG-13](#BG-13)), and the wait ends at one fixed deadline of ten seconds,
+counted from just before the request is written. The write of the request is not bounded, as the
+write of the first line of an attachment is not ([BG-9](#BG-9)). The deadline covers the whole read
+of the answer's first line, so a process that sends bytes and never ends the line is cut off at the
+same time as one that sends nothing, and each byte received leaves the deadline where it was. The
+read is the one `bravebot attach` makes. It reads the socket without waiting, pausing for at most
+ten milliseconds between reads, so a terminal that was suspended and resumed after the deadline makes
+no read that waits. There are three outcomes:
 
-`verified-by: none`
+- The deadline passes. `reply` closes the connection and fails with a sentence that names the
+  session and says it did not answer the prompt in time. It does not say the prompt was not taken,
+  tries nothing again, starts no process and changes no record.
+- The socket cannot be made to read without waiting. `reply` fails with a sentence that names the
+  session and gives the reason it could not be reached, and makes no read.
+- The process closes the connection with no whole line, including after part of a line, or sends a
+  line that is too long or is not text. `reply` says the session did not take the prompt, at once
+  and not at the deadline.
+
+`reply` drops the stream after the line is read and does not put the socket back to waiting, so a
+refusal of that change by a peer that has answered `ok` and closed cannot turn a reply that was
+taken into a failure.
+
+**Why.** An answer is to something put in front of the person who gives it. A reply is typed without
+the prompt on screen, so it could be taken for an answer to a write or a run it never showed. A
+process that never ends its answer would otherwise hold the terminal for as long as it sent a byte
+in each wait, and a wait counted for each read would say the session had not taken a prompt that it
+had not yet answered.
+
+`verified-by: bravebot_cli::background::a_session_that_takes_the_reply_and_stays_silent_fails_at_the_deadline_and_says_so`
+`verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_the_reply_at_the_same_deadline`
+`verified-by: bravebot_cli::background::a_stream_that_cannot_be_read_without_waiting_fails_the_reply_and_makes_no_read`
+`verified-by: bravebot_cli::background::a_session_that_closes_without_a_whole_answer_is_told_as_not_sent_and_not_as_silent`
+`verified-by: bravebot_cli::background::a_session_that_answers_ok_and_closes_has_taken_the_reply`
+`verified-by: bravebot_cli::running::a_reply_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so`
 
 <a id="BG-11"></a>
 ### BG-11: a person can stop a session, and there is one supervisor per account

@@ -56,7 +56,16 @@ pub fn run_within(
         reads: Vec::new(),
         stdin: None,
     };
-    exec::run_plan_observed(&plan, cancel, limit, scratch, None, None, &mut |_| Ok(()))
+    exec::run_plan_observed(
+        &plan,
+        cancel,
+        limit,
+        scratch,
+        None,
+        None,
+        &bravebot_config::scrub::withheld(),
+        &mut |_| Ok(()),
+    )
 }
 
 /// [`run_within`] with the default limit.
@@ -83,6 +92,7 @@ pub fn start_steps(
         directory,
         scratch,
         confinement,
+        &bravebot_config::scrub::withheld(),
         &Cancel::new(),
         exec::LIMIT,
     )
