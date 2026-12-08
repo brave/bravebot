@@ -3942,6 +3942,8 @@ panel-task-out-of-range = { $count ->
 panel-task-not-done = Task { $number } is not finished, so it has no folded detail to open.
 # Left in the transcript when /panel task <n> is run while the Plan section is turned off in /sidebar.
 panel-task-plan-hidden = The Plan section is turned off in /sidebar, so there is nothing to open.
+# Left in the transcript when /panel task <n> names a finished task that the info panel has no room to draw, because the tasks still to do fill the Plan section.
+panel-task-no-room = The info panel has no room to draw task { $number }, because the tasks still to do fill the Plan section. Make the terminal taller to open it.
 # Left in the transcript by the first /caffeinate, which turns nothing on.
 caffeinate-explained =
     /caffeinate keeps the computer from going to sleep while a turn runs or a loop waits for its

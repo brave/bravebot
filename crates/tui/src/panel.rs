@@ -413,6 +413,24 @@ fn section(body: &mut Vec<Line<'static>>, title: String, rows: Vec<Line<'static>
     body.extend(rows);
 }
 
+/// Whether a frame `columns` by `lines` draws the row of task `task` of the plan in the panel, from
+/// the layout [`draw`] uses, so the answer is what the next frame shows. A panel in the files or
+/// peek state draws no plan, and is left to the frame that follows its end, so it answers `true`.
+pub fn draws_task(session: &Session, columns: u16, lines: u16, task: usize) -> bool {
+    if session.peek_state().is_some() || session.files_state().is_some() {
+        return true;
+    }
+    // The panel takes every row above the hint line.
+    laid_out(
+        session,
+        session.panel_columns(columns),
+        lines.saturating_sub(1),
+    )
+    .3
+    .iter()
+    .any(|place| place.target == Target::Task(task))
+}
+
 /// The panel's rows, `height` of them, the last naming the key that hides it.
 ///
 /// Each section is left out where it has nothing to say, but for the context, which always has a

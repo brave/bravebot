@@ -990,11 +990,21 @@ fn handle_panel_command(session: &mut Session, argument: &str) {
                 } else {
                     let index = number - 1;
                     session.toggle_plan_detail(index);
-                    if session.plan_detail_open(index)
-                        && !session.panel_open()
-                        && crate::panel::fits(session.laid.columns)
-                    {
-                        session.toggle_panel();
+                    if session.plan_detail_open(index) {
+                        let (columns, lines) = (session.laid.columns, session.laid.lines);
+                        // Where the frame is known and wide enough for the panel, the task is
+                        // opened only if the panel draws it. Tasks still to do take the room first,
+                        // so a plan that fills it leaves a finished task out of the panel
+                        // altogether, and its words would be open and unseen.
+                        if lines > 0
+                            && crate::panel::fits(columns)
+                            && !crate::panel::draws_task(session, columns, lines, index)
+                        {
+                            session.toggle_plan_detail(index);
+                            session.note(t!(panel_task_no_room, number = number));
+                        } else if !session.panel_open() && crate::panel::fits(columns) {
+                            session.toggle_panel();
+                        }
                     }
                 }
             }

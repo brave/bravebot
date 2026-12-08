@@ -1293,6 +1293,65 @@ fn tab_after_panel_task_steps_through_the_finished_tasks_and_wraps() {
     }
 }
 
+/// MOUSE-32. Where tasks still to do fill the room the Plan section has, a finished task is not
+/// drawn at all, so `/panel task <n>` leaves it closed and says why, and a taller terminal draws the
+/// words it opens. The regression it rejects is a command that opens the words of a task the panel
+/// leaves out, which shows the person nothing and gives no reason.
+#[test]
+fn the_panel_task_command_refuses_a_finished_task_the_plan_section_has_no_room_to_draw() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    const WORDS: &str = "Finished task whose complete tail words appear only when it is opened";
+    let mut items = vec![Item::new(WORDS, Status::Done)];
+    items.extend((0..40).map(|n| Item::new(format!("Outstanding task {n}"), Status::Pending)));
+    let screen = |buffer: &ratatui::buffer::Buffer| -> String {
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let mut full = Session::new("none");
+    full.set_todos(bravebot_core::todo::rows(&List::new(items)));
+    drawn_at(&mut full, 120, 24);
+    full.toggle_panel();
+    drawn_at(&mut full, 120, 24);
+    assert!(full.panel_open());
+    dispatch_command(&mut full, commanded("/panel task 1"));
+    assert!(!full.plan_detail_open(0), "the task was opened unseen");
+    assert!(
+        last_note(&full).contains(&t!(panel_task_no_room, number = 1)),
+        "unexpected note: {:?}",
+        last_note(&full)
+    );
+    let buffer = drawn_at(&mut full, 120, 24);
+    assert!(
+        !screen(&buffer).contains("is opened"),
+        "the words were drawn"
+    );
+
+    let mut roomy = Session::new("none");
+    roomy.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(WORDS, Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    drawn_at(&mut roomy, 120, 40);
+    roomy.toggle_panel();
+    drawn_at(&mut roomy, 120, 40);
+    dispatch_command(&mut roomy, commanded("/panel task 1"));
+    assert!(roomy.plan_detail_open(0));
+    let buffer = drawn_at(&mut roomy, 120, 40);
+    assert!(
+        screen(&buffer).contains("is opened"),
+        "the words were not drawn:\n{}",
+        screen(&buffer)
+    );
+}
+
 /// MOUSE-32. With the Plan section turned off in `/sidebar` the command leaves the task closed,
 /// the panel as it was and the saved choice alone, and says why.
 #[test]
