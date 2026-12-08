@@ -21,8 +21,8 @@
                                         failed; `comments` prints it)
     pr-fix.py push <pr>                 push over the head `start` fetched, and nothing newer; refuses to
                                         make a signed pull request unsigned
-    pr-fix.py review <pr>               ask each account that has reviewed the pull request, except its
-                                        author, to review it again; netzenbot-reviewer where none has
+    pr-fix.py review <pr>               ask each account whose latest review asks for changes, except the
+                                        author, to review it again; netzenbot-reviewer where none does
     pr-fix.py rerun <pr> --job ID       re-run one failing job, the id ending its link in `ci`
     pr-fix.py kind <n or URL> ...       say for each whether it is a pull request or an issue
     pr-fix.py issue <issue>             for an issue with no pull request yet: stop if one is open, else
@@ -77,8 +77,10 @@ try:
 except ImportError:
     fcntl = None
 
-# Asked for a review when no one has reviewed the pull request yet.
+# Asked for a review when no account is asking for changes.
 DEFAULT_REVIEWER = "netzenbot-reviewer"
+# The review states that settle whether an account is asking for changes: a comment or a pending review does not.
+DECIDING = ("CHANGES_REQUESTED", "APPROVED", "DISMISSED")
 TREE_STEPS = ("start", "continue", "check", "push")
 ISSUE_STEPS = ("issue", "open")
 BASE_BRANCH = "main"
@@ -301,16 +303,22 @@ def push(pr):
 
 
 def reviewers_of(number):
-    """The accounts to ask for a new review: each one that has submitted a review of the pull request, in the
-    order they first did, except its author, who cannot be asked. A login that is not plain letters, digits and
-    hyphens, such as a `[bot]` account, is left out. With none left, DEFAULT_REVIEWER."""
+    """The accounts to ask for a new review: each one whose latest review that decides anything is
+    CHANGES_REQUESTED, in the order they asked, except the pull request's author, who cannot be asked.
+
+    GitHub lists reviews oldest first. A comment-only or pending review does not lift a request for changes, so
+    only an approval or a dismissal after the request does. A login that is not plain letters, digits and
+    hyphens, such as a `[bot]` account, and a deleted account, which has no login, are left out. With none
+    left, DEFAULT_REVIEWER."""
     view = json.loads(run("gh", "pr", "view", str(number), "--repo", BASE_REPO, "--json", "author,reviews").stdout)
     author = (view.get("author") or {}).get("login")
-    found = []
+    latest = {}
     for one in view.get("reviews") or []:
         login = (one.get("author") or {}).get("login") or ""
-        if one.get("state") != "PENDING" and login != author and LOGIN.fullmatch(login) and login not in found:
-            found.append(login)
+        if one.get("state") in DECIDING and login != author and LOGIN.fullmatch(login):
+            latest.pop(login, None)
+            latest[login] = one["state"]
+    found = [login for login, state in latest.items() if state == "CHANGES_REQUESTED"]
     return found or [DEFAULT_REVIEWER]
 
 

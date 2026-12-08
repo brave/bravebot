@@ -682,25 +682,57 @@ def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api_when
     ], (calls, out)
 
 
-def test_review_asks_each_account_that_has_reviewed_once_in_the_order_they_first_did():
+def test_review_asks_each_account_whose_latest_review_asks_for_changes_in_the_order_they_asked():
     view = {
         "author": {"login": "netzenbot"},
         "reviews": [
-            submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED"), submitted("netzenbot-reviewer"),
-            submitted("netzenbot-reviewer-2", "APPROVED"),
+            submitted("ann", "CHANGES_REQUESTED"), submitted("bob", "CHANGES_REQUESTED"),
+            submitted("netzenbot-reviewer", "APPROVED"), submitted("ann", "CHANGES_REQUESTED"),
         ],
     }
     code, out, asked, _ = review_with(view)
-    assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer-2", "reviewers[]=netzenbot-reviewer"], (asked, out)
-    assert "requested netzenbot-reviewer-2 on" in out and "requested netzenbot-reviewer on" in out, out
+    assert code == 0 and asked == ["reviewers[]=bob", "reviewers[]=ann"], (asked, out)
+    assert "requested bob on" in out and "requested ann on" in out, out
+    assert "netzenbot-reviewer" not in out, out
+
+
+def test_review_skips_an_account_that_approved_or_was_dismissed_after_asking_for_changes():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [
+            submitted("ann", "CHANGES_REQUESTED"), submitted("ann", "APPROVED"),
+            submitted("bob", "CHANGES_REQUESTED"), submitted("bob", "DISMISSED"),
+            submitted("cy", "CHANGES_REQUESTED"),
+        ],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=cy"], (asked, out)
+
+
+def test_a_comment_or_pending_review_after_a_request_for_changes_does_not_lift_it():
+    view = {
+        "author": {"login": "netzenbot"},
+        "reviews": [submitted("ann", "CHANGES_REQUESTED"), submitted("ann"), submitted("ann", "PENDING")],
+    }
+    code, out, asked, _ = review_with(view)
+    assert code == 0 and asked == ["reviewers[]=ann"], (asked, out)
+
+
+def test_review_asks_netzenbot_reviewer_where_no_account_asks_for_changes():
+    for reviews in (
+        [submitted("ann")], [submitted("ann", "APPROVED")], [submitted("ann", "CHANGES_REQUESTED"), submitted("ann", "APPROVED")],
+    ):
+        code, out, asked, _ = review_with({"author": {"login": "netzenbot"}, "reviews": reviews})
+        assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer"], (reviews, asked, out)
 
 
 def test_review_does_not_ask_the_author_a_bot_a_deleted_account_or_a_pending_review():
     view = {
         "author": {"login": "ann"},
         "reviews": [
-            submitted("ann"), submitted("github-actions[bot]"), {"author": None, "state": "APPROVED"},
-            submitted("bob", "PENDING"), submitted("netzenbot-reviewer-2"),
+            submitted("ann", "CHANGES_REQUESTED"), submitted("github-actions[bot]", "CHANGES_REQUESTED"),
+            {"author": None, "state": "CHANGES_REQUESTED"}, submitted("bob", "PENDING"),
+            submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED"),
         ],
     }
     code, out, asked, _ = review_with(view)
@@ -708,7 +740,10 @@ def test_review_does_not_ask_the_author_a_bot_a_deleted_account_or_a_pending_rev
 
 
 def test_a_reviewer_github_refuses_does_not_stop_the_others_and_fails_the_step():
-    view = {"author": {"login": "ann"}, "reviews": [submitted("bob"), submitted("netzenbot-reviewer-2")]}
+    view = {
+        "author": {"login": "ann"},
+        "reviews": [submitted("bob", "CHANGES_REQUESTED"), submitted("netzenbot-reviewer-2", "CHANGES_REQUESTED")],
+    }
     code, out, asked, _ = review_with(view, refuse={"bob"})
     assert code == 1 and asked == ["reviewers[]=bob", "reviewers[]=netzenbot-reviewer-2"], (asked, out)
     assert "could not request bob on" in out and "requested netzenbot-reviewer-2 on" in out, out
