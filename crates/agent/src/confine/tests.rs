@@ -8885,6 +8885,7 @@ fn a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_running() {
         None,
         None,
         Some(&confinement),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     );
 
@@ -8917,6 +8918,7 @@ fn a_job_refused_at_its_second_stage_records_that_the_first_had_started() {
         &session,
         None,
         Some(&confinement),
+        &bravebot_config::scrub::withheld(),
         &bravebot_core::cancel::Cancel::new(),
         crate::exec::LIMIT,
     );
@@ -8948,6 +8950,7 @@ fn a_job_with_a_stage_that_cannot_be_confined_is_refused_with_no_stage_left_runn
         &session,
         None,
         Some(&confinement),
+        &bravebot_config::scrub::withheld(),
         &bravebot_core::cancel::Cancel::new(),
         crate::exec::LIMIT,
     );

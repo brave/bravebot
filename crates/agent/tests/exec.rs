@@ -24,7 +24,16 @@ fn run_plan(
     scratch: Option<&std::path::Path>,
     stdin: Option<&str>,
 ) -> Result<exec::Ran, ExecError> {
-    exec::run_plan_observed(plan, cancel, limit, scratch, stdin, None, &mut |_| Ok(()))
+    exec::run_plan_observed(
+        plan,
+        cancel,
+        limit,
+        scratch,
+        stdin,
+        None,
+        &bravebot_config::scrub::withheld(),
+        &mut |_| Ok(()),
+    )
 }
 
 /// A scratch directory that removes itself, so tests do not leave state behind.
@@ -599,6 +608,12 @@ fn a_line_a_person_typed_keeps_a_gateways_environment_token_the_planner_loses() 
 /// well-known gateways would pass with that one.
 #[cfg(unix)]
 fn with_a_gateway_token(scratch: &Scratch) -> EnvGuard {
+    with_a_gateway_token_and(scratch, &[])
+}
+
+/// [`with_a_gateway_token`], with `more` variables set under the same lock, since a second
+/// [`with_env`] would wait on the lock the first still holds.
+fn with_a_gateway_token_and(scratch: &Scratch, more: &[(&str, Option<&str>)]) -> EnvGuard {
     let home = scratch.path.join("home");
     std::fs::create_dir_all(home.join(".bravebot")).expect("create the home");
     std::fs::write(
@@ -609,13 +624,15 @@ fn with_a_gateway_token(scratch: &Scratch) -> EnvGuard {
         }}}"#,
     )
     .expect("write the settings");
-    with_env(&[
+    let mut vars = vec![
         ("HOME", Some(home.to_str().expect("a path"))),
         ("BRAVEBOT_HOME", None),
         ("ACME_GATEWAY_TOKEN", Some("a-live-gateway-token")),
         ("ACME_GATEWAY_FALLBACK", Some("a-live-fallback-token")),
         ("BRAVEBOT_SUBPROCESS_ENV_SCRUB", None),
-    ])
+    ];
+    vars.extend_from_slice(more);
+    with_env(&vars)
 }
 
 /// The request the withheld variable is for still carries it: it is withheld from the programs this
@@ -711,6 +728,81 @@ fn a_steps_own_assignment_of_a_withheld_name_does_not_reach_that_step() {
         !ran.stdout.contains("a-live-gateway-token"),
         "the value this process holds reached the program"
     );
+}
+
+/// RUN-12 and CMDLINE-8: every step of a line is started without the names its caller worked
+/// out for the line, the list the policy judged the line with, and not a list read again from the
+/// settings as each step starts. A list that withholds `BRAVEBOT_ONLY_THE_CALLERS` and the settings
+/// do not, and one that leaves the settings' `ACME_GATEWAY_TOKEN` alone, are each applied as given,
+/// in the foreground and in a background job. Rejects a step that reads the settings for itself,
+/// which a settings file edited while the line runs would make differ from what was judged.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
+    let scratch = Scratch::new("withheld-given-for-the-line");
+    let _guard = with_a_gateway_token_and(&scratch, &[("BRAVEBOT_ONLY_THE_CALLERS", Some("held"))]);
+    let resolved = script(&scratch.path, "show-env", "#!/bin/sh\nenv\n");
+    let pipeline = Pipeline::new(vec![Stage::new("show-env", Vec::new())]);
+    let steps = pipelines::steps_of(&pipeline, std::slice::from_ref(&resolved)).expect("the steps");
+    let given = vec!["BRAVEBOT_ONLY_THE_CALLERS".to_string()];
+    assert!(
+        bravebot_config::scrub::withheld()
+            .iter()
+            .any(|name| name == "ACME_GATEWAY_TOKEN"),
+        "the settings do not withhold the gateway's token, so the list given differs in nothing"
+    );
+    let plan = bravebot_core::command::Plan {
+        line: String::new(),
+        directory: scratch.path.clone(),
+        steps: bravebot_core::command::Steps::Pipeline(steps.clone()),
+        writes: Vec::new(),
+        reads: Vec::new(),
+        stdin: None,
+    };
+    let ran = past_text_file_busy(|| {
+        exec::run_plan_observed(
+            &plan,
+            &Cancel::new(),
+            exec::LIMIT,
+            None,
+            None,
+            None,
+            &given,
+            &mut |_| Ok(()),
+        )
+    })
+    .expect("it runs");
+    let mut job = past_text_file_busy(|| {
+        exec::start_steps_within(
+            &steps,
+            &scratch.path,
+            None,
+            None,
+            &given,
+            &Cancel::new(),
+            exec::LIMIT,
+        )
+    })
+    .expect("it starts");
+    for _ in 0..100 {
+        if job.ended() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for (whose, printed) in [("the foreground", ran.stdout), ("a job", job.printed())] {
+        assert_eq!(
+            value_of(&printed, "BRAVEBOT_ONLY_THE_CALLERS"),
+            None,
+            "{whose}: a name the line's list withholds reached the step"
+        );
+        assert_eq!(
+            value_of(&printed, "ACME_GATEWAY_TOKEN").as_deref(),
+            Some("a-live-gateway-token"),
+            "{whose}: a name the line's list does not hold was withheld from the settings read again"
+        );
+    }
 }
 
 /// The same for a background job, which starts its own commands.
@@ -1756,6 +1848,7 @@ fn entering(
         None,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &mut |path| {
             entered.push(path.to_path_buf());
             Ok(())
@@ -2330,7 +2423,17 @@ fn movable(
 ) -> Result<exec::Waited, ExecError> {
     let plan = bravebot_agent::cmdline::compile(text, at, None, &mut |_, _| Ok(()))
         .unwrap_or_else(|e| panic!("`{text}` should compile: {e}"));
-    past_text_file_busy(|| exec::run_plan_movable(&plan, cancel, handoff, exec::LIMIT, None, None))
+    past_text_file_busy(|| {
+        exec::run_plan_movable(
+            &plan,
+            cancel,
+            handoff,
+            exec::LIMIT,
+            None,
+            None,
+            &bravebot_config::scrub::withheld(),
+        )
+    })
 }
 
 /// Waits for a moved job to end, so a test can read the whole of what it printed.
@@ -4081,7 +4184,15 @@ fn a_background_start_is_cancelled_while_its_substitution_runs() {
             stopper.cancel();
         });
         past_text_file_busy(|| {
-            exec::start_steps_within(&steps, &scratch.path, None, None, &cancel, exec::LIMIT)
+            exec::start_steps_within(
+                &steps,
+                &scratch.path,
+                None,
+                None,
+                &bravebot_config::scrub::withheld(),
+                &cancel,
+                exec::LIMIT,
+            )
         })
     });
     assert!(
@@ -4114,6 +4225,7 @@ fn a_background_start_holds_its_substitution_to_the_calls_deadline() {
             &scratch.path,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &Cancel::new(),
             Duration::from_millis(500),
         )

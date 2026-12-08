@@ -1551,6 +1551,7 @@ impl Jobs {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )
@@ -11811,14 +11812,11 @@ struct Settled {
     lent_a_kept_scope: bool,
 }
 
-/// The names of the variables a `run` step inherits: this process's environment less what every
-/// step is started without ([`bravebot_config::scrub::withheld`]), which is what
-/// `exec::command_for` hands it before the line's own assignments.
-fn inherited_variable_names() -> Vec<String> {
-    names_inherited(
-        std::env::vars_os().map(|(name, _)| name),
-        &bravebot_config::scrub::withheld(),
-    )
+/// The names of the variables a `run` step inherits: this process's environment less `withheld`,
+/// the names every step of the line is started without, which is what `exec::command_for` hands
+/// it before the line's own assignments.
+fn inherited_variable_names(withheld: &[String]) -> Vec<String> {
+    names_inherited(std::env::vars_os().map(|(name, _)| name), withheld)
 }
 
 /// [`inherited_variable_names`] over the names `names` and the withheld names `withheld`.
@@ -13027,8 +13025,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
 
     // The names of the variables a step is started with, after what is withheld from every step,
     // said before any road that proves a step reads them: an audited program that inherits one its
-    // entry names is not proven (CMDLINE-8). Names only; no value reaches the policy.
-    policy.set_inherited_variables(inherited_variable_names());
+    // entry names is not proven (CMDLINE-8). Names only; no value reaches the policy. What is
+    // withheld is read once, here, and the same list starts every step of the line below, so a
+    // settings file changed while the line is judged or run cannot start a step with a name the
+    // policy judged it without.
+    let withheld = bravebot_config::scrub::withheld();
+    policy.set_inherited_variables(inherited_variable_names(&withheld));
 
     // Asked of the plan with its patterns left as the line wrote them: the names a pattern took out
     // of a directory nobody may have vouched for do not decide it (CMDLINE-4). A plan that cannot
@@ -13300,6 +13302,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             &plan.directory,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
             tools.cancel,
             limit,
         ) {
@@ -13386,6 +13389,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             limit,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
         ) {
             Ok(crate::exec::Waited::Moved(moved)) => {
                 // Everything the background branch above does once its line has started, at the
@@ -13427,6 +13431,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             tools.workspace.own_scratch(),
             supplied.as_ref().map(|(bytes, _)| bytes.as_str()),
             confinement.as_ref(),
+            &withheld,
             &mut |path| {
                 let mut asking = asked.borrow_mut();
                 let policy = &mut **asking;

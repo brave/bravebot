@@ -782,6 +782,7 @@ names a variable. GNU tools stop reading options at the first operand under `POS
 an option after an operand already proves nothing, so that variable is not named.
 The agent tells the policy the names of the variables a stage is started with, after what every
 stage is started without ([RUN-12](run.md#RUN-12)), and never a value: that a variable is set decides.
+What is withheld is read once for the line, and the same list starts every step of it.
 Until it has, no stage is read-proven, even one whose entry names no variable, since a name nobody
 reported is not a name known to be absent. A name is compared without regard to ASCII case on
 Windows, which compares names so, and as written elsewhere, where `grep_options` is another
