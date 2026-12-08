@@ -594,6 +594,58 @@ fn a_turn_of_the_wheel_moves_the_body_of_a_question_as_the_keys_do() {
     );
 }
 
+/// MOUSE-22. `TerminalConfirmer::new` takes `session.wheel_rows()` so a non-default
+/// `tui.wheelRows` (here 4 instead of 3) scrolls `confirm_write` by 4 rows per wheel notch.
+#[test]
+fn terminal_confirmer_scrolls_confirm_write_by_sessions_configured_wheel_rows() {
+    use MouseEventKind::ScrollDown;
+    use ratatui::backend::TestBackend;
+
+    let mut session = crate::state::Session::new("none");
+    session.adopt_wheel_rows(Some(4));
+    assert_eq!(session.wheel_rows(), 4);
+    assert_ne!(session.wheel_rows(), crate::state::wheel_rows_named(None));
+
+    let body: String = (0..40).map(|i| format!("line {i:02}\n")).collect();
+    let write = request(&body, None);
+    let run = |events: Vec<TermEvent>| {
+        let _script = input::script::hold(events);
+        let mut terminal = Terminal::new(TestBackend::new(COLUMNS, ROWS)).expect("terminal");
+        let mut confirmer = TerminalConfirmer::new(&mut terminal, session.wheel_rows());
+        let decision = confirmer.confirm_write(&write);
+        assert_eq!(decision, WriteDecision::reject());
+        assert_eq!(input::script::unread(), 0);
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+
+    let by_wheel = run(vec![
+        at(ScrollDown, COLUMNS / 2, ROWS / 2, KeyModifiers::NONE),
+        key(KeyCode::Esc),
+    ]);
+    let by_four_keys = run(vec![
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Esc),
+    ]);
+    let by_three_keys = run(vec![
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Esc),
+    ]);
+
+    assert_eq!(by_wheel, by_four_keys);
+    assert_ne!(by_wheel, by_three_keys);
+}
+
 /// Where the crate reads events from the terminal, how many calls each file makes in the code that
 /// ships, and what reads them. A file that is not here, or a count that has moved, means a new
 /// reader of events: one that puts a question to a person is a row of [`every_question`], and

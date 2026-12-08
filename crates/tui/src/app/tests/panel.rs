@@ -1035,12 +1035,21 @@ fn the_panel_width_command_resizes_clamps_resets_and_works_mid_turn() {
     assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
     assert_eq!(session.transcript.len(), before + 1);
 
-    // Narrow / unmeasured terminal still enforces the minimum panel width.
+    // Unmeasured terminal (columns == 0) enforces the minimum panel width without upper-clamping.
+    let mut unmeasured = Session::new("none");
+    dispatch_command(&mut unmeasured, commanded("/panel width 10"));
+    assert_eq!(unmeasured.panel_columns(120), crate::panel::NARROWEST_PANEL);
+    dispatch_command(&mut unmeasured, commanded("/panel width 42"));
+    assert_eq!(unmeasured.panel_columns(120), 42);
+
+    // Measured narrow terminal (columns < panel::NARROWEST) clamps to that width's PANEL-6 bound.
     let mut narrow = Session::new("none");
-    dispatch_command(&mut narrow, commanded("/panel width 10"));
-    assert_eq!(narrow.panel_columns(120), crate::panel::NARROWEST_PANEL);
-    dispatch_command(&mut narrow, commanded("/panel width 42"));
-    assert_eq!(narrow.panel_columns(120), 42);
+    narrow.note_layout(crate::state::Laid {
+        columns: 90,
+        ..crate::state::Laid::default()
+    });
+    dispatch_command(&mut narrow, commanded("/panel width 80"));
+    assert_eq!(narrow.panel_columns(140), 26);
 
     // Mid-turn: runs immediately without queueing behind the active turn.
     type_line(&mut session, "start a turn");
@@ -1056,6 +1065,46 @@ fn the_panel_width_command_resizes_clamps_resets_and_works_mid_turn() {
         Action::Redraw
     );
     assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+}
+
+/// PANEL-6. `/panel width <cols>` and `/panel width reset` persist the clamped width for future
+/// sessions, including when run on a measured narrow terminal.
+#[test]
+fn the_panel_width_command_persists_clamped_and_reset_widths() {
+    use bravebot_session::store;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+
+    let mut session = Session::new("none").with_stored_history();
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+
+    dispatch_command(&mut session, commanded("/panel width 90"));
+    assert_eq!(store::load_panel_width(), Some(56));
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), 56);
+
+    session.note_layout(crate::state::Laid {
+        columns: 90,
+        ..crate::state::Laid::default()
+    });
+    dispatch_command(&mut session, commanded("/panel width 80"));
+    assert_eq!(store::load_panel_width(), Some(26));
+    assert_eq!(session.panel_columns(140), 26);
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), 26);
+
+    dispatch_command(&mut session, commanded("/panel width reset"));
+    assert_eq!(store::load_panel_width(), Some(crate::panel::WIDTH));
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), crate::panel::WIDTH);
 }
 
 /// MOUSE-32. `/panel task <n>` toggles the full words of finished task `n` (1-based) in the

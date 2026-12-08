@@ -2922,8 +2922,7 @@ fn event_loop(
         terminal,
         redraw,
         |terminal, moments| {
-            let mut asking =
-                crate::confirm::TerminalConfirmer::new(terminal).with_wheel_rows(wheel_rows);
+            let mut asking = crate::confirm::TerminalConfirmer::new(terminal, wheel_rows);
             moments.started_asking(&mut asking)
         },
     )?;
@@ -2968,8 +2967,7 @@ fn event_loop(
         if let Some(watching) = watching.as_ref()
             && may_put_a_plugin_question(&session)
         {
-            let mut asking = crate::confirm::TerminalConfirmer::new(terminal)
-                .with_wheel_rows(session.wheel_rows());
+            let mut asking = crate::confirm::TerminalConfirmer::new(terminal, session.wheel_rows());
             needs_draw |= watching.serve(&mut asking);
         }
 

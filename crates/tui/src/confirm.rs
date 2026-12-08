@@ -73,16 +73,11 @@ pub struct TerminalConfirmer<'t, B: Backend> {
 }
 
 impl<'t, B: Backend> TerminalConfirmer<'t, B> {
-    pub fn new(terminal: &'t mut Terminal<B>) -> Self {
+    pub fn new(terminal: &'t mut Terminal<B>, wheel_rows: u16) -> Self {
         Self {
             terminal,
-            wheel_rows: crate::state::wheel_rows_named(None),
+            wheel_rows,
         }
-    }
-
-    pub fn with_wheel_rows(mut self, wheel_rows: u16) -> Self {
-        self.wheel_rows = wheel_rows;
-        self
     }
 }
 

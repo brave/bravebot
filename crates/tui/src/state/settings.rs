@@ -1036,7 +1036,7 @@ impl Session {
     /// for the next session when persisting.
     pub fn set_panel_width(&mut self, requested: u16) {
         let columns = self.laid.columns;
-        self.panel_width = if crate::panel::fits(columns) {
+        self.panel_width = if columns > 0 {
             crate::panel::clamped(requested, columns)
         } else {
             requested.max(crate::panel::NARROWEST_PANEL)

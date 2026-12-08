@@ -176,8 +176,8 @@ impl Held<'_> {
     ) -> R {
         let permission_mode = self.session.live_permission_mode();
         let auto_vetting = self.session.auto_vetting();
-        let mut asking = crate::confirm::TerminalConfirmer::new(terminal)
-            .with_wheel_rows(self.session.wheel_rows());
+        let mut asking =
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, auto_vetting);
         ask(self, &mut confirmer)
@@ -609,8 +609,8 @@ impl Held<'_> {
                 self.settings,
             ));
         let mut trail = Trail::new();
-        let mut asking = crate::confirm::TerminalConfirmer::new(terminal)
-            .with_wheel_rows(self.session.wheel_rows());
+        let mut asking =
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, task.auto_vetting);
         match turn::apply_checkout_asked_for(

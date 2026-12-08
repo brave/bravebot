@@ -1173,6 +1173,7 @@ fn highlight_selection(frame: &mut Frame, session: &Session, laid: &Laid) {
         &selection,
         &laid.chrome,
         &laid.continued,
+        |row| laid.paragraph_bounds(row),
     );
 }
 

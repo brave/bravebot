@@ -1405,12 +1405,24 @@ fn draw_measured(
             .zip(starts.windows(2).map(|pair| pair[1] - pair[0]))
             .chain(tail.iter().map(|(line, rows)| (line, *rows))),
     );
+    let mut line_starts = Vec::with_capacity(starts.len() + tail.len());
+    line_starts.extend(
+        starts
+            .iter()
+            .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
+    );
+    let mut tail_at = *starts.last().unwrap_or(&0);
+    for (_, rows) in &tail {
+        tail_at += rows;
+        line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
+    }
     let mut laid = Laid {
         width,
         height: area.height,
         rows: total.min(usize::from(u16::MAX)) as u16,
         closing_blank_rows,
         continued,
+        line_starts,
         marks,
         window: Some(Window {
             area,
@@ -2434,21 +2446,24 @@ pub(super) fn draw_transcript(frame: &mut Frame, area: Rect, session: &Session) 
     laid.height = area.height;
 
     let (mut at, height) = (0usize, usize::from(area.height));
+    let mut line_starts = Vec::with_capacity(line_rows.len() + 1);
+    line_starts.push(0u16);
     for (rows, line) in line_rows {
-        if at >= usize::from(offset) + height {
-            break;
+        if at < usize::from(offset) + height {
+            note_continued(
+                &mut laid.continued,
+                at,
+                (rows, &line),
+                usize::from(offset),
+                height,
+                area.y,
+                area.width,
+            );
         }
-        note_continued(
-            &mut laid.continued,
-            at,
-            (rows, &line),
-            usize::from(offset),
-            height,
-            area.y,
-            area.width,
-        );
         at += rows;
+        line_starts.push(u16::try_from(at).unwrap_or(u16::MAX));
     }
+    laid.line_starts = line_starts;
 
     frame.render_widget(paragraph.scroll((offset, 0)), area);
     link_references(frame, area, session);

@@ -47,6 +47,10 @@ pub struct Laid {
     /// line was wider than the transcript and wrapped, each with whether the wrap broke the line
     /// at a blank. A copy joins them without a line break, and with a space where it did.
     pub continued: Vec<(u16, bool)>,
+    /// The first transcript row of each logical line, ending with the total row count.
+    /// Used to resolve a `Unit::Line` selection's paragraph bounds even after the clicked row
+    /// has scrolled out of the viewport.
+    pub line_starts: Vec<u16>,
     /// The item the list offered under the box started at, where the room under the box held fewer
     /// rows than the list had (CMD-6).
     pub offered_first: usize,
@@ -86,6 +90,24 @@ pub struct Laid {
 }
 
 impl Laid {
+    /// The first and last transcript rows of the logical line containing `row`, when `line_starts`
+    /// was recorded for the transcript.
+    pub fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
+        if self.line_starts.len() < 2 {
+            return None;
+        }
+        let next_index = self.line_starts.partition_point(|&start| start <= row);
+        if next_index == 0 || next_index >= self.line_starts.len() {
+            return None;
+        }
+        let first = self.line_starts[next_index - 1];
+        let next = self.line_starts[next_index];
+        if next <= first {
+            return None;
+        }
+        Some((first, next - 1))
+    }
+
     /// How many of the transcript's first rows hold text, which is all of them but the blank ones that
     /// close it.
     pub fn text_rows(&self) -> u16 {
