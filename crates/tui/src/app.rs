@@ -958,10 +958,6 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     Action::None
 }
 
-/// Open the view over what commands printed, and say so where no command has run.
-///
-/// The one path `/outputs` and the outputs chord both take (WATCH-7), so the two cannot come to
-/// disagree about what an empty list does.
 /// Carry out `/panel` and its subcommands: bare toggles open/closed, `width <cols>` and
 /// `width reset` set the panel width (PANEL-6), and `task <n>` toggles the full words of a
 /// finished task in the current plan (MOUSE-32).
@@ -988,7 +984,14 @@ fn handle_panel_command(session: &mut Session, argument: &str) {
                 } else if plan[number - 1].status != bravebot_core::todo::Status::Done {
                     session.note(t!(panel_task_not_done, number = number));
                 } else {
-                    session.toggle_plan_detail(number - 1);
+                    let index = number - 1;
+                    session.toggle_plan_detail(index);
+                    if session.plan_detail_open(index)
+                        && !session.panel_open()
+                        && crate::panel::fits(session.laid.columns)
+                    {
+                        session.toggle_panel();
+                    }
                 }
             }
             Err(_) => session.note(t!(panel_command_takes)),
@@ -997,6 +1000,10 @@ fn handle_panel_command(session: &mut Session, argument: &str) {
     }
 }
 
+/// Open the view over what commands printed, and say so where no command has run.
+///
+/// The one path `/outputs` and the outputs chord both take (WATCH-7), so the two cannot come to
+/// disagree about what an empty list does.
 fn open_outputs(session: &mut Session) -> Action {
     if !session.watch_outputs() {
         session.note(t!(outputs_none));

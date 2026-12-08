@@ -53,7 +53,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/jobs` | `[stop <name> [<delegate>]]` | List this turn's background jobs, and stop one by its name |
 | `/outputs` | | Open what the commands this session ran printed, background jobs included. Alt-L does the same |
 | `/sessions` | | Open the Sessions screen: every session on this machine and what each is doing. Left over an empty box does the same |
-| `/panel` | | Show or hide the info panel beside the transcript |
+| `/panel` | `[width <cols> \| width reset \| task <n>]` | Show or hide the info panel, set or reset its width, or expand or fold a finished task in the plan |
 | `/sidebar` | | Open a checklist that turns each section of the info panel on or off |
 | `/diff` | | List the files the session wrote and show every edit to the highlighted one |
 | `/todos` | | Print the whole plan, every task with its status. Alt-A does the same |
@@ -923,6 +923,14 @@ session's name, branch and id, the directory it works out of, the goal, how full
 the plan. It needs a terminal at least 100 columns wide, and says so on a narrower one. Whether it is
 open is kept for the next session. [Telling sessions apart](../using/sessions.md#telling-sessions-apart)
 has the rest. [`/sidebar`](#sidebar) chooses which sections it draws.
+
+Subcommands:
+
+- `/panel width <cols>` sets the panel width in columns, clamped to the allowed bounds for the terminal, and saves it for future sessions.
+- `/panel width reset` restores the default panel width and saves it.
+- `/panel task <n>` (with `n` counted from 1) expands or folds the full words of finished task `n` in the current plan, and opens the panel when it is closed and the terminal has room.
+
+All forms work both at rest and while a turn runs.
 
 ## `/sidebar`
 

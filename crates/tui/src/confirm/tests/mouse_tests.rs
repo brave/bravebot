@@ -594,7 +594,7 @@ fn a_turn_of_the_wheel_moves_the_body_of_a_question_as_the_keys_do() {
     );
 }
 
-/// MOUSE-22. `TerminalConfirmer::new` takes `session.wheel_rows()` so a non-default
+/// MOUSE-46. `TerminalConfirmer::new` takes `session.wheel_rows()` so a non-default
 /// `tui.wheelRows` (here 4 instead of 3) scrolls `confirm_write` by 4 rows per wheel notch.
 #[test]
 fn terminal_confirmer_scrolls_confirm_write_by_sessions_configured_wheel_rows() {

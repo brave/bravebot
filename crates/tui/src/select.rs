@@ -1053,6 +1053,67 @@ pub struct Rendered {
     pub chrome: Vec<Rect>,
 }
 
+/// Walk outward from `start.0` and `end.0` in chunks of [`ROWS_AT_ONCE`] until both ends reach
+/// the boundaries of their wrapped paragraphs, so a transcript triple-click selection covers the
+/// whole wrapped paragraph even when rows have scrolled off screen.
+fn expand_transcript_line_bounds(
+    start: &mut (u16, u16),
+    end: &mut (u16, u16),
+    render: &mut impl FnMut(u16, u16) -> Rendered,
+) {
+    while start.0 > 0 {
+        let chunk_first = start.0.saturating_sub(ROWS_AT_ONCE - 1);
+        let rendered = render(chunk_first, start.0);
+        let mut is_continued = [false; ROWS_AT_ONCE as usize];
+        for &(row, _) in &rendered.continued {
+            if let Some(slot) = is_continued.get_mut(usize::from(row)) {
+                *slot = true;
+            }
+        }
+        let mut crossed_chunk = false;
+        while start.0 > 0 {
+            let at = usize::from(start.0 - chunk_first);
+            if !is_continued.get(at).copied().unwrap_or(false) {
+                break;
+            }
+            start.0 -= 1;
+            if start.0 < chunk_first {
+                crossed_chunk = true;
+                break;
+            }
+        }
+        if !crossed_chunk {
+            break;
+        }
+    }
+    while end.0 < u16::MAX {
+        let chunk_first = end.0 + 1;
+        let chunk_last = chunk_first.saturating_add(ROWS_AT_ONCE - 1);
+        let rendered = render(chunk_first, chunk_last);
+        let mut is_continued = [false; ROWS_AT_ONCE as usize];
+        for &(row, _) in &rendered.continued {
+            if let Some(slot) = is_continued.get_mut(usize::from(row)) {
+                *slot = true;
+            }
+        }
+        let mut reached_chunk_end = false;
+        while let Some(next) = end.0.checked_add(1) {
+            let at = usize::from(next - chunk_first);
+            if !is_continued.get(at).copied().unwrap_or(false) {
+                break;
+            }
+            end.0 = next;
+            if end.0 == chunk_last {
+                reached_chunk_end = true;
+                break;
+            }
+        }
+        if !reached_chunk_end {
+            break;
+        }
+    }
+}
+
 /// The text of a selection of the transcript, rows that are not on the screen included.
 ///
 /// `render` draws the rows from the first to the last it is given, which are rows of the
@@ -1066,57 +1127,7 @@ pub fn text_of_transcript(
     let bounds = selection.bounds;
     let (mut start, mut end) = selection.ends();
     if selection.unit == Unit::Line {
-        while start.0 > 0 {
-            let chunk_first = start.0.saturating_sub(ROWS_AT_ONCE - 1);
-            let rendered = render(chunk_first, start.0);
-            let mut is_continued = [false; ROWS_AT_ONCE as usize];
-            for &(row, _) in &rendered.continued {
-                if let Some(slot) = is_continued.get_mut(usize::from(row)) {
-                    *slot = true;
-                }
-            }
-            let mut crossed_chunk = false;
-            while start.0 > 0 {
-                let at = usize::from(start.0 - chunk_first);
-                if !is_continued.get(at).copied().unwrap_or(false) {
-                    break;
-                }
-                start.0 -= 1;
-                if start.0 < chunk_first {
-                    crossed_chunk = true;
-                    break;
-                }
-            }
-            if !crossed_chunk {
-                break;
-            }
-        }
-        while end.0 < u16::MAX {
-            let chunk_first = end.0 + 1;
-            let chunk_last = chunk_first.saturating_add(ROWS_AT_ONCE - 1);
-            let rendered = render(chunk_first, chunk_last);
-            let mut is_continued = [false; ROWS_AT_ONCE as usize];
-            for &(row, _) in &rendered.continued {
-                if let Some(slot) = is_continued.get_mut(usize::from(row)) {
-                    *slot = true;
-                }
-            }
-            let mut reached_chunk_end = false;
-            while let Some(next) = end.0.checked_add(1) {
-                let at = usize::from(next - chunk_first);
-                if !is_continued.get(at).copied().unwrap_or(false) {
-                    break;
-                }
-                end.0 = next;
-                if end.0 == chunk_last {
-                    reached_chunk_end = true;
-                    break;
-                }
-            }
-            if !reached_chunk_end {
-                break;
-            }
-        }
+        expand_transcript_line_bounds(&mut start, &mut end, &mut render);
     }
     if selection.unit != Unit::Cell {
         // Whole words and rows are found where the ends are, which is on a row of their own each.

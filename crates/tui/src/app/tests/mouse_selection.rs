@@ -68,6 +68,7 @@ fn a_double_click_selects_a_word_and_a_triple_click_a_row() {
 /// MOUSE-6. Triple-clicking any row of a wrapped paragraph in the transcript selects, highlights,
 /// and copies the whole wrapped paragraph as one line.
 #[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
 fn a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_paragraph() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -118,6 +119,7 @@ fn a_triple_click_on_a_wrapped_reply_selects_highlights_and_copies_the_whole_par
 /// the viewport keeps the remaining visible continuation rows highlighted and still copies the
 /// whole wrapped paragraph.
 #[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
 fn a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -197,6 +199,59 @@ fn a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_
     let selection = session.selection.expect("selection");
     let copied = super::super::selected_text(&session, &scrolled_out, &selection);
     assert_eq!(copied, format!("{TURN_MARKER} {REPLY}"));
+}
+
+/// MOUSE-6. Triple-clicking any row of a wrapped paragraph in the scroller selects, highlights,
+/// and copies the whole wrapped paragraph as one line.
+#[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn a_triple_click_in_the_scroller_selects_highlights_and_copies_the_whole_paragraph() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const REPLY: &str = "the quick brown fox jumps over the lazy dog and then keeps on running \
+                         through the field until it reaches the far fence";
+    const TURN_MARKER: &str = "\u{23fa}";
+
+    let _held = crate::theme::exclusive();
+
+    let mut session = Session::new("none");
+    session.complete(REPLY.to_string(), Vec::new(), 0);
+    session.open_scroller();
+    assert!(session.scrolling());
+
+    let mut terminal = Terminal::new(TestBackend::new(40, 20)).expect("terminal");
+    let mut laid = crate::state::Laid::default();
+    terminal
+        .draw(|frame| laid = render::draw(frame, &session))
+        .expect("draw");
+    session.note_layout(laid);
+    let buffer = terminal.backend().buffer().clone();
+    let (first, _) = find_on(&buffer, "the quick");
+    let (middle, _) = find_on(&buffer, "lazy dog");
+    let (last, _) = find_on(&buffer, "far fence");
+    assert!(
+        first < middle && middle < last,
+        "expected at least three wrapped rows ({first}, {middle}, {last})"
+    );
+
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    press(&mut session, middle, 2, KeyModifiers::NONE);
+    let selection = session.selection.expect("selection");
+    let copied = super::super::selected_text(&session, &buffer, &selection);
+    assert_eq!(copied, format!("{TURN_MARKER} {REPLY}"));
+
+    terminal
+        .draw(|frame| {
+            let _ = render::draw(frame, &session);
+        })
+        .expect("redraw with selection");
+    let marked = crate::theme::picked_out().bg;
+    let painted = terminal.backend().buffer();
+    assert_eq!(painted[(0, first)].style().bg, marked, "first row marked");
+    assert_eq!(painted[(0, middle)].style().bg, marked, "middle row marked");
+    assert_eq!(painted[(0, last)].style().bg, marked, "last row marked");
 }
 
 /// A press on another cell starts the count again, so two clicks on different words select

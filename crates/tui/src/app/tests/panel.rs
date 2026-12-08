@@ -1108,18 +1108,34 @@ fn the_panel_width_command_persists_clamped_and_reset_widths() {
 }
 
 /// MOUSE-32. `/panel task <n>` toggles the full words of finished task `n` (1-based) in the
-/// current plan, both at rest and while a turn runs, and refuses missing plans, out-of-range
-/// numbers, and unfinished tasks with a localized note.
+/// current plan, both at rest and while a turn runs, opens a closed panel when the terminal has
+/// room, and refuses missing plans, out-of-range numbers, and unfinished tasks with a localized
+/// note while leaving already-open task details untouched.
 #[test]
 fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn() {
     use bravebot_core::todo::{Item, List, Status};
 
+    const FIRST_TASK: &str =
+        "First finished task with a long description that wraps past the panel width";
+    const SECOND_TASK: &str =
+        "Second finished task whose complete tail words appear only when expanded in the panel";
+
+    let note_count = |session: &Session| {
+        session
+            .transcript
+            .iter()
+            .filter(|entry| entry.speaker == crate::state::Speaker::System)
+            .count()
+    };
+
     let mut session = Session::new("none");
+    let before = note_count(&session);
     assert_eq!(
         dispatch_command(&mut session, commanded("/panel task 1")),
         Action::Redraw
     );
     assert!(session.plan_detail().is_empty());
+    assert_eq!(note_count(&session), before + 1);
     assert!(
         last_note(&session).contains(t!(panel_task_no_plan)),
         "unexpected note: {:?}",
@@ -1127,53 +1143,79 @@ fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and
     );
 
     session.set_todos(bravebot_core::todo::rows(&List::new(vec![
-        Item::new(
-            "Finished task with a long description that wraps in the panel",
-            Status::Done,
-        ),
+        Item::new(FIRST_TASK, Status::Done),
+        Item::new(SECOND_TASK, Status::Done),
         Item::new("Still working on this task", Status::Active),
     ])));
 
-    dispatch_command(&mut session, commanded("/panel task 1"));
-    assert!(session.plan_detail_open(0));
-    dispatch_command(&mut session, commanded("/panel task 1"));
+    // Expanding task 2 shows its full wrapped words in the rendered panel while task 1 stays folded.
+    dispatch_command(&mut session, commanded("/panel task 2"));
     assert!(!session.plan_detail_open(0));
+    assert!(session.plan_detail_open(1));
+    let rendered: String = crate::panel::lines(&session, crate::panel::WIDTH, 30)
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("expanded in the panel"),
+        "task 2 was not expanded in the panel:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("past the panel width"),
+        "task 1 was expanded unexpectedly:\n{rendered}"
+    );
 
-    for bad in ["/panel task 0", "/panel task 3"] {
+    // Every invalid /panel task command leaves task 2 open and appends a fresh localized note.
+    for (bad, expected_fragment) in [
+        ("/panel task 0", "out of range".to_string()),
+        ("/panel task 4", "out of range".to_string()),
+        ("/panel task nope", t!(panel_command_takes).to_string()),
+        ("/panel task 3", t!(panel_task_not_done, number = 3)),
+    ] {
+        let notes_before = note_count(&session);
         dispatch_command(&mut session, commanded(bad));
-        assert!(session.plan_detail().is_empty(), "{bad} changed detail");
         assert!(
-            last_note(&session).contains("out of range"),
+            session.plan_detail_open(1),
+            "{bad} closed an already-open task"
+        );
+        assert!(!session.plan_detail_open(0), "{bad} opened task 1");
+        assert_eq!(
+            note_count(&session),
+            notes_before + 1,
+            "{bad} did not append a new note"
+        );
+        assert!(
+            last_note(&session).contains(&expected_fragment),
             "{bad} note: {:?}",
             last_note(&session)
         );
     }
 
     dispatch_command(&mut session, commanded("/panel task 2"));
-    assert!(session.plan_detail().is_empty());
-    assert!(
-        last_note(&session).contains(&t!(panel_task_not_done, number = 2)),
-        "unexpected note: {:?}",
-        last_note(&session)
-    );
+    assert!(!session.plan_detail_open(1));
 
-    dispatch_command(&mut session, commanded("/panel task nope"));
-    assert!(session.plan_detail().is_empty());
-    assert!(
-        last_note(&session).contains(t!(panel_command_takes)),
-        "unexpected note: {:?}",
-        last_note(&session)
-    );
+    // When the panel is closed on a wide terminal, expanding a task opens the panel too.
+    let mut wide = Session::new("none");
+    wide.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+    wide.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(FIRST_TASK, Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    assert!(!wide.panel_open());
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(wide.panel_open(), "/panel task 1 did not open the panel");
+    assert!(wide.plan_detail_open(0));
 
     // Mid-turn: toggles immediately while a turn is running and has reported a plan.
     type_line(&mut session, "keep working");
     handle_key(&mut session, key(KeyCode::Enter));
     assert!(session.a_turn_is_running());
     session.set_todos(bravebot_core::todo::rows(&List::new(vec![
-        Item::new(
-            "Finished task with a long description that wraps in the panel",
-            Status::Done,
-        ),
+        Item::new(FIRST_TASK, Status::Done),
         Item::new("Still working on this task", Status::Active),
     ])));
     assert_eq!(

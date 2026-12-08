@@ -971,10 +971,32 @@ impl Session {
     }
 
     /// Transcript index of the delegate linked from task `item` of the current plan, if the task
-    /// names a delegate number and a matching delegate exists in this session (MOUSE-31).
+    /// names a delegate number and a matching delegate exists in the turn that wrote the plan
+    /// (MOUSE-31).
     pub fn delegate_entry_for_task(&self, item: usize) -> Option<usize> {
         let number = self.plan().get(item)?.delegate?;
-        self.at(bravebot_agent::report::DelegateId::nth(number))
+        let id = bravebot_agent::report::DelegateId::nth(number);
+        let (start, end) = match self.plan_entry() {
+            Some(plan_idx) => {
+                let start = self.transcript[..=plan_idx]
+                    .iter()
+                    .rposition(|entry| entry.speaker == Speaker::User)
+                    .unwrap_or(0);
+                (start, plan_idx + 1)
+            }
+            None => {
+                let start = self
+                    .transcript
+                    .iter()
+                    .rposition(|entry| entry.speaker == Speaker::User)
+                    .unwrap_or(0);
+                (start, self.transcript.len())
+            }
+        };
+        let offset = self.transcript[start..end]
+            .iter()
+            .rposition(|entry| entry.delegate.as_ref().is_some_and(|held| held.id == id))?;
+        Some(start + offset)
     }
 
     /// Open the view of the delegate linked from task `item` of the current plan, when the task

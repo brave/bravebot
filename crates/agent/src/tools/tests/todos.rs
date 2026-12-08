@@ -670,6 +670,7 @@ fn the_todo_tool_states_that_the_whole_list_is_required() {
 /// non-integer values are ignored as `None` without rejecting the list, and the field is optional
 /// in the schema.
 #[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
 fn a_task_may_carry_an_optional_positive_delegate_number() {
     let (reporter, _) = call(json!({
         "todos": [
@@ -677,6 +678,7 @@ fn a_task_may_carry_an_optional_positive_delegate_number() {
             {"content": "Write the fix", "status": "pending", "delegate": 2},
             {"content": "Zero is ignored", "status": "pending", "delegate": 0},
             {"content": "Negative is ignored", "status": "pending", "delegate": -1},
+            {"content": "Above u32 max is ignored", "status": "pending", "delegate": 4_294_967_297_u64},
             {"content": "String is ignored", "status": "pending", "delegate": "1"},
             {"content": "Float is ignored", "status": "pending", "delegate": 1.5},
             {"content": "Null is ignored", "status": "pending", "delegate": null},
@@ -685,7 +687,7 @@ fn a_task_may_carry_an_optional_positive_delegate_number() {
     }));
 
     let rows = reporter.updates.last().expect("the display was told");
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 9);
     assert_eq!(rows[0].delegate, Some(1));
     assert_eq!(rows[1].delegate, Some(2));
     for row in &rows[2..] {

@@ -2359,6 +2359,7 @@ mod tests {
     /// MOUSE-31. A click on a task carrying a delegate number that matches a delegate in the
     /// session opens that delegate's view, and Escape returns directly to the plain view.
     #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
     fn a_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it() {
         use bravebot_agent::report::{DelegateId, Delegation};
         use bravebot_core::todo::{Item, List};
@@ -2460,6 +2461,7 @@ mod tests {
     /// MOUSE-31 and MOUSE-51. Hovering a task linked to an existing delegate shows the delegate
     /// hover hint, while an unlinked task or one naming a missing delegate shows the plan-task hint.
     #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
     fn hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view() {
         use bravebot_agent::report::{DelegateId, Delegation};
         use bravebot_core::todo::{Item, List};
@@ -2519,6 +2521,153 @@ mod tests {
                 "{needle} showed delegate hint: {hint:?}"
             );
         }
+    }
+
+    /// MOUSE-31. Delegate lookup for a plan task is scoped to the turn that wrote the plan: when a
+    /// later turn starts its own delegates without replacing the plan, clicking a task from the
+    /// earlier turn opens that turn's matching delegate (never the later turn's) and falls back to
+    /// scrolling to the task row when the earlier turn has no matching delegate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn a_click_on_a_linked_task_scopes_delegate_lookup_to_the_turn_that_wrote_the_plan() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut session = Session::new("kernel-enforced");
+        // Turn A writes a plan linking task 1 to delegate 1 (which exists in turn A) and task 2 to
+        // delegate 2 (which does not exist in turn A).
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "turn A delegate 1".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Turn A task one", Status::Done).with_delegate(Some(1)),
+            Item::new("Turn A task two", Status::Active).with_delegate(Some(2)),
+        ]));
+        session.set_todos(rows);
+        session.complete("turn A done", Vec::new(), 0);
+
+        // Turn B starts its own delegate 1 and delegate 2 without replacing turn A's plan, plus
+        // enough filler to scroll turn A's plan off the top of the viewport.
+        session.type_char('b');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "writer".to_string(),
+            task: "turn B delegate 1".to_string(),
+        });
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(2),
+            kind: "tester".to_string(),
+            task: "turn B delegate 2".to_string(),
+        });
+        let filler: String = (0..40).map(|i| format!("filler line {i}\n")).collect();
+        session.complete(filler, Vec::new(), 0);
+
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let inside = 120 - WIDTH + 4;
+        clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Turn A task one"),
+            inside,
+        );
+        let watched = session
+            .watched_delegate()
+            .expect("clicking turn A task 1 opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(1));
+        assert_eq!(watched.task, "turn A delegate 1");
+
+        crate::app::handle_key(
+            &mut session,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        );
+        assert!(session.watching().is_none());
+
+        let drawn = screen(&mut session, 120, 30);
+        clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Turn A task two"),
+            inside,
+        );
+        assert!(
+            session.watching().is_none(),
+            "task 2 must not open turn B's delegate 2"
+        );
+        let after = screen(&mut session, 120, 30);
+        let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+        assert!(
+            top.contains("Turn A task two"),
+            "task 2 did not fall back to scrolling to turn A's task row, top was {top:?}"
+        );
+    }
+
+    /// MOUSE-31. Ctrl-clicking a delegate-linked task jumps directly to the task's transcript row
+    /// instead of opening the linked delegate's view.
+    #[test]
+    fn a_ctrl_click_on_a_delegate_linked_task_jumps_directly_to_its_transcript_row() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::{
+            KeyModifiers, MouseButton::Left, MouseEvent, MouseEventKind,
+        };
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Linked parser task", Status::Active).with_delegate(Some(1)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        let filler: String = (0..40).map(|i| format!("filler line {i}\n")).collect();
+        session.complete(filler, Vec::new(), 0);
+
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let row = panel_row(&drawn, 120, "Linked parser task");
+        let column = 120 - WIDTH + 4;
+        for kind in [MouseEventKind::Down(Left), MouseEventKind::Up(Left)] {
+            crate::app::handle_mouse(
+                &mut session,
+                MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::CONTROL,
+                },
+            );
+        }
+
+        assert!(
+            session.watching().is_none(),
+            "Ctrl-click opened a delegate view instead of jumping to the task row"
+        );
+        let after = screen(&mut session, 120, 30);
+        let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+        assert!(
+            top.contains("Linked parser task"),
+            "Ctrl-click did not scroll to the task row, top was {top:?}"
+        );
     }
 
     const LONG_TASK: &str = "Read the tokenizer and list every place a token is consumed twice, then write down what each does";
