@@ -14,6 +14,8 @@ governs:
   - crates/agent/src/home.rs
   - crates/tui/src/command_table.rs
   - crates/cli/src/supervisor.rs
+  - crates/cli/src/background.rs
+  - crates/cli/src/host.rs
   - crates/tui/src/sessions_view.rs
 documented-by:
   - none (gap: a page on starting a session in the background, listing, attaching to and replying to one, owed until the design is built)
@@ -364,6 +366,29 @@ sent to the session. The terminal looks at whether its input has ended every qua
 while it waits for the session to send, so it leaves when its input ends or `/detach` is typed
 though the session sends nothing and nothing wakes its read.
 
+`bravebot attach` waits for the process to accept the attachment and answer `ok`, `attached` or
+`stopping`, and the wait ends at one fixed deadline of ten seconds, counted from just before the
+terminal sends its first line. The write of that line is not bounded. The deadline covers the
+whole read of the answer's first line, so a
+process that sends bytes and never ends the line is cut off at the same time as one that sends
+nothing, and each byte received leaves the deadline where it was. The exception is the length of
+the line: a first line that reaches 64 KiB with no newline is refused at that point, before the
+deadline, and is reported as not running, as a line that is not text is, unless the deadline has
+passed when the 64 KiB are read, and then it is a timeout. When the deadline passes the
+terminal closes the connection and `attach` fails with a sentence that names the session and says it
+did not answer in time. It does not say the session is not running, it tries nothing again, it
+starts no process, and it changes no record. A process that closes the connection without answering,
+or after part of the first line with no newline, is still reported as not running. A line that
+completes after the deadline has passed is a timeout. The answer is read without waiting on the
+socket, pausing for at most ten milliseconds, or what is left of the deadline if that is less,
+between reads, and the deadline is looked at again after each pause, so a terminal that was
+suspended and resumed after the deadline makes no read that waits. A socket that cannot be made to
+read without waiting, or put back to waiting, fails `attach` with the sentence for a session that
+could not be reached, and does not say the session is not running. After `ok`
+only the quarter-second look at the terminal's input applies, so an attached session that sends
+nothing for longer than the deadline does not end the attachment. A wait that cannot be set after
+`ok` fails `attach` in the same way.
+
 The channel between the terminal and the process is local to the machine. It is restricted to the
 person's account, and to a program that holds the session's secret ([BG-15](#BG-15)), and carries content with the label it was released under, so the terminal marks
 quarantined bytes as it would in a foreground session. The attached terminal is handed what a
@@ -382,6 +407,23 @@ conversation.
 `verified-by: bravebot_cli::host::a_line_sent_as_the_prompt_is_drawn_is_taken`
 `verified-by: bravebot_cli::plain::a_line_is_waited_for_before_what_asks_for_it_is_written`
 `verified-by: bravebot_cli::background::an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing`
+`verified-by: bravebot_cli::background::a_session_that_never_answers_fails_the_attach_at_the_deadline`
+`verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline`
+`verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
+`verified-by: bravebot_cli::host::both_readers_frame_a_line_the_same_way`
+`verified-by: bravebot_cli::background::a_stream_that_cannot_be_read_without_waiting_fails_the_attach_and_makes_no_read`
+`verified-by: bravebot_cli::background::a_wait_that_cannot_be_moved_after_ok_fails_the_attach`
+`verified-by: bravebot_cli::background::a_stream_whose_mode_cannot_be_changed_for_the_read_fails_the_attach_as_unreachable`
+`verified-by: bravebot_cli::background::a_session_that_answers_ok_and_closes_fails_where_no_wait_can_be_set`
+`verified-by: bravebot_cli::background::after_ok_the_only_wait_left_is_the_poll_and_idle_time_is_not_bounded_by_the_deadline`
+`verified-by: bravebot_cli::background::the_words_a_session_answers_with_are_told_as_they_were_before_the_deadline`
+`verified-by: bravebot_cli::host::a_peer_that_closed_without_answering_is_heard_as_closed`
+`verified-by: bravebot_cli::host::a_line_written_before_the_peer_closed_is_heard_whole`
+`verified-by: bravebot_cli::host::a_line_cut_short_by_the_peer_closing_is_heard_as_closed`
+`verified-by: bravebot_cli::host::a_line_that_completes_after_the_deadline_is_timed_out`
+`verified-by: bravebot_cli::host::a_trickled_line_is_read_until_the_deadline_and_no_longer`
+`verified-by: bravebot_cli::host::a_pause_that_outlasts_the_deadline_is_followed_by_no_read`
+`verified-by: bravebot_cli::running::an_attach_to_a_session_that_never_answers_fails_at_the_deadline_and_says_so`
 
 <a id="BG-10"></a>
 ### BG-10: a reply is the next prompt and answers nothing that was asked
@@ -757,6 +799,9 @@ it is stated.
   within about half a second, and a stop typed after the process ended and before the new one is
   alive finds nothing to signal, writes `stopped`, and is followed by the process being alive and
   idle. `bravebot sessions` shows it idle and a second stop ends it.
+- **A session that closes right after answering `ok` can fail the attach on macOS.** After `ok` the
+  terminal sets its quarter-second wait, and macOS refuses that on a connection the process has
+  already closed. `attach` then says it could not reach the session and joins nothing.
 - **A session outside a repository shares its directory.** [BG-14](#BG-14) separates sessions only
   where git can.
 - **A desktop chat with a live loop is handed over and its loops end with it.** The desktop's

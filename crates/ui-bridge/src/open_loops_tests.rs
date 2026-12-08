@@ -10,6 +10,7 @@ fn row(status: bravebot_core::todo::Status) -> bravebot_core::todo::Row {
         as_the_planner_had_it: "a task".into(),
         marker: "■",
         status,
+        delegate: None,
     }
 }
 

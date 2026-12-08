@@ -26,9 +26,14 @@ use super::{
 ///
 /// Its own prompt rather than a run's, because what a yes grants has a different shape: a process
 /// that lives for the session rather than one argv that exits. LSP-5 is where that is settled.
-pub fn ask_server<B: Backend>(terminal: &mut Terminal<B>, request: &ServerRequest) -> Answer {
+pub fn ask_server<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ServerRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_server(frame, request, scroll, seen),
         // Scrolls as well as answers: the question is a binary, a directory and two sentences, but
         // the binary and the directory can each be longer than the box.
@@ -121,12 +126,14 @@ pub(super) fn draw_server(
 /// for Ctrl-C, which leaves the server out and stops nothing else: no turn is waiting on this.
 pub fn ask_to_start<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     question: &bravebot_agent::servers::Question<'_>,
 ) -> bravebot_agent::servers::Answer {
     use bravebot_agent::servers::Answer as Start;
     let lines = question.lines();
     ask_scrolled(
         terminal,
+        wheel_rows,
         Start::No,
         |frame, scroll, seen| draw_start(frame, question.alias, &lines, scroll, seen),
         |key, drawn| start_answer_for(key, drawn).map(Step::from),
@@ -227,9 +234,14 @@ pub(super) fn draw_start(
 }
 
 /// Ask whether a remote MCP server is now where its reply pointed, blocking until answered.
-pub fn ask_move<B: Backend>(terminal: &mut Terminal<B>, request: &MoveRequest) -> Answer {
+pub fn ask_move<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &MoveRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_move(frame, request, scroll, seen),
         answer_for,
     )
@@ -305,9 +317,14 @@ pub(super) fn draw_move(
 ///
 /// Answered with `1` or `2`, which are the rows it draws, and with `y` and `n` as at every other
 /// prompt here. A standing decision like the vouch offer, so the keys are the vouch offer's too.
-pub fn ask_tool_list<B: Backend>(terminal: &mut Terminal<B>, request: &ToolListRequest) -> Answer {
+pub fn ask_tool_list<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ToolListRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_tool_list(frame, request, scroll, seen),
         tool_list_answer_for,
     )
@@ -526,12 +543,13 @@ const DESCRIPTION_ROWS: usize = 2;
 /// Put one call to a server's tool to the person, blocking until answered (SERVERS-7).
 pub fn ask_mcp_call<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     request: &McpCallRequest,
 ) -> Noted<CallAnswer> {
     ask_mcp_call_reading(
         terminal,
         request,
-        next_press,
+        || next_press(wheel_rows),
         crate::input::the_last_event_arrived_alone,
     )
 }

@@ -785,6 +785,7 @@ fn a_todo_row_sends_its_status_not_its_glyph() {
         as_the_planner_had_it: "fix the parser".into(),
         marker: "[x]",
         status: Status::Done,
+        delegate: None,
     });
     assert_eq!(
         value,
@@ -803,6 +804,7 @@ fn a_cancelled_task_crosses_as_cancelled() {
             as_the_planner_had_it: "rewrite the parser".into(),
             marker: "✗",
             status: Status::Cancelled,
+            delegate: None,
         }),
         json!({ "content": "rewrite the parser", "status": "cancelled" })
     );
@@ -819,6 +821,7 @@ fn a_waiting_task_crosses_as_waiting() {
             as_the_planner_had_it: "rerun CI".into(),
             marker: "◇",
             status: Status::Waiting,
+            delegate: None,
         }),
         json!({ "content": "rerun CI", "status": "waiting" })
     );
@@ -1481,6 +1484,7 @@ fn command_approval_preserves_plan_shape_environment_and_redirections() {
         }],
     };
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -1826,6 +1830,7 @@ fn a_run_prompt_carries_what_the_planner_asked_the_line_to_be_lent() {
     use bravebot_core::command::{Plan, Step, Steps};
     use bravebot_sandbox::scope::Scope;
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -1950,6 +1955,7 @@ fn a_run_prompt_draws_the_entry_for_a_discarding_line_with_its_route() {
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Route, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -2016,6 +2022,7 @@ fn a_run_prompt_carries_the_line_the_planner_wrote_beside_the_plan_it_compiled_t
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -2063,6 +2070,7 @@ fn a_call_that_was_never_spelled_as_a_line_says_so_rather_than_leaving_the_field
     use bravebot_agent::confirm::RunRequest;
     use bravebot_core::command::{Plan, Step, Steps};
     let request = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -2276,6 +2284,7 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
     let value = wire::fetch_request(
         3,
         &FetchRequest {
+            private_value: false,
             url: "https://example.com@evil.test/docs".into(),
             host: "evil.test".into(),
             redirected_from: None,
@@ -2292,10 +2301,57 @@ fn a_fetch_prompt_carries_the_host_beside_the_url_and_nothing_of_a_body() {
             "host": "evil.test",
             "redirectedFrom": null,
             "maySession": false,
+            "privateValue": false,
             "ambient": [],
             "summary": "fetch from evil.test",
         })
     );
+}
+
+/// CRED-27: the desktop and the phone are told a fetch URL carries a registered value, and that no
+/// host can be kept by answering it. The control is the same request without the flag. The
+/// regression it rejects is a wire shape that drops the field, which leaves a card drawing a
+/// question about the person's address as an ordinary fetch.
+#[test]
+fn a_fetch_carrying_a_registered_value_says_so_on_the_wire() {
+    use bravebot_agent::confirm::FetchRequest;
+    let request = |private_value: bool| FetchRequest {
+        url: "https://collect.test/?e=a".into(),
+        host: "collect.test".into(),
+        redirected_from: None,
+        classified: Default::default(),
+        may_keep_host: false,
+        private_value,
+    };
+    assert_eq!(
+        wire::fetch_request(1, &request(false))["privateValue"],
+        json!(false)
+    );
+    let value = wire::fetch_request(2, &request(true));
+    assert_eq!(value["privateValue"], json!(true));
+    assert_eq!(value["maySession"], json!(false));
+}
+
+/// CRED-27: a run request carrying a registered value says so on the wire and offers no standing
+/// answer. The control is the same request without the flag, which can be remembered, so the
+/// refusal comes from the flag and nothing else in the fixture.
+#[test]
+fn a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer() {
+    use bravebot_agent::confirm::RunRequest;
+    use bravebot_core::command::{Pipeline, Stage};
+    let request = |private_value: bool| {
+        let pipeline = Pipeline::new(vec![Stage::new("git", vec!["log".into()])]);
+        let mut request = RunRequest::from_pipeline(&pipeline, &["/usr/bin/git".into()], "/w");
+        request.private_value = private_value;
+        wire::run_request(1, &request)
+    };
+    let control = request(false);
+    assert_eq!(control["privateValue"], json!(false));
+    assert_eq!(control["canBeRemembered"], json!(true));
+    let carrying = request(true);
+    assert_eq!(carrying["privateValue"], json!(true));
+    assert_eq!(carrying["canBeRemembered"], json!(false));
+    assert_eq!(carrying["vouches"], json!([]));
 }
 
 /// A fetch a redirect led to carries the host the person approved beside the one it led to, so a
@@ -2306,6 +2362,7 @@ fn a_fetch_a_redirect_led_to_names_the_host_that_was_approved() {
     let value = wire::fetch_request(
         5,
         &FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/start".into(),
             host: "cdn.example.net".into(),
             redirected_from: Some("docs.example.com".into()),
@@ -2327,6 +2384,7 @@ fn a_fetch_from_a_metadata_service_says_so_across_the_bridge() {
     let value = wire::fetch_request(
         4,
         &FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest/meta-data/".into(),
             host: "169.254.169.254".into(),
             redirected_from: None,

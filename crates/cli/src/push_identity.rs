@@ -1093,6 +1093,57 @@ mod tests {
         assert!(!withheld("DEVELOPER_DIR", &developer, &session.path));
     }
 
+    /// SANDBOX-30. The regression it rejects: starting `ssh-keygen` or `ssh` with `OPENSSL_CONF`,
+    /// `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` or `OPENSSL_ENGINES` as the person set it, so an
+    /// OpenSSL-linked program reads a configuration a stage wrote and loads a provider or engine
+    /// library from a directory a stage wrote, outside confinement. A relative or missing value is
+    /// read from, or made in, a directory a stage writes.
+    #[cfg(unix)]
+    #[test]
+    fn an_openssl_configuration_or_module_directory_a_stage_may_write_is_not_handed_to_the_start() {
+        let (session, safe, planted, _genuine) = planted_and_genuine("openssl");
+        let planted_dir = planted.parent().unwrap();
+
+        assert!(withheld(
+            "OPENSSL_CONF",
+            &planted_dir.join("openssl.cnf"),
+            &session.path
+        ));
+        assert!(withheld("OPENSSL_CONF", &planted, &session.path));
+        assert!(withheld(
+            "OPENSSL_CONF",
+            Path::new("openssl.cnf"),
+            &session.path
+        ));
+        for name in ["OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "OPENSSL_ENGINES"] {
+            assert!(withheld(name, planted_dir, &session.path), "{name}");
+            assert!(
+                withheld(name, Path::new("relative"), &session.path),
+                "{name}: a relative path"
+            );
+        }
+        assert!(withheld(
+            "OPENSSL_CONF",
+            &safe.path.join("not-made-yet"),
+            &session.path
+        ));
+    }
+
+    /// An OpenSSL configuration file or directory outside every directory a stage may write still
+    /// reaches the start, so a person whose OpenSSL is configured by them keeps it. Rejects a start
+    /// that removes these names whatever they hold.
+    #[cfg(unix)]
+    #[test]
+    fn an_openssl_configuration_or_module_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start()
+     {
+        let (session, safe, _planted, genuine) = planted_and_genuine("openssl-kept");
+
+        assert!(!withheld("OPENSSL_CONF", &genuine, &session.path));
+        for name in ["OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "OPENSSL_ENGINES"] {
+            assert!(!withheld(name, &safe.path, &session.path), "{name}");
+        }
+    }
+
     /// SANDBOX-30: `ssh` reads the person's configuration, and a `ProxyCommand` there names a
     /// program that is looked up on the `PATH` it was started with. A file a confined stage wrote
     /// under that name in a directory the command leaves out, first on `PATH`, must not be the one

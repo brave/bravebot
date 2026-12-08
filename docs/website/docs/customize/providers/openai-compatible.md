@@ -354,14 +354,19 @@ variant are left out of every request, and so are `functions`, `function_call` a
 or `tool_config` for Google. The tools a request offers are the ones bravebot chose for it, and a
 request that offers none, such as a processor's or a check's, stays one that offers none.
 
-Two more keys are left out of a request to an OpenAI-compatible gateway, because they switch on the
-service's own web search: `web_search_options`, and the entries of `plugins` whose `id` is `web` (in any
-letter case) or that are the bare string `web`. A service that searches puts pages into the model's
-context, and the reply is labelled from the context bravebot built, so a setting cannot ask for it. The
-other entries of `plugins` are sent, and a `plugins` value that is not a list is left out whole. A
-gateway that switches search on under another key is not detected, and the names above were not checked
-against any provider's documentation. A model that searches on every request is covered by a separate
-list of model ids.
+Two more keys are left out of a request to an OpenAI-compatible gateway, and of a request over the
+Responses API, because they switch on the service's own web search. The Responses API is used for an
+entry that names `@ai-sdk/openai` (except under `google-vertex`), and by default for an `openai`
+entry at OpenAI's own endpoint when no recognized SDK overrides it: an entry that names
+`@ai-sdk/openai-compatible` or an Ollama SDK, or that states another host or port, is not reached
+that way. The filter applies when the route chosen is the Responses API or chat completions. The keys are
+`web_search_options`, and the entries of `plugins` whose `id` is `web`
+(in any letter case) or that are the bare string `web`. A service that searches puts pages into the
+model's context, and the reply is labelled from the context bravebot built, so a setting cannot ask for
+it. The other entries of `plugins` are sent, and a `plugins` value that is not a list is left out whole.
+A gateway that switches search on under another key is not detected, and the names above were not
+checked against any provider's documentation. A model that searches on every request is covered by a
+separate list of model ids, which applies to chat completions only: a model reached over the Responses API is not refused by it.
 
 ### Switching between sets of options with `variants`
 

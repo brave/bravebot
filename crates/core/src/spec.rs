@@ -145,6 +145,41 @@ pub open spec fn opens_no_file(route: Route) -> bool {
     }
 }
 
+/// Whether the compiler marked the argument at `index` as produced by a filename pattern
+/// (CMDLINE-4). A list of marks one for one with the arguments says which; an empty list marks
+/// none; a list of any other length cannot say which argument is which, so it marks every one.
+pub open spec fn from_a_pattern(step: Step, index: int) -> bool {
+    // Every field is named, so a field added to `Step` does not compile here until it is put on
+    // one side or the other.
+    let Step {
+        program: _,
+        resolved: _,
+        started_as: _,
+        args,
+        matched,
+        environment: _,
+        expansions: _,
+        routes: _,
+    } = step;
+    if matched@.len() == 0 {
+        false
+    } else if matched@.len() == args@.len() {
+        0 <= index < matched@.len() ==> matched@[index]
+    } else {
+        true
+    }
+}
+
+/// Every argument a filename pattern produced is one the program reads as a path, so the trust
+/// map answers for it (CMDLINE-4). A name a pattern matched is out of a directory listing, and
+/// anywhere else the program hands it on as text.
+pub open spec fn patterns_are_read(step: Step, positions: Seq<usize>) -> bool {
+    forall|index: int|
+        0 <= index < step.args@.len() && #[trigger] from_a_pattern(step, index) ==> positions.contains(
+            index as usize,
+        )
+}
+
 /// An entry holds a step's resolved file, the path that starts it and its arguments
 /// (`programs::Command`), so a step may be remembered only where every other field that decides
 /// what it does is empty. Every field is named, so a field added to `Step` does not compile here
@@ -216,7 +251,9 @@ pub(crate) open spec fn reason_asks(reason: RunReason) -> bool {
 
 /// What deciding whether to ask has to hold, whatever order the questions are asked in.
 ///
-/// Private input, a requested scope, a write and an assignment are asked about every time, and so
+/// A line carrying a value the person registered as private is asked about whatever a rule, a vouch,
+/// a remembered line or the trust of the directory says (CRED-27). Private input, a requested scope,
+/// a write and an assignment are asked about every time, and so
 /// is a line outside the root that no entry names (RUN-5, RUN-6, RUN-8, SANDBOX-26). A line goes
 /// unasked only on an answer that covers it: an `allow` rule, a proof from the audited table, the
 /// person's trust of the directory, a vouch, or a remembered line. An `ask` or `deny` rule is
@@ -224,6 +261,7 @@ pub(crate) open spec fn reason_asks(reason: RunReason) -> bool {
 /// or the directory, none of which records what was fed (RUN-3).
 pub(crate) open spec fn run_reason_is_sound(facts: RunFacts, reason: RunReason) -> bool {
     let RunFacts {
+        private_value,
         releases_private,
         requested,
         writes,
@@ -237,8 +275,8 @@ pub(crate) open spec fn run_reason_is_sound(facts: RunFacts, reason: RunReason) 
         remembered,
     } = facts;
     let unasked = !reason_asks(reason);
-    (releases_private || requested || writes || assignment || (!at_root && !vouched)
-        ==> !unasked)
+    (private_value || releases_private || requested || writes || assignment || (!at_root
+        && !vouched) ==> !unasked)
         && (rule == Decision::Ruled(Ruling::Ask) || rule == Decision::Ruled(Ruling::Deny)
         ==> !unasked)
         && (unasked ==> match reason {
@@ -350,6 +388,374 @@ pub open spec fn strength(decision: Option<Integrity>) -> u8 {
 /// `strength` that ranked an undecided boundary above a trust fails the contract on it.
 pub open spec fn grants_no_more(a: Option<Integrity>, b: Option<Integrity>) -> bool {
     a == Some(Integrity::Untrusted) || a == b || (a is None && b == Some(Integrity::Trusted))
+}
+
+// What `env` makes of one word. Uninterpreted: `permissions::env_*` are assumed to answer them,
+// each a comparison of the word's text a reviewer reads in one line.
+pub uninterp spec fn env_word_ends_options(word: Seq<char>) -> bool;
+
+pub uninterp spec fn env_word_is_a_flag(word: Seq<char>) -> bool;
+
+pub uninterp spec fn env_word_takes_a_value(word: Seq<char>) -> bool;
+
+pub uninterp spec fn env_word_is_an_option(word: Seq<char>) -> bool;
+
+pub uninterp spec fn env_word_assigns(word: Seq<char>) -> bool;
+
+/// Where the program `env` runs starts in `words` from `at`, as PERM-20 reads `env`'s words:
+/// options while `options` holds, which `--` ends, `-i`, `--ignore-environment` and
+/// `--unset=NAME` alone and `-u` and `--unset` with the next word; any word holding an `=` as an
+/// assignment, and after one a word starting with `-` that holds an `=` too; then the program.
+/// An option the table does not list, or nothing left to run, leaves `env` whole, which is
+/// `None`. `assigned` is whether an assignment has been read.
+pub open spec fn env_reading(words: Seq<&str>, at: int, options: bool, assigned: bool) -> Option<
+    int,
+>
+    decreases words.len() - at,
+{
+    if at < 0 || at >= words.len() {
+        None
+    } else {
+        let word = words[at]@;
+        if options && env_word_ends_options(word) {
+            env_reading(words, at + 1, false, assigned)
+        } else if options && env_word_is_a_flag(word) {
+            env_reading(words, at + 1, true, assigned)
+        } else if options && env_word_takes_a_value(word) {
+            if at + 2 > words.len() {
+                None
+            } else {
+                env_reading(words, at + 2, true, assigned)
+            }
+        } else if options && env_word_is_an_option(word) && !(assigned && env_word_assigns(word)) {
+            None
+        } else if env_word_assigns(word) {
+            env_reading(words, at + 1, options, true)
+        } else {
+            Some(at)
+        }
+    }
+}
+
+/// Whether some word from `at` up to `program` is a `--` that ends `env`'s options, read as
+/// `env_reading` reads them: a `--` while the options are open, or a `-u` or `--unset` taking the
+/// word after it as its value, so that value is never a `--`.
+pub open spec fn env_options_end_before(
+    words: Seq<&str>,
+    at: int,
+    program: int,
+    options: bool,
+) -> bool
+    decreases words.len() - at,
+{
+    if at >= program || at < 0 || at >= words.len() || !options {
+        false
+    } else {
+        let word = words[at]@;
+        if env_word_ends_options(word) {
+            true
+        } else if env_word_is_a_flag(word) {
+            env_options_end_before(words, at + 1, program, true)
+        } else if env_word_takes_a_value(word) {
+            at + 2 <= words.len() && env_options_end_before(words, at + 2, program, true)
+        } else {
+            env_options_end_before(words, at + 1, program, true)
+        }
+    }
+}
+
+/// The program `env` runs holds no `=`, since `env` runs such a word as an assignment, so
+/// `env A-B=1 git push` runs `git` (PERM-20). Where no `--` before it ended the options it does
+/// not start with `-` either, so `env -X git push` is matched as `env` and never as `-X`.
+pub proof fn the_program_env_runs_assigns_nothing(
+    words: Seq<&str>,
+    at: int,
+    options: bool,
+    assigned: bool,
+)
+    ensures
+        env_reading(words, at, options, assigned) matches Some(program) ==> at <= program
+            < words.len() && !env_word_assigns(words[program]@) && (options
+            && !env_options_end_before(words, at, program, options) ==> !env_word_is_an_option(
+            words[program]@,
+        )),
+    decreases words.len() - at,
+{
+    if 0 <= at < words.len() {
+        let word = words[at]@;
+        if options && env_word_ends_options(word) {
+            the_program_env_runs_assigns_nothing(words, at + 1, false, assigned);
+        } else if options && env_word_is_a_flag(word) {
+            the_program_env_runs_assigns_nothing(words, at + 1, true, assigned);
+        } else if options && env_word_takes_a_value(word) {
+            if at + 2 <= words.len() {
+                the_program_env_runs_assigns_nothing(words, at + 2, true, assigned);
+            }
+        } else if env_word_assigns(word) {
+            the_program_env_runs_assigns_nothing(words, at + 1, options, true);
+        }
+    }
+}
+
+/// 256 to the power `k`: what one byte more of a part multiplies its value by.
+pub open spec fn pow256(k: nat) -> int
+    decreases k,
+{
+    if k == 0 {
+        1
+    } else {
+        256 * pow256((k - 1) as nat)
+    }
+}
+
+/// Whether `earlier` parts and a `last` one spell an address by the POSIX rules: at most three
+/// earlier parts, each one byte, and the last part no more than the bytes left over hold.
+pub open spec fn dotted_fits(earlier: Seq<u32>, last: u32) -> bool {
+    earlier.len() <= 3 && (forall|at: int| 0 <= at < earlier.len() ==> #[trigger] earlier[at] < 256)
+        && (last as int) < pow256((4 - earlier.len()) as nat)
+}
+
+pub proof fn pow256_is_positive(k: nat)
+    ensures
+        pow256(k) > 0,
+    decreases k,
+{
+    if k > 0 {
+        pow256_is_positive((k - 1) as nat);
+    }
+}
+
+/// Dividing what is left of a part by 256 leaves the part divided by one power of 256 more.
+pub proof fn a_byte_more_of_a_part(value: int, k: nat)
+    requires
+        value >= 0,
+    ensures
+        (value / pow256(k)) / 256 == value / pow256(k + 1),
+{
+    pow256_is_positive(k);
+    vstd::arithmetic::div_mod::lemma_div_denominator(value, pow256(k), 256);
+    assert(pow256(k + 1) == 256 * pow256(k));
+    assert(pow256(k) * 256 == 256 * pow256(k)) by (nonlinear_arith);
+}
+
+/// A part leaves nothing over after `k` bytes exactly where it is below 256 to the power `k`.
+pub proof fn a_part_fits_where_nothing_is_left(value: int, k: nat)
+    requires
+        value >= 0,
+    ensures
+        (value / pow256(k) == 0) <==> value < pow256(k),
+{
+    pow256_is_positive(k);
+    let d = pow256(k);
+    if value < d {
+        vstd::arithmetic::div_mod::lemma_basic_div(value, d);
+    } else {
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(value, d);
+        assert(value / d >= 1) by {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(d, value, d);
+            vstd::arithmetic::div_mod::lemma_div_by_self(d);
+        }
+    }
+}
+
+/// Whether two segments are one name in the form every canonically equivalent spelling shares,
+/// with case folded in full where `folds_case` says so. Uninterpreted: `permissions::same_form`
+/// is assumed to answer it, since `trust::canonical_form` decomposes Unicode with tables Verus
+/// does not read.
+pub uninterp spec fn same_form(a: Seq<char>, b: Seq<char>, folds_case: bool) -> bool;
+
+/// Whether one segment of a pattern and one of a place name the same directory, as a rule about
+/// that place is read (PERM-7). A rule that restricts reads a segment in every spelling that
+/// shares its canonical form; a rule that grants reads only the bytes written.
+pub open spec fn same_segment(
+    segment: Seq<char>,
+    name: Seq<char>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segment == name || (restricting && same_form(segment, name, folds_case))
+}
+
+/// Whether `segments` start with the place `from`, segment by segment as `same_segment` reads one.
+pub open spec fn starts_under(
+    segments: Seq<String>,
+    from: Seq<String>,
+    restricting: bool,
+    folds_case: bool,
+) -> bool {
+    segments.len() >= from.len() && forall|at: int|
+        0 <= at < from.len() ==> same_segment(
+            #[trigger] segments[at]@,
+            from[at]@,
+            restricting,
+            folds_case,
+        )
+}
+
+/// The number decimal digits spell, most significant first. Leading zeros add nothing.
+pub open spec fn decimal(digits: Seq<u8>) -> int
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        decimal(digits.drop_last()) * 10 + (digits.last() - b'0')
+    }
+}
+
+pub open spec fn all_digits(text: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < text.len() ==> b'0' <= #[trigger] text[i] <= b'9'
+}
+
+/// The written port a socket comparison accepts from the text after an authority's `:`: one or
+/// more ASCII digits spelling a number no greater than 65535. A sign, a space, or any other byte is
+/// no port, and nor is nothing at all (SERVERS-11).
+pub open spec fn port_of(text: Seq<u8>) -> Option<u16> {
+    if text.len() > 0 && all_digits(text) && decimal(text) <= 65535 {
+        Some(decimal(text) as u16)
+    } else {
+        None
+    }
+}
+
+/// The first offset from `from` in `text` holding `byte`, or the length where none does.
+pub open spec fn first_from(text: Seq<u8>, from: int, byte: u8) -> int
+    decreases text.len() - from,
+{
+    if from >= text.len() {
+        text.len() as int
+    } else if text[from] == byte {
+        from
+    } else {
+        first_from(text, from + 1, byte)
+    }
+}
+
+/// Where an authority's host ends: after the first `]` where it opens with `[`, or at the
+/// first `:`. `None` where a bracket is opened and never closed.
+pub open spec fn host_end_of(authority: Seq<u8>) -> Option<int> {
+    if authority.len() > 0 && authority[0] == b'[' {
+        let close = first_from(authority, 1, b']');
+        if close == authority.len() {
+            None
+        } else {
+            Some(close + 1)
+        }
+    } else {
+        Some(first_from(authority, 0, b':'))
+    }
+}
+
+/// How an authority splits into a host and the port written after it, for the socket comparison
+/// (SERVERS-11). The host ends where `host_end_of` says. Nothing after it is a host with no
+/// written port; a `:` and a port `port_of` accepts is a host with that port; anything else names
+/// no socket.
+pub open spec fn authority_split(authority: Seq<u8>) -> Option<(usize, Option<u16>)> {
+    match host_end_of(authority) {
+        None => None,
+        Some(end) => if end == authority.len() {
+            Some((end as usize, None))
+        } else if authority[end] != b':' {
+            None
+        } else {
+            match port_of(authority.subrange(end + 1, authority.len() as int)) {
+                Some(port) => Some((end as usize, Some(port))),
+                None => None,
+            }
+        },
+    }
+}
+
+/// Everything from `from` up to where `first_from` stops is not `byte`, and where it stops before
+/// the end the byte there is.
+pub proof fn first_from_stops_at_the_byte(text: Seq<u8>, from: int, byte: u8)
+    requires
+        0 <= from <= text.len(),
+    ensures
+        from <= first_from(text, from, byte) <= text.len(),
+        forall|at: int| from <= at < first_from(text, from, byte) ==> text[at] != byte,
+        first_from(text, from, byte) < text.len() ==> text[first_from(text, from, byte)] == byte,
+    decreases text.len() - from,
+{
+    if from < text.len() && text[from] != byte {
+        first_from_stops_at_the_byte(text, from + 1, byte);
+    }
+}
+
+/// A scan that has passed bytes other than `byte` from `start` to `at` stops where a scan from
+/// `start` stops.
+pub proof fn first_from_skips_what_it_passed(text: Seq<u8>, start: int, at: int, byte: u8)
+    requires
+        0 <= start <= at <= text.len(),
+        forall|i: int| start <= i < at ==> text[i] != byte,
+    ensures
+        first_from(text, start, byte) == first_from(text, at, byte),
+    decreases at - start,
+{
+    if start < at {
+        first_from_skips_what_it_passed(text, start + 1, at, byte);
+    }
+}
+
+/// Digits spell a number of at least zero.
+pub proof fn digits_spell_no_negative(text: Seq<u8>)
+    requires
+        all_digits(text),
+    ensures
+        decimal(text) >= 0,
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        assert(all_digits(text.drop_last()));
+        digits_spell_no_negative(text.drop_last());
+    }
+}
+
+/// A prefix of digits spells no more than the whole, so a prefix past the largest port means the
+/// whole is past it too.
+pub proof fn a_prefix_of_digits_spells_no_more(text: Seq<u8>, at: int)
+    requires
+        0 <= at <= text.len(),
+        all_digits(text),
+    ensures
+        decimal(text.take(at)) <= decimal(text),
+    decreases text.len() - at,
+{
+    if at < text.len() {
+        let shorter = text.take(at);
+        let longer = text.take(at + 1);
+        assert(longer.drop_last() =~= shorter);
+        assert(all_digits(shorter));
+        digits_spell_no_negative(shorter);
+        assert(b'0' <= longer.last() <= b'9');
+        assert(decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'));
+        assert(decimal(shorter) <= decimal(longer)) by (nonlinear_arith)
+            requires
+                decimal(longer) == decimal(shorter) * 10 + (longer.last() - b'0'),
+                decimal(shorter) >= 0,
+                longer.last() >= b'0',
+        ;
+        a_prefix_of_digits_spells_no_more(text, at + 1);
+    } else {
+        assert(text.take(at) =~= text);
+    }
+}
+
+/// A rule that restricts is copied beneath a place wherever the same pattern as a grant would be,
+/// so reading more spellings as one name can only widen what a deny or ask rule covers (PERM-7).
+pub proof fn a_restricting_rule_starts_under_wherever_a_grant_does(
+    segments: Seq<String>,
+    from: Seq<String>,
+    folds_case: bool,
+)
+    ensures
+        starts_under(segments, from, false, folds_case) ==> starts_under(
+            segments,
+            from,
+            true,
+            folds_case,
+        ),
+{
 }
 
 /// Whether two held paths are the same bytes. Uninterpreted, and `compare::same_path_buf` is
@@ -839,6 +1245,7 @@ pub open spec fn shown_to_the_planner(label: Label, picture: bool) -> bool {
 
 pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
     match reason {
+        FetchReason::PrivateValue => true,
         FetchReason::Ruled(ruling) => ruling != Ruling::Allow,
         FetchReason::KeptForTheSession => false,
         FetchReason::KeptButPrivate | FetchReason::Unanswered => true,
@@ -848,19 +1255,26 @@ pub(crate) open spec fn fetch_reason_asks(reason: FetchReason) -> bool {
 /// A fetch goes unasked only on an `allow` rule for its host, or where no rule matched, on the
 /// person having kept the host for the session while the planner's context is public. An `ask`
 /// rule is never overturned by a kept host, and a private context is always asked about where no
-/// rule allows (FETCH-2, FETCH-3).
+/// rule allows (FETCH-2, FETCH-3). A URL carrying a value the person registered as private is
+/// asked about whatever a rule or a kept host says (CRED-27).
 pub(crate) open spec fn fetch_reason_is_sound(
     rule: Decision,
     kept: bool,
     public_context: bool,
+    private_value: bool,
     reason: FetchReason,
 ) -> bool {
-    (!fetch_reason_asks(reason) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule
-        == Decision::Unmatched && kept && public_context))) && match reason {
-        FetchReason::Ruled(ruling) => rule == Decision::Ruled(ruling),
-        FetchReason::KeptForTheSession => rule == Decision::Unmatched && kept && public_context,
-        FetchReason::KeptButPrivate => rule == Decision::Unmatched && kept && !public_context,
-        FetchReason::Unanswered => rule == Decision::Unmatched && !kept,
+    (private_value ==> fetch_reason_asks(reason)) && (!private_value ==> (!fetch_reason_asks(
+        reason,
+    ) <==> (rule == Decision::Ruled(Ruling::Allow) || (rule == Decision::Unmatched && kept
+        && public_context)))) && match reason {
+        FetchReason::PrivateValue => private_value,
+        FetchReason::Ruled(ruling) => !private_value && rule == Decision::Ruled(ruling),
+        FetchReason::KeptForTheSession => !private_value && rule == Decision::Unmatched && kept
+            && public_context,
+        FetchReason::KeptButPrivate => !private_value && rule == Decision::Unmatched && kept
+            && !public_context,
+        FetchReason::Unanswered => !private_value && rule == Decision::Unmatched && !kept,
     }
 }
 
@@ -929,6 +1343,21 @@ pub(crate) open spec fn search_reason_is_sound(
 /// Whether a byte is one of `0-9`, `a-f` or `A-F`.
 pub open spec fn is_hex_digit(byte: u8) -> bool {
     (b'0' <= byte <= b'9') || (b'a' <= byte <= b'f') || (b'A' <= byte <= b'F')
+}
+
+/// Whether `s` starts with every byte of `prefix`, in order, with nothing before it.
+pub open spec fn begins_with(s: Seq<u8>, prefix: Seq<u8>) -> bool {
+    s.len() >= prefix.len() && forall|i: int| 0 <= i < prefix.len() ==> s[i] == prefix[i]
+}
+
+/// The bytes of `https://`, the scheme of a request that is encrypted.
+pub open spec fn https_scheme() -> Seq<u8> {
+    seq![b'h', b't', b't', b'p', b's', b':', b'/', b'/']
+}
+
+/// The bytes of `http://`, the other scheme the egress sends.
+pub open spec fn http_scheme() -> Seq<u8> {
+    seq![b'h', b't', b't', b'p', b':', b'/', b'/']
 }
 
 /// What a capability's output arrives labelled with. Every capability that observes anything

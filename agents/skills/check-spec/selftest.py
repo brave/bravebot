@@ -20,7 +20,8 @@ import shutil
 import subprocess  # nosemgrep: gitlab.bandit.B404
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -182,6 +183,7 @@ def run_checks():
     index = TestIndex()
     prefixes = {s.id for s in specs if s.id}
     declared, findings = check.declared_renumbers()
+    findings.extend(check.check_source_identity())
     for one in specs:
         findings.extend(check.check_front_matter(one))
         findings.extend(check.check_clause_numbering(one))
@@ -2314,9 +2316,68 @@ def record_checks():
     return checks
 
 
+def field_preparation_checks():
+    """What a review is told about a guarded field: the count of its uses, in the prompt a reviewer
+    reads, as `guards_of` renders it for a run. Enforcement counts them on its own path, so a count
+    of zero here would leave every other case passing."""
+    root = Path.cwd()
+    checks = []
+
+    def told(plan):
+        return [text for text in plan.texts.values() if "`Holder::hop`" in text]
+
+    def rows(text):
+        """The locations listed under `Holder::hop`, and none listed under another guard."""
+        found, inside = [], False
+        for row in text.splitlines():
+            if row.startswith("- "):
+                inside = row.startswith("- `Holder::hop`")
+            elif inside and row.startswith("    - "):
+                found.append(row)
+        return found
+
+    guard_a_field()(root)
+    first = told(plan_of({}))
+    checks.append(
+        (
+            "a prompt names a guarded field with the number of its uses",
+            bool(first) and all("- `Holder::hop`: 2 uses" in text for text in first),
+        )
+    )
+    library = (root / "crates" / "demo" / "src" / "lib.rs").read_text(encoding="utf-8").splitlines()
+    where = [
+        f"    - crates/demo/src/lib.rs:{number}"
+        for number, line in enumerate(library, 1)
+        if "self.hop = Some(" in line or "self.hop.take()" in line
+    ]
+    checks.append(
+        (
+            "a prompt lists each line where a guarded field is used, and no other",
+            len(where) == 2
+            and bool(first)
+            and all(rows(text) == where for text in first),
+        )
+    )
+    write_the_inferred_receiver_read(root)
+    again = told(plan_of({}))
+    checks.append(
+        (
+            "a prompt counts a use of a guarded field in a file that never names its struct",
+            bool(again)
+            and all(
+                "- `Holder::hop`: 3 uses" in text
+                and sorted(rows(text)) == sorted(where + ["    - crates/demo/src/extra.rs:3"])
+                for text in again
+            ),
+        )
+    )
+    return checks
+
+
 def exit_status_checks():
-    """What the script itself exits with when a by-construction bracket names a file, run through
-    the scripts as a person runs them, since the status is what `make check-spec` reads."""
+    """What the script itself exits with when a by-construction bracket names a file, or a source
+    under crates is a link, run through the scripts as a person runs them, since the status is what
+    `make check-spec` reads."""
     checks = []
     for name, paths, create, wanted in (
         ("a bracket naming a missing test file fails the run", ("ui/scripts/missing.test.mjs",), (), 1),
@@ -2350,6 +2411,24 @@ def exit_status_checks():
             )
 
         checks.append((name, bool(in_fixture(broken, ask))))
+
+    def linked(root):
+        build_incremental(root)
+        (root / "crates" / "demo" / "src" / "linked.rs").symlink_to(root / "crates" / "demo" / "src" / "lib.rs")
+
+    def ask_linked():
+        done = run_script("check-spec.py", "--mechanical-only", "--json")
+        found = [f for f in json.loads(done.stdout)["findings"] if f["kind"] == "source-identity"]
+        return (
+            done.returncode == 1
+            and len(found) == 1
+            and found[0]["severity"] == "error"
+            and "crates/demo/src/linked.rs" in found[0]["summary"]
+        )
+
+    checks.append(
+        ("a source file under crates that is a link fails the run with a source-identity error", bool(in_fixture(linked, ask_linked)))
+    )
     return checks
 
 
@@ -2513,6 +2592,534 @@ CASES += [
 ]
 
 CASES += CASES_OF_PROOFS
+
+
+# A struct holding a field the spec guards, with one write and one read of it. The struct literal
+# and the declaration are not accesses, so the count is 2.
+HOLDER = """
+pub struct Holder {
+    hop: Option<String>,
+}
+
+impl Holder {
+    pub fn set(&mut self, host: &str) {
+        self.hop = Some(host.to_string());
+    }
+
+    pub fn take(&mut self) -> Option<String> {
+        self.hop.take()
+    }
+}
+"""
+
+
+def guard_a_field(extra="", pinned=2, entry="    field: yes\n", symbol="Holder::hop"):
+    """The demo with a `Holder` whose `hop` field is a pinned guard, then `extra` appended to the
+    library, so a case says what it adds to a tree that was clean."""
+
+    def write(root):
+        path = root / "crates" / "demo" / "src" / "lib.rs"
+        path.write_text(
+            path.read_text(encoding="utf-8") + HOLDER + extra, encoding="utf-8"
+        )
+        edit_spec(
+            root,
+            "  - symbol: Gate::new\n",
+            f"  - symbol: {symbol}\n{entry}    sites:\n      - crates/demo/src/lib.rs: {pinned}\n"
+            "  - symbol: Gate::new\n",
+        )
+
+    return write
+
+
+def guard_a_field_without_sites(root):
+    """A valid `field: yes` entry that omits `sites:`, in a spec where no other guard pins sites, so
+    `guard-sites-partial` has nothing to report and `guard-field-malformed` is the only finding
+    that can name the omission."""
+    path = root / "crates" / "demo" / "src" / "lib.rs"
+    path.write_text(path.read_text(encoding="utf-8") + HOLDER, encoding="utf-8")
+    spec = root / "docs" / "specs" / "demo.md"
+    text = spec.read_text(encoding="utf-8")
+    start = text.index("guards:\n")
+    end = text.index(DOCUMENTED_BY, start)
+    spec.write_text(
+        text[:start] + "guards:\n  - symbol: Holder::hop\n    field: yes\n" + text[end:], encoding="utf-8"
+    )
+
+
+def read_the_field_elsewhere(root):
+    guard_a_field()(root)
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "use crate::Holder;\n\nfn peek(holder: &Holder) -> Option<&str> {\n    holder.hop.as_deref()\n}\n",
+        encoding="utf-8",
+    )
+
+
+def write_the_inferred_receiver_read(root):
+    """A file that never spells `Holder`, as a child module reading its parent's private field does."""
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "fn peek(held: &impl Sized) -> usize {\n    let all = collect();\n    all[0].hop.as_deref().map_or(0, str::len)\n}\n",
+        encoding="utf-8",
+    )
+
+
+def read_the_field_through_an_inferred_receiver(root):
+    guard_a_field()(root)
+    write_the_inferred_receiver_read(root)
+
+
+def bind_the_field_elsewhere(root):
+    guard_a_field()(root)
+    (root / "crates" / "demo" / "src" / "extra.rs").write_text(
+        "use crate::Holder;\n\nfn peek(holder: Holder) -> Option<String> {\n    let Holder { hop, .. } = holder;\n    hop\n}\n",
+        encoding="utf-8",
+    )
+
+
+CASES += [
+    ("a guarded field read and written as pinned", guard_a_field(), None),
+    (
+        "a function added that reads a guarded field",
+        guard_a_field(
+            "\nimpl Holder {\n    pub fn word(&self) -> Option<&str> {\n        self.hop.as_deref()\n    }\n}\n"
+        ),
+        "guard-site-count",
+    ),
+    (
+        "a guarded field read in a file the entry does not name",
+        read_the_field_elsewhere,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field read through a receiver whose type is inferred, in a file that never names the type",
+        read_the_field_through_an_inferred_receiver,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field bound by a struct pattern in a file the entry does not name",
+        bind_the_field_elsewhere,
+        "guard-site-unlisted",
+    ),
+    (
+        "a guarded field bound by a let pattern is an access of it",
+        guard_a_field(
+            "\nfn bound(holder: Holder) {\n    let Holder { hop, .. } = holder;\n    drop(hop);\n}\n", pinned=3
+        ),
+        None,
+    ),
+    (
+        "a guarded field bound by two match arms with their own patterns counts both arms",
+        guard_a_field(
+            "\nfn arm(holder: Holder) -> bool {\n    match holder {\n        Holder { hop: Some(_), .. } => true,\n        Holder { hop: None } => false,\n    }\n}\n",
+            pinned=4,
+        ),
+        None,
+    ),
+    (
+        "a struct literal that names the guarded field is not an access of it",
+        guard_a_field(
+            "\nfn make(hop: Option<String>) -> Holder {\n    let first = Holder { hop: None };\n    drop(first);\n    Holder { hop }\n}\n"
+        ),
+        None,
+    ),
+    (
+        "a struct literal spread over lines that names the guarded field is not an access of it",
+        guard_a_field(
+            "\nfn make(hop: Option<String>) -> Holder {\n    Holder {\n        hop,\n    }\n}\n"
+        ),
+        None,
+    ),
+    (
+        "a guarded field whose struct is renamed by an import is reported, where only a field is guarded",
+        guard_a_field("\nuse Holder as H;\n\nfn bound(holder: H) {\n    let H { hop, .. } = holder;\n    drop(hop);\n}\n"),
+        "guard-spelling-unseen",
+    ),
+    (
+        "a guarded field whose struct is renamed by a type alias is reported",
+        guard_a_field("\ntype H = Holder;\n"),
+        "guard-spelling-unseen",
+    ),
+    (
+        "a guarded field pinned above its accesses",
+        guard_a_field(pinned=3),
+        "guard-site-count",
+    ),
+    (
+        "a method named like the guarded field is not an access of it",
+        guard_a_field("\nfn call(holder: &Holder) {\n    holder.hop();\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a line comment is not an access of it",
+        guard_a_field("\nfn note() {\n    // self.hop.take() is how the host is read\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a block comment is not an access of it",
+        guard_a_field("\nfn note() {\n    /* self.hop.take()\n       self.hop.clear() */\n}\n"),
+        None,
+    ),
+    (
+        "a guarded field named in a string literal is counted, as a method named in one is",
+        guard_a_field('\nfn note() -> &\'static str {\n    "self.hop.take()"\n}\n'),
+        "guard-site-count",
+    ),
+    (
+        "a field pin saved with Windows separators still matches an unchanged site",
+        lambda root: (guard_a_field()(root), edit_spec(root, "crates/demo/src/lib.rs: 2", "crates\\demo\\src\\lib.rs: 2")),
+        None,
+    ),
+    (
+        "a field pin saved with Windows separators that is too low reports the count",
+        lambda root: (guard_a_field()(root), edit_spec(root, "crates/demo/src/lib.rs: 2", "crates\\demo\\src\\lib.rs: 1")),
+        "guard-site-count",
+    ),
+    (
+        "a field pin written in both separator spellings is a duplicate",
+        lambda root: (
+            guard_a_field()(root),
+            edit_spec(root, "      - crates/demo/src/lib.rs: 2\n", "      - crates/demo/src/lib.rs: 2\n      - crates\\demo\\src\\lib.rs: 2\n"),
+        ),
+        "guard-sites-malformed",
+    ),
+    (
+        "a source file under crates that is a link to another file",
+        lambda root: (root / "crates" / "demo" / "src" / "linked.rs").symlink_to(root / "crates" / "demo" / "src" / "lib.rs"),
+        "source-identity",
+    ),
+    (
+        "a guarded field that no struct declares",
+        guard_a_field(symbol="Holder::gone"),
+        "guard-missing",
+    ),
+    (
+        "a guarded field named without field: yes, which reads it as a method",
+        guard_a_field(entry=""),
+        "guard-missing",
+    ),
+    (
+        "a field entry whose field key is not yes",
+        guard_a_field(entry="    field: true\n"),
+        "guard-field-malformed",
+    ),
+    (
+        "a field entry that also asks for every-spelling",
+        guard_a_field(entry="    field: yes\n    every-spelling: yes\n"),
+        "guard-field-malformed",
+    ),
+    (
+        "a field entry with no sites list beside no other pinned guard",
+        guard_a_field_without_sites,
+        "guard-field-malformed",
+    ),
+]
+
+
+def lines_of(source):
+    return source.splitlines()
+
+
+def field_scanner_checks():
+    """What the field scanner reads, asked of its functions directly: the exact line a pattern or an
+    access is on, and whether a declaration holds the field, for text a fixture file would only
+    answer as pass or fail against a pin."""
+    declared = lambda source: check.field_declared(lines_of(source), "Holder", "hop")
+    return [
+        (
+            "a field written on the line that opens its struct is declared",
+            declared("pub struct Holder { hop: Option<String> }\n"),
+        ),
+        (
+            "a field after the opener on the same line, closed on a later line, is declared",
+            declared("pub struct Holder { hop: Option<String>,\n    other: u8,\n}\n"),
+        ),
+        (
+            "a field on its own line is declared",
+            declared("pub struct Holder {\n    pub(crate) hop: Option<String>,\n}\n"),
+        ),
+        (
+            "an empty struct declares nothing, whatever the struct after it declares",
+            not declared("struct Holder {}\nstruct Other {\n    hop: u8,\n}\n"),
+        ),
+        (
+            "an empty struct spread over two lines declares nothing",
+            not declared("struct Holder {\n}\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a unit struct declares nothing, whatever follows it",
+            not declared("struct Holder;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a tuple struct declares nothing, whatever follows it",
+            not declared("struct Holder(u8);\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field of another struct is not declared by this one",
+            not declared("struct Holder {\n    other: u8,\n}\nstruct Other {\n    hop: u8,\n}\n"),
+        ),
+        (
+            "a field spelled as a path inside a type is not a declaration",
+            not declared("struct Holder {\n    other: Wrapper<hop::Kind>,\n}\n"),
+        ),
+        (
+            "a field is declared after a where bound that holds an array type with a semicolon",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 4]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a tuple struct whose where bound holds an array type declares nothing, whatever follows it",
+            not declared("struct Holder<T>(T) where T: AsRef<[u8; 4]>;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field is declared after a where bound whose array length is an unbraced left shift",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 1 << 2]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a field is declared after a bound whose array length is an unbraced less-than comparison",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; 1 < 2]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a tuple struct whose bound has an array length shift declares nothing, whatever follows it",
+            not declared("struct Holder<T>(T) where T: AsRef<[u8; 1 << 2]>;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field is declared after a where bound whose array length is a parenthesized left shift",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; (1 << 2)]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a field is declared after a bound whose array length shifts inside nested brackets",
+            declared("struct Holder<T>\nwhere\n    T: AsRef<[u8; ((1 << 2) + [0u8; 1 >> 0].len())]>,\n{\n    hop: T,\n}\n"),
+        ),
+        (
+            "a tuple struct whose bound has a parenthesized length shift declares nothing, whatever follows it",
+            not declared("struct Holder<T>(T) where T: AsRef<[u8; (1 << 2)]>;\nstruct Other { hop: u8 }\n"),
+        ),
+        (
+            "a field is declared after a function type bound with an arrow in the header",
+            declared("struct Holder<F: Fn() -> u8> {\n    hop: F,\n}\n"),
+        ),
+    ]
+
+
+def field_binding_checks():
+    """The exact `{line: count}` `field_bindings` reports for each form of the enclosing Rust
+    pattern context, so a form it loses or a literal it adds moves a count that is pinned here."""
+    bound = lambda source: check.field_bindings(source, "Holder", "hop")
+    counted = [
+        ("a let pattern", "let Holder { hop, .. } = held;\n", {1: 1}),
+        ("a let pattern with no rest pattern", "let Holder { hop } = held;\n", {1: 1}),
+        ("a Self pattern", "let Self { hop, .. } = held;\n", {1: 1}),
+        ("a match arm", "match held {\n    Holder { hop: Some(_) } => 1,\n    _ => 0,\n}\n", {2: 1}),
+        ("an alternative arm", "match held {\n    A | Holder { hop } => 1,\n}\n", {2: 1}),
+        ("a guarded arm", "match held {\n    Holder { hop } if ready => 1,\n}\n", {2: 1}),
+        ("a for loop pattern", "for Holder { hop, .. } in holders {\n}\n", {1: 1}),
+        ("a for loop pattern with no rest pattern", "for Holder { hop } in holders {\n}\n", {1: 1}),
+        ("a pattern inside a tuple in a for loop", "for (Holder { hop }, n) in pairs {\n}\n", {1: 1}),
+        ("a pattern nested in a variant", "if let Some(Holder { hop }) = held {\n}\n", {1: 1}),
+        ("a pattern nested in a variant in a while let", "while let Some(Holder { hop }) = next() {\n}\n", {1: 1}),
+        ("a pattern nested in a tuple", "let (Holder { hop }, other) = pair;\n", {1: 1}),
+        ("a pattern nested in a struct pattern", "let Outer { inner: Holder { hop } } = held;\n", {1: 1}),
+        ("a typed parameter", "fn read(Holder { hop }: Holder) {\n}\n", {1: 1}),
+        ("a typed parameter after an impl Trait parameter", "fn read(a: impl Tr, Holder { hop }: Holder) {\n}\n", {1: 1}),
+        ("a typed parameter after an impl Trait parameter on an earlier line", "fn read(\n    a: impl Tr,\n    Holder { hop }: Holder,\n) {\n}\n", {3: 1}),
+        ("a pattern in a function whose return type is an impl Trait", "fn read() -> impl Tr {\n    let Holder { hop } = held;\n}\n", {2: 1}),
+        ("a pattern in an impl block after an attribute", "#[cfg(test)]\nimpl Holder {\n    fn f() {\n        let Holder { hop } = held;\n    }\n}\n", {4: 1}),
+        ("two bindings of the field in two arms", "match held {\n    Holder { hop: None } => 0,\n    Holder { hop: Some(_), .. } => 1,\n}\n", {2: 1, 3: 1}),
+        ("another field of the type beside it", "let Holder { other, hop } = held;\n", {1: 1}),
+        ("a rest pattern alone on its own line", "let Holder {\n    hop,\n    ..\n} = held;\n", {2: 1}),
+        ("a rest pattern after a field with a trailing comma", "let Holder { hop, .. , } = held;\n", {1: 1}),
+        ("a complete pattern in the pattern argument of matches!", "if matches!(held, Holder { hop: None }) {\n}\n", {1: 1}),
+        ("a complete pattern in matches! that ends a statement", "let ok = matches!(held, Holder { hop: None });\n", {1: 1}),
+        ("a complete pattern in matches! with square brackets that ends a statement", "let ok = matches![held, Holder { hop: None }];\n", {1: 1}),
+        ("a complete pattern in matches! with braces that ends a statement", "let ok = matches!{held, Holder { hop: None }};\n", {1: 1}),
+        ("a complete pattern in matches! with a guard", "let ok = matches!(held, Holder { hop } if hop > 0);\n", {1: 1}),
+        ("a turbofish with two type arguments in the value of matches!", "let ok = matches!(make::<u8, u16>(x), Holder { hop: None });\n", {1: 1}),
+        ("a rest pattern in a tuple that ends at a semicolon", "let (Holder { hop, .. }, n);\n", {1: 1}),
+        ("a rest pattern on its own line in a tuple that ends at a semicolon", "let (Holder {\n    hop,\n    ..\n}, n);\n", {2: 1}),
+        ("a nested pattern in matches!", "let ok = matches!(held, Some(Holder { hop }));\n", {1: 1}),
+        ("a literal in the value of matches! beside a pattern", "let ok = matches!(Holder { hop: 1 }, Holder { hop: 2 });\n", {1: 1}),
+        ("a pattern in matches! after a closure value with two parameters", "let ok = matches!(|a, b| a, Holder { hop: 2 });\n", {1: 1}),
+        ("a pattern in matches! after a turbofish with a braced const shift", "let ok = matches!(make::<{ 1 << 2 }>(x), Holder { hop: None });\n", {1: 1}),
+        ("a pattern in matches! after a value holding a closing parenthesis in a string", "let ok = matches!(parse(\")\"), Holder { hop: None });\n", {1: 1}),
+        ("a pattern in matches! after a value holding a closing parenthesis in a character literal", "let ok = matches!(next(')'), Holder { hop: None });\n", {1: 1}),
+        ("a closure parameter pattern with no rest pattern", "let unpack = |Holder { hop }| hop;\n", {1: 1}),
+        ("a move closure parameter pattern", "let unpack = move |Holder { hop }| hop;\n", {1: 1}),
+        ("a closure parameter pattern after another parameter", "let unpack = |n, Holder { hop }| hop + n;\n", {1: 1}),
+        ("a closure parameter pattern in a call argument", "items.map(|Holder { hop }| hop);\n", {1: 1}),
+        ("a pattern followed by an alternative", "match held {\n    Holder { hop } | Other => 1,\n}\n", {2: 1}),
+        ("a pattern followed by an alternative and a guard", "match held {\n    Holder { hop: None } | Other if ready => 1,\n}\n", {2: 1}),
+        ("a pattern in matches! after a turbofish with a braced const comparison", "let ok = matches!(make::<u8, { A > B }>(x), Holder { hop: None });\n", {1: 1}),
+        ("a pattern in matches! after a turbofish with a braced const comparison and a following generic argument", "let ok = matches!(make::<{ A > B }, u8>(x), Holder { hop: None });\n", {1: 1}),
+        ("a field with an outer attribute", "let Holder { #[cfg(test)] hop, .. } = held;\n", {1: 1}),
+        ("a field with two outer attributes and a pattern", "let Holder { #[cfg(test)] #[allow(unused)] hop: Some(_), .. } = held;\n", {1: 1}),
+        ("a ref mut field with an outer attribute holding brackets", "let Holder { #[cfg(all(test, feature = \"x\"))] ref mut hop, .. } = held;\n", {1: 1}),
+        ("a field whose outer attribute is on the line before it", "let Holder {\n    #[cfg(test)]\n    hop,\n    ..\n} = held;\n", {3: 1}),
+    ]
+    skipped = [
+        ("a struct literal in the value of matches! after a string holding a closing parenthesis", "let ok = matches!(parse(\")\", Holder { hop: 1 }), _);\n"),
+        ("a struct literal that is the left operand of a bitwise or", "let flags = (Holder { hop }) | other;\n"),
+        ("a struct literal in parentheses that is the left operand of a bitwise or", "let flags = Some(Holder { hop: None }) | other;\n"),
+        ("a struct literal that is the left operand of a bitwise or in a call argument", "keep((Holder { hop }) | other, 1);\n"),
+        ("a struct literal bound to a name", "let held = Holder { hop };\n"),
+        ("a struct literal that names the field", "let held = Holder { hop: None };\n"),
+        ("a struct literal whose last field is an open-ended range", "let held = Holder { hop: 0.. };\n"),
+        ("a struct literal whose last field after another is an open-ended range", "let held = Holder { other: 1, hop: 0.. };\n"),
+        ("a struct literal that spreads a base", "let held = Holder { hop: 1, ..base };\n"),
+        ("a struct literal in the value of matches!", "let ok = matches!(Holder { hop: 1 }, _);\n"),
+        ("a struct literal in the value of matches! after a turbofish with two type arguments", "let ok = matches!(make::<u8, u16>(Holder { hop: 1 }), _);\n"),
+        ("a struct literal with an open-ended range in a tuple that ends at a semicolon", "let (Holder { hop: 0.. }, n);\n"),
+        ("a struct literal that spreads a base in a tuple that ends at a semicolon", "let (Holder { hop: 1, ..base }, n);\n"),
+        ("a struct literal in matches! with no pattern", "let ok = matches!(Holder { hop: 1 });\n"),
+        ("a struct literal in the body of a closure with two parameters in matches!", "let ok = matches!(|a, b| Holder { hop: 1 }, _);\n"),
+        ("a struct literal in the value of matches! after a turbofish with a braced const shift", "let ok = matches!(make::<{ 1 << 2 }>(Holder { hop: 1 }), _);\n"),
+        ("a struct literal in the body of a move closure with typed parameters in matches!", "let ok = matches!(move |a: u8, b: Vec<u8>| Holder { hop: 1 }, _);\n"),
+        ("a struct literal that is the right operand of a bitwise or", "let flags = other | Holder { hop };\n"),
+        ("a struct literal after a closure in a bitwise or", "let flags = |x| x | Holder { hop };\n"),
+        ("a struct literal that is the body of a closure", "let make = |hop| Holder { hop };\n"),
+        ("a struct literal in the value of matches! after a turbofish with a braced const comparison and a following generic argument", "let ok = matches!(make::<{ A > B }, u8>(Holder { hop: 1 }), _);\n"),
+        ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
+        ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
+        ("a struct literal that is a field of another literal", "let x = Outer { inner: Holder { hop }, other: 1 };\n"),
+        ("a struct literal compared with ==", "if Some(Holder { hop }) == other {\n}\n"),
+        ("a struct literal iterated over", "for item in vec![Holder { hop }] {\n}\n"),
+        ("a struct literal's method call", "let word = Holder { hop }.word();\n"),
+        ("the declaration", "struct Holder {\n    hop: u8,\n}\n"),
+        ("an inherent impl", "impl Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl", "impl Trait for Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl with generics", "impl<T: Clone> Trait<T> for Holder {\n    hop: u8,\n}\n"),
+        ("a trait impl whose header spans lines", "impl<T> From<T>\n    for Holder\n{\n    hop: u8,\n}\n"),
+        ("a trait impl for Self", "impl Trait for Self {\n    hop: u8,\n}\n"),
+        ("a function body after an arrow", "fn make() -> Self {\n    hop: u8,\n}\n"),
+    ]
+    return [(f"{name} reports one binding on its line", bound(source) == want) for name, source, want in counted] + [
+        (f"{name} reports no binding", bound(source) == {}) for name, source in skipped
+    ] + field_access_checks()
+
+
+def field_access_checks():
+    """The exact lines and counts `field_sites` reports for accesses a line break splits, asked of
+    the function directly so a missed access and an invented one both change the answer."""
+    declaration = "struct Holder {\n    hop: u8,\n}\n"
+
+    def counts(source):
+        sources = {Path("demo.rs"): lines_of(declaration + source)}
+        return [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", sources)]
+
+    cases = [
+        ("an access on one line", "fn a(h: &Holder) {\n    h.hop.take();\n}\n", [(5, 1)]),
+        ("two accesses on one line", "fn a(h: &Holder) {\n    h.hop == h.hop;\n}\n", [(5, 2)]),
+        ("a dot and a name on separate lines", "fn a(h: &Holder) {\n    h\n        .\n        hop\n        .take();\n}\n", [(7, 1)]),
+        ("a name after a dot at the end of a line", "fn a(h: &Holder) {\n    h.\n        hop\n        .take();\n}\n", [(6, 1)]),
+        ("a method whose parenthesis is on the next line", "fn a(h: &Holder) {\n    h.hop\n        (1);\n}\n", []),
+        ("a method whose parenthesis is two lines down", "fn a(h: &Holder) {\n    h.hop\n\n        ();\n}\n", []),
+        ("an access spelled as a raw identifier", "fn a(h: &Holder) {\n    h.r#hop.take();\n}\n", [(5, 1)]),
+        ("a raw identifier access beside a plain one", "fn a(h: &Holder) {\n    h.r#hop == h.hop;\n}\n", [(5, 2)]),
+        ("a raw identifier access split by a line break", "fn a(h: &Holder) {\n    h.\n        r#hop\n        .take();\n}\n", [(6, 1)]),
+        ("a struct pattern binding a raw identifier", "fn a(h: Holder) {\n    let Holder { r#hop, .. } = h;\n}\n", [(5, 1)]),
+        ("an exclusive range ending in a local with the field's name", "fn a(hop: usize) {\n    for _ in 0..hop {}\n    let _ = 0..hop;\n}\n", []),
+        ("an inclusive range ending in a local with the field's name", "fn a(hop: usize) {\n    let _ = 0..=hop;\n}\n", []),
+        ("a range beside a real access", "fn a(h: &Holder, hop: usize) {\n    let _ = 0..hop;\n    h.hop.take();\n}\n", [(6, 1)]),
+        ("a raw string literal is not a raw identifier", "fn a() -> &'static str {\n    r#\"hop\"#\n}\n", []),
+    ]
+    raw_declared = {Path("demo.rs"): lines_of("struct Holder {\n    r#hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n")}
+    declared_raw = [(number, count) for _path, number, _text, count in check.field_sites("Holder::hop", raw_declared)]
+    windows = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n")}
+    windows_keys = [path for path, _number, _text, _count in check.field_sites("Holder::hop", windows)]
+    body = declaration + "fn a(h: &Holder) {\n    h.hop.take();\n}\n"
+    odd = os.fsdecode(b"crates/demo/\xff.rs")
+    lookalike = "crates/demo/\ufffd.rs"
+    posix = {PurePosixPath(odd): lines_of(body), PurePosixPath(lookalike): lines_of(body)}
+    posix_keys = sorted(path for path, _number, _text, _count in check.field_sites("Holder::hop", posix))
+    gate = (
+        "pub struct Gate;\nimpl Gate {\n    pub fn open(&self) {}\n}\nuse Gate as G;\n"
+        "fn a(g: &Gate) {\n    g.open();\n    G::open(g);\n}\n"
+    )
+    gated = {PureWindowsPath("crates\\demo\\lib.rs"): lines_of(gate)}
+    gate_sites = check.guard_sites("Gate::open", gated)
+    pinned = f"crates/demo/lib.rs: {sum(count for _p, _n, _t, count in gate_sites)}"
+    stub = SimpleNamespace(rel="demo.md")
+    gate_findings = list(check.check_allowlist(stub, "Gate::open", [pinned], gate_sites))
+    gate_aliases = check.unseen_aliases("Gate", gated)
+    gate_unseen = check.unseen_spellings("Gate::open", gated)
+    whole = lambda source: [
+        (number, count)
+        for _path, number, _text, count in check.field_sites("Holder::hop", {Path("demo.rs"): lines_of(source)})
+    ]
+    both = {
+        PurePosixPath("crates/demo/a\\b.rs"): lines_of(body),
+        PurePosixPath("crates/demo/a/b.rs"): lines_of(body),
+    }
+    both_sites = check.field_sites("Holder::hop", both)
+    both_keys = sorted({path for path, _n, _t, _c in both_sites})
+    both_pins = ["crates/demo/a\\b.rs: 1", "crates/demo/a/b.rs: 1"]
+    both_findings = list(check.check_allowlist(stub, "Holder::hop", both_pins, both_sites))
+    pinned_spec = SimpleNamespace(
+        governs=[], allowlists={"Holder::hop": ["crates/demo/a\\b.rs: 1", "crates/demo/lib.rs: 2"]}
+    )
+    watched_forms = check.watched(pinned_spec)
+    named_spec = SimpleNamespace(rel="docs/specs/pinned.md", governs=[], allowlists=pinned_spec.allowlists)
+    unrelated_spec = SimpleNamespace(rel="docs/specs/other.md", governs=["crates/other/*.rs"], allowlists={})
+
+    def chosen_when_changed(*files):
+        real = check.changed_files
+        check.changed_files = lambda base: iter(files)
+        try:
+            chosen, _missing = check.select([named_spec, unrelated_spec], [], "main")
+        finally:
+            check.changed_files = real
+        return [one.rel for one in chosen]
+
+    selected_by_backslash = chosen_when_changed("crates/demo/a\\b.rs")
+    selected_by_slash = chosen_when_changed("crates/demo/a/b.rs")
+    selected_by_unrelated = chosen_when_changed("crates/demo/unpinned.rs")
+    shifted = "struct Holder<const N: usize = { 1 << 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
+    compared = "struct Holder<const N: bool = { 1 > 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
+    return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
+        ("a struct whose header has a braced const shift is declared and its access is counted once", whole(shifted) == [(5, 1)]),
+        ("a struct whose header has a braced const comparison is declared and its access is counted once", whole(compared) == [(5, 1)]),
+        (
+            "a braced const shift in a struct header leaves the field declared",
+            check.field_declared(lines_of(shifted), "Holder", "hop"),
+        ),
+        ("a field site on a Windows path is keyed by its slash-separated path", windows_keys == ["crates/demo/lib.rs"]),
+        (
+            "two POSIX names that differ only by a non-UTF-8 byte and its replacement character get distinct field keys",
+            len(posix_keys) == 2 and posix_keys[0] != posix_keys[1],
+        ),
+        (
+            "a method guard on a Windows path is keyed by its slash-separated path",
+            {path for path, _n, _t, _c in gate_sites} == {"crates/demo/lib.rs"},
+        ),
+        ("a slash-separated pin matches a method guard read from a Windows path", gate_findings == []),
+        (
+            "an alias diagnostic for a Windows path names its slash-separated location",
+            [path for path, _n, _t, _w in gate_aliases] == ["crates/demo/lib.rs"],
+        ),
+        (
+            "an unseen spelling diagnostic for a Windows path names its slash-separated location",
+            bool(gate_unseen) and {path for path, _n, _t, _w in gate_unseen} == {"crates/demo/lib.rs"},
+        ),
+        ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
+        (
+            "a backslash name and a slash name that are both files are two keys, each matched by its own pin",
+            len(both_keys) == 2 and both_findings == [],
+        ),
+        (
+            "a watched pin with a backslash keeps the name as written beside its slash form",
+            "crates/demo/a\\b.rs" in watched_forms and "crates/demo/a/b.rs" in watched_forms,
+        ),
+        (
+            "a changed file named with a backslash selects the spec that pins it in a changed-only run",
+            selected_by_backslash == ["docs/specs/pinned.md"],
+        ),
+        (
+            "a changed file named with a slash selects the spec that pins the backslash name in a changed-only run",
+            selected_by_slash == ["docs/specs/pinned.md"],
+        ),
+        (
+            "a changed file no spec pins or governs selects none in a changed-only run",
+            selected_by_unrelated == [],
+        ),
+    ]
 
 
 # Which runs may write the file. A run given a filter read part of the tree, and the list is
@@ -2832,7 +3439,10 @@ def main():
         + [(c, "a hash moved, or did not") for c in in_fixture(build_incremental, hash_checks)]
         + [(c, "the plan was not the one the record calls for") for c in in_fixture(build_incremental, incremental_checks)]
         + [(c, "the scripts did not do what a run needs") for c in in_fixture(build_incremental, record_checks)]
-        + [(c, "the run did not exit as a bracket naming a file requires") for c in exit_status_checks()]
+        + [(c, "a prompt did not carry the uses of a guarded field") for c in in_fixture(build_incremental, field_preparation_checks)]
+        + [(c, "the field scanner read the text differently") for c in field_scanner_checks()]
+        + [(c, "a struct pattern was read as a literal, or a literal as a pattern") for c in field_binding_checks()]
+        + [(c, "the run did not exit as a bracket naming a file or a linked source requires") for c in exit_status_checks()]
     )
     for (name, held), why in repeated:
         note(name, held, why)

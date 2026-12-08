@@ -1416,6 +1416,7 @@ fn run_text(data: &Value) -> Option<String> {
             confinement: confinement.as_ref(),
             ambient: &ambient_of(data)?,
             releases_private: data["releasesPrivate"].as_bool() == Some(true),
+            private_value: data["privateValue"].as_bool()?,
             offers_remember: data["canBeRemembered"].as_bool() == Some(true),
             unconfined: data["unconfined"].as_bool() == Some(true),
         })
@@ -1548,6 +1549,7 @@ fn describe(stem: &str, data: &Value) -> Option<(String, &'static str, String)> 
                     .as_array()
                     .is_some_and(|ambient| !ambient.is_empty()),
                 data["redirectedFrom"].as_str(),
+                data["privateValue"].as_bool()?,
             )
             .join("\n"),
         ),
@@ -1936,6 +1938,7 @@ mod tests {
                 confinement: confinement.as_ref(),
                 ambient: &ambient,
                 releases_private: run.releases_private(),
+                private_value: run.private_value,
                 offers_remember: run.can_be_remembered(),
                 unconfined: run.unconfined,
             })
@@ -2017,7 +2020,25 @@ mod tests {
         unknown["ambient"][0]["authority"] = json!("something-new");
         assert!(describe("run", &unknown).is_none());
 
+        // CRED-27: the registered-value sentence reaches the editor through the same lines, for a
+        // run and for a fetch, and only where the request carries the flag.
+        run.private_value = true;
+        let marked = as_the_terminal_draws(&run);
+        assert!(
+            marked.contains(&bravebot_i18n::t!(run_private_value).to_string()),
+            "the marked run shows no notice: {marked}"
+        );
+        assert_eq!(
+            run_text(&crate::wire::run_request(1, &run)).as_deref(),
+            Some(marked.as_str())
+        );
+        assert!(
+            !fed.contains(&bravebot_i18n::t!(run_private_value).to_string()),
+            "an unmarked run shows the notice: {fed}"
+        );
+
         let fetch = FetchRequest {
+            private_value: false,
             url: "http://169.254.169.254/latest".into(),
             host: "169.254.169.254".into(),
             redirected_from: None,
@@ -2029,7 +2050,33 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &fetch));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None).join("\n")
+            bravebot_approval::fetch_lines(&fetch.host, &fetch.url, metadata, None, false)
+                .join("\n")
+        );
+        assert!(
+            !text.contains(&bravebot_i18n::t!(fetch_private_value).to_string()),
+            "an unmarked fetch shows the notice: {text}"
+        );
+
+        let marked_fetch = FetchRequest {
+            private_value: true,
+            ..fetch.clone()
+        };
+        let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &marked_fetch));
+        assert_eq!(
+            text,
+            bravebot_approval::fetch_lines(
+                &marked_fetch.host,
+                &marked_fetch.url,
+                metadata,
+                None,
+                true
+            )
+            .join("\n")
+        );
+        assert!(
+            text.contains(&bravebot_i18n::t!(fetch_private_value).to_string()),
+            "a marked fetch shows no notice: {text}"
         );
 
         let hop = FetchRequest {
@@ -2039,12 +2086,18 @@ mod tests {
         let (_, _, text) = shown("fetch", crate::wire::fetch_request(2, &hop));
         assert_eq!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, Some("example.com"))
-                .join("\n")
+            bravebot_approval::fetch_lines(
+                &hop.host,
+                &hop.url,
+                metadata,
+                Some("example.com"),
+                false
+            )
+            .join("\n")
         );
         assert_ne!(
             text,
-            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None).join("\n"),
+            bravebot_approval::fetch_lines(&hop.host, &hop.url, metadata, None, false).join("\n"),
             "the redirect row is missing from the question"
         );
 
@@ -2382,7 +2435,7 @@ mod tests {
                     {"display": "ls", "resolved": "/bin/ls", "binary": "/bin/ls",
                      "shownBinary": "/bin/ls"}],
                     "writes": ["raw-out"], "shownWrites": ["out"], "stdin": "ref:1",
-                    "releasesPrivate": true,
+                    "releasesPrivate": true, "privateValue": false,
                     "requestedScopes": ["aws"], "confinement": {"heading": "confined",
                     "directories": ["/raw"], "shownDirectories": ["/w"],
                     "sentences": ["it reads /w"]},
@@ -2390,7 +2443,8 @@ mod tests {
             ),
             (
                 "fetch",
-                json!({"url": "https://a.test/", "host": "a.test", "summary": "get"}),
+                json!({"url": "https://a.test/", "host": "a.test", "summary": "get",
+                    "privateValue": false}),
             ),
             (
                 "output",
@@ -2462,6 +2516,35 @@ mod tests {
             }
         }
         assert!(describe("something-new", &json!({"summary": "do it"})).is_none());
+    }
+
+    /// CRED-27, SHARE-001: a run or fetch question whose `privateValue` is missing or not a boolean
+    /// cannot be shown, so it is refused as the session presenter refuses it, and is not drawn
+    /// without the registered-value notice. The paired question with the field present is shown.
+    #[test]
+    fn a_run_or_fetch_question_without_a_boolean_private_value_is_not_shown() {
+        for stem in ["run", "fetch"] {
+            let data = every_question()
+                .into_iter()
+                .find(|(name, _)| *name == stem)
+                .map(|(_, data)| data)
+                .unwrap_or_default();
+            assert!(
+                describe(stem, &data).is_some(),
+                "`{stem}` fixture is not shown"
+            );
+            let mut missing = data.clone();
+            if let Some(fields) = missing.as_object_mut() {
+                fields.remove("privateValue");
+            }
+            assert!(
+                describe(stem, &missing).is_none(),
+                "`{stem}` without the field"
+            );
+            let mut invalid = data;
+            invalid["privateValue"] = json!("yes");
+            assert!(describe(stem, &invalid).is_none(), "`{stem}` with a string");
+        }
     }
 
     /// PROMPT-1: a `run` question draws the files it writes and the directories it is confined to

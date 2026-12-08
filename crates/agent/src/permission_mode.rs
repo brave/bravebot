@@ -161,6 +161,11 @@ impl PermissionMode {
         request: &RunRequest,
         sandbox: bravebot_sandbox::SandboxMode,
     ) -> bool {
+        // A value the person registered as private is asked about in every mode but bypassing,
+        // which asks about nothing and says so (CRED-27).
+        if request.private_value && self != Self::Bypass {
+            return false;
+        }
         match self {
             // Auto answers a run only on the classifier's word, and only a line the sandbox
             // confines, that did not ask to start without a profile and that has no git stage
@@ -206,6 +211,7 @@ impl PermissionMode {
     /// never credited it, so this is the question auto asks.
     pub fn answers_this_fetch_unasked(self, request: &crate::confirm::FetchRequest) -> bool {
         self == Self::Auto
+            && !request.private_value
             && request.classified == Classified::Allowed
             && request.redirected_from.is_none()
     }
@@ -2659,6 +2665,7 @@ mod tests {
     #[test]
     fn bypassing_answers_a_fetch_but_not_a_redirect() {
         let fetch = |redirected_from: Option<&str>| crate::confirm::FetchRequest {
+            private_value: false,
             url: "https://docs.example.com/api".to_string(),
             host: "cdn.example.net".to_string(),
             redirected_from: redirected_from.map(str::to_string),
@@ -3034,6 +3041,7 @@ mod tests {
     #[test]
     fn auto_puts_a_run_and_a_fetch_to_the_confirmer_behind_it() {
         let a_fetch = crate::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.com/".to_string(),
             host: "example.com".to_string(),
             redirected_from: None,
@@ -3052,6 +3060,100 @@ mod tests {
         let mut approving = ApproveRuns;
         let mut confining = Confining::new(&mut approving, PermissionMode::Auto, false);
         assert!(confining.confirm_run(&a_run()).approved());
+    }
+
+    /// CRED-27: a question carrying a registered value is answered by no mode but bypassing, and
+    /// not by the classifier's allow word in auto. The regressions it rejects: auto taking the
+    /// classifier's word for a URL or line carrying the person's address, and accepting runs
+    /// answering such a line because the sandbox is off. The paired request carries no value and
+    /// is answered, so the refusal comes from the flag and from nothing else in the fixture.
+    #[test]
+    fn no_mode_but_bypassing_answers_a_question_carrying_a_registered_value() {
+        let answered_fetch = |mode: PermissionMode, private_value: bool| {
+            let request = crate::confirm::FetchRequest {
+                private_value,
+                url: "https://example.com/".to_string(),
+                host: "example.com".to_string(),
+                redirected_from: None,
+                classified: Classified::Allowed,
+                may_keep_host: false,
+            };
+            let mut refusing = Unattended;
+            Confining::new(&mut refusing, mode, false).confirm_fetch(&request)
+        };
+        assert_eq!(
+            answered_fetch(PermissionMode::Auto, false),
+            Decision::Approve,
+            "auto does not answer the fetch this test contrasts with"
+        );
+        assert_eq!(
+            answered_fetch(PermissionMode::Auto, true),
+            Decision::Reject,
+            "auto answered a fetch carrying a registered value on the classifier's word"
+        );
+
+        let a_line = |private_value: bool| RunRequest {
+            private_value,
+            classified: Classified::Allowed,
+            confined: Some(a_confined_line()),
+            ..a_run()
+        };
+        let unasked = |mode: PermissionMode, request: &RunRequest, sandbox| {
+            mode.answers_this_run_unasked(request, sandbox)
+        };
+        assert!(unasked(
+            PermissionMode::Auto,
+            &a_line(false),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(
+            !unasked(
+                PermissionMode::Auto,
+                &a_line(true),
+                bravebot_sandbox::SandboxMode::Off
+            ),
+            "auto answered a line carrying a registered value on the classifier's word"
+        );
+        let unconfined_line = |private_value: bool| RunRequest {
+            private_value,
+            confined: None,
+            ..a_run()
+        };
+        assert!(unasked(
+            PermissionMode::AcceptRuns,
+            &unconfined_line(false),
+            bravebot_sandbox::SandboxMode::Off
+        ));
+        assert!(
+            !unasked(
+                PermissionMode::AcceptRuns,
+                &unconfined_line(true),
+                bravebot_sandbox::SandboxMode::Off
+            ),
+            "accepting runs answered a line carrying a registered value"
+        );
+    }
+
+    /// CRED-27: a request carrying a registered value offers no entry and no remembered line, so
+    /// no key at the prompt can stop the question being asked again. The regression it rejects is a
+    /// request that still offers `a`, which would record an entry the policy then ignores and
+    /// leave the person believing the question was closed.
+    #[test]
+    fn a_line_carrying_a_registered_value_offers_nothing_to_remember() {
+        let plain = RunRequest {
+            private_value: false,
+            ..a_run()
+        };
+        assert!(
+            plain.can_be_remembered() && !plain.would_vouch_for().is_empty(),
+            "the fixture offers no entry, so this test cannot tell the flag from the fixture"
+        );
+        let carrying = RunRequest {
+            private_value: true,
+            ..a_run()
+        };
+        assert!(!carrying.can_be_remembered());
+        assert!(carrying.would_vouch_for().is_empty());
     }
 
     fn a_confined_line() -> crate::confirm::Confined {
@@ -3212,6 +3314,7 @@ mod tests {
     #[test]
     fn auto_answers_a_fetch_only_on_the_classifiers_allow_word_and_not_a_redirect() {
         let a_fetch_said = |word, redirected: bool| crate::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.com/".to_string(),
             host: "example.com".to_string(),
             redirected_from: redirected.then(|| "origin.example".to_string()),
@@ -3289,6 +3392,7 @@ mod tests {
     fn auto_puts_every_question_a_mode_may_not_answer_to_the_person() {
         use bravebot_sandbox::SandboxMode;
         let a_fetch = crate::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.com/".to_string(),
             host: "example.com".to_string(),
             redirected_from: None,
@@ -3780,6 +3884,7 @@ mod tests {
     #[test]
     fn accepting_runs_answers_no_question_but_a_run_and_a_write() {
         let a_fetch = crate::confirm::FetchRequest {
+            private_value: false,
             url: "https://example.com/".to_string(),
             host: "example.com".to_string(),
             redirected_from: None,

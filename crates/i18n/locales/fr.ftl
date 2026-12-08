@@ -1144,6 +1144,8 @@ auth-which-way = Laquelle ? Tapez son numéro ou son nom, ou rien pour arrêter 
 auth-not-a-listed-way = { $answer } n'est pas l'une des façons listées
 auth-no-aws-account =
     aucun compte AWS n'est configuré pour Bedrock : définissez { $region } et un modèle dans l'une des variables { $tiers }, ou lancez bravebot auth login import si Claude Code ou opencode en utilise un
+bedrock-no-tier-model =
+    Bedrock est activé, mais aucun modèle n'est configuré pour lui : définissez un modèle dans l'une des variables { $tiers }, ou lancez bravebot auth login import si Claude Code ou opencode en utilise un
 auth-bedrock-off =
     { $switch } a une autre valeur que 1, ce qui désactive Bedrock, et aucun bloc provider amazon-bedrock ne nomme de compte AWS
 auth-bedrock-pinned-off =
@@ -4893,6 +4895,7 @@ attach-usage = attach exige l'identifiant d'une session
 attach-needs-a-terminal = attach répond aux questions d'une session avec les lignes tapées, et ceci n'est pas un terminal
 reply-usage = reply exige l'identifiant d'une session et l'invite à envoyer
 attach-not-running = { $name } n'est pas en cours d'exécution.
+attach-not-answered = { $name } n'a pas répondu à temps à la demande d'attachement.
 attach-unreachable = Impossible de joindre { $name } : { $problem }
 attach-taken = Un terminal est déjà attaché à { $name }.
 attach-joined = Attaché à { $name }. /detach ou Ctrl-C la laisse en cours d'exécution.
@@ -5073,6 +5076,7 @@ hover-panel-edit-previous = cliquer pour aller à la modification précédente
 hover-panel-edit-next = cliquer pour aller à la modification suivante
 hover-panel-name = cliquer pour renommer cette session
 hover-panel-task = cliquer pour aller au tour qui a écrit cette tâche
+hover-panel-task-delegate = cliquer pour aller au tour qui a écrit cette tâche, ctrl-clic pour ouvrir la vue de son délégué
 hover-panel-detail = cliquer pour ouvrir ou fermer le texte de cette tâche
 hover-panel-link = cliquer pour ouvrir cette adresse dans le navigateur
 hover-footer-mode = cliquer pour changer le mode de permission

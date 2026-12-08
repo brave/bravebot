@@ -1771,8 +1771,11 @@ fn names_this_machine(host: &str) -> bool {
 
 /// Reject anything that is not http(s) before it reaches the client, so a `file://` or
 /// similar cannot be used to read local data through the network path.
+///
+/// The test is `bravebot_core::url::is_http`, which the tools that fetch or download run before
+/// anybody is asked, so the question and the egress accept the same URLs.
 fn require_http_scheme(url: &str) -> Result<(), EgressError> {
-    if url.starts_with("https://") || url.starts_with("http://") {
+    if bravebot_core::url::is_http(url) {
         return Ok(());
     }
     Err(EgressError::InvalidUrl {

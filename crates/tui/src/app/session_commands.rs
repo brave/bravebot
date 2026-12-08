@@ -327,7 +327,8 @@ pub(super) fn set_advisor(session: &mut Session, config: &Config, word: &str) {
                 reason = bravebot_agent::backend::refusal_reason(file.as_deref(), why)
             ));
         }
-        bravebot_agent::backend::Serving::NothingConfigured { .. } => {
+        bravebot_agent::backend::Serving::NothingConfigured { .. }
+        | bravebot_agent::backend::Serving::BedrockWithoutAModel => {
             session.note(t!(session_advisor_nothing_serves, model = model));
         }
         bravebot_agent::backend::Serving::Unconfigured { id } => {

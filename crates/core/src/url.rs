@@ -13,6 +13,9 @@
 //! The same holds for a socket: where the port cannot be read as the transport reads it, there is
 //! none to report.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// `text`, trimmed, where it is one `http` or `https` URL with a host written in printable ASCII,
 /// or `None` where it is not.
 ///
@@ -30,6 +33,47 @@ pub fn web_address(text: &str) -> Option<&str> {
     let known = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     (known && !host.is_empty()).then_some(text)
+}
+
+/// Whether `url` begins with `http://` or `https://`, the only schemes the egress crate sends.
+///
+/// The egress crate calls this same function before it sends, and `fetch_url` and `download_url`
+/// call it before they ask anybody, so a tool refuses a URL the egress could not send and the two
+/// cannot drift apart.
+pub fn is_http(url: &str) -> bool {
+    is_http_bytes(url.as_bytes())
+}
+
+/// Whether `url` begins with the bytes of `http://` or of `https://`, and with nothing else: no
+/// other scheme, no leading space, and no other case.
+///
+/// A prefix test over bytes, so an `ftp://`, a `file://`, a `HTTP://` and a bare host are refused,
+/// and a URL that is exactly `http://` is let through, which the parser then reads as having no
+/// host.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (crate::spec::begins_with(url@, crate::spec::https_scheme())
+            || crate::spec::begins_with(url@, crate::spec::http_scheme())),
+))]
+fn is_http_bytes(url: &[u8]) -> bool {
+    let tls = url.len() >= 8
+        && url[0] == b'h'
+        && url[1] == b't'
+        && url[2] == b't'
+        && url[3] == b'p'
+        && url[4] == b's'
+        && url[5] == b':'
+        && url[6] == b'/'
+        && url[7] == b'/';
+    let plain = url.len() >= 7
+        && url[0] == b'h'
+        && url[1] == b't'
+        && url[2] == b't'
+        && url[3] == b'p'
+        && url[4] == b':'
+        && url[5] == b'/'
+        && url[6] == b'/';
+    tls || plain
 }
 
 /// The host and port in `url`, lowercased, or `None` where it names no host.
@@ -78,20 +122,137 @@ pub fn socket_of(url: &str) -> Option<String> {
 /// the same number. A sign is left out although the transport accepts one: a port nobody writes
 /// that way is refused rather than read.
 fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
-    let host_end = match authority.strip_prefix('[') {
-        // A bracketed IPv6 literal, whose colons are part of the address, so a port can only
-        // follow its closing bracket.
-        Some(rest) => rest.find(']')? + 2,
-        None => authority.find(':').unwrap_or(authority.len()),
-    };
-    let (host, after) = authority.split_at(host_end);
-    let Some(digits) = after.strip_prefix(':') else {
-        return after.is_empty().then_some((host, None));
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    // `split_at_port` ends the host at the end of the authority or at a `:`, which is one byte, so
+    // on a character boundary. The split is checked anyway, so an offset that was not one names no
+    // socket rather than ending the process.
+    let (host_end, port) = split_at_port(authority.as_bytes())?;
+    let (host, _) = authority.split_at_checked(host_end)?;
+    Some((host, port))
+}
+
+/// [`split_port`] over the authority's bytes: where the host ends, and the port after it.
+///
+/// A host that opens with `[` runs to the first `]`, so a colon inside the brackets does not
+/// separate a port, and what is inside them is not checked. Any other host is everything before
+/// the first `:`. What follows the host is nothing, or a `:` and a port, or the authority names no
+/// socket.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::authority_split(authority@),
+))]
+fn split_at_port(authority: &[u8]) -> Option<(usize, Option<u16>)> {
+    let len = authority.len();
+    let bracketed = len > 0 && authority[0] == b'[';
+    let ends = if bracketed { b']' } else { b':' };
+    let mut host_end = if bracketed { 1 } else { 0 };
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == authority.len(),
+            host_end <= len,
+            bracketed == (len > 0 && authority@[0] == b'['),
+            ends == if bracketed { b']' } else { b':' },
+            bracketed ==> host_end >= 1,
+            bracketed ==> forall|i: int| 1 <= i < host_end ==> authority@[i] != b']',
+            !bracketed ==> forall|i: int| 0 <= i < host_end ==> authority@[i] != b':',
+        decreases len - host_end,
+    ))]
+    while host_end < len && authority[host_end] != ends {
+        host_end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let start: int = if bracketed { 1 } else { 0 };
+        crate::spec::first_from_skips_what_it_passed(authority@, start, host_end as int, ends);
+        crate::spec::first_from_stops_at_the_byte(authority@, host_end as int, ends);
+    }
+    if bracketed {
+        // An unclosed bracket names no host.
+        if host_end == len {
+            return None;
+        }
+        host_end += 1;
+    }
+    if host_end == len {
+        return Some((host_end, None));
+    }
+    if authority[host_end] != b':' {
         return None;
     }
-    Some((host, Some(digits.parse().ok()?)))
+    let port = port_from(authority, host_end + 1)?;
+    Some((host_end, Some(port)))
+}
+
+/// The port spelled by `text` from `from` to its end, as [`crate::spec::port_of`] reads one for the
+/// socket comparison (SERVERS-11).
+///
+/// The number is built in a `u32` and refused once it is past `u16::MAX`, so it never wraps
+/// however many digits are written.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the loop refuses a value past u16::MAX, and Verus proves the cast keeps the value"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        from <= text.len(),
+    ensures
+        r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
+))]
+fn port_from(text: &[u8], from: usize) -> Option<u16> {
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost digits = text@.subrange(from as int, text.len() as int);
+    }
+    if from == text.len() {
+        return None;
+    }
+    let mut value: u32 = 0;
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= text.len(),
+            digits == text@.subrange(from as int, text.len() as int),
+            crate::spec::all_digits(digits.take(at - from)),
+            value as int == crate::spec::decimal(digits.take(at - from)),
+            value <= 65535,
+        decreases text.len() - at,
+    ))]
+    while at < text.len() {
+        let byte = text[at];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(digits.take(at - from + 1).drop_last() =~= digits.take(at - from));
+            assert(digits.take(at - from + 1).last() == byte);
+        }
+        if byte < b'0' || byte > b'9' {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!(b'0' <= digits[at - from] <= b'9'));
+            }
+            return None;
+        }
+        value = value * 10 + (byte - b'0') as u32;
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let past_the_largest = value > 65535;
+        if past_the_largest {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if crate::spec::all_digits(digits) {
+                    crate::spec::a_prefix_of_digits_spells_no_more(digits, at - from + 1);
+                }
+            }
+            return None;
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(digits.take(at - from) =~= digits);
+    }
+    Some(value as u16)
 }
 
 /// The host in `url`, lowercased, or `None` where it names none.
@@ -350,6 +511,45 @@ mod tests {
         assert_eq!(host_of(""), None);
         assert_eq!(host_of("https:///just/a/path"), None);
         assert_eq!(host_of("file:///etc/passwd"), None);
+    }
+
+    /// `fetch_url` and `download_url` refuse a URL the egress cannot send before anybody is asked
+    /// about it, so the person is never asked to approve a request that cannot go out. The fault it
+    /// rejects is a test that admits a scheme the egress refuses, such as a prefix test on `ht` or a
+    /// test that lets `ftp://` or `file://` through, which would put a question to the person for a
+    /// URL that then fails.
+    #[test]
+    fn only_an_http_or_https_url_is_one_the_egress_sends() {
+        assert!(is_http("http://a.example/"));
+        assert!(is_http("https://a.example/"));
+        assert!(!is_http("ftp://a.example/"));
+        assert!(!is_http("file:///etc/passwd"));
+        assert!(!is_http("a.example/path"));
+        assert!(!is_http("htx://a.example/"));
+        assert!(!is_http("httpx://a.example/"));
+        assert!(!is_http(""));
+    }
+
+    /// The decision is exact: the scheme is lowercase, nothing precedes it, and `http:/`, `https:`
+    /// and a one-slash form are not it. The regression it rejects is a case-insensitive or trimming
+    /// test, which would send a URL the egress refuses or refuse one it sends.
+    #[test]
+    fn the_scheme_is_matched_exactly() {
+        for refused in [
+            "HTTP://a.example/",
+            "Https://a.example/",
+            " http://a.example/",
+            "http:/a.example/",
+            "https:a.example/",
+            "https:/a.example/",
+            "http:",
+            "https:/",
+            "xhttp://a.example/",
+        ] {
+            assert!(!is_http(refused), "{refused:?}");
+        }
+        assert!(is_http("http://"));
+        assert!(is_http("https://"));
     }
 
     /// A query or fragment before any slash must not become part of the host.

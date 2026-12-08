@@ -6,6 +6,9 @@
 # `python3 contrib/check-verus-contracts.py --write` and say in the pull request why it changed.
 # docs/development/verification.md says how a contract is written and run.
 
+crates/core/src/ambient.rs::dotted_octets: r => ensures r is Some <==> crate::spec::dotted_fits(earlier@, last), r is Some ==> forall|at: int| 0 <= at < earlier@.len() ==> r->Some_0@[at] as int == #[trigger] earlier@[at] as int, r is Some ==> forall|k: nat| k < 4 - earlier@.len() ==> #[trigger] r->Some_0@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256,
+crates/core/src/ambient.rs::dotted_octets/loop: invariant at <= earlier.len(), earlier.len() <= 3, forall|before: int| 0 <= before < at ==> earlier@[before] < 256, forall|before: int| 0 <= before < at ==> octets@[before] as int == #[trigger] earlier@[before] as int, decreases earlier.len() - at,
+crates/core/src/ambient.rs::dotted_octets/loop: invariant earlier.len() <= 3, room == 4 - earlier.len(), taken <= room, left as int == last as int / crate::spec::pow256(taken as nat), forall|before: int| 0 <= before < earlier.len() ==> octets@[before] as int == #[trigger] earlier@[ before ] as int, forall|before: int| 0 <= before < earlier.len() ==> earlier@[before] < 256, forall|k: nat| k < taken ==> #[trigger] octets@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256, decreases room - taken,
 crates/core/src/capability.rs::output_label: r => ensures crate::spec::output_label_is_untrusted(*self, r),
 crates/core/src/capability.rs::same_capability: r => ensures r == (*a == *b),
 crates/core/src/capability.rs::copy_of_alias: r => ensures r == *alias,
@@ -21,8 +24,14 @@ crates/core/src/colour_codes.rs::code_end: r => ensures r is Some ==> start + 2 
 crates/core/src/colour_codes.rs::code_end/loop: invariant parameters == start + 2, room == bytes.len() - parameters, taken <= room, decreases room - taken,
 crates/core/src/command.rs::?: r => ensures r == crate::spec::null_device(*path),
 crates/core/src/command.rs::opens_no_file: r => ensures r == crate::spec::opens_no_file(*self),
+crates/core/src/command.rs::from_a_pattern: r => ensures r == crate::spec::from_a_pattern(*self, index as int),
+crates/core/src/command.rs::patterns_are_read: r => ensures r == crate::spec::patterns_are_read(*self, positions@),
+crates/core/src/command.rs::patterns_are_read/loop: invariant index <= self.args.len(), forall|before: int| 0 <= before < index && #[trigger] crate::spec::from_a_pattern(*self, before) ==> positions@.contains(before as usize), decreases self.args.len() - index,
 crates/core/src/command.rs::is_its_entry: r => ensures r == crate::spec::step_is_its_entry(*self),
 crates/core/src/command.rs::are_their_entries: r => ensures r == crate::spec::steps_are_their_entries(*self), decreases self,
+crates/core/src/command.rs::proven_positions: r => ensures r is Some <==> crate::spec::patterns_are_read(*step, positions@), r matches Some(proven) ==> proven@ == positions@,
+crates/core/src/command.rs::holds: r => ensures r == positions@.contains(index),
+crates/core/src/command.rs::holds/loop: invariant at <= positions.len(), forall|before: int| 0 <= before < at ==> positions@[before] != index, decreases positions.len() - at,
 crates/core/src/command.rs::every_route_opens_no_file: r => ensures r == (forall|i: int| 0 <= i < routes@.len() ==> crate::spec::opens_no_file(#[trigger] routes@[i])),
 crates/core/src/command.rs::every_route_opens_no_file/loop: invariant at <= routes.len(), forall|i: int| 0 <= i < at ==> crate::spec::opens_no_file(#[trigger] routes@[i]), decreases routes.len() - at,
 crates/core/src/command.rs::every_step_is_its_entry: r => ensures r == (forall|i: int| 0 <= i < steps@.len() ==> crate::spec::step_is_its_entry(#[trigger] steps@[i])),
@@ -65,8 +74,21 @@ crates/core/src/label.rs::is_trusted: r => ensures r == (self.integrity == Integ
 crates/core/src/label.rs::is_public: r => ensures r == (self.confidentiality == Confidentiality::Public),
 crates/core/src/paging.rs::within: r => ensures r is Some <==> used + more <= most, r is Some ==> r->Some_0 == used + more,
 crates/core/src/permissions.rs::ruling_of: r => ensures r == crate::spec::ruling_of(denied, asked, allowed),
+crates/core/src/permissions.rs::names_it_or_above: r => ensures r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || ( restricting && exists|end: int| 0 <= end < path@.len() && #[trigger] spec_names_prefix( *pattern, path@, end, restricting, *case, ))),
+crates/core/src/permissions.rs::names_it_or_above/loop: invariant end <= path.len(), restricting, forall|at: int| 0 <= at < end ==> !#[trigger] spec_names_prefix( *pattern, path@, at, restricting, *case, ), decreases path.len() - end,
+crates/core/src/permissions.rs::names_prefix: r => requires end <= path.len(), ensures r == spec_names_prefix(*pattern, path@, end as int, restricting, *case),
 crates/core/src/permissions.rs::pipeline_decision: r => ensures r == crate::spec::pipeline_decision(each@),
 crates/core/src/permissions.rs::pipeline_decision/loop: invariant at <= each.len(), denied == crate::spec::some_stage_is( each@.take(at as int), Decision::Ruled(Ruling::Deny), ), asked == crate::spec::some_stage_is( each@.take(at as int), Decision::Ruled(Ruling::Ask), ), all_allowed == crate::spec::every_stage_is( each@.take(at as int), Decision::Ruled(Ruling::Allow), ), decreases each.len() - at,
+crates/core/src/permissions.rs::starts_under: r => ensures r == crate::spec::starts_under(segments@, from@, restricting, folds_case),
+crates/core/src/permissions.rs::starts_under/loop: invariant at <= from.len(), from.len() <= segments.len(), forall|before: int| 0 <= before < at ==> crate::spec::same_segment( #[trigger] segments@[before]@, from@[before]@, restricting, folds_case, ), decreases from.len() - at,
+crates/core/src/permissions.rs::same_form: r => ensures r == crate::spec::same_form(a@, b@, folds_case),
+crates/core/src/permissions.rs::env_program: r => ensures r is Some <==> crate::spec::env_reading(words@, 0, true, false) is Some, r matches Some(program) ==> crate::spec::env_reading(words@, 0, true, false) == Some( program as int, ),
+crates/core/src/permissions.rs::env_program/loop: invariant at <= words.len(), crate::spec::env_reading(words@, at as int, options, assigned) == crate::spec::env_reading(words@, 0, true, false), decreases words.len() - at,
+crates/core/src/permissions.rs::env_ends_options: r => ensures r == crate::spec::env_word_ends_options(word@),
+crates/core/src/permissions.rs::env_flag: r => ensures r == crate::spec::env_word_is_a_flag(word@),
+crates/core/src/permissions.rs::env_takes_a_value: r => ensures r == crate::spec::env_word_takes_a_value(word@),
+crates/core/src/permissions.rs::env_option: r => ensures r == crate::spec::env_word_is_an_option(word@),
+crates/core/src/permissions.rs::env_assigns: r => ensures r == crate::spec::env_word_assigns(word@),
 crates/core/src/policy.rs::issue: ensures final(self).pending@ == old(self).pending@.push(grant),
 crates/core/src/policy.rs::spend: spent => ensures spent == granted(old(self).pending@, tool@, field@, value@), spent ==> exists|i: int| 0 <= i < old(self).pending@.len() && grant_is_for( #[trigger] old(self).pending@[i], tool@, field@, value@, ) && final(self).pending@ == old(self).pending@.remove(i), !spent ==> final(self).pending@ == old(self).pending@,
 crates/core/src/policy.rs::spend/loop: invariant at <= self.pending.len(), self.pending@ == old(self).pending@, forall|j: int| 0 <= j < at ==> !grant_is_for( #[trigger] self.pending@[j], tool@, field@, value@, ), decreases self.pending.len() - at,
@@ -84,7 +106,7 @@ crates/core/src/policy.rs::absorb: lowered => ensures final(self).integrity == c
 crates/core/src/policy.rs::hold: raised => ensures final(self).confidentiality == crate::spec::join(old(self).confidentiality, shown), final(self).integrity == old(self).integrity, raised == (final(self).confidentiality != old(self).confidentiality),
 crates/core/src/policy.rs::shown_to_the_planner: r => ensures r == crate::spec::shown_to_the_planner(label, picture),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::fetch_reason_asks(self),
-crates/core/src/policy.rs::fetch_reason: r => ensures crate::spec::fetch_reason_is_sound(rule, kept, public_context, r),
+crates/core/src/policy.rs::fetch_reason: r => ensures crate::spec::fetch_reason_is_sound(rule, kept, public_context, private_value, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::mcp_reason_asks(self),
 crates/core/src/policy.rs::mcp_reason: r => ensures crate::spec::mcp_reason_is_sound(standing, public_arguments, rule, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::search_reason_asks(self),
@@ -141,6 +163,9 @@ crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crat
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
 crates/core/src/policy.rs::weakest_name: r => ensures r == Integrity::Trusted <==> (answers@.len() > 0 && forall|i: int| 0 <= i < answers@.len() ==> #[trigger] answers@[i] == Some(Integrity::Trusted)),
 crates/core/src/policy.rs::weakest_name/loop: invariant at <= answers.len(), forall|i: int| 0 <= i < at ==> #[trigger] answers@[i] == Some(Integrity::Trusted), decreases answers.len() - at,
+crates/core/src/private_values.rs::any_hit: r => ensures r == exists|i: int| 0 <= i < hits@.len() && #[trigger] hits@[i],
+crates/core/src/private_values.rs::any_hit/loop: invariant at <= hits.len(), forall|j: int| 0 <= j < at ==> !(#[trigger] hits@[j]), decreases hits.len() - at,
+crates/core/src/private_values.rs::carried: r => ensures r == (raw || exists|i: int| 0 <= i < spans@.len() && #[trigger] spans@[i]),
 crates/core/src/programs.rs::is_entry_for: r => ensures r == crate::spec::command_is(*self, *program, *started_as, args@, routes@, *directory),
 crates/core/src/programs.rs::some_entry_is: r => ensures r == crate::spec::some_entry_is(listed@, *step, *directory),
 crates/core/src/programs.rs::some_entry_is/loop: invariant at <= listed.len(), forall|i: int| 0 <= i < at ==> !crate::spec::entry_is_step( #[trigger] listed@[i], *step, *directory, ), decreases listed.len() - at,
@@ -225,12 +250,20 @@ crates/core/src/trust.rs::segments_in: r => ensures r == crate::spec::nonempty_s
 crates/core/src/trust.rs::segments_in/loop: invariant at <= prefix@.len(), count <= at, crate::spec::split_segments(prefix@.take(at as int)).len() > 0, count == crate::spec::nonempty_segments( crate::spec::split_segments(prefix@.take(at as int)), ), in_segment == (crate::spec::split_segments(prefix@.take(at as int)).last().len() > 0), decreases prefix@.len() - at,
 crates/core/src/trust.rs::covers_bytes: r => ensures r == crate::spec::covers_key(prefix@, path@),
 crates/core/src/trust.rs::covers_bytes/loop: invariant at <= prefix.len(), prefix.len() <= path.len(), prefix.len() > 0, prefix@ != seq![b'/'], forall|before: int| 0 <= before < at ==> path@[before] == prefix@[before], decreases prefix.len() - at,
+crates/core/src/url.rs::split_at_port: r => ensures r == crate::spec::authority_split(authority@),
+crates/core/src/url.rs::split_at_port/loop: invariant len == authority.len(), host_end <= len, bracketed == (len > 0 && authority@[0] == b'['), ends == if bracketed { b']' } else { b':' }, bracketed ==> host_end >= 1, bracketed ==> forall|i: int| 1 <= i < host_end ==> authority@[i] != b']', !bracketed ==> forall|i: int| 0 <= i < host_end ==> authority@[i] != b':', decreases len - host_end,
+crates/core/src/url.rs::port_from: r => requires from <= text.len(), ensures r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
+crates/core/src/url.rs::port_from/loop: invariant from <= at <= text.len(), digits == text@.subrange(from as int, text.len() as int), crate::spec::all_digits(digits.take(at - from)), value as int == crate::spec::decimal(digits.take(at - from)), value <= 65535, decreases text.len() - at,
+crates/core/src/url.rs::is_http_bytes: r => ensures r == (crate::spec::begins_with(url@, crate::spec::https_scheme()) || crate::spec::begins_with(url@, crate::spec::http_scheme())),
 crates/core/src/value.rs::new: r => ensures spec_value_of(&r) == value, spec_label_of(&r) == label,
 crates/core/src/value.rs::trusted: r => ensures spec_value_of(&r) == value, spec_label_of(&r) == crate::spec::trusted_public(),
 crates/core/src/value.rs::label: r => ensures r == spec_label_of(&self),
 crates/core/src/value.rs::declassify: r => ensures r == spec_value_of(&self),
 crates/core/src/value.rs::into_trusted: r => ensures r is Ok <==> spec_label_of(&self) == crate::spec::trusted_public(), r is Ok ==> r->Ok_0 == spec_value_of(&self), r is Err ==> r->Err_0 == self,
 crates/core/src/value.rs::relabel: r => ensures r is Some <==> crate::spec::degrades(spec_label_of(&self), to), r is Some ==> spec_value_of(&r->Some_0) == spec_value_of(&self), r is Some ==> spec_label_of(&r->Some_0) == to,
+crates/sandbox-rules/src/carried_ipv4.rs::carried_octets: r => ensures r is Some <==> carries_ipv4(octets@), r is Some ==> r->Some_0@ == octets@.subrange(12, 16),
+crates/sandbox-rules/src/carried_ipv4.rs::starts_with: r => ensures r == (octets@.subrange(0, 12) == prefix@),
+crates/sandbox-rules/src/carried_ipv4.rs::starts_with/loop: invariant at <= 12, forall|before: int| 0 <= before < at ==> octets@[before] == prefix@[before], decreases 12 - at,
 crates/sandbox-rules/src/mode.rs::network_in_force: r => ensures self == SandboxMode::ReadOnly ==> r == Network::Closed, self != SandboxMode::ReadOnly ==> r == setting,
 crates/sandbox-rules/src/mode.rs::confines: r => ensures r == (self != SandboxMode::Off),
 crates/sandbox-rules/src/mode.rs::reads_the_machine: r => ensures r ==> !windows, r ==> has_home, r ==> self != SandboxMode::Strict, (!windows && has_home && self != SandboxMode::Strict) ==> r,
@@ -295,6 +328,18 @@ crates/core/src/compare.rs::is_name: assumes external_body
 crates/core/src/compare.rs::is_field_list: assumes external_body
 crates/core/src/compare.rs::is_number_between: assumes external_body
 crates/core/src/credentials.rs::escape_at: assumes requires
+crates/core/src/permissions.rs::ExPathPattern: assumes external_type_specification
+crates/core/src/permissions.rs::ExPathPattern: assumes external_body
+crates/core/src/permissions.rs::ExSegmentCase: assumes external_type_specification
+crates/core/src/permissions.rs::ExSegmentCase: assumes external_body
+crates/core/src/permissions.rs::names_prefix: assumes external_body
+crates/core/src/permissions.rs::same_form: assumes external_body
+crates/core/src/permissions.rs::env_ends_options: assumes external_body
+crates/core/src/permissions.rs::env_flag: assumes external_body
+crates/core/src/permissions.rs::env_takes_a_value: assumes external_body
+crates/core/src/permissions.rs::env_option: assumes external_body
+crates/core/src/permissions.rs::env_assigns: assumes external_body
+crates/core/src/permissions.rs::names_prefix: assumes requires
 crates/core/src/policy.rs::Declassification: assumes external_body
 crates/core/src/policy.rs::authorise: assumes external_body
 crates/core/src/policy.rs::ExSink: assumes external_trait_specification
@@ -363,6 +408,7 @@ crates/core/src/spec.rs::ExPathBuf: assumes external_type_specification
 crates/core/src/spec.rs::ExPathBuf: assumes external_body
 crates/core/src/trust.rs::chars_of: assumes external_body
 crates/core/src/trust.rs::string_of: assumes external_body
+crates/core/src/url.rs::port_from: assumes requires
 crates/core/src/vetting.rs::Endorsed: assumes external_body
 crates/sandbox-rules/src/mode.rs::name: assumes external
 crates/sandbox-rules/src/mode.rs::parse: assumes external
