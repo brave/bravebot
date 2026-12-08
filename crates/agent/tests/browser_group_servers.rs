@@ -2742,6 +2742,23 @@ fn choosing_tools() -> Value {
     ])
 }
 
+/// [`choosing_tools`], `click_element` and `type_text` also listing `chosen_number`, as a server
+/// upgraded to BROWSER-29's split lists it, for a declaration that still only names
+/// `element_number` as every declaration made before the split did.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn choosing_tools_with_chosen_number() -> Value {
+    let mut tools = choosing_tools();
+    let number = json!({"type": "integer"});
+    for name in ["click_element", "type_text"] {
+        let tool = tools
+            .as_array_mut()
+            .and_then(|tools| tools.iter_mut().find(|tool| tool["name"] == name))
+            .expect(name);
+        tool["inputSchema"]["properties"]["chosen_number"] = number.clone();
+    }
+    tools
+}
+
 /// A mock MCP server listing `tools`, which are [`choosing_tools`] for the tests that need no
 /// others. A call is answered with a sentence shaped as an instruction. Every body is reported.
 fn serve_listing(tools: Value) -> (String, mpsc::Receiver<String>) {
@@ -2793,7 +2810,12 @@ fn choices_declared() -> ChoiceArguments {
 /// arguments [`choices_declared`] names, and the channel its bodies are reported on, the
 /// handshake's drained.
 fn session_choosing(scratch: &Scratch) -> (Session, mpsc::Receiver<String>) {
-    session_declared(scratch, |reached| {
+    session_choosing_listing(scratch, choosing_tools())
+}
+
+/// [`session_choosing`], the stand-in server listing `tools` rather than [`choosing_tools`].
+fn session_choosing_listing(scratch: &Scratch, tools: Value) -> (Session, mpsc::Receiver<String>) {
+    session_listing(scratch, tools, |reached| {
         reached.asking_every_call(true).choosing(choices_declared())
     })
 }
@@ -2869,11 +2891,23 @@ fn choosing_turn(
     test: &str,
     answer: &str,
     replies: Vec<String>,
+    asked: Answering,
+    conversation: &mut Conversation,
+) -> Chose {
+    choosing_turn_listing(choosing_tools(), test, answer, replies, asked, conversation)
+}
+
+/// [`choosing_turn`], the stand-in server listing `tools` rather than [`choosing_tools`].
+fn choosing_turn_listing(
+    tools: Value,
+    test: &str,
+    answer: &str,
+    replies: Vec<String>,
     mut asked: Answering,
     conversation: &mut Conversation,
 ) -> Chose {
     let scratch = Scratch::new(&format!("choosing-{test}"));
-    let (session, bodies) = session_choosing(&scratch);
+    let (session, bodies) = session_choosing_listing(&scratch, tools);
     let (sent, trail) = choosing_run(
         &scratch,
         session,
@@ -3035,24 +3069,16 @@ fn a_choice_fills_only_the_argument_the_declaration_named() {
     };
     // Every tool is also offered `read`, which this process takes off the call before it reaches
     // the server (the turn is offered `vet_content`). No tool is offered a reference or a choice
-    // beyond the two the declaration named, plus `chosen_number_ref`: this declaration names only
-    // `element_number`, as every declaration of `click_element` and `type_text` did before a
-    // processor's own pick was split into `chosen_number`, and `brave-input`'s is still read as
-    // naming that one too (BROWSER-29, ROUTE-10).
+    // beyond the two the declaration named: the server's own schema here, from before
+    // `chosen_number` was split out of `element_number`, has nowhere for that argument, so the
+    // legacy upgrade does not offer `chosen_number_ref` either (BROWSER-29, ROUTE-10).
     assert_eq!(
         properties("click_element"),
-        [
-            "chosen_number_ref",
-            "element_number",
-            "element_number_ref",
-            "read",
-            "url"
-        ]
+        ["element_number", "element_number_ref", "read", "url"]
     );
     assert_eq!(
         properties("type_text"),
         [
-            "chosen_number_ref",
             "element_number",
             "element_number_ref",
             "read",
@@ -3101,17 +3127,20 @@ fn a_choice_fills_only_the_argument_the_declaration_named() {
 
 /// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. [`choices_declared`] names only `element_number` of
 /// `click_element` as taking a choice, as every declaration of it named before a processor's own
-/// pick was split out into `chosen_number`. A call naming the choice as `chosen_number_ref`, the
-/// only form `click_element`'s own schema now offers a processor for its own pick, still resolves
-/// against this declaration: the server hears the choice filled into `chosen_number`, and the
-/// person is shown it was a processor's pick, as a declaration naming `chosen_number` itself would
-/// leave it. The regression this rejects: upgrading the binaries alone, without the person
-/// declaring the server again, would leave `chosen_number_ref` unanswered by a declaration that
-/// only ever named `element_number`, and the call would reach the server unresolved or be refused.
+/// pick was split out into `chosen_number`. The server here already lists `chosen_number` too
+/// ([`choosing_tools_with_chosen_number`]), as one upgraded past the split. A call naming the
+/// choice as `chosen_number_ref`, the only form `click_element`'s own schema now offers a
+/// processor's own pick, still resolves against this declaration: the server hears the choice
+/// filled into `chosen_number`, and the person is shown it was a processor's pick, as a
+/// declaration naming `chosen_number` itself would leave it. The regression this rejects:
+/// upgrading the binaries alone, without the person declaring the server again, would leave
+/// `chosen_number_ref` unanswered by a declaration that only ever named `element_number`, and the
+/// call would reach the server unresolved or be refused.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn an_old_declarations_element_number_choice_still_fills_chosen_number_ref() {
-    let ran = choosing_turn(
+    let ran = choosing_turn_listing(
+        choosing_tools_with_chosen_number(),
         "legacy-chosen-number",
         "3",
         choosing_replies(&[(
@@ -3156,6 +3185,53 @@ fn an_old_declarations_element_number_choice_still_fills_chosen_number_ref() {
             .iter()
             .any(|(name, shown)| name == "chosen_number" && shown.starts_with("3 ")),
         "{:?}",
+        clicked.arguments
+    );
+}
+
+/// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. The counterpart of
+/// [`an_old_declarations_element_number_choice_still_fills_chosen_number_ref`]: the server here is
+/// [`choosing_tools`] as it lists before the split, with no `chosen_number` for a choice to
+/// resolve to. A call naming the choice as `chosen_number_ref` is sent as the words written and
+/// not filled, as an undeclared tool's reference is: the upgrade
+/// [`an_old_declarations_element_number_choice_still_fills_chosen_number_ref`] proves does not
+/// apply where the live schema has nowhere for the argument it would resolve to. The regression
+/// this rejects: offering a reference the server's own schema cannot answer, which a server not
+/// yet upgraded past the split would refuse or misread.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled() {
+    let ran = choosing_turn(
+        "legacy-chosen-number-refused",
+        "3",
+        choosing_replies(&[(
+            "click_element",
+            json!({"url": CART, "chosen_number_ref": "ref:3"}),
+        )]),
+        approving(),
+        &mut Conversation::new(),
+    );
+
+    assert_eq!(
+        ran.heard,
+        [
+            ("list_page_elements".to_string(), json!({"url": CART})),
+            (
+                "click_element".to_string(),
+                json!({"url": CART, "chosen_number_ref": "ref:3"})
+            ),
+        ],
+        "the server was sent a number resolved from a choice the live schema has nowhere for"
+    );
+
+    let [_, clicked] = ran.asked.calls.as_slice() else {
+        panic!("{} calls were put to the person", ran.asked.calls.len());
+    };
+    assert!(
+        clicked
+            .arguments
+            .contains(&("chosen_number_ref".to_string(), "\"ref:3\"".to_string())),
+        "the question did not show the reference as written: {:?}",
         clicked.arguments
     );
 }

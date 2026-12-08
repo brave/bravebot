@@ -541,18 +541,18 @@ test("chosen_number resolves the element element_number would, and marks the win
   const text = await list(chrome);
 
   const cases = [
-    ["click_element", { url: SHOP }, numberOf(text, "button", "Pay now")],
-    ["type_text", { url: SHOP, text: "Ada" }, numberOf(text, "textbox", "Name")],
-    ["select_option", { url: SHOP, option: "Large" }, numberOf(text, "combobox", "Size")],
+    ["click_element", { url: SHOP }, numberOf(text, "button", "Pay now"), "clicked"],
+    ["type_text", { url: SHOP, text: "Ada" }, numberOf(text, "textbox", "Name"), "typed"],
+    ["select_option", { url: SHOP, option: "Large" }, numberOf(text, "combobox", "Size"), "selected"],
   ];
-  for (const [tool, arguments_, number] of cases) {
+  for (const [tool, arguments_, number, status] of cases) {
     const chosen = await call(chrome, tool, { ...arguments_, chosen_number: number });
-    assert.equal(chosen.result?.status !== undefined, true, `${tool}: ${JSON.stringify(chosen)}`);
+    assert.equal(chosen.result?.status, status, `${tool}: ${JSON.stringify(chosen)}`);
     assert.deepEqual(asked.at(-1).description.number, number, tool);
     assert.equal(asked.at(-1).description.chosen, true, tool);
 
     const given = await call(chrome, tool, { ...arguments_, element_number: number });
-    assert.equal(given.result?.status !== undefined, true, `${tool}: ${JSON.stringify(given)}`);
+    assert.equal(given.result?.status, status, `${tool}: ${JSON.stringify(given)}`);
     assert.deepEqual(asked.at(-1).description.number, number, tool);
     assert.equal("chosen" in asked.at(-1).description, false, tool);
   }

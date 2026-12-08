@@ -1496,6 +1496,11 @@ fn shadows_a_choice(tool: &Drawn, argument: &str) -> bool {
     tool.arguments.iter().any(|own| own.name == key)
 }
 
+/// Whether the server lists the tool `tool` with an argument named `argument`.
+fn declares(tool: &Drawn, argument: &str) -> bool {
+    tool.arguments.iter().any(|own| own.name == argument)
+}
+
 /// A tool whose choice argument the browser's `brave-input` server declared as `element_number`
 /// before the processor's own pick was split into an argument of its own, `chosen_number`
 /// (BROWSER-29, ROUTE-10). `element_number` stays the argument for a number the person gave.
@@ -1530,6 +1535,10 @@ const LEGACY_CHOICE_ARGUMENTS: &[(&str, &str, &str, &str)] = &[
 /// name the server's own choice is read under does, so the person is not asked to declare the
 /// server again over a rename (SERVERS-22's digest is unaffected, since this reads `declared`
 /// rather than writing it).
+///
+/// The caller still requires the live schema to list the new name before using what this returns:
+/// a server not yet upgraded to `chosen_number` has nowhere for the reference this would offer to
+/// resolve to, and keeps naming only the one its declaration gives.
 fn legacy_choosable(
     alias: &str,
     tool: &str,
@@ -2170,8 +2179,8 @@ impl Offer {
     /// The arguments of the tool `tool` of the server `alias` that are offered as a choice: those
     /// its declaration names, less those the server lists an argument `<argument>_ref` for itself
     /// (SERVERS-22), plus the one [`legacy_choosable`] reads a declaration naming an earlier
-    /// version's argument as also naming now. That argument is the server's, and a call that
-    /// gives it is sent as written.
+    /// version's argument as also naming now, where the live schema already lists that argument
+    /// too. That argument is the server's, and a call that gives it is sent as written.
     fn choosable(&self, alias: &str, tool: &str) -> Vec<&str> {
         let Some(offered) = self
             .tools
@@ -2187,6 +2196,7 @@ impl Offer {
             .collect();
         if let Some(upgraded) = legacy_choosable(alias, tool, declared)
             && !names.contains(&upgraded)
+            && declares(&offered.drawn, upgraded)
             && !shadows_a_choice(&offered.drawn, upgraded)
         {
             names.push(upgraded);
