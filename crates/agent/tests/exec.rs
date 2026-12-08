@@ -792,6 +792,7 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    assert!(job.ended(), "the job did not end within 5 s");
     for (whose, printed) in [("the foreground", ran.stdout), ("a job", job.printed())] {
         assert_eq!(
             value_of(&printed, "BRAVEBOT_ONLY_THE_CALLERS"),
