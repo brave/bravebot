@@ -1496,6 +1496,53 @@ fn shadows_a_choice(tool: &Drawn, argument: &str) -> bool {
     tool.arguments.iter().any(|own| own.name == key)
 }
 
+/// A tool whose choice argument the browser's `brave-input` server declared as `element_number`
+/// before the processor's own pick was split into an argument of its own, `chosen_number`
+/// (BROWSER-29, ROUTE-10). `element_number` stays the argument for a number the person gave.
+const LEGACY_CHOICE_ARGUMENTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "brave-input",
+        "click_element",
+        "element_number",
+        "chosen_number",
+    ),
+    (
+        "brave-input",
+        "type_text",
+        "element_number",
+        "chosen_number",
+    ),
+    (
+        "brave-input",
+        "select_option",
+        "element_number",
+        "chosen_number",
+    ),
+];
+
+/// The argument [`LEGACY_CHOICE_ARGUMENTS`] reads `declared` of `tool` of `alias` as also naming a
+/// choice for, where `declared` already names the argument an earlier version of that server used
+/// for the same thing.
+///
+/// A declaration naming `element_number` was approved before the split, for a server that then had
+/// no `chosen_number` to name. Reading it as naming `chosen_number` too keeps a call filled from
+/// the choice that approval was for: nothing about what was approved changes; only which argument
+/// name the server's own choice is read under does, so the person is not asked to declare the
+/// server again over a rename (SERVERS-22's digest is unaffected, since this reads `declared`
+/// rather than writing it).
+fn legacy_choosable(
+    alias: &str,
+    tool: &str,
+    declared: Option<&BTreeSet<String>>,
+) -> Option<&'static str> {
+    LEGACY_CHOICE_ARGUMENTS
+        .iter()
+        .find(|(a, t, old, _)| {
+            *a == alias && *t == tool && declared.is_some_and(|set| set.contains(*old))
+        })
+        .map(|(.., new)| *new)
+}
+
 /// The arguments of `tool` that are offered as a choice, from the `declared` ones: those the
 /// server's list does not already give an argument `<argument>_ref` for.
 fn choosable<'a>(declared: Option<&'a BTreeSet<String>>, tool: &Drawn) -> Vec<&'a String> {
@@ -1953,10 +2000,7 @@ impl Offer {
                 // An argument the declaration says takes a choice is offered a second way to be
                 // given, beside the first, and neither is required: the planner gives one of the
                 // two (MCP-14). Not where the server lists an argument of that second name itself.
-                let choosing = choosable(
-                    self.choice_arguments(&tool.alias, &tool.drawn.name),
-                    &tool.drawn,
-                );
+                let choosing = self.choosable(&tool.alias, &tool.drawn.name);
                 for argument in &choosing {
                     properties.insert(
                         choice_key(argument),
@@ -1990,7 +2034,7 @@ impl Offer {
                     .arguments
                     .iter()
                     .filter(|argument| argument.required)
-                    .filter(|argument| !choosing.contains(&&argument.name))
+                    .filter(|argument| !choosing.contains(&argument.name.as_str()))
                     .map(|argument| argument.name.as_str())
                     .collect();
                 Tool::function(
@@ -2125,8 +2169,10 @@ impl Offer {
 
     /// The arguments of the tool `tool` of the server `alias` that are offered as a choice: those
     /// its declaration names, less those the server lists an argument `<argument>_ref` for itself
-    /// (SERVERS-22). That argument is the server's, and a call that gives it is sent as written.
-    fn choosable(&self, alias: &str, tool: &str) -> Vec<&String> {
+    /// (SERVERS-22), plus the one [`legacy_choosable`] reads a declaration naming an earlier
+    /// version's argument as also naming now. That argument is the server's, and a call that
+    /// gives it is sent as written.
+    fn choosable(&self, alias: &str, tool: &str) -> Vec<&str> {
         let Some(offered) = self
             .tools
             .iter()
@@ -2134,7 +2180,18 @@ impl Offer {
         else {
             return Vec::new();
         };
-        choosable(self.choice_arguments(alias, tool), &offered.drawn)
+        let declared = self.choice_arguments(alias, tool);
+        let mut names: Vec<&str> = choosable(declared, &offered.drawn)
+            .into_iter()
+            .map(String::as_str)
+            .collect();
+        if let Some(upgraded) = legacy_choosable(alias, tool, declared)
+            && !names.contains(&upgraded)
+            && !shadows_a_choice(&offered.drawn, upgraded)
+        {
+            names.push(upgraded);
+        }
+        names
     }
 
     /// The tool offered under this wire name, as its alias and its word.
@@ -2296,7 +2353,7 @@ fn fill_from_a_choice<'a, S: Sink>(
     pairs: &Map<String, Value>,
     slots: Option<&'a mut SlotStore>,
 ) -> Result<Option<Filling<'a>>, String> {
-    let named: Vec<&String> = offer
+    let named: Vec<&str> = offer
         .choosable(alias, tool)
         .into_iter()
         .filter(|argument| pairs.contains_key(&choice_key(argument)))
@@ -2317,7 +2374,7 @@ fn fill_from_a_choice<'a, S: Sink>(
             "refused: {alias}:{tool} names a choice in {key}, and a plan holds no choice"
         ));
     };
-    if pairs.contains_key(argument.as_str()) {
+    if pairs.contains_key(argument) {
         return Err(format!(
             "error: {alias}:{tool} was given both {argument} and {key}: give one of the two"
         ));

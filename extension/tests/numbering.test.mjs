@@ -523,23 +523,39 @@ test("the window is told the number of the element and which of the displayed el
 
 // ROUTE-10, BROWSER-29: a processor's choice fills chosen_number in place of
 // element_number, and the window is told so, so the person knows which kind of
-// number they are allowing.
-test("chosen_number resolves the element element_number would, and marks the window that a processor chose it, which element_number does not", async () => {
-  const fake = shop([button("pay", "Pay now"), button("later", "Pay later")]);
+// number they are allowing. All three tools that take a number resolve either
+// form the same way and mark the window the same way: this is not a property
+// of click_element alone.
+test("chosen_number resolves the element element_number would, and marks the window that a processor chose it, which element_number does not, for each of the three tools that take a number", async () => {
+  const fake = shop([
+    button("pay", "Pay now"),
+    button("later", "Pay later"),
+    el("input", { id: "who", type: "text", "aria-label": "Name" }),
+    el("select", { id: "size", "aria-label": "Size" }, [
+      el("option", {}, ["Small"]),
+      el("option", {}, ["Large"]),
+    ]),
+  ]);
   const chrome = browser({ fakes: { 1: fake } });
   const asked = window();
   const text = await list(chrome);
-  const number = numberOf(text, "button", "Pay now");
 
-  const chosen = await call(chrome, "click_element", { url: SHOP, chosen_number: number });
-  assert.equal(chosen.result.status, "clicked");
-  assert.deepEqual(asked.at(-1).description.number, number);
-  assert.equal(asked.at(-1).description.chosen, true);
+  const cases = [
+    ["click_element", { url: SHOP }, numberOf(text, "button", "Pay now")],
+    ["type_text", { url: SHOP, text: "Ada" }, numberOf(text, "textbox", "Name")],
+    ["select_option", { url: SHOP, option: "Large" }, numberOf(text, "combobox", "Size")],
+  ];
+  for (const [tool, arguments_, number] of cases) {
+    const chosen = await call(chrome, tool, { ...arguments_, chosen_number: number });
+    assert.equal(chosen.result?.status !== undefined, true, `${tool}: ${JSON.stringify(chosen)}`);
+    assert.deepEqual(asked.at(-1).description.number, number, tool);
+    assert.equal(asked.at(-1).description.chosen, true, tool);
 
-  const given = await call(chrome, "click_element", { url: SHOP, element_number: number });
-  assert.equal(given.result.status, "clicked");
-  assert.deepEqual(asked.at(-1).description.number, number);
-  assert.equal("chosen" in asked.at(-1).description, false);
+    const given = await call(chrome, tool, { ...arguments_, element_number: number });
+    assert.equal(given.result?.status !== undefined, true, `${tool}: ${JSON.stringify(given)}`);
+    assert.deepEqual(asked.at(-1).description.number, number, tool);
+    assert.equal("chosen" in asked.at(-1).description, false, tool);
+  }
 });
 
 test("chosen_number is given instead of a role and a name, instead of element_number, and not with either", async () => {

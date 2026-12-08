@@ -155,6 +155,7 @@ test("when the box that holds what the dialog says scrolls, Accept is not availa
   assert.equal(page.element("accept").disabled, false);
   assert.equal(plain(page, "status"), "");
   await page.click("accept");
+  assert.equal(question.done, true, "the click after the box was read left the question unanswered");
   await question.promise;
   assert.equal(question.error, undefined);
   assert.equal(question.value.accept, true);

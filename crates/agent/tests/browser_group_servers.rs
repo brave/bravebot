@@ -3035,14 +3035,24 @@ fn a_choice_fills_only_the_argument_the_declaration_named() {
     };
     // Every tool is also offered `read`, which this process takes off the call before it reaches
     // the server (the turn is offered `vet_content`). No tool is offered a reference or a choice
-    // beyond the two the declaration named.
+    // beyond the two the declaration named, plus `chosen_number_ref`: this declaration names only
+    // `element_number`, as every declaration of `click_element` and `type_text` did before a
+    // processor's own pick was split into `chosen_number`, and `brave-input`'s is still read as
+    // naming that one too (BROWSER-29, ROUTE-10).
     assert_eq!(
         properties("click_element"),
-        ["element_number", "element_number_ref", "read", "url"]
+        [
+            "chosen_number_ref",
+            "element_number",
+            "element_number_ref",
+            "read",
+            "url"
+        ]
     );
     assert_eq!(
         properties("type_text"),
         [
+            "chosen_number_ref",
             "element_number",
             "element_number_ref",
             "read",
@@ -3084,6 +3094,66 @@ fn a_choice_fills_only_the_argument_the_declaration_named() {
             .arguments
             .iter()
             .any(|(name, shown)| name == "element_number" && shown.starts_with("3 ")),
+        "{:?}",
+        clicked.arguments
+    );
+}
+
+/// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. [`choices_declared`] names only `element_number` of
+/// `click_element` as taking a choice, as every declaration of it named before a processor's own
+/// pick was split out into `chosen_number`. A call naming the choice as `chosen_number_ref`, the
+/// only form `click_element`'s own schema now offers a processor for its own pick, still resolves
+/// against this declaration: the server hears the choice filled into `chosen_number`, and the
+/// person is shown it was a processor's pick, as a declaration naming `chosen_number` itself would
+/// leave it. The regression this rejects: upgrading the binaries alone, without the person
+/// declaring the server again, would leave `chosen_number_ref` unanswered by a declaration that
+/// only ever named `element_number`, and the call would reach the server unresolved or be refused.
+#[test]
+fn an_old_declarations_element_number_choice_still_fills_chosen_number_ref() {
+    let ran = choosing_turn(
+        "legacy-chosen-number",
+        "3",
+        choosing_replies(&[(
+            "click_element",
+            json!({"url": CART, "chosen_number_ref": "ref:3"}),
+        )]),
+        approving(),
+        &mut Conversation::new(),
+    );
+
+    assert_eq!(
+        ran.heard,
+        [
+            ("list_page_elements".to_string(), json!({"url": CART})),
+            (
+                "click_element".to_string(),
+                json!({"url": CART, "chosen_number": 3})
+            ),
+        ],
+        "the server was not sent the choice as the integer of chosen_number"
+    );
+    assert!(
+        ran.heard[1].1["chosen_number"].is_u64(),
+        "{}",
+        ran.heard[1].1
+    );
+
+    let [_, clicked] = ran.asked.calls.as_slice() else {
+        panic!("{} calls were put to the person", ran.asked.calls.len());
+    };
+    assert!(
+        clicked
+            .arguments
+            .iter()
+            .all(|(name, _)| name != "chosen_number_ref"),
+        "the question showed the reference and not the number: {:?}",
+        clicked.arguments
+    );
+    assert!(
+        clicked
+            .arguments
+            .iter()
+            .any(|(name, shown)| name == "chosen_number" && shown.starts_with("3 ")),
         "{:?}",
         clicked.arguments
     );
