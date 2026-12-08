@@ -309,7 +309,7 @@ def reviewers_of(number):
     GitHub lists reviews oldest first. A comment-only or pending review does not lift a request for changes, so
     only an approval or a dismissal after the request does. A login that is not plain letters, digits and
     hyphens, such as a `[bot]` account, and a deleted account, which has no login, are left out. With none
-    left, DEFAULT_REVIEWER."""
+    left, DEFAULT_REVIEWER, unless that is the author, who cannot be asked: then no one."""
     view = json.loads(run("gh", "pr", "view", str(number), "--repo", BASE_REPO, "--json", "author,reviews").stdout)
     author = (view.get("author") or {}).get("login")
     latest = {}
@@ -319,12 +319,17 @@ def reviewers_of(number):
             latest.pop(login, None)
             latest[login] = one["state"]
     found = [login for login, state in latest.items() if state == "CHANGES_REQUESTED"]
-    return found or [DEFAULT_REVIEWER]
+    if found:
+        return found
+    return [] if DEFAULT_REVIEWER == author else [DEFAULT_REVIEWER]
 
 
 def review(pr):
     failed = 0
-    for reviewer in reviewers_of(pr.number):
+    reviewers = reviewers_of(pr.number)
+    if not reviewers:
+        print(f"no account to ask for a review on {pr.url}: the only one left is its author")
+    for reviewer in reviewers:
         done = run(
             "gh", "api", "--method", "POST",
             f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",

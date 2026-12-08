@@ -231,7 +231,8 @@ of its commits unsigned than it has now.
    `... reply <pr> --thread <id> --body-file <file>` answers under that thread, and
    `... reply <pr> --body-file <file>` comments on the pull request, for a review that has no thread.
    Then `... review <pr>` asks each account whose latest review asks for changes, except the pull
-   request's author, to review the new head again (`netzenbot-reviewer` where none does), since a
+   request's author, to review the new head again (`netzenbot-reviewer` where none does, unless it
+   is the author, when no one is asked), since a
    review already given covers the old head. An approval, a dismissal or a comment-only review does
    not make an account one to ask, and a comment after a request for changes does not lift it. It
    asks each account in a request of its own, prints one line for each, and exits 1

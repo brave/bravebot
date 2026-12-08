@@ -739,6 +739,14 @@ def test_review_does_not_ask_the_author_a_bot_a_deleted_account_or_a_pending_rev
     assert code == 0 and asked == ["reviewers[]=netzenbot-reviewer-2"], (asked, out)
 
 
+def test_review_never_asks_the_author_even_when_the_author_is_the_default_reviewer():
+    for reviews in ([], [submitted("ann", "APPROVED")], [submitted("netzenbot-reviewer", "CHANGES_REQUESTED")]):
+        view = {"author": {"login": "netzenbot-reviewer"}, "reviews": reviews}
+        code, out, asked, calls = review_with(view)
+        assert code == 0 and asked == [] and calls == [], (reviews, asked, out)
+        assert "no account to ask" in out, out
+
+
 def test_a_reviewer_github_refuses_does_not_stop_the_others_and_fails_the_step():
     view = {
         "author": {"login": "ann"},
