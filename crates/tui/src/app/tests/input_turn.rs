@@ -1852,3 +1852,78 @@ fn the_enhance_chord_does_nothing_while_a_turn_runs() {
     );
     assert_eq!(session.input(), "second", "the moved chord was typed");
 }
+
+/// SERVERS-28, E10: a server's form put to the person during a turn is drawn and answered, and the
+/// answer goes to the worker and nowhere else. The session's memory of answers is not written, so
+/// the same form is asked again, and no row of the transcript says what was typed: a secret typed
+/// for one server stays out of what the person scrolls back through and out of what a later
+/// question is answered from.
+///
+/// A wrong implementation puts the form through the planner's path, which stores each answer under
+/// the question's key and says what was answered on the transcript.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript() {
+    use bravebot_core::ask::{Answer, Asking, Prompt, ServerForm};
+    use std::time::Duration;
+
+    let form = Asking {
+        prompts: vec![Prompt {
+            header: "Token".into(),
+            question: "Which token?".into(),
+            rows: Vec::new(),
+            multiple: false,
+            key: "mcp elicitation secret".into(),
+        }],
+        closes_when_idle: false,
+        server: Some(ServerForm {
+            alias: "weather".into(),
+            closes_after: Duration::from_secs(300),
+            defaults: vec![None],
+            required: vec![false],
+        }),
+    };
+    let mut session = Session::new("none");
+    let memory = session.answers.clone();
+    let rows = session.transcript.len();
+    let (answer_tx, answer_rx) = std::sync::mpsc::channel();
+    let cancel = Cancel::new();
+    let mut terminal = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 60, 12)),
+        },
+    )
+    .expect("a terminal");
+    // A typed word and Enter answer the one question the form has.
+    let _held = crate::input::script::hold(
+        [KeyCode::Char('s'), KeyCode::Char('3'), KeyCode::Enter]
+            .into_iter()
+            .map(|code| TermEvent::Key(key(code))),
+    );
+    answer_in_a_turn(
+        &mut terminal,
+        &mut session,
+        &Replying {
+            cancel: &cancel,
+            answer_tx: &answer_tx,
+        },
+        crate::remote_confirm::ToMain::Ask(form),
+    );
+
+    let crate::remote_confirm::Reply::Ask(answers) = answer_rx.try_recv().expect("an answer")
+    else {
+        panic!("the worker was sent another kind of answer");
+    };
+    assert_eq!(answers.first(), Some(&Answer::Typed("s3".into())));
+    assert_eq!(
+        session.answers, memory,
+        "a server's answer was kept in the session's memory"
+    );
+    assert_eq!(
+        session.transcript.len(),
+        rows,
+        "a row was added to the transcript for a server's form"
+    );
+}

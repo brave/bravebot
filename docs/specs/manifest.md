@@ -885,6 +885,9 @@ once and not again at each step.
 - **A plan holding a call to a server asked every call stops at that step where nobody can be
   asked.** A one-shot run and the desktop application refuse the call, and the steps before it have
   run (MANIFEST-15, [SERVERS-21](mcp-servers.md#SERVERS-21)).
+- **A server's request for input during a plan run is answered `cancel` unasked.** A plan run has no
+  moment to put a form at, so the server is sent `cancel` and the person is told in a notice, and the
+  run goes on ([SERVERS-28](mcp-servers.md#SERVERS-28)).
 - **Approving a plan approves its calls to servers.** A person who approves a plan without reading
   its lines has approved every call on them. Each line gives the call's alias, tool and arguments in
   full, and a call an `ask` rule names, one carrying private data, and one to a server declared to

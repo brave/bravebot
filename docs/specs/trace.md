@@ -154,6 +154,20 @@ fixed words naming the call, `run`, `read_output` or `vet_content`, and the refe
 says the slot holds 0 bytes, so no check was made and nothing was released. The size is the one the
 slot states for its reference.
 
+A request for input an MCP server makes while a call waits ([SERVERS-28](mcp-servers.md#SERVERS-28))
+is recorded as a pass under `elicitation`, naming the alias the person gave the server. Where the
+form was put to the person, the entry says so and gives the number of fields. Where nobody was
+asked and the server was answered `cancel`, the entry says so, gives the number of fields when the
+request was a form, and gives one of six fixed reasons: every check is bypassed, the run has nobody
+to put it to, a delegate is not asked, a plan run has no moment to put it at, the run holds no
+grant to call the server, or the request is not a form. It is a pass and not a refusal, since no
+person said no. The entry holds no message, title, description, default, choice or answer, and the
+server's own words are never written ([TRACE-2](#TRACE-2)).
+
+`verified-by: bravebot_core::policy::a_servers_request_for_input_is_recorded_as_its_field_count_and_a_fixed_reason`
+`verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
+`verified-by: bravebot_agent::mcp::a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose`
+
 **Why.** A trail that logged only what happened would not answer "why did it not do the thing I
 asked", which is most of what anyone asks it.
 

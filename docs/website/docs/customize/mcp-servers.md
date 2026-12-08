@@ -576,6 +576,30 @@ the field that changed. The desktop application's connector page keeps the pairs
 connector. `bravebot-browser install --groups input` prints the declaration of the browser's `input`
 group with a pair for each of its tools that takes the number of an element.
 
+### When a server asks you a question
+
+A local program server you approved may need something only you know while a call is running, such as
+which account to use. It then asks, and the terminal shows a form: one question for each field the
+server asked for, then a last question that sends your answers or declines. A required field is
+marked, a default is filled in, and a field's description is shown.
+
+The server's message, titles, descriptions, defaults and choices are the server's words, so they are
+drawn behind the same `┃` margin as everything else a server says. What you type goes to that server
+alone and nothing you type goes to the model. It is not kept, so the same form is asked again each
+time, and it is not in the transcript.
+
+- Esc, Ctrl-C or the end of the input cancels the form, and nothing half-filled is sent.
+- The decline row on the last question tells the server no. The send row sends your answers.
+- The form closes after 5 minutes and the server is told cancel. The call goes on, and the time you
+  took does not count against the call's time limit.
+
+The server is answered cancel without asking you, and a notice says why, when
+`--dangerously-skip-permissions` is on, when a delegate or a plan-first run called the server, when
+there is no terminal (a one-shot run, `--input-format lines` or JSON), in the desktop application and
+an editor over ACP for now, and when the request is not a plain form of text, number, yes or no, and
+choice fields (at most 16 fields). Only a local program server can ask. A server reached with
+`--http` and one in an OpenShell sandbox cannot.
+
 ### When a call fails
 
 A tool that ran and reported its own failure is handled like any other result: you see what the

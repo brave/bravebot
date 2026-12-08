@@ -108,8 +108,19 @@ The seventh is the same shape: `bravebot_filetype::looks_binary` and `decode_tex
 `declassify`, so a second sniff or decoding of untrusted bytes elsewhere is found by reading the
 diff. The eighth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
 `declassify`, the `Labelled::new` sites it labels with are counted, and a second comparison of a
-server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. What the driver
-does with the sorted result is to mint a reference for each part and tell the planner how many
+server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. It also holds the
+read of an `elicitation/create` request's schema (`ElicitationRequest::from_line` in the same
+file), which compares each property's `type` with `string`, `number`, `integer` and `boolean` and
+looks for `enum` or `oneOf`, to decide whether the request is a form; it reads no title,
+description, default, label or message in a condition, and the driver receives the words only as
+untrusted values for a display gate. The same read also compares the `mode` with `form`, the schema's
+`type` with `object`, the number of properties and of options with 16, each property's name with the
+names in `required` (to mark the field required), the length of `enumNames` with that of `enum`, and
+the JSON type of a `const`, a `default`, a `title` and a `description`. In `bravebot-agent` the driver
+matches on `FieldKind`, `FieldDefault` and the `required` flag of the result, which are an
+enumeration the crate chose and a flag, and compares no text. A comparison of a title, a description, a
+default, an option's label or the message, in either crate, is a violation of shape 1.
+What the driver does with the sorted result is to mint a reference for each part and tell the planner how many
 parts were left out, so a new branch in `bravebot-agent` on a picture's bytes, or on anything but
 the count and the type from the list, is a violation of shape 1.
 The crate also sorts how a call ended from what the server wrote. `isError`, an error reply, a

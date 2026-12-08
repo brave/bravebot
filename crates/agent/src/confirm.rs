@@ -2804,6 +2804,20 @@ pub trait Confirmer {
         false
     }
 
+    /// Whether a request for input an MCP server made while a call waits is put to a person through
+    /// [`Confirmer::ask_user`] (SERVERS-28), and where it is not, why not.
+    ///
+    /// Not a question, and no method here asks one for the server: the form is put through
+    /// `ask_user`, which every front end that can ask already draws, so this adds no moment to
+    /// implement. The default is `Err(Headless)`, so a confirmer written without a thought for
+    /// servers that ask answers `cancel` for them and nobody is asked: a front end opts in by
+    /// returning `Ok`, and only one that draws the form and reads the answer may. A mode that answers
+    /// no question about information answers `Err(Bypass)` here, whatever the confirmer behind it
+    /// says (MODE-7). Read each time a server asks, and never from anything a server wrote.
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        Err(bravebot_core::policy::NobodyToAsk::Headless)
+    }
+
     /// Ask whether a hook a plugin carries may fire, naming the plugin, the moment and the argv
     /// (PLUGIN-7). Implementations must refuse when they cannot ask.
     ///
@@ -3978,6 +3992,10 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
 
     fn can_ask_about_a_hook(&self) -> bool {
         self.inner.can_ask_about_a_hook()
+    }
+
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        self.inner.can_put_a_server_question()
     }
 
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {

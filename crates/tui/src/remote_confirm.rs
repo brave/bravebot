@@ -372,6 +372,15 @@ impl Confirmer for RemoteConfirmer {
         }
     }
 
+    /// The main thread draws the form, but only where stdin and stdout are both a terminal
+    /// (SERVERS-28).
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        crate::confirm::a_terminal_is_there(
+            std::io::IsTerminal::is_terminal(&std::io::stdin()),
+            std::io::IsTerminal::is_terminal(&std::io::stdout()),
+        )
+    }
+
     /// Whatever is waiting, without waiting for anything to arrive. Nothing there is the ordinary
     /// answer and not a failure: a turn must never be held up by this.
     fn interjection(&mut self) -> Option<String> {

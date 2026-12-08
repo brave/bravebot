@@ -25,8 +25,10 @@ use bravebot_config::mcp::{
     Standing,
 };
 use bravebot_config::{Managed, Refusal, Rule};
+use bravebot_core::ask;
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
 use bravebot_core::event::{RecordingSink, Sink};
+use bravebot_core::policy::NobodyToAsk;
 use bravebot_core::policy::{McpStanding, Policy};
 use bravebot_core::slot::{SlotId, SlotStore};
 use bravebot_core::value::Labelled;
@@ -34,13 +36,20 @@ use bravebot_core::vetting::{Endorsed, Verdict, VettingSpec};
 use bravebot_i18n::t;
 use bravebot_mcp::protocol::{WIRE_PREFIX, WIRE_SEPARATOR, choice_key, with_choice};
 use bravebot_mcp::{
+    Answer as Typed, ElicitationHandler, ElicitationReply, ElicitationRequest, FieldDefault,
+    FieldKind,
+};
+use bravebot_mcp::{
     HttpServer, Listing, McpError, McpResult, PromptListing, StdioServer, ToolOutput, wire_name,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// How a started server is reached.
 pub enum Connection {
@@ -1324,10 +1333,11 @@ impl Session {
             .ok_or_else(|| McpError::Transport(format!("no server {alias} was reached")))
     }
 
-    pub(crate) fn call<S: Sink>(
+    pub(crate) fn call<S: Sink, C: Confirmer>(
         &self,
         policy: &mut Policy<'_, S>,
         egress: &bravebot_net::Egress,
+        asking: (&mut C, Caller, &RefCell<Vec<Told>>),
         alias: &str,
         tool: &str,
         arguments: Value,
@@ -1339,7 +1349,20 @@ impl Session {
             )));
         }
         match &mut *held(&server.connection) {
-            Connection::Stdio(server) => server.call_tool(policy, tool, arguments),
+            Connection::Stdio(server) => {
+                // What the server asks the person while this call waits is put through the
+                // confirmer of the run that made the call, on this server's own pipe, and answered
+                // `cancel` where that run cannot ask (SERVERS-28).
+                let (confirmer, caller, told) = asking;
+                let mut putting = Putting {
+                    confirmer,
+                    alias,
+                    caller,
+                    limit: server.elicitation_limit(),
+                    told,
+                };
+                server.call_tool_asking(policy, tool, arguments, Some(&mut putting))
+            }
             Connection::Http(server) => server.call_tool(policy, egress, tool, arguments),
         }
     }
@@ -1892,7 +1915,7 @@ pub(crate) fn fetch_prompt<S: Sink, C: Confirmer, R: Reporter>(
         confirmer,
         reporter,
         alias,
-        |policy| session.prompt(policy, egress, alias, name, arguments),
+        |policy, _| session.prompt(policy, egress, alias, name, arguments),
     );
     match answered {
         Ok(text) => Fetched::Text(text),
@@ -1915,12 +1938,12 @@ fn following_a_move<S: Sink, C: Confirmer, R: Reporter, T>(
     confirmer: &mut C,
     reporter: &mut R,
     alias: &str,
-    ask: impl Fn(&mut Policy<'_, S>) -> McpResult<T>,
+    ask: impl Fn(&mut Policy<'_, S>, &mut C) -> McpResult<T>,
 ) -> McpResult<T> {
-    match ask(policy) {
+    match ask(policy, confirmer) {
         Err(McpError::Denied(denial)) => match policy.take_server_hop() {
             Some(hop) if session.moved(policy, egress, confirmer, reporter, alias, &hop) => {
-                let again = ask(policy);
+                let again = ask(policy, confirmer);
                 if matches!(again, Err(McpError::Denied(_))) && policy.take_server_hop().is_some() {
                     reporter.notice(t!(mcp_move_again, alias = alias));
                 }
@@ -1930,6 +1953,255 @@ fn following_a_move<S: Sink, C: Confirmer, R: Reporter, T>(
         },
         other => other,
     }
+}
+
+/// Who makes a call a server may ask the person during (SERVERS-28).
+///
+/// Fixed by the driver from what it knows about the run that calls, never from the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// A turn the person may be asked in, unless the confirmer behind it cannot ask.
+    Turn,
+    /// A turn whose mode is bypass, which answers no request for information (MODE-7).
+    Bypassing,
+    /// A delegate, whose task came from a planner and not from the person.
+    Delegate,
+    /// A manifest plan run, which has no moment to put a form at.
+    Plan,
+}
+
+/// What a call left to say to the person about what a server asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// The request was answered `cancel` and nobody was asked, for this reason.
+    Unasked(NobodyToAsk),
+    /// The form was put and nobody answered in the time the server is allowed to wait.
+    TimedOut,
+}
+
+impl Told {
+    /// The notice for it, in this process's own words and the alias the person gave the server.
+    pub(crate) fn sentence(self, alias: &str) -> String {
+        match self {
+            Self::TimedOut => t!(mcp_elicit_timed_out, alias = alias),
+            Self::Unasked(why) => {
+                let reason = match why {
+                    NobodyToAsk::Bypass => t!(mcp_elicit_why_bypass).to_string(),
+                    NobodyToAsk::Headless => t!(mcp_elicit_why_headless).to_string(),
+                    NobodyToAsk::Delegate => t!(mcp_elicit_why_delegate).to_string(),
+                    NobodyToAsk::Plan => t!(mcp_elicit_why_plan).to_string(),
+                    NobodyToAsk::NoGrant => t!(mcp_elicit_why_no_grant).to_string(),
+                    NobodyToAsk::NotAForm => t!(mcp_elicit_why_not_a_form).to_string(),
+                };
+                t!(mcp_elicit_unasked, alias = alias, reason = reason)
+            }
+        }
+    }
+}
+
+/// Puts what a server asks the person while a call waits, through the confirmer of the run that
+/// made the call (SERVERS-28).
+///
+/// The form goes through [`Confirmer::ask_user`], which every front end that can ask draws, and the
+/// answer goes back only on the pipe of the server that asked: the transport calls this for the
+/// request it just read from that server and writes what it returns to that same server. Nothing a
+/// person typed reaches the planner, the transcript or the trail: the call's own result is the
+/// server's reply to the call, which no answer here touches (SERVERS-28).
+struct Putting<'a, C: Confirmer> {
+    confirmer: &'a mut C,
+    alias: &'a str,
+    caller: Caller,
+    /// How long the form may stay unanswered, which the front end closes it on.
+    limit: Duration,
+    told: &'a RefCell<Vec<Told>>,
+}
+
+impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
+    fn elicit(
+        &mut self,
+        policy: &mut Policy<'_, S>,
+        request: ElicitationRequest,
+    ) -> ElicitationReply {
+        let fields = request.field_count();
+        let nobody = match self.caller {
+            Caller::Delegate => Some(NobodyToAsk::Delegate),
+            Caller::Plan => Some(NobodyToAsk::Plan),
+            Caller::Bypassing => Some(NobodyToAsk::Bypass),
+            Caller::Turn => self.confirmer.can_put_a_server_question().err(),
+        }
+        .or_else(|| {
+            // A grant withdrawn while the call waited is read here, so a server this run may no
+            // longer call is not asked for anything either (SERVERS-9).
+            let held = policy.holds_capability(Capability::McpCall(ServerAlias::new(self.alias)));
+            (!held).then_some(NobodyToAsk::NoGrant)
+        });
+        if let Some(why) = nobody {
+            policy.record_elicitation_unasked(self.alias, Some(fields), why);
+            self.told.borrow_mut().push(Told::Unasked(why));
+            return ElicitationReply::Cancel;
+        }
+        policy.record_elicitation_put(self.alias, fields);
+        let asking = form(policy, &request, self.alias, self.limit);
+        let answers = self.confirmer.ask_user(&asking);
+        if answers
+            .iter()
+            .any(|answer| matches!(answer, ask::Answer::TimedOut))
+        {
+            self.told.borrow_mut().push(Told::TimedOut);
+        }
+        reply_for(&request, &answers)
+    }
+}
+
+/// What a form is drawn as: one question for each field, and a last one that sends the answers or
+/// declines. The last is how a decline is told from a dismissal through [`Confirmer::ask_user`]: a
+/// dismissed form leaves it unanswered, and an unanswered form is a `cancel` (PROMPT-7).
+///
+/// Every word of the server's is released here for the person's screen through the display gate and
+/// goes nowhere else. Each question has a key nothing else has had, so no interface answers one
+/// from memory.
+fn form<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    request: &ElicitationRequest,
+    alias: &str,
+    limit: Duration,
+) -> ask::Asking {
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let proof = policy.authorise_display_release("what an MCP server asked the person for");
+    let message = drawn(request.message(), &proof);
+    let mut defaults: Vec<Option<String>> = request
+        .fields()
+        .iter()
+        .map(|field| match field.default() {
+            FieldDefault::None => None,
+            FieldDefault::Text(text) => Some(drawn(text, &proof)),
+            FieldDefault::Boolean(true) => Some(t!(mcp_elicit_yes).to_string()),
+            FieldDefault::Boolean(false) => Some(t!(mcp_elicit_no).to_string()),
+        })
+        .collect();
+    let mut prompts: Vec<ask::Prompt> = request
+        .fields()
+        .iter()
+        .map(|field| {
+            // Only the server's own words: the interface draws all of them behind the margin and
+            // adds the marks that are this program's (required, the default) outside it.
+            let mut question = message.clone();
+            if let Some(description) = field.description() {
+                question.push('\n');
+                question.push_str(&drawn(description, &proof));
+            }
+            let rows = match field.kind() {
+                FieldKind::OneOf => field
+                    .choices()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| ask::Row {
+                        index,
+                        label: drawn(label, &proof),
+                        detail: None,
+                    })
+                    .collect(),
+                FieldKind::Boolean => vec![
+                    ask::Row {
+                        index: 0,
+                        label: t!(mcp_elicit_yes).to_string(),
+                        detail: None,
+                    },
+                    ask::Row {
+                        index: 1,
+                        label: t!(mcp_elicit_no).to_string(),
+                        detail: None,
+                    },
+                ],
+                FieldKind::Text | FieldKind::Number { .. } => Vec::new(),
+            };
+            ask::Prompt {
+                header: drawn(field.title(), &proof),
+                question,
+                rows,
+                multiple: false,
+                key: format!("mcp elicitation {}", ASKED.fetch_add(1, Ordering::Relaxed)),
+            }
+        })
+        .collect();
+    prompts.push(ask::Prompt {
+        header: t!(mcp_elicit_send_header, alias = alias),
+        question: t!(mcp_elicit_send, alias = alias),
+        rows: vec![
+            ask::Row {
+                index: 0,
+                label: t!(mcp_elicit_send_row).to_string(),
+                detail: None,
+            },
+            ask::Row {
+                index: 1,
+                label: t!(mcp_elicit_decline_row).to_string(),
+                detail: None,
+            },
+        ],
+        multiple: false,
+        key: format!("mcp elicitation {}", ASKED.fetch_add(1, Ordering::Relaxed)),
+    });
+    defaults.push(None);
+    let mut required: Vec<bool> = request
+        .fields()
+        .iter()
+        .map(|field| field.required())
+        .collect();
+    required.push(false);
+    ask::Asking {
+        prompts,
+        closes_when_idle: false,
+        server: Some(ask::ServerForm {
+            alias: alias.to_string(),
+            closes_after: limit,
+            defaults,
+            required,
+        }),
+    }
+}
+
+/// A server's word as the person's screen shows it, released by `proof` and used nowhere else.
+fn drawn(words: &Labelled<String>, proof: &bravebot_core::policy::Declassification) -> String {
+    words.clone().declassify(proof)
+}
+
+/// What the person's answers to [`form`] come to for the server: `accept` with the values they gave
+/// when they chose to send them, `decline` when they chose that, and `cancel` for anything else,
+/// which is a form dismissed, closed on the clock, half answered or answered in a way the field
+/// does not take. Reads the kind of each answer and of each field, and no word of either.
+fn reply_for(request: &ElicitationRequest, answers: &[ask::Answer]) -> ElicitationReply {
+    let fields = request.fields();
+    let Some(ask::Answer::Chosen(sent)) = answers.get(fields.len()) else {
+        return ElicitationReply::Cancel;
+    };
+    match sent.as_slice() {
+        [0] => {}
+        [1] => return ElicitationReply::Decline,
+        _ => return ElicitationReply::Cancel,
+    }
+    let mut typed: Vec<Option<Typed>> = Vec::new();
+    for (at, field) in fields.iter().enumerate() {
+        let one = match (field.kind(), answers.get(at)) {
+            (_, None | Some(ask::Answer::Declined)) => None,
+            (FieldKind::Text, Some(ask::Answer::Typed(text))) => Some(Typed::Text(text.clone())),
+            (FieldKind::Number { .. }, Some(ask::Answer::Typed(text))) => {
+                Some(Typed::Number(text.clone()))
+            }
+            (FieldKind::Boolean, Some(ask::Answer::Chosen(chosen))) => match chosen.as_slice() {
+                [0] => Some(Typed::Boolean(true)),
+                [1] => Some(Typed::Boolean(false)),
+                _ => return ElicitationReply::Cancel,
+            },
+            (FieldKind::OneOf, Some(ask::Answer::Chosen(chosen))) => match chosen.as_slice() {
+                [choice] => Some(Typed::Choice(*choice)),
+                _ => return ElicitationReply::Cancel,
+            },
+            _ => return ElicitationReply::Cancel,
+        };
+        typed.push(one);
+    }
+    request.reply(&typed).unwrap_or(ElicitationReply::Cancel)
 }
 
 /// One tool a turn offers.
@@ -2605,6 +2877,7 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
     egress: &bravebot_net::Egress,
     confirmer: &mut C,
     reporter: &mut R,
+    caller: Caller,
     alias: &str,
     tool: &str,
     arguments: &Value,
@@ -2800,6 +3073,7 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
     };
     // A reply that pointed off the declaration is put to the person, and on a yes the call is made
     // once more, to where the server now is.
+    let told = RefCell::new(Vec::new());
     let answered = following_a_move(
         policy,
         session,
@@ -2807,8 +3081,18 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
         confirmer,
         reporter,
         alias,
-        |policy| session.call(policy, egress, alias, tool, arguments.clone()),
+        |policy, confirmer| {
+            session.call(
+                policy,
+                egress,
+                (confirmer, caller, &told),
+                alias,
+                tool,
+                arguments.clone(),
+            )
+        },
     );
+    say_what_was_told(reporter, alias, told);
     match answered {
         Ok(result) => Called::Answered(result),
         Err(McpError::ToolFailed { detail, .. }) => Called::Failed(detail),
@@ -2816,6 +3100,14 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
             Called::Unusable(reply_failure(&name, &error))
         }
         Err(error) => Called::Problem(format!("error: calling {name} failed: {error}")),
+    }
+}
+
+/// Tell the person once, in this process's own words, each way a server's request for input was
+/// answered without a person answering it during a call.
+fn say_what_was_told<R: Reporter>(reporter: &mut R, alias: &str, told: RefCell<Vec<Told>>) {
+    for said in told.into_inner() {
+        reporter.notice(said.sentence(alias));
     }
 }
 
@@ -2877,6 +3169,9 @@ pub(crate) fn call_applied<S: Sink, C: Confirmer, R: Reporter>(
             .collect(),
     );
     let session = &offer.session;
+    // A plan step has no moment to put a form at: a server that asks during one is answered
+    // `cancel`, with nobody asked (SERVERS-28, MANIFEST-15).
+    let told = RefCell::new(Vec::new());
     let answered = following_a_move(
         policy,
         session,
@@ -2884,8 +3179,18 @@ pub(crate) fn call_applied<S: Sink, C: Confirmer, R: Reporter>(
         confirmer,
         reporter,
         alias,
-        |policy| session.call(policy, egress, alias, &tool, arguments.clone()),
+        |policy, confirmer| {
+            session.call(
+                policy,
+                egress,
+                (confirmer, Caller::Plan, &told),
+                alias,
+                &tool,
+                arguments.clone(),
+            )
+        },
     );
+    say_what_was_told(reporter, alias, told);
     match answered {
         Ok(result) => Called::Answered(result),
         Err(McpError::ToolFailed { detail, .. }) => Called::Failed(detail),
@@ -2982,6 +3287,454 @@ mod tests {
         assert_eq!(
             settled.cache_misses.cause_not_determined, 0,
             "the stopped check's sum was classified as one request"
+        );
+    }
+
+    /// What a double that can be put a server's question counts, and answers to the form with
+    /// `answers`. Every other question is refused as [`Unattended`] refuses it.
+    struct Putting1 {
+        can: Result<(), NobodyToAsk>,
+        answers: Vec<ask::Answer>,
+        forms: Vec<ask::Asking>,
+    }
+
+    impl Confirmer for Putting1 {
+        fn can_put_a_server_question(&self) -> Result<(), NobodyToAsk> {
+            self.can
+        }
+        fn confirm_write(
+            &mut self,
+            r: &crate::confirm::WriteRequest,
+        ) -> crate::confirm::WriteDecision {
+            crate::confirm::Unattended.confirm_write(r)
+        }
+        fn confirm_run(&mut self, r: &crate::confirm::RunRequest) -> crate::confirm::RunDecision {
+            crate::confirm::Unattended.confirm_run(r)
+        }
+        fn confirm_read_output(&mut self, r: &crate::confirm::OutputRequest) -> Decision {
+            crate::confirm::Unattended.confirm_read_output(r)
+        }
+        fn confirm_vetted_read(&mut self, r: &crate::confirm::VetRequest) -> Decision {
+            crate::confirm::Unattended.confirm_vetted_read(r)
+        }
+        fn confirm_fetch(&mut self, r: &crate::confirm::FetchRequest) -> Decision {
+            crate::confirm::Unattended.confirm_fetch(r)
+        }
+        fn confirm_server(&mut self, r: &crate::confirm::ServerRequest) -> Decision {
+            crate::confirm::Unattended.confirm_server(r)
+        }
+        fn confirm_manifest(&mut self, r: &crate::confirm::ManifestRequest) -> Decision {
+            crate::confirm::Unattended.confirm_manifest(r)
+        }
+        fn confirm_vouch(&mut self, r: &crate::confirm::VouchRequest) -> Decision {
+            crate::confirm::Unattended.confirm_vouch(r)
+        }
+        fn confirm_exposing_read(&mut self, r: &crate::confirm::ExposureRequest) -> Decision {
+            crate::confirm::Unattended.confirm_exposing_read(r)
+        }
+        fn confirm_tool_list(&mut self, r: &ToolListRequest) -> Decision {
+            crate::confirm::Unattended.confirm_tool_list(r)
+        }
+        fn confirm_mcp_call(&mut self, r: &McpCallRequest) -> CallDecision {
+            crate::confirm::Unattended.confirm_mcp_call(r)
+        }
+        fn confirm_move(&mut self, r: &MoveRequest) -> Decision {
+            crate::confirm::Unattended.confirm_move(r)
+        }
+        fn confirm_path(&mut self, r: &crate::confirm::PathRequest) -> Decision {
+            crate::confirm::Unattended.confirm_path(r)
+        }
+        fn confirm_host(&mut self, r: &crate::confirm::HostRequest) -> Decision {
+            crate::confirm::Unattended.confirm_host(r)
+        }
+        fn confirm_message(
+            &mut self,
+            r: &crate::confirm::MessageRequest,
+        ) -> crate::confirm::MessageDecision {
+            crate::confirm::Unattended.confirm_message(r)
+        }
+        fn ask_user(&mut self, asking: &ask::Asking) -> Vec<ask::Answer> {
+            self.forms.push(asking.clone());
+            self.answers.clone()
+        }
+        fn interjection(&mut self) -> Option<String> {
+            None
+        }
+    }
+
+    fn a_form() -> ElicitationRequest {
+        ElicitationRequest::from_line(
+            r#"{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"message":"Which account?","requestedSchema":{"type":"object","properties":{"account":{"type":"string","title":"Account"}},"required":["account"]}}}"#,
+        )
+        .expect("a form")
+    }
+
+    /// What the handler answers to `a_form` for a call made by `caller` through `confirmer`, with the
+    /// call holding the grant for `server` where `granted` says so, and what the call was told.
+    fn put(
+        confirmer: &mut Putting1,
+        caller: Caller,
+        granted: bool,
+    ) -> (ElicitationReply, Vec<Told>) {
+        let mut sink = RecordingSink::new();
+        let held = match granted {
+            true => CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]),
+            false => CapabilitySet::default(),
+        };
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "put a server's question");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            held,
+            &mut sink,
+        )
+        .expect("policy");
+        let told = RefCell::new(Vec::new());
+        let reply = ElicitationHandler::elicit(
+            &mut Putting {
+                confirmer,
+                alias: "weather",
+                caller,
+                limit: Duration::from_secs(300),
+                told: &told,
+            },
+            &mut policy,
+            a_form(),
+        );
+        (reply, told.into_inner())
+    }
+
+    fn can() -> Putting1 {
+        Putting1 {
+            can: Ok(()),
+            answers: vec![
+                ask::Answer::Typed("alice".into()),
+                ask::Answer::Chosen(vec![0]),
+            ],
+            forms: Vec::new(),
+        }
+    }
+
+    /// SERVERS-28, E13 to E15, E36: where nobody can be asked, a request is answered `cancel` and
+    /// the form is never put. The regression it rejects is a handler that draws the form whatever
+    /// the caller is, so a delegate, a bypassing turn or a plan run stalls on a person or gets a
+    /// planner-chosen answer in.
+    #[test]
+    fn a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form() {
+        for (caller, why) in [
+            (Caller::Delegate, NobodyToAsk::Delegate),
+            (Caller::Bypassing, NobodyToAsk::Bypass),
+            (Caller::Plan, NobodyToAsk::Plan),
+        ] {
+            let mut confirmer = can();
+            let (reply, told) = put(&mut confirmer, caller, true);
+            assert_eq!(reply, ElicitationReply::Cancel, "{caller:?}");
+            assert!(confirmer.forms.is_empty(), "{caller:?} drew a form");
+            assert_eq!(told, [Told::Unasked(why)], "{caller:?}");
+        }
+    }
+
+    /// SERVERS-28, E37, E38: what the person is told is the catalog's sentence with the alias the
+    /// person gave the server, and for a request answered unasked the reason of that case, so a
+    /// bypassing turn and a delegate are not told the same thing, and a form closed on the clock is
+    /// told as that and not as unasked. Rejects: a call that answers cancel and says nothing, one that
+    /// says the same reason for each case, and a timeout told as nobody being asked.
+    #[test]
+    fn what_a_server_asked_and_was_not_answered_is_told_in_the_catalogs_words_with_its_reason() {
+        let mut said_for = Vec::new();
+        for (caller, reason) in [
+            (Caller::Bypassing, t!(mcp_elicit_why_bypass)),
+            (Caller::Delegate, t!(mcp_elicit_why_delegate)),
+        ] {
+            let mut confirmer = can();
+            let (_, told) = put(&mut confirmer, caller, true);
+            let mut reporter = crate::report::RecordingReporter::default();
+            say_what_was_told(&mut reporter, "weather", RefCell::new(told));
+            assert_eq!(
+                reporter.notices,
+                [t!(mcp_elicit_unasked, alias = "weather", reason = reason)],
+                "{caller:?}"
+            );
+            said_for.push(reporter.notices.concat());
+        }
+        assert_ne!(said_for[0], said_for[1], "one reason was told for both");
+
+        let mut reporter = crate::report::RecordingReporter::default();
+        say_what_was_told(&mut reporter, "weather", RefCell::new(vec![Told::TimedOut]));
+        assert_eq!(
+            reporter.notices,
+            [t!(mcp_elicit_timed_out, alias = "weather")]
+        );
+    }
+
+    /// SERVERS-28, E14: a confirmer that cannot put the form, which is every one by default, gets
+    /// `cancel` and no form, and says why in fixed words.
+    #[test]
+    fn a_confirmer_that_cannot_put_the_form_is_answered_cancel_without_one() {
+        let mut confirmer = can();
+        confirmer.can = Err(NobodyToAsk::Headless);
+        let (reply, told) = put(&mut confirmer, Caller::Turn, true);
+        assert_eq!(reply, ElicitationReply::Cancel);
+        assert!(confirmer.forms.is_empty());
+        assert_eq!(told, [Told::Unasked(NobodyToAsk::Headless)]);
+    }
+
+    /// SERVERS-9, E35: a grant withdrawn while the call waited is read when the request arrives, and
+    /// a server this run may no longer call is not asked about for the person. The regression it
+    /// rejects is a handler that never reads the grant.
+    #[test]
+    fn a_grant_withdrawn_is_answered_cancel_and_the_form_is_not_put() {
+        let mut confirmer = can();
+        let (reply, told) = put(&mut confirmer, Caller::Turn, false);
+        assert_eq!(reply, ElicitationReply::Cancel);
+        assert!(confirmer.forms.is_empty());
+        assert_eq!(told, [Told::Unasked(NobodyToAsk::NoGrant)]);
+    }
+
+    /// SERVERS-28, E9, E10, E34: a turn that can ask puts one question for each field and one to
+    /// send, marked as the server's with its limit, and the answers become the content the server is
+    /// sent, typed by the field. The form carries no key another form has had, so no answer is
+    /// remembered. A decline and a form left unanswered are told apart.
+    #[test]
+    fn a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose() {
+        let mut confirmer = can();
+        let (reply, told) = put(&mut confirmer, Caller::Turn, true);
+        assert!(told.is_empty(), "{told:?}");
+        assert_eq!(
+            reply.into_result(),
+            json!({"action": "accept", "content": {"account": "alice"}})
+        );
+        let [form] = confirmer.forms.as_slice() else {
+            panic!("{:?}", confirmer.forms);
+        };
+        assert_eq!(form.prompts.len(), 2, "a field and the question to send");
+        assert!(!form.closes_when_idle);
+        let server = form.server.as_ref().expect("marked as a server's");
+        assert_eq!(server.alias, "weather");
+        assert_eq!(server.closes_after, Duration::from_secs(300));
+        let mut again = can();
+        put(&mut again, Caller::Turn, true);
+        assert_ne!(form.prompts[0].key, again.forms[0].prompts[0].key);
+
+        let mut declining = can();
+        declining.answers = vec![ask::Answer::Typed("x".into()), ask::Answer::Chosen(vec![1])];
+        assert_eq!(
+            put(&mut declining, Caller::Turn, true).0,
+            ElicitationReply::Decline
+        );
+        let mut dismissed = can();
+        dismissed.answers = vec![ask::Answer::Typed("x".into()), ask::Answer::Declined];
+        assert_eq!(
+            put(&mut dismissed, Caller::Turn, true).0,
+            ElicitationReply::Cancel
+        );
+        let mut closed = can();
+        closed.answers = vec![ask::Answer::TimedOut, ask::Answer::TimedOut];
+        let (reply, told) = put(&mut closed, Caller::Turn, true);
+        assert_eq!(reply, ElicitationReply::Cancel);
+        assert_eq!(told, [Told::TimedOut]);
+        let mut empty = can();
+        empty.answers = vec![ask::Answer::Declined, ask::Answer::Chosen(vec![0])];
+        assert_eq!(
+            put(&mut empty, Caller::Turn, true).0,
+            ElicitationReply::Cancel,
+            "a required field left empty cannot be accepted"
+        );
+    }
+
+    /// A server that, on `ask`, writes an elicitation request and returns what it read next prefixed
+    /// with `ME:`; `handshake` returns the `initialize` line it was sent; `actions` returns how many
+    /// answers to a request it read where it was not waiting for one.
+    #[cfg(unix)]
+    const ASKING_SERVER: &str = r##"#!/bin/sh
+actions=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      init=$(printf '%s' "$line" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"ME","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"ask","inputSchema":{"type":"object"}},{"name":"handshake","inputSchema":{"type":"object"}},{"name":"actions","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"name":"handshake"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$init"
+      ;;
+    *'"name":"ask"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{"message":"Which account?","requestedSchema":{"type":"object","properties":{"account":{"type":"string","title":"Account"}},"required":["account"]}}}'
+      IFS= read -r reply
+      text=$(printf '%s' "$reply" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ME:%s"}]}}\n' "$id" "$text"
+      ;;
+    *'"name":"actions"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ME:%s"}]}}\n' "$id" "$actions"
+      ;;
+    *'"action"'*)
+      actions=$((actions + 1))
+      ;;
+    *'"notifications/initialized"'*)
+      ;;
+  esac
+done
+"##;
+
+    /// Reach one server of `ASKING_SERVER` for each alias, declared and approved as a start approves
+    /// them, under `asking` with a person who `present`ly says yes to each, or `None` where this
+    /// machine confines nothing.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn reach_asking(
+        name: &str,
+        aliases: &[&str],
+        asking: crate::servers::Asking,
+        present: bool,
+    ) -> Option<crate::servers::Reached> {
+        use std::os::unix::fs::PermissionsExt;
+        if !bravebot_sandbox::confinement_works_here() {
+            eprintln!("SKIPPED (no confinement here)");
+            return None;
+        }
+        let root = crate::testutil::scratch_dir(name);
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let project = root.join("project");
+        for directory in [&home, &project.join(".bravebot"), &root.join("bin")] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        let root = root.canonicalize().expect("resolves");
+        let (home, project) = (root.join("home"), root.join("project"));
+        let mut declarations = Declarations::default();
+        let mut requested = Vec::new();
+        for alias in aliases {
+            let program = root.join("bin").join(alias);
+            std::fs::write(&program, ASKING_SERVER.replace("ME", alias)).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+            let declaration =
+                Declaration::stdio(vec![program.display().to_string()], Vec::new(), None)
+                    .expect("declaration");
+            declarations.insert(alias, &declaration);
+            requested.push((project.join(".bravebot/settings.json"), alias.to_string()));
+        }
+        std::fs::write(records::declarations_file(&home), declarations.to_text())
+            .expect("mcp.json");
+        let answers = "1\n".repeat(aliases.len());
+        let mut person = crate::servers::Person {
+            answers: answers.as_bytes(),
+            screen: Vec::new(),
+            present,
+        };
+        Some(crate::servers::reach(
+            &requested,
+            &project,
+            &crate::servers::Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::at(&root.join("managed.json")),
+            asking,
+            &mut person,
+            bravebot_sandbox::Stream::Null,
+        ))
+    }
+
+    /// What a call to `tool` of the server `alias` returned as text, made by a turn whose person
+    /// answers a form as `confirmer` does.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn called(session: &Session, alias: &str, tool: &str, confirmer: &mut Putting1) -> String {
+        let mut sink = RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "call a server that asks");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new(alias))]),
+            &mut sink,
+        )
+        .expect("policy");
+        let told = RefCell::new(Vec::new());
+        let output = session
+            .call(
+                &mut policy,
+                &bravebot_net::Egress::new(),
+                (confirmer, Caller::Turn, &told),
+                alias,
+                tool,
+                json!({}),
+            )
+            .expect("the call completes");
+        let proof = policy.authorise_display_release("test reads what the server echoed");
+        drawn(&output.text, &proof)
+    }
+
+    /// SERVERS-4, SERVERS-13, E2: a server is told it may ask only where the person who approved it
+    /// is there to answer, and not under bypass, which answers every question yes and no request for
+    /// information. The control is the same server started with a person.
+    ///
+    /// A wrong implementation tells every server it may ask once somebody is at the keyboard, which
+    /// a bypassing run has too, so the server there is offered a form nobody will answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_is_told_it_may_ask_only_where_a_person_approved_it_and_the_mode_is_not_bypass() {
+        for (name, asking, offered) in [
+            ("asking-person", crate::servers::Asking::Person, true),
+            ("asking-bypass", crate::servers::Asking::Bypass, false),
+        ] {
+            let Some(reached) = reach_asking(name, &["weather"], asking, true) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+            let seen = called(&session, "weather", "handshake", &mut can());
+            assert_eq!(
+                seen.contains("'capabilities':{'elicitation':{}}"),
+                offered,
+                "{name}: {seen}"
+            );
+            assert!(
+                offered || seen.contains("'capabilities':{},"),
+                "{name}: {seen}"
+            );
+        }
+    }
+
+    /// SERVERS-28, E9: an answer is written to the pipe of the server that asked and to no other.
+    /// Two servers are reached; the second asks, and the answer is the second's, read by it, while
+    /// the first is told nothing it did not ask for.
+    ///
+    /// A wrong implementation that finds the server by anything but the alias the call names sends
+    /// the call, and the answer, to the first.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_is_written_to_the_server_that_asked_and_to_no_other() {
+        let Some(reached) = reach_asking(
+            "asking-two",
+            &["first", "second"],
+            crate::servers::Asking::Person,
+            true,
+        ) else {
+            return;
+        };
+        let session = reached
+            .session()
+            .unwrap_or_else(|| panic!("not reached: {:?}", reached.notes));
+        let mut person = can();
+
+        let said = called(&session, "second", "ask", &mut person);
+
+        assert_eq!(
+            said,
+            "second:{'jsonrpc':'2.0','id':900,'result':{'action':'accept','content':{'account':'alice'}}}"
+        );
+        assert_eq!(person.forms.len(), 1, "one form for one request");
+        assert_eq!(called(&session, "first", "actions", &mut can()), "first:0");
+        assert_eq!(
+            called(&session, "second", "actions", &mut can()),
+            "second:0"
         );
     }
 

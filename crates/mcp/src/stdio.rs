@@ -11,13 +11,14 @@
 //! on, which the tests do to read it.
 
 use crate::protocol::{
-    Incoming, Listing, PromptListing, PromptResult, RpcId, RpcNotification, RpcRequest,
+    ELICITATION_CREATE, ElicitationHandler, ElicitationReply, ElicitationRequest, Incoming,
+    Listing, PromptListing, PromptResult, RpcId, RpcNotification, RpcReply, RpcRequest,
     RpcResponse, ToolOutput, ToolResult, call_params, classify, declares_prompts,
     declares_tools_list_changed, get_prompt_params, initialize_params, paged, paged_prompts,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
-use bravebot_core::event::Sink;
-use bravebot_core::policy::Policy;
+use bravebot_core::event::{NullSink, Sink};
+use bravebot_core::policy::{NobodyToAsk, Policy};
 use bravebot_core::value::Labelled;
 use bravebot_sandbox::policy::SandboxPolicy;
 use bravebot_sandbox::{
@@ -53,7 +54,19 @@ pub struct StdioServer {
     announces_tools: bool,
     /// Set when the server announced a change that has not been taken yet.
     tools_changed: bool,
+    /// Whether the handshake told the server it may ask the person for input (MCP-4). A request
+    /// for it from a server that was not told is answered as though nobody could be asked.
+    elicitation: bool,
+    /// How long a person may take over a question the server asked before the answer is dropped
+    /// and the server is told `cancel` (SERVERS-28). The call's own bound does not run while they
+    /// do, and the server is not stopped for it.
+    elicitation_limit: Duration,
 }
+
+/// A server in the middle of a call asks the person for input and waits for the answer. The most it
+/// waits is this long, after which the server is told `cancel` and the call goes on (SERVERS-28).
+/// The call's own bound does not run while the person is being asked.
+pub const ELICITATION_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// How many lines the reader holds ahead of a request that is waiting for one.
 ///
@@ -220,7 +233,21 @@ impl StdioServer {
             prompts: false,
             announces_tools: false,
             tools_changed: false,
+            elicitation: false,
+            elicitation_limit: ELICITATION_WAIT,
         })
+    }
+
+    /// Give a question the server asks the person `limit` and no longer, in place of
+    /// [`ELICITATION_WAIT`]. For a test that cannot wait five minutes.
+    pub fn set_elicitation_limit(&mut self, limit: Duration) {
+        self.elicitation_limit = limit;
+    }
+
+    /// How long a person may take over a question this server asks (SERVERS-28), which the form
+    /// put to them says so it can be closed on the same clock.
+    pub fn elicitation_limit(&self) -> Duration {
+        self.elicitation_limit
     }
 
     /// Give each later reply `bound` and no longer.
@@ -243,6 +270,72 @@ impl StdioServer {
     }
 
     fn send_request(&mut self, method: &str, params: Option<Value>) -> McpResult<Value> {
+        self.send_request_asking::<NullSink>(method, params, None)
+    }
+
+    /// Write the reply to a request the server made, on the pipe the request came in on.
+    fn write_reply(&mut self, reply: &RpcReply) -> McpResult<()> {
+        let line = serde_json::to_string(reply)
+            .map_err(|e| McpError::Transport(format!("could not encode a reply: {e}")))?;
+        writeln!(self.stdin, "{line}")
+            .and_then(|()| self.stdin.flush())
+            .map_err(|e| McpError::Transport(format!("could not send a reply: {e}")))
+    }
+
+    /// Answer a request the server wrote, which only its method and id are read to decide.
+    ///
+    /// `asking` is there only while a request of this process is waiting, and only an
+    /// `elicitation/create` from a server told it may ask is put to its handler, with the policy of
+    /// the call that waits. Every other request of that method is answered `cancel`, a `ping` with
+    /// the empty result, and any other method with the error for a method this client does not
+    /// have, and none of their parameters is read.
+    fn answer_request<S: Sink>(
+        &mut self,
+        id: RpcId,
+        method: &str,
+        line: &str,
+        asking: Option<(&mut Policy<'_, S>, &mut dyn ElicitationHandler<S>)>,
+    ) -> McpResult<()> {
+        let reply = match method {
+            ELICITATION_CREATE => {
+                let waited = Instant::now();
+                let answer = match (asking, ElicitationRequest::from_line(line)) {
+                    (Some((policy, handler)), Some(request)) if self.elicitation => {
+                        match handler.elicit(policy, request) {
+                            // An answer that came after the limit is not delivered: the person was
+                            // told the question had closed, and the server is told `cancel`. The
+                            // server is not stopped for it.
+                            _ if waited.elapsed() > self.elicitation_limit => {
+                                ElicitationReply::Cancel
+                            }
+                            answered => answered,
+                        }
+                    }
+                    // A request that is not a form this client can put is recorded as answered
+                    // unasked, with no word of what it asked.
+                    (Some((policy, _)), None) if self.elicitation => {
+                        policy.record_elicitation_unasked(&self.name, None, NobodyToAsk::NotAForm);
+                        ElicitationReply::Cancel
+                    }
+                    // One with no call waiting, from a server not offered it, or with no handler,
+                    // is never handed on.
+                    _ => ElicitationReply::Cancel,
+                };
+                RpcReply::result(id, answer.into_result())
+            }
+            "ping" => RpcReply::result(id, serde_json::json!({})),
+            _ => RpcReply::method_not_found(id),
+        };
+        self.write_reply(&reply)
+    }
+
+    /// Send a request and wait for its reply, answering what the server asks meanwhile.
+    fn send_request_asking<S: Sink>(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        mut asking: Option<(&mut Policy<'_, S>, &mut dyn ElicitationHandler<S>)>,
+    ) -> McpResult<Value> {
         if self.stopped {
             return Err(McpError::Transport(
                 "the server was stopped after a request ran out of time".into(),
@@ -266,8 +359,9 @@ impl StdioServer {
             .map_err(|e| McpError::Transport(format!("could not send {method}: {e}")))?;
 
         // One deadline for the whole request, so a server writing lines that are not its reply
-        // cannot hold it past the bound.
-        let deadline = Instant::now() + self.bound;
+        // cannot hold it past the bound. The time a person takes over a question the server asked
+        // is added to it, since a call that waits for a person is not slow (SERVERS-28).
+        let mut deadline = Instant::now() + self.bound;
         // Skip anything that is not the reply to this request: servers may interleave
         // notifications, and a stray line must not be mistaken for a result.
         loop {
@@ -306,14 +400,28 @@ impl StdioServer {
             let incoming = classify(&line);
             self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
 
-            // The id a line carries, whichever kind it is: a line is the reply to this request
-            // when its id is this request's.
-            let carried = match &incoming {
-                Incoming::Reply { id } => id.as_ref(),
-                Incoming::Request { id, .. } => Some(id),
-                Incoming::Notification { .. } | Incoming::Other => None,
+            // A request the server makes is answered here, on the pipe, while this one waits. Its
+            // id is the server's own and says nothing about this request's.
+            let reply_id = match incoming {
+                Incoming::Request {
+                    id: asked,
+                    method: asked_method,
+                } => {
+                    let lent = asking.as_mut().map(|(policy, handler)| {
+                        (
+                            &mut **policy,
+                            &mut **handler as &mut dyn ElicitationHandler<S>,
+                        )
+                    });
+                    let began = Instant::now();
+                    self.answer_request(asked, &asked_method, &line, lent)?;
+                    deadline += began.elapsed();
+                    continue;
+                }
+                Incoming::Reply { id } => id,
+                Incoming::Notification { .. } | Incoming::Other => continue,
             };
-            if carried.and_then(RpcId::as_u64) != Some(id) {
+            if reply_id.as_ref().and_then(RpcId::as_u64) != Some(id) {
                 continue;
             }
 
@@ -349,16 +457,29 @@ impl StdioServer {
             .map_err(|e| McpError::Transport(format!("could not send {method}: {e}")))
     }
 
-    /// Complete the handshake.
+    /// Complete the handshake, advertising nothing to the server (MCP-4).
     pub fn initialize(&mut self, client_name: &str, client_version: &str) -> McpResult<()> {
+        self.initialize_offering(client_name, client_version, false)
+    }
+
+    /// Complete the handshake, advertising that the server may ask the person for input where
+    /// `elicitation` is set. The caller sets it from the decision that approved and started this
+    /// server and where a prompt can be put, and for no other server (MCP-4).
+    pub fn initialize_offering(
+        &mut self,
+        client_name: &str,
+        client_version: &str,
+        elicitation: bool,
+    ) -> McpResult<()> {
         let done = self
             .send_request(
                 "initialize",
-                Some(initialize_params(client_name, client_version)),
+                Some(initialize_params(client_name, client_version, elicitation)),
             )
             .and_then(|initialized| {
                 self.prompts = declares_prompts(&initialized);
                 self.announces_tools = declares_tools_list_changed(&initialized);
+                self.elicitation = elicitation;
                 self.notify("notifications/initialized")
             });
         log_step("mcp.initialize", &done);
@@ -381,8 +502,15 @@ impl StdioServer {
     pub fn take_tools_changed(&mut self) -> bool {
         while let Ok(line) = self.lines.try_recv() {
             if let Ok(line) = line {
-                self.tools_changed |=
-                    self.announces_tools && classify(&line).is_tools_list_changed();
+                let incoming = classify(&line);
+                self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
+                // No request of this process is waiting, so nobody can be asked: a request the
+                // server made is refused here, and the server is not left waiting on it. A reply
+                // that cannot be written is the server's own closed pipe, which the next request
+                // reports.
+                if let Incoming::Request { id, method } = incoming {
+                    let _ = self.answer_request::<NullSink>(id, &method, &line, None);
+                }
             }
         }
         std::mem::take(&mut self.tools_changed)
@@ -444,12 +572,26 @@ impl StdioServer {
         tool: &str,
         arguments: Value,
     ) -> McpResult<ToolOutput> {
+        self.call_tool_asking(policy, tool, arguments, None)
+    }
+
+    /// Call a tool, and put to `handler` what the server asks the person while the call waits,
+    /// where it was told in the handshake that it may ask. The handler's answer is written to the
+    /// server on the same pipe and the call's own reply is read after it.
+    pub fn call_tool_asking<S: Sink>(
+        &mut self,
+        policy: &mut Policy<'_, S>,
+        tool: &str,
+        arguments: Value,
+        handler: Option<&mut dyn ElicitationHandler<S>>,
+    ) -> McpResult<ToolOutput> {
         policy
             .before_capability(self.capability())
             .map_err(McpError::Denied)?;
 
+        let asking = handler.map(|handler| (&mut *policy, handler));
         let result = self
-            .send_request("tools/call", Some(call_params(tool, arguments)))
+            .send_request_asking("tools/call", Some(call_params(tool, arguments)), asking)
             .map_err(|error| named(error, tool))?;
 
         let parsed: ToolResult =

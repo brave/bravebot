@@ -133,6 +133,30 @@ pub struct Asking {
     /// call are asked of a person who has to be there, and closing one on a clock would answer it
     /// for them. A driver-set fact, so nothing in a question decides it.
     pub closes_when_idle: bool,
+    /// Set for the one kind of question that is not the planner's or the system's: a request for
+    /// input an MCP server made while a call waits (SERVERS-28). It names the server, which the
+    /// person gave the alias for, and the time after which an interface closes the form with
+    /// [`Answer::TimedOut`] whatever the person's settings say about idling. Set by the driver, so
+    /// nothing in a question decides it, and `None` for every other question. An answer to one is
+    /// never remembered, never recorded and never reaches the planner.
+    pub server: Option<ServerForm>,
+}
+
+/// A request for input an MCP server made, as an interface is told it is one (SERVERS-28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerForm {
+    /// The alias the person gave the server.
+    pub alias: String,
+    /// How long the form may stay unanswered before it is closed with [`Answer::TimedOut`].
+    pub closes_after: std::time::Duration,
+    /// For each question of the form, in order, the server's default for it as display text (a
+    /// typed field starts with it, a list says it), or `None` where the server gave none. Released
+    /// for the screen by the driver; nothing reads it but the interface that draws it.
+    pub defaults: Vec<Option<String>>,
+    /// For each question of the form, in order, whether the server requires an answer to it, read
+    /// from the request's `required` list and never from its words. An interface does not take an
+    /// empty answer to a required question.
+    pub required: Vec<bool>,
 }
 
 impl Asking {
@@ -295,6 +319,7 @@ pub fn asking(series: &Series) -> Asking {
     Asking {
         prompts: series.questions.iter().map(prompt).collect(),
         closes_when_idle: false,
+        server: None,
     }
 }
 
@@ -441,6 +466,7 @@ impl AnswerMemo {
                 .map(|(prompt, _)| prompt.clone())
                 .collect(),
             closes_when_idle: asking.closes_when_idle,
+            server: asking.server.clone(),
         };
         Settled {
             asking,

@@ -19,7 +19,7 @@ use bravebot_core::ask::{Answer, Asking, Prompt, Row};
 use bravebot_i18n::t;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
-use ratatui::crossterm::event::{self, Event, KeyCode};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -313,6 +313,12 @@ fn converse<B: Backend>(
     idle: Option<Duration>,
     events: &mut impl Events,
 ) -> Vec<Answer> {
+    // A server's form closes on the clock the server is told about, whatever the person's settings
+    // say about idling (SERVERS-28).
+    let idle = match &picker.asking.server {
+        Some(form) => Some(form.closes_after),
+        None => idle,
+    };
     let mut quiet_since = events.now();
     let mut ignored = false;
 
@@ -333,7 +339,9 @@ fn converse<B: Backend>(
                 // Presses only. The interface asks the terminal for disambiguated keys, which
                 // reports releases too, and a release taken for a press answers the next question
                 // with the key that answered this one.
-                Some(key) if key.kind == event::KeyEventKind::Press => key.code,
+                Some(key) if key.kind == event::KeyEventKind::Press => {
+                    (key.code, key.modifiers.contains(KeyModifiers::CONTROL))
+                }
                 _ => {
                     ignored = matches!(taken, Event::Mouse(_));
                     continue;
@@ -347,7 +355,16 @@ fn converse<B: Backend>(
             // Losing the event stream must not invent an answer.
             Err(_) => return Vec::new(),
         };
-        quiet_since = events.now();
+        let (key, control) = key;
+        // A server is waiting on its form for as long as it is told, and a key does not give it more
+        // time (SERVERS-28), so only a person's own question restarts the clock.
+        if !picker.is_a_servers_form() {
+            quiet_since = events.now();
+        }
+        // Ctrl-C leaves a server's form as Esc does: nothing is sent, and the server is told cancel.
+        if control && picker.is_a_servers_form() && key == KeyCode::Char('c') {
+            return Vec::new();
+        }
 
         match picker.press(key) {
             Step::Waiting => continue,
@@ -382,13 +399,18 @@ struct State {
 }
 
 impl State {
-    fn starting(prompt: &Prompt) -> Self {
+    fn starting(prompt: &Prompt, prefill: Option<String>) -> Self {
         Self {
             cursor: 0,
             chosen: Vec::new(),
             // A question with no options can only be answered in the user's own words, so the
-            // field opens itself rather than presenting an empty list to navigate.
-            typed: prompt.rows.is_empty().then(String::new),
+            // field opens itself rather than presenting an empty list to navigate. A server's
+            // default starts it filled, cut to what the field takes (SERVERS-28).
+            typed: prompt.rows.is_empty().then(|| {
+                prefill
+                    .map(|text| text.chars().take(MAX_TYPED).collect())
+                    .unwrap_or_default()
+            }),
             offset: 0,
             scrolled: 0,
         }
@@ -424,7 +446,7 @@ impl<'a> Picker<'a> {
             asking,
             at: 0,
             answers: Vec::new(),
-            here: State::starting(&asking.prompts[0]),
+            here: State::starting(&asking.prompts[0], prefill(asking, 0)),
             named: None,
             reviewing: false,
             returning: false,
@@ -436,13 +458,44 @@ impl<'a> Picker<'a> {
         &self.asking.prompts[self.at]
     }
 
+    /// Whether the form on screen is an MCP server's request for input (SERVERS-28). Set by the
+    /// driver, so nothing a server wrote decides it.
+    fn is_a_servers_form(&self) -> bool {
+        self.asking.server.is_some()
+    }
+
+    /// Whether the question on screen is made of the server's words. The last question of a form is
+    /// this program's own: it asks whether to send or decline what was answered.
+    fn server_words(&self) -> bool {
+        self.is_a_servers_form() && self.at + 1 < self.asking.prompts.len()
+    }
+
+    /// Whether the server marked the question on screen as required, from its `required` list.
+    fn required(&self) -> bool {
+        self.asking
+            .server
+            .as_ref()
+            .and_then(|form| form.required.get(self.at))
+            .copied()
+            .unwrap_or(false)
+    }
+
     /// Where the free-text row sits: one past the last option.
     fn own_words(&self) -> usize {
         self.prompt().rows.len()
     }
 
+    /// The last stop of the cursor. A server's form has no free-text row on a list: what it takes is
+    /// one of the options it offered.
+    fn last_stop(&self) -> usize {
+        match self.is_a_servers_form() {
+            true => self.prompt().rows.len().saturating_sub(1),
+            false => self.own_words(),
+        }
+    }
+
     fn on_own_words(&self) -> bool {
-        self.here.cursor == self.own_words()
+        !self.is_a_servers_form() && self.here.cursor == self.own_words()
     }
 
     /// Take this question's answer and move on, finishing when there is nothing left to ask.
@@ -460,7 +513,7 @@ impl<'a> Picker<'a> {
             Some(earlier) => *earlier = answer,
             None => self.answers.push(answer),
         }
-        let several = self.asking.prompts.len() > 1;
+        let several = self.asking.prompts.len() > 1 && !self.is_a_servers_form();
         if several && (ends || self.returning) {
             self.reviewing = true;
             self.returning = false;
@@ -478,7 +531,7 @@ impl<'a> Picker<'a> {
     fn reopen(&mut self, at: usize) {
         self.at = at;
         self.reviewing = false;
-        self.here = State::starting(self.prompt());
+        self.here = State::starting(self.prompt(), prefill(self.asking, at));
         match self.answers.get(at) {
             Some(Answer::Chosen(picked)) => {
                 self.here.cursor = self
@@ -536,6 +589,11 @@ impl<'a> Picker<'a> {
         if self.reviewing {
             return self.press_review(key);
         }
+        // A server's form is left whole by Esc: nothing is sent and the server is told `cancel`, as
+        // an unfinished form is never a half-filled `accept` (SERVERS-28).
+        if self.is_a_servers_form() && key == KeyCode::Esc {
+            return Step::Answered(Vec::new());
+        }
         // The question scrolls by page whether or not the field is open, since neither the list
         // nor the field takes these keys. The draw holds the offset to the question's last page.
         match key {
@@ -562,7 +620,11 @@ impl<'a> Picker<'a> {
                 KeyCode::Enter => {
                     let answer = text.trim().to_string();
                     if answer.is_empty() {
-                        // Nothing typed is not an answer. Escape is how you leave.
+                        // Nothing typed is not an answer. On a server's form it is a skipped
+                        // question where the server did not require it, and stays open where it did.
+                        if self.is_a_servers_form() && !self.required() {
+                            return self.settle(Answer::Declined);
+                        }
                         return Step::Waiting;
                     }
                     self.settle(Answer::Typed(answer))
@@ -585,7 +647,7 @@ impl<'a> Picker<'a> {
                 KeyCode::Down | KeyCode::Char('j') => {
                     // Past the last option sits the free-text row, so the range is one longer
                     // than the list.
-                    self.here.cursor = (self.here.cursor + 1).min(self.own_words());
+                    self.here.cursor = (self.here.cursor + 1).min(self.last_stop());
                     Step::Waiting
                 }
                 // Marks in both kinds of question. A key that works on one and silently does
@@ -597,7 +659,7 @@ impl<'a> Picker<'a> {
                 }
                 // On the free-text row both keys mean the same thing, which is what the row is
                 // for: there is nothing there to mark.
-                KeyCode::Char(' ') | KeyCode::Char('o') => {
+                KeyCode::Char(' ') | KeyCode::Char('o') if !self.is_a_servers_form() => {
                     self.here.typed = Some(String::new());
                     Step::Waiting
                 }
@@ -623,6 +685,10 @@ impl<'a> Picker<'a> {
                     self.settle(Answer::Chosen(picked))
                 }
                 KeyCode::Esc => self.settle(Answer::Declined),
+                // A list question the server did not require can be left empty.
+                KeyCode::Delete | KeyCode::Backspace if self.server_words() && !self.required() => {
+                    self.settle(Answer::Declined)
+                }
                 // Back to the question before, with what was answered there. What is marked on
                 // this one is not carried, as it belongs to this one.
                 KeyCode::Left | KeyCode::Char('h') if self.at > 0 => {
@@ -660,6 +726,56 @@ impl<'a> Picker<'a> {
         }
     }
 
+    /// A server's field as it is drawn: every word the server wrote behind the margin that marks
+    /// what the planner was not allowed to read (PROMPT-3), on every row it wraps onto, and the marks
+    /// that are this program's, which the server cannot write, below it and outside the margin.
+    ///
+    /// The title, the message, the description and the default are the server's. Whether the field is
+    /// required is read from the server's `required` list and never from what it wrote.
+    fn server_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let margin = Span::styled(
+            format!("  {} ", crate::render::QUARANTINE_BAR),
+            Style::default().fg(theme::running()),
+        );
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let mut lines = crate::render::marked_rows(
+            &margin,
+            &[Span::styled(self.prompt().header.clone(), bold)],
+            width,
+        );
+        for line in self.prompt().question.lines() {
+            lines.extend(crate::render::marked_rows(
+                &margin,
+                &[Span::raw(line.to_string())],
+                width,
+            ));
+        }
+        let default = self
+            .asking
+            .server
+            .as_ref()
+            .and_then(|form| form.defaults.get(self.at))
+            .and_then(|default| default.as_deref());
+        if let Some(default) = default {
+            lines.extend(crate::render::marked_rows(
+                &margin,
+                &[Span::raw(
+                    t!(mcp_elicit_default, value = default).to_string(),
+                )],
+                width,
+            ));
+        }
+        if self.required() {
+            lines.push(Line::from(Span::styled(
+                format!("  {}", t!(mcp_elicit_required)),
+                Style::default()
+                    .fg(theme::brand_primary())
+                    .add_modifier(Modifier::BOLD),
+            )));
+        }
+        lines
+    }
+
     fn is_chosen(&self, row: &Row) -> bool {
         self.here.chosen.contains(&row.index)
     }
@@ -672,9 +788,17 @@ impl<'a> Picker<'a> {
         let mut area = centred(screen);
         let inside = area.width.saturating_sub(2).max(1);
 
-        let chip = chip(&self.prompt().header).map(Line::from);
+        let chip = match self.is_a_servers_form() {
+            // A server's title is one of its words and is drawn behind the margin with the rest, and
+            // the last question's header is this program's own sentence, which the box title holds.
+            true => None,
+            false => chip(&self.prompt().header).map(Line::from),
+        };
         let chip_rows = chip.as_ref().map_or(0, |chip| drawn_rows(chip, inside));
-        let asked = question_lines(&self.prompt().question);
+        let asked = match self.server_words() {
+            true => self.server_lines(usize::from(inside)),
+            false => question_lines(&self.prompt().question),
+        };
         let wanted: usize = asked.iter().map(|line| drawn_rows(line, inside)).sum();
 
         // An option costs a line for its label and another for its detail. Where any option has
@@ -858,7 +982,7 @@ impl<'a> Picker<'a> {
         //
         // No mark of its own in either kind of question, because it is a way in rather than a
         // choice: a checkbox beside it would say it could be picked alongside the options.
-        if self.here.typed.is_none() {
+        if self.here.typed.is_none() && !self.is_a_servers_form() {
             if spaced {
                 lines.push(Line::raw(""));
             }
@@ -1022,6 +1146,24 @@ impl<'a> Picker<'a> {
         if let Some(named) = &self.named {
             return format!(" {named} ");
         }
+        if let Some(form) = &self.asking.server {
+            // This program's own sentence naming the alias the person gave, so the box is not taken
+            // for a question of the model's (SERVERS-28).
+            let alias = form.alias.as_str();
+            let total = self.asking.prompts.len();
+            return match total > 1 {
+                true => format!(
+                    " {} ",
+                    t!(
+                        mcp_elicit_title_numbered,
+                        alias = alias,
+                        at = self.at + 1,
+                        total = total
+                    )
+                ),
+                false => format!(" {} ", t!(mcp_elicit_send_header, alias = alias)),
+            };
+        }
         if self.reviewing {
             return format!(" {} ", t!(ask_review_title));
         }
@@ -1058,7 +1200,7 @@ impl<'a> Picker<'a> {
         }
         // Only where there is a question to go back to, so the first question's line is the one
         // it always was.
-        if self.at > 0 {
+        if self.at > 0 && !self.is_a_servers_form() {
             spans.push(Span::styled("←", bold));
             spans.push(Span::raw(format!(" {}   ", t!(ask_key_back))));
         }
@@ -1235,6 +1377,11 @@ fn clipped(text: &str, limit: usize) -> String {
     }
     cut.push('\u{2026}');
     cut
+}
+
+/// Where a server's default for the question at `at` starts a typed field, or nothing.
+fn prefill(asking: &Asking, at: usize) -> Option<String> {
+    asking.server.as_ref()?.defaults.get(at)?.clone()
 }
 
 /// The tag a question is shown under, or nothing where it has none.
@@ -3335,5 +3482,200 @@ mod tests {
             vec![(60, pressed(KeyCode::Enter))],
         );
         assert_eq!(given, vec![Answer::Chosen(vec![0])]);
+    }
+
+    /// An MCP server's request for input as the agent puts it: a text field with a default that the
+    /// server requires, and the question that sends or declines. The words are the server's.
+    fn a_servers_form(required: bool, default: Option<&str>) -> Asking {
+        let field = Prompt {
+            header: "Account".into(),
+            question: "Which account?\nThe one to bill".into(),
+            rows: Vec::new(),
+            multiple: false,
+            key: "mcp elicitation 0".into(),
+        };
+        let send = Prompt {
+            header: "weather asked for input".into(),
+            question: "Send these answers to weather?".into(),
+            rows: vec![
+                Row {
+                    index: 0,
+                    label: "Send them".into(),
+                    detail: None,
+                },
+                Row {
+                    index: 1,
+                    label: "Decline: tell the server no".into(),
+                    detail: None,
+                },
+            ],
+            multiple: false,
+            key: "mcp elicitation 1".into(),
+        };
+        Asking {
+            prompts: vec![field, send],
+            closes_when_idle: false,
+            server: Some(bravebot_core::ask::ServerForm {
+                alias: "weather".into(),
+                closes_after: Duration::from_secs(300),
+                defaults: vec![default.map(str::to_string), None],
+                required: vec![required, false],
+            }),
+        }
+    }
+
+    /// SERVERS-28, E30: Esc and Ctrl-C leave a server's form whole with no answers, which is how the
+    /// server is told `cancel`, whatever was typed, and at the question that sends as well. Declining
+    /// is its own row. Rejects: Esc at a typed field skipping the question and going on to the send
+    /// question, where an Enter would send a half-filled form, and Ctrl-C doing nothing.
+    #[test]
+    fn a_servers_form_is_cancelled_by_escape_and_by_ctrl_c_whatever_was_typed() {
+        let form = a_servers_form(true, None);
+        let typing = [KeyCode::Char('a'), KeyCode::Char('l')];
+        let mut keys = typing.to_vec();
+        keys.push(KeyCode::Esc);
+        assert_eq!(answers(&form, &keys), Some(Vec::new()), "Esc");
+        // At the last question, Esc is a cancel and not a decline or a send.
+        let at_send = [KeyCode::Char('a'), KeyCode::Enter, KeyCode::Esc];
+        assert_eq!(answers(&form, &at_send), Some(Vec::new()));
+        // Declining is a different answer from cancelling.
+        let declining = [
+            KeyCode::Char('a'),
+            KeyCode::Enter,
+            KeyCode::Down,
+            KeyCode::Enter,
+        ];
+        assert_eq!(
+            answers(&form, &declining),
+            Some(vec![Answer::Typed("a".into()), Answer::Chosen(vec![1])])
+        );
+        let sending = [KeyCode::Char('a'), KeyCode::Enter, KeyCode::Enter];
+        assert_eq!(
+            answers(&form, &sending),
+            Some(vec![Answer::Typed("a".into()), Answer::Chosen(vec![0])])
+        );
+
+        let control_c = Event::Key(event::KeyEvent::new(
+            KeyCode::Char('c'),
+            event::KeyModifiers::CONTROL,
+        ));
+        let (given, ended) = waited(
+            &form,
+            None,
+            vec![(5, pressed(KeyCode::Char('a'))), (6, control_c)],
+        );
+        assert_eq!(given, Vec::<Answer>::new());
+        assert_eq!(ended, Duration::from_secs(6));
+    }
+
+    /// SERVERS-28, E16, E38: a server's form closes on the clock the server was told, with no
+    /// setting of the person's involved, and a key pressed does not give it more time. Rejects: the
+    /// person's idle setting deciding it (none is given here), and a key restarting the clock.
+    #[test]
+    fn a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it() {
+        let (given, ended) = waited(
+            &a_servers_form(false, None),
+            None,
+            vec![
+                (200, pressed(KeyCode::Char('a'))),
+                (400, pressed(KeyCode::Enter)),
+            ],
+        );
+        assert_eq!(given, vec![Answer::TimedOut, Answer::TimedOut]);
+        assert_eq!(ended, Duration::from_secs(300));
+    }
+
+    /// PROMPT-3, SERVERS-28: what a server wrote is drawn behind the margin on every row it wraps
+    /// onto, and what this program says about it is not. Rejects: a server's message drawn as the
+    /// program's own text, so a long one continues outside the margin, and a title that does not say
+    /// whose words these are.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach() {
+        let mut form = a_servers_form(true, None);
+        let words: Vec<String> = (0..40).map(|n| format!("w{n:02}")).collect();
+        form.prompts[0].question = words.join(" ");
+        let rows = rows_after(&form, &[], 60, 24);
+        let bar = crate::render::QUARANTINE_BAR;
+        let reached: Vec<&String> = rows
+            .iter()
+            .filter(|row| (0..4).any(|d| row.contains(&format!("w{d}"))))
+            .collect();
+        assert!(
+            reached.len() > 2,
+            "the message did not wrap:\n{}",
+            rows.join("\n")
+        );
+        for row in reached {
+            let inside = row.trim_start().trim_start_matches('\u{2502}').trim_start();
+            assert!(
+                inside.starts_with(bar),
+                "a row of the server's words is outside the margin: {row:?}"
+            );
+        }
+        assert!(
+            rows.iter().any(|row| row.contains(
+                &t!(
+                    mcp_elicit_title_numbered,
+                    alias = "weather",
+                    at = 1,
+                    total = 2
+                )
+                .to_string()
+            )),
+            "{}",
+            rows.join("\n")
+        );
+        let required = rows
+            .iter()
+            .find(|row| row.contains(t!(mcp_elicit_required)))
+            .expect("the required mark");
+        assert!(!required.contains(bar), "{required:?}");
+    }
+
+    /// SERVERS-28, E25 to E27: a field shows the server's description, marks that it is required
+    /// from the server's list, starts a typed field with its default, and does not take an empty
+    /// answer to a required field. An optional one can be left empty. Rejects: a required mark taken
+    /// from the server's words, a default ignored, and a required field that an empty line skips.
+    #[test]
+    fn a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions() {
+        let required = a_servers_form(true, Some("alice"));
+        let drawn = rows_after(&required, &[], 80, 24).join("\n");
+        for shown in [
+            "Which account?",
+            "The one to bill",
+            t!(mcp_elicit_required),
+            "Default: alice",
+            "> alice",
+        ] {
+            assert!(drawn.contains(shown), "{shown} is not drawn:\n{drawn}");
+        }
+        let sent = rows_after(&required, &[KeyCode::Enter], 80, 24).join("\n");
+        assert!(
+            sent.contains("Send them") && !sent.contains(t!(mcp_elicit_required)),
+            "{sent}"
+        );
+        assert_eq!(
+            answers(&required, &[KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Typed("alice".into()), Answer::Chosen(vec![0])])
+        );
+
+        let emptied = [
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Enter,
+        ];
+        let still = rows_after(&required, &emptied, 80, 24).join("\n");
+        assert!(
+            !still.contains("Send them"),
+            "an empty required field was skipped:\n{still}"
+        );
+
+        let optional = a_servers_form(false, None);
+        let moved = rows_after(&optional, &[KeyCode::Enter], 80, 24).join("\n");
+        assert!(moved.contains("Send them"), "{moved}");
     }
 }

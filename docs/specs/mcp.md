@@ -73,12 +73,71 @@ operating-system boundary exists for.
 `verified-by: bravebot_mcp::stdio::a_confined_server_completes_the_handshake_and_lists_tools`
 
 <a id="MCP-4"></a>
-### MCP-4: bravebot advertises no capabilities of its own to a server
+### MCP-4: bravebot advertises nothing to a server but the one capability a caller opts in, and answers what a server asks without acting on it
 
-The handshake offers nothing, so a server cannot ask this process to do anything on its behalf.
+The handshake advertises `capabilities: {}` unless the caller passes the opt-in for elicitation, and
+then it advertises `elicitation` and nothing else, so a server cannot be offered sampling or roots.
+The caller sets the opt-in from the decision that approves and starts the server and only for a
+stdio server. A remote server is never offered it, since its reply is read whole and a request
+inside the reply could not be answered ([MCP-12](#MCP-12) states the same cost for notices).
+
+A stdio transport reads a request a server writes (a line with a `method` and an `id`, the id a
+number or a string) instead of skipping it, and writes the reply on the same pipe with that request's
+own id while the call that is waiting is still outstanding. The call's own reply is matched by its
+own id afterwards. A line is classified by its method and id and by nothing else in it. An
+`elicitation/create` request is handed to a handler the caller supplies, and only while a request of this
+process is outstanding and only for a server the handshake offered it to. An `elicitation/create`
+that arrives with no request outstanding, from a server not offered it, or with no handler is answered
+`cancel` and is never handed on. A `ping` is answered with an empty result, and every other method
+(sampling, roots, one this client does not know) with the error for a method not found (-32601),
+without its parameters being read, so a server does not wait on a client that skipped its request. A
+notification other than the tool-list notice ([MCP-12](#MCP-12)) is ignored.
+
+An `elicitation/create` request is read as a form, inside `bravebot-mcp`, before any handler sees it.
+It is a form only where its schema is a flat object of properties, at most 16 of them, each a
+`string`, a `number`, an `integer`, a `boolean` or a `string` that lists 1 to 16 options with `enum`
+or `oneOf`, and where `required`, if present, is a list of names and `mode`, if present, is `form`.
+Anything else (a nested object, an array, an unknown or missing `type`, a url mode, a schema that is
+not an object, too many fields or options, params that do not parse) is not a form: the handler is
+never called and the transport answers `cancel`. The decisions are taken from the JSON `type` of
+each property, whether `required` names it, whether `enum` or `oneOf` is there, and counts. The
+message, titles, descriptions, defaults and option labels are the server's words and decide
+nothing. Each is drawn with every control character and every character that reorders or hides text
+made a space (the filter a tool's description has, [SERVERS-8](mcp-servers.md#SERVERS-8)), cut at
+1024 characters, labelled untrusted and private, and handed on only as a `Labelled` value that a
+display gate releases to the person's screen. A title, a default and an option label are on one
+line; a message and a description keep newlines. The comparison of a property's `type` with that
+list is the eighth entry of Known costs in [labels.md](labels.md), which it extends and is not an
+entry of its own.
+
+The answer to accept a form is built by `ElicitationRequest::reply` from what the person typed, by
+the kind of each field: a text is a string, a number a JSON number (an integer where the field is an
+`integer`), a boolean a boolean, and a one-of the option's own value. A field left empty is left
+out, and where `required` names it the answer is refused with an error, which the caller treats as a
+cancel or asks again. A value of another kind, a number that is not finite, an integer field given
+a fraction and a choice that is not an option are refused the same way. `decline` and `cancel`
+carry no content.
 
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
+`verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
+`verified-by: bravebot_mcp::protocol::a_line_is_classified_by_its_method_and_its_id`
 `verified-by: bravebot_mcp::protocol::call_params_carry_the_name_and_arguments`
+`verified-by: bravebot_mcp::stdio::the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_in`
+`verified-by: bravebot_mcp::stdio::a_server_request_is_answered_with_its_own_id_while_the_call_waits`
+`verified-by: bravebot_mcp::stdio::a_server_request_with_a_string_id_is_answered_with_that_string`
+`verified-by: bravebot_mcp::stdio::any_other_server_request_is_refused_without_reading_its_parameters`
+`verified-by: bravebot_mcp::stdio::an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on`
+`verified-by: bravebot_mcp::stdio::a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting`
+`verified-by: bravebot_mcp::stdio::an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on`
+`verified-by: bravebot_mcp::elicitation::a_flat_form_of_the_five_kinds_is_read_with_its_required_flags_and_counts`
+`verified-by: bravebot_mcp::elicitation::a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form`
+`verified-by: bravebot_mcp::elicitation::what_a_server_writes_in_words_decides_no_field`
+`verified-by: bravebot_mcp::elicitation::a_server_word_is_drawn_without_control_or_hidden_characters`
+`verified-by: bravebot_mcp::elicitation::a_server_word_is_cut_at_the_cap`
+`verified-by: bravebot_mcp::elicitation::every_word_a_form_holds_is_labelled_untrusted_and_private`
+`verified-by: bravebot_mcp::elicitation::typed_values_are_made_into_content_by_the_kind_of_each_field`
+`verified-by: bravebot_mcp::elicitation::an_answer_that_does_not_fit_its_field_cannot_be_accepted`
+`verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
 
 <a id="MCP-5"></a>
 ### MCP-5: a failure is reported, never treated as an empty result
@@ -374,7 +433,8 @@ answer is not carried over by comparing the two lists, since that comparison wou
 taken from the server's bytes ([LABEL-8](labels.md#LABEL-8)).
 
 **A known cost.** A remote server is not read this way. Its requests are one POST each and no
-stream is held open between them, so a notice has nowhere to arrive. A prompt a server adds after it
+stream is held open between them, so a notice has nowhere to arrive, and for the same reason a remote
+server cannot ask the person for input ([SERVERS-28](mcp-servers.md#SERVERS-28)). A prompt a server adds after it
 starts is not offered until it starts again, whether or not it announces the change. It is started
 holding the declaration's filters as a local one is, so a list read again for it would be held to
 them.

@@ -580,7 +580,17 @@ pub fn reach<A: Asker + ?Sized>(
         answering.directory.as_deref(),
         &mut notes,
     );
-    let mut started = start(plans, home, diagnostics, &mut notes, &mut hops);
+    let mut started = start_offering(
+        plans,
+        home,
+        diagnostics,
+        &mut notes,
+        &mut hops,
+        // The servers just approved are told they may ask only where a prompt can be put: a person
+        // is at a terminal or a window, and the mode is not bypass (SERVERS-28, MODE-7). Where it
+        // is not, a server is told nothing and never asks.
+        asking == Asking::Person && asker.anybody_there(),
+    );
     // A server of a plugin is never rewritten by a move: that would write the plugin's alias into
     // the person's `mcp.json`, where it would then shadow the plugin's server. It is left unstarted,
     // as a move nobody can be asked about is (SERVERS-11).
@@ -3638,9 +3648,27 @@ fn start(
     notes: &mut Vec<String>,
     hops: &mut Vec<Hop>,
 ) -> Vec<crate::mcp::Reached> {
+    start_offering(plans, home, diagnostics, notes, hops, false)
+}
+
+/// [`start`], telling each local server it may ask the person for input where `elicitation` is set
+/// (MCP-4, SERVERS-28).
+///
+/// Set by the one caller that knows a prompt can be put, [`reach`], from the same decision that
+/// approved the servers it starts, and it reaches only a server started on this machine under
+/// confinement: a remote one is never told, and nor is one in an OpenShell sandbox, which a manifest
+/// run calls and a manifest run cannot ask.
+fn start_offering(
+    plans: Vec<(String, Plan)>,
+    home: &Home,
+    diagnostics: Stream,
+    notes: &mut Vec<String>,
+    hops: &mut Vec<Hop>,
+    elicitation: bool,
+) -> Vec<crate::mcp::Reached> {
     let network = bravebot_config::run_network();
     let hosts = bravebot_config::sandbox_network::settled().map(|settled| &settled.hosts);
-    start_under(
+    start_under_offering(
         None,
         (network, hosts),
         plans,
@@ -3648,6 +3676,7 @@ fn start(
         diagnostics,
         notes,
         hops,
+        elicitation,
     )
 }
 
@@ -3666,6 +3695,7 @@ fn start(
 ///
 /// `session` is the network setting and host list the session settled, which each local server is
 /// held to as a stage is (SANDBOX-20, SANDBOX-24).
+#[cfg(test)]
 fn start_under(
     granting: Option<Capabilities>,
     session: (bravebot_sandbox::network::Network, Option<&Hosts>),
@@ -3674,6 +3704,33 @@ fn start_under(
     diagnostics: Stream,
     notes: &mut Vec<String>,
     hops: &mut Vec<Hop>,
+) -> Vec<crate::mcp::Reached> {
+    start_under_offering(
+        granting,
+        session,
+        plans,
+        home,
+        diagnostics,
+        notes,
+        hops,
+        false,
+    )
+}
+
+/// [`start_under`], with the opt-in [`start_offering`] describes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "start_under's, with the one opt-in the only caller that can put a prompt sets"
+)]
+fn start_under_offering(
+    granting: Option<Capabilities>,
+    session: (bravebot_sandbox::network::Network, Option<&Hosts>),
+    plans: Vec<(String, Plan)>,
+    home: &Home,
+    diagnostics: Stream,
+    notes: &mut Vec<String>,
+    hops: &mut Vec<Hop>,
+    elicitation: bool,
 ) -> Vec<crate::mcp::Reached> {
     if plans.is_empty() {
         return Vec::new();
@@ -3746,6 +3803,7 @@ fn start_under(
                         timeouts,
                         &tools,
                         &exclude_tools,
+                        elicitation,
                     )
                     .map(|reached| match throwaway {
                         Some(throwaway) => reached.holding(throwaway),
@@ -3817,6 +3875,7 @@ fn start_under(
                                 timeouts,
                                 &tools,
                                 &exclude_tools,
+                                false,
                             )
                             .map(|reached| {
                                 reached
@@ -4070,7 +4129,8 @@ fn wait_for(alias: &str, timeouts: Timeouts) -> (String, Instant, u64) {
 /// A local server's handshake, and then its list, each within the startup bound it was given.
 ///
 /// A request that is not answered in time stops the process. Once the handshake is done the server
-/// is held to its call bound instead.
+/// is held to its call bound instead. `elicitation` tells the server it may ask the person for input
+/// (MCP-4) and is set from the decision that approved and started it, never from the server.
 fn handshake_local(
     mut server: StdioServer,
     declared: Digest,
@@ -4078,9 +4138,10 @@ fn handshake_local(
     timeouts: Timeouts,
     tools: &[String],
     exclude_tools: &[String],
+    elicitation: bool,
 ) -> McpResult<crate::mcp::Reached> {
     server.set_bound(timeouts.startup());
-    server.initialize("bravebot", env!("CARGO_PKG_VERSION"))?;
+    server.initialize_offering("bravebot", env!("CARGO_PKG_VERSION"), elicitation)?;
     let alias = server.name().to_string();
     let listing =
         bravebot_mcp::listed_or_none(&alias, server.list_tools())?.filtered(tools, exclude_tools);
@@ -10408,6 +10469,11 @@ done
             .call(
                 &mut policy,
                 &bravebot_net::Egress::new(),
+                (
+                    &mut crate::confirm::Unattended,
+                    crate::mcp::Caller::Turn,
+                    &std::cell::RefCell::new(Vec::new()),
+                ),
                 "weather",
                 "lookup",
                 serde_json::json!({}),
@@ -10493,6 +10559,11 @@ done
             .call(
                 &mut policy,
                 &bravebot_net::Egress::new(),
+                (
+                    &mut crate::confirm::Unattended,
+                    crate::mcp::Caller::Turn,
+                    &std::cell::RefCell::new(Vec::new()),
+                ),
                 "weather",
                 "lookup",
                 serde_json::json!({}),

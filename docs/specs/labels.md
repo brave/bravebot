@@ -41,7 +41,7 @@ guards:
       - crates/core/tests/browser_group_aliases.rs: 1
       - crates/mcp/src/http.rs: 2
       - crates/mcp/src/lib.rs: 1
-      - crates/mcp/src/protocol.rs: 6
+      - crates/mcp/src/protocol.rs: 7
       - crates/mcp/src/stdio.rs: 2
       - crates/net/src/lib.rs: 4
   - symbol: Labelled::declassify
@@ -52,7 +52,7 @@ guards:
       - crates/agent/src/file_preview.rs: 1
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 5
-      - crates/agent/src/mcp.rs: 4
+      - crates/agent/src/mcp.rs: 5
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/tools.rs: 30
@@ -75,9 +75,10 @@ guards:
       - crates/connector/src/lib.rs: 1
       - crates/core/src/policy.rs: 83
       - crates/core/src/value.rs: 1
+      - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
-      - crates/mcp/tests/stdio.rs: 9
+      - crates/mcp/tests/stdio.rs: 10
       - crates/ui-bridge/tests/workspace.rs: 1
   - symbol: Labelled::trusted
     sites:
@@ -1305,9 +1306,28 @@ arrives at all.
   picture where its `mimeType` is one of `image/png`, `image/jpeg`, `image/gif` and `image/webp`, its
   `data` is base64 in its canonical form, and it decodes to between one byte and 8 MiB. Every other
   part is left out and counted. The comparison with `text` is older than the pictures and is recorded
-  here with them. The crate is not the driver ([LABEL-4](#LABEL-4)) and holds no `declassify`, so no
-  pinned release moves when this changes. The constructors it labels with are pinned, and a second
-  comparison of the same kind elsewhere in the crate is found by reading the diff.
+  here with them. The comparison of a property's `type` in an elicitation request with `string`,
+  `number`, `integer` and `boolean`, and the presence of `enum` or `oneOf`, is the same shape and is
+  recorded here too: it decides whether a request is a form or is answered `cancel`, and which of
+  four answer kinds a field takes, and it reads no word the server wrote in prose
+  ([MCP-4](mcp.md#MCP-4)). The rest of that read is of the same shape and is recorded with it. Each
+  is a comparison in `ElicitationRequest::from_line` and its helpers in `crates/mcp/src/protocol.rs`
+  of a structure the server wrote, and none is of a word it wrote in prose: the `mode` with `form`,
+  the schema's `type` with `object`, the number of properties with 16 and of options with 16, each
+  name in `required` with each property name (a property name is the server's text, compared whole
+  with the names the same request lists as required, and it decides only whether the field is
+  marked required), whether `enum` is present, the length of `enumNames` with the length of `enum`
+  (a list of another length is not used, and the option's own value stands for its label), the JSON
+  type of a `const`, a `default`, a `title` and a `description` (a value of another JSON type is
+  left out and is not a reason to refuse the form). In `bravebot-agent` the driver matches on the
+  result: `FieldKind` (text, number, boolean or one of), `FieldDefault` (none, text or a yes or no)
+  and the `required` flag. Those are an enumeration the crate chose and a flag, and no text is
+  compared there. They decide which of the driver's own rows a question has and which the interface
+  marks as required, and each row's words are the driver's. The crate is not the driver
+  ([LABEL-4](#LABEL-4)) and holds no
+  `declassify`, so no pinned release moves when this changes. The constructors it labels with are
+  pinned, and a second comparison of the same kind elsewhere in the crate is found by reading the
+  diff.
 
   The crate hands `bravebot-agent` the result already sorted: the text, the pictures, each under a
   type from the list, and a count of the parts left out. The driver acts on that shape and on no

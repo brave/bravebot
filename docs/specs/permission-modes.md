@@ -243,7 +243,9 @@ are given the file where a call of `read_file` for its path would be. So are the
 server a checkout asks for: whether to start it, whether to offer its list of tools, and whether to
 make a call to one of them ([SERVERS-13](mcp-servers.md#SERVERS-13)), except a call to a server
 whose declaration says every call is asked about, which is put to the person in this mode as in every
-other ([SERVERS-21](mcp-servers.md#SERVERS-21)). Whether a remote server moved
+other ([SERVERS-21](mcp-servers.md#SERVERS-21)). A request for input a server makes while a call
+waits is not answered either: the server is sent `cancel`, nobody is asked, and the person is told in a
+notice ([SERVERS-28](mcp-servers.md#SERVERS-28)). Whether a remote server moved
 where its reply pointed is not answered: a yes would rewrite the person's declaration to a url the
 server wrote, so the hop is refused unasked ([SERVERS-11](mcp-servers.md#SERVERS-11)).
 Whether programs may reach a host the allowed-hosts list does not cover is not answered either: the
@@ -530,6 +532,9 @@ them keystrokes, and the file they wrote it in is the place they would go to che
 
 A question the planner posed, and a line the person typed unprompted, reach the person in every mode.
 Neither asks for consent: the first asks for information, and the second is the person speaking.
+A request for input an MCP server makes while a call waits is a request for information too, so
+bypassing does not answer it: the server is sent `cancel` with nobody asked, and the person is told
+([SERVERS-28](mcp-servers.md#SERVERS-28)).
 
 **Why.** An answer invented on somebody's behalf is reported to the planner as their own words, so a
 mode that answered these would be putting words in the mouth of a person sitting in front of the

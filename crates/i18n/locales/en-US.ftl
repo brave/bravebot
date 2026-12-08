@@ -2391,6 +2391,28 @@ mcp-call-also = { $count ->
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
+# What a server that asks the person for input while a call waits is told, and what the person is told
+# of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of
+# these sentences.
+mcp-elicit-unasked = { $alias } asked for input and was told nobody could be asked: { $reason }
+mcp-elicit-timed-out = { $alias } asked for input and was told no answer came in time. The call went on.
+mcp-elicit-why-bypass = every check is being bypassed, and no mode answers a request for information
+mcp-elicit-why-headless = this run has no terminal to put it to, or this client cannot draw it yet
+mcp-elicit-why-delegate = a delegate is not asked, since its task came from the planner
+mcp-elicit-why-plan = a plan run has no moment to put it at
+mcp-elicit-why-no-grant = this run may no longer call the server
+mcp-elicit-why-not-a-form = it was not a form this client can put
+# The form a server's request for input is drawn as, one question for each field of it.
+mcp-elicit-required = (required)
+mcp-elicit-default = Default: { $value }
+mcp-elicit-yes = Yes
+mcp-elicit-no = No
+mcp-elicit-send-header = { $alias } asked for input
+mcp-elicit-title-numbered = { $alias } asked for input ({ $at } of { $total })
+mcp-elicit-pick-a-number = Type the number of one of the choices.
+mcp-elicit-send = Send these answers to { $alias }? Skipping this question, or closing the form, sends nothing.
+mcp-elicit-send-row = Send them
+mcp-elicit-decline-row = Decline: tell the server no
 mcp-call-allow-and-remember-explained = Allow and remember records { $tool } in this project: every later call to it, with any arguments, is allowed without asking again.
 # The value of an argument of a call that a processor's choice will fill, as the question draws it.
 mcp-call-choice-drawn = { $number } (chosen by a processor from { $reference }; the number alone does not say what it stands for)

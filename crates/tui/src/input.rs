@@ -48,6 +48,33 @@ use std::time::Duration;
 /// cap the rest is left where it is and is read next time, so nothing is dropped.
 const MOST_AT_ONCE: usize = 8192;
 
+/// Whether standard input has something to read, or has ended, within `limit`.
+///
+/// For the line client, which reads standard input a line at a time and has no other way to stop
+/// waiting for one (SERVERS-28). It reads nothing, so what is typed is still there for the read
+/// that follows. Where the platform cannot wait on the descriptor it says yes at once, and that read
+/// then waits as long as it takes.
+#[must_use]
+pub fn stdin_has_input_within(limit: Duration) -> bool {
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+        let stdin = io::stdin();
+        let Ok(timeout) = Timespec::try_from(limit) else {
+            return true;
+        };
+        let mut look = [PollFd::new(&stdin, PollFlags::IN)];
+        // An interrupted or failed wait is not a reason to close the form, so it reads as input.
+        poll(&mut look, Some(&timeout)).map_or(true, |ready| ready > 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = limit;
+        true
+    }
+}
+
 /// Events taken from the terminal and not yet handed out, each with whether it arrived alone.
 ///
 /// Everything waiting has to be read before any of it can be said to have arrived alone, so the

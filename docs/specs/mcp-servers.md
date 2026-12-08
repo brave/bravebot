@@ -93,7 +93,9 @@ and records nothing, so a later session asks again. Each call is then put to the
 rule naming the server or the tool ([SERVERS-7](#SERVERS-7)). Bypassing answers both questions and
 records neither ([SERVERS-13](#SERVERS-13)). A declaration can say that every call to its server is
 asked about whatever a rule, an earlier answer or the mode says, and that no answer to one lasts
-([SERVERS-21](#SERVERS-21)).
+([SERVERS-21](#SERVERS-21)). A stdio server the person approved may also ask the person for input
+while a call waits, as a form the person fills or dismisses, in the terminal clients
+([SERVERS-28](#SERVERS-28)).
 
 The desktop application starts a session's servers on its first turn or its first plan run
 ([MANIFEST-15](manifest.md#MANIFEST-15)), whichever comes first and after the person has said
@@ -500,6 +502,9 @@ nothing and the session continues with the server absent, which is not an error 
 Answer 2 pre-answers this question and no other. It does not grant a capability, it does not
 pre-answer [SERVERS-8](#SERVERS-8)'s question about a list or [SERVERS-7](#SERVERS-7)'s about a
 call, and it does not reach a project other than the one it was given in.
+
+A yes to this question is also what lets a stdio server be told it may ask the person for input while
+a call waits ([SERVERS-28](#SERVERS-28)). A server nobody approved is not started and is told nothing.
 
 Where nobody can be asked, the server is absent and the reason is said, which is
 [LAYER-1](layering.md#LAYER-1)'s constraint on the CLI crate: where nobody can be asked, effects are
@@ -1117,7 +1122,9 @@ granting calls to one server grants nothing about another, and a declaration tha
 granted is reachable by nobody.
 
 Removing a grant takes effect on the next call rather than at the next session, since a grant is the
-thing being asked about and not a property the session recorded.
+thing being asked about and not a property the session recorded. A grant withdrawn while a call is
+waiting also ends what that server may ask: a request for input it sends after that is answered
+`cancel` and no form is put ([SERVERS-28](#SERVERS-28)).
 
 **Why.** A single capability covering everything behind this boundary would make adding a second
 server a widening of what the first may be asked to do, which is the opposite of what adding a
@@ -1708,6 +1715,7 @@ Each of the following holds in that mode exactly as it holds outside it:
 | [SERVERS-9](#SERVERS-9), the capability | A capability is configuration, not a prompt. A server with no grant is called by nobody in this mode either. |
 | [SERVERS-12](#SERVERS-12), the managed allow and deny lists | An administrator's refusal is not a question being put to the person running the program. |
 | [SERVERS-21](#SERVERS-21), a call to a server declared to ask every call is asked | The declaration records the person's own choice, made for that server before this mode was chosen. Answering the call yes would undo it. The call goes to the confirmer behind the mode, and with nobody to ask it is refused. |
+| [SERVERS-28](#SERVERS-28), a server's request for input is not answered | A form asks for information, which is not a permission, so no mode answers it ([MODE-7](permission-modes.md#MODE-7)). Under this mode the server is sent `cancel` with nobody asked, and the person is told in a notice. |
 | [SERVERS-11](#SERVERS-11), the egress gate and the host in the digest | The gate decides on labels. This mode answers three named questions and not every question. Whether a server moved is a fourth, and a yes to it would rewrite the declaration, the one file a session cannot write, to a url a server wrote and nobody read. So it is refused unasked and nothing is sent where the hop pointed. |
 
 **Nothing is recorded.** A skipped question leaves no approval, no vouched list, no project path and
@@ -1752,7 +1760,7 @@ Each call from then on is asked.
 a check being made, since nobody would read the check's verdict. A
 call is made without [SERVERS-7](#SERVERS-7)'s question being drawn, as answer 1 and never answer 2,
 so nothing is written to `mcp-tools`, and out of the mode the next call is asked whatever was
-offered in it. A call to a server declared to ask every call is drawn and asked. A hop off a remote server's declaration is refused without
+offered in it. A call to a server declared to ask every call is drawn and asked. A request for input a server makes while a call waits is answered `cancel` without a form being put, and the notice says why ([SERVERS-28](#SERVERS-28)). A hop off a remote server's declaration is refused without
 [SERVERS-11](#SERVERS-11)'s question being drawn, as the call's or the handshake's, and nothing is
 rewritten. A `deny` rule still refuses a call
 ([MODE-6](permission-modes.md#MODE-6)). Confinement, the named variables and the egress gate are the
@@ -1904,6 +1912,9 @@ to it fails. A server whose handshake ran out of time is left out of the session
 the reason, as one whose handshake failed is ([SERVERS-9](#SERVERS-9)). An HTTP call has the bound as
 its reply bound, in place of the general one, so a hop it follows
 ([SERVERS-11](#SERVERS-11)) is bounded as it is.
+
+The call's bound does not run while a form the server asked is open: the time the person takes over
+it is not charged to the call, and the form has a bound of its own ([SERVERS-28](#SERVERS-28)).
 
 A bound is not part of what an approval binds to ([SERVERS-5](#SERVERS-5)). It is a deadline this
 process keeps, it grants nothing, and no byte a server sends sets it, so editing one leaves the
@@ -3125,3 +3136,107 @@ decide what runs under that name.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: by-construction (a session started with --safe reads no plugin server because the reader in crates/agent/src/plugin_servers.rs returns none while the safe flag is engaged, and a plugin server is moved by nothing because the move paths in crates/agent/src/servers.rs and crates/agent/src/mcp.rs decline a plugin's server)`
+
+<a id="SERVERS-28"></a>
+### SERVERS-28: a server may ask the person for input while a call waits, and the answer goes to that server alone
+
+A stdio server a person approved ([SERVERS-4](#SERVERS-4), [SERVERS-9](#SERVERS-9)) is told at the
+handshake that it may ask for input, in a run that can put a question to a person. While a call to it
+waits, the server may send an `elicitation/create` request ([MCP-4](mcp.md#MCP-4)). A request that is a
+flat form, with at most 16 fields, each a string, a number, an integer, a boolean or a string with a
+list of at most 16 options, is put to the person. Anything else is answered `cancel` with nobody
+asked, and the reason is that it is not a form. The driver reads only the structure of a request: the
+type name of each field, whether `required` names it, and counts. It reads none of the server's words.
+
+**What the person sees.** The form goes through the same asker as `ask_user`, as one question for each
+field and a last question that says whether to send the answers to the server or decline. The last
+question is how declining is told from dismissing the form. The server's message, titles,
+descriptions, defaults and the labels of its options are the server's words. They are drawn on the
+person's screen only, behind the margin ([PROMPT-3](prompting.md#PROMPT-3)), with the alias the
+person gave the server beside them, and they never reach the planner. A required field is marked from
+the `required` list. A default fills a text or number field before the person types, and a
+description is shown with its field.
+
+**What the answers become.** Each answer is typed by the kind of its field: a number is a JSON number,
+a boolean is a boolean, and a choice is the option's own value and not its label. The answer is
+written on the pipe of the server that asked, with the id of that request, and on no other pipe. It is
+never remembered, so the same form put again is asked again. It is not in the transcript, the
+session's record, the trail or any message to the planner, and no rule or earlier answer answers it.
+The trail records the alias, the number of fields and a fixed reason only ([TRACE-1](trace.md#TRACE-1)).
+
+**The three replies.** Escape, Ctrl-C and the end of the input at the form send `cancel`, and nothing
+half-filled is sent. The row that declines on the last question sends `decline`. The row that sends
+the answers sends `accept` with them.
+
+**When nobody is asked.** The server is sent `cancel`, the answer says nobody was asked and does not
+say a person said no, and the person is told in a notice that names the alias and the reason. The
+reasons are:
+
+| Where | Why |
+|---|---|
+| bypassing | No mode answers a request for information ([MODE-7](permission-modes.md#MODE-7)), so the server is not asked on the person's behalf. |
+| a delegate | Its task came from the planner and not from the person ([DELEGATE-12](delegation.md#DELEGATE-12)). |
+| a plan run | A manifest run has no moment to put a question at ([MANIFEST-15](manifest.md#MANIFEST-15)). |
+| a run with no terminal | A one-shot run, a session in lines or in JSON, and a run with nobody at the keyboard. Only the full-screen terminal client and the plain line client, which need a terminal on both standard input and standard output, put the form. |
+| the desktop window and an editor over ACP | No card draws the form yet, so the request is answered `cancel` unasked and the notice says so. See the known costs. |
+| a grant withdrawn during the call | The run no longer holds a grant naming the server ([SERVERS-9](#SERVERS-9)), so nothing is put on its behalf. |
+| a request that is not a form | See above. |
+
+**The bound.** A form is open for 5 minutes, measured on the clock from when it is put. A key or
+anything the server sends does not restart it. When it passes, the form is closed, the server is sent
+`cancel` and is not stopped, the call goes on, and the person is told in a notice. An answer that
+arrives later is not delivered. The time a person spends on a form is not charged to the call's
+bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to the check
+([SERVERS-8](#SERVERS-8)).
+
+**Why.** A server sometimes needs a fact only the person has, such as a choice among accounts or a
+confirmation code, and without a way to ask it fails the call or guesses. Asking the person directly
+gives the server that fact without the planner relaying it. The planner is not a safe relay: it
+would hold the server's words, and anything it wrote back would be written from content nobody
+vetted. The form is therefore drawn from structure and the server's words go to the screen alone,
+which is the rule for a tool list ([SERVERS-8](#SERVERS-8)). The answer is never kept because it may
+be a secret the person typed for one server, and writing it only to the pipe that asked keeps a second
+server from reading it. No mode answers a form because an answer written for a person is a statement
+of fact the person did not make. The bound and the notices make a form nobody answers end in a
+visible way and not as a call that never returns. This precedent is [SERVERS-21](#SERVERS-21), which
+also puts a question no mode answers and is refused where nobody can ask.
+
+**Known costs.**
+
+- **A remote server and a server in an OpenShell sandbox never ask.** Neither is told it may. A
+  remote server's reply is read whole, so a request inside it could not be answered
+  ([MCP-4](mcp.md#MCP-4), [MCP-12](mcp.md#MCP-12)), and a sandboxed server's tools are offered to
+  manifest runs only ([SERVERS-24](#SERVERS-24)), which put no form. A server that needs input over
+  either transport fails the call or does without it.
+- **The desktop window and the editor cannot ask yet.** No card in `ui/` draws a form, so a server
+  there is answered `cancel` unasked, as [SERVERS-21](#SERVERS-21) is refused there with no card. A
+  person who wants the call to work uses the terminal. The follow-up is a card that draws the form.
+- **One form is put at a time, with at most 16 fields.** A request with more fields, or a field with
+  more than 16 options, is not a form and is answered `cancel`.
+- **Fields are asked in the alphabetical order of their property names.** A request carries its
+  properties as an object, and the object does not keep the order the server wrote them in, so the
+  order a server meant is lost.
+
+`verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
+`verified-by: bravebot_agent::mcp::a_confirmer_that_cannot_put_the_form_is_answered_cancel_without_one`
+`verified-by: bravebot_agent::mcp::a_grant_withdrawn_is_answered_cancel_and_the_form_is_not_put`
+`verified-by: bravebot_agent::mcp::a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose`
+`verified-by: bravebot_agent::mcp::a_server_is_told_it_may_ask_only_where_a_person_approved_it_and_the_mode_is_not_bypass`
+`verified-by: bravebot_agent::mcp::an_answer_is_written_to_the_server_that_asked_and_to_no_other`
+`verified-by: bravebot_agent::shared::a_lent_confirmer_says_whether_it_can_put_a_servers_form`
+`verified-by: bravebot_mcp::stdio::an_answer_after_the_limit_is_not_delivered_and_the_server_is_told_cancel_and_not_stopped`
+`verified-by: bravebot_mcp::stdio::the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound`
+`verified-by: bravebot_core::policy::a_servers_request_for_input_is_recorded_as_its_field_count_and_a_fixed_reason`
+`verified-by: bravebot_tui::ask::a_servers_form_is_cancelled_by_escape_and_by_ctrl_c_whatever_was_typed`
+`verified-by: bravebot_tui::ask::a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it`
+`verified-by: bravebot_tui::ask::a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach`
+`verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
+`verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`
+`verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
+`verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal`
+`verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
+`verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`
+`verified-by: bravebot_ui_bridge::answering_tests::a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody`
+`verified-by: bravebot_agent::mcp::what_a_server_asked_and_was_not_answered_is_told_in_the_catalogs_words_with_its_reason`
+`verified-by: bravebot_cli::plain::a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining`
+`verified-by: bravebot_ui_bridge::answering_tests::the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked`

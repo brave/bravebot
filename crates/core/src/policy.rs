@@ -832,6 +832,39 @@ pub enum AfterSpendLimit {
     Unanswered,
 }
 
+/// Why an MCP server's request for input was answered `cancel` with nobody asked (SERVERS-28).
+///
+/// Fixed by the driver from what it knows about the run, and read by nothing the server wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NobodyToAsk {
+    /// The run bypasses every check: no mode answers a request for information (MODE-7).
+    Bypass,
+    /// A one-shot run, a run with no terminal, or a front end with no way to put the form.
+    Headless,
+    /// A delegate: its task came from a planner and not from the person.
+    Delegate,
+    /// A manifest plan run, which has no moment to put a form at.
+    Plan,
+    /// The server is not one this run holds the grant to call (SERVERS-9).
+    NoGrant,
+    /// The request is not a form this client can put (MCP-4).
+    NotAForm,
+}
+
+impl NobodyToAsk {
+    /// The words the trail records for the reason.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Bypass => "every check is bypassed and no mode answers a request for information",
+            Self::Headless => "this run has nobody to put it to",
+            Self::Delegate => "a delegate is not asked",
+            Self::Plan => "a plan run has no moment to put it at",
+            Self::NoGrant => "this run holds no grant to call the server",
+            Self::NotAForm => "the request is not a form this client can put",
+        }
+    }
+}
+
 /// What a person said ahead of time about whether a call to a server's tool is asked about, apart
 /// from a rule (SERVERS-7, SERVERS-21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2933,6 +2966,42 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             format!(
                 "the MCP server {alias} announced that its tools changed, so none of its tools is \
                  offered until the list it now gives is vouched for"
+            ),
+        );
+    }
+
+    /// Record that the MCP server `alias` asked the person for input and that the request was put to
+    /// them as a form of `fields` fields (TRACE-1, SERVERS-28). The count is all the record holds of
+    /// the request, and nothing of what was asked or answered (TRACE-2).
+    pub fn record_elicitation_put(&mut self, alias: &str, fields: usize) {
+        self.allow(
+            "elicitation",
+            format!("the MCP server {alias} asked for input, put to the person as {fields} fields"),
+        );
+    }
+
+    /// Record that the MCP server `alias` asked the person for input and was answered `cancel`
+    /// without anybody being asked, for the fixed reason `why` (TRACE-1, SERVERS-28).
+    ///
+    /// A pass and not a refusal: no person said no, and nothing was withheld that a person was asked
+    /// to release. `fields` is the count of the request when it was a form, and `None` where it was
+    /// not read as one.
+    pub fn record_elicitation_unasked(
+        &mut self,
+        alias: &str,
+        fields: Option<usize>,
+        why: NobodyToAsk,
+    ) {
+        let said = match fields {
+            Some(fields) => format!(" ({fields} fields)"),
+            None => String::new(),
+        };
+        self.allow(
+            "elicitation",
+            format!(
+                "the MCP server {alias} asked for input{said} and was answered cancel, nobody \
+                 being asked: {}",
+                why.words()
             ),
         );
     }
@@ -28228,6 +28297,71 @@ five
                         "notes:append: the call was not approved, so the server was not called"
                     ),
                 ]
+            );
+        }
+
+        /// TRACE-1, TRACE-2, SERVERS-28: a server's request for input is recorded as a pass under
+        /// `elicitation`, naming the alias the person gave the server, the count of fields and, where
+        /// nobody was asked, one of six fixed reasons. Nothing else varies: two requests with
+        /// different counts differ in the count alone, and the words of a reason are the same
+        /// whatever the request held. The regression it rejects is an entry that carries a word of
+        /// the request (a title or message), leaves the count out, or is a refusal for a no nobody
+        /// gave.
+        #[test]
+        fn a_servers_request_for_input_is_recorded_as_its_field_count_and_a_fixed_reason() {
+            let reasons = [
+                NobodyToAsk::Bypass,
+                NobodyToAsk::Headless,
+                NobodyToAsk::Delegate,
+                NobodyToAsk::Plan,
+                NobodyToAsk::NoGrant,
+                NobodyToAsk::NotAForm,
+            ];
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            turn.record_elicitation_put("weather", 0);
+            turn.record_elicitation_put("weather", 3);
+            for why in reasons {
+                turn.record_elicitation_unasked("weather", Some(3), why);
+            }
+            turn.record_elicitation_unasked("weather", None, NobodyToAsk::NotAForm);
+            assert!(turn.finish(), "nobody being asked is not a refusal");
+
+            let recorded: Vec<String> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "elicitation",
+                        detail,
+                    } => Some(detail.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(recorded.len(), 2 + reasons.len() + 1, "{recorded:?}");
+            assert_eq!(
+                recorded[0],
+                "the MCP server weather asked for input, put to the person as 0 fields"
+            );
+            assert_eq!(
+                recorded[1],
+                "the MCP server weather asked for input, put to the person as 3 fields"
+            );
+            for (detail, why) in recorded[2..].iter().zip(reasons) {
+                assert_eq!(
+                    *detail,
+                    format!(
+                        "the MCP server weather asked for input (3 fields) and was answered cancel, nobody being asked: {}",
+                        why.words()
+                    )
+                );
+            }
+            assert_eq!(
+                recorded.last().map(String::as_str),
+                Some(
+                    "the MCP server weather asked for input and was answered cancel, nobody being asked: the request is not a form this client can put"
+                ),
+                "a request that was not a form records no count"
             );
         }
 

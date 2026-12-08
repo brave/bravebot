@@ -8,7 +8,7 @@ use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_mcp::{McpError, StdioServer};
+use bravebot_mcp::{Answer, ElicitationReply, ElicitationRequest, McpError, StdioServer};
 use bravebot_sandbox::policy::{Capabilities, ConfinementLevel, SandboxPolicy};
 use bravebot_sandbox::{
     ConfinedChild, Environment, Sandbox, Stream, Streams, Unavailable, Variables,
@@ -1641,4 +1641,498 @@ fn a_notice_from_a_server_that_did_not_declare_it_is_ignored() {
     assert!(!server.take_tools_changed());
 
     let _ = std::fs::remove_file(&script);
+}
+
+/// A server that, on a call to `ask`, writes the request line `REQUEST_LINE` and waits for the next
+/// line on its input, which it returns as the call's text with the double quotes turned into single
+/// ones, so a test reads what this client wrote back and the id it carried. A call to `handshake`
+/// returns the `initialize` request it was sent in the same form. A call to `after` writes its
+/// reply, then the request, then a tool-list notice, and keeps the next line it reads, which a later
+/// call to `report` returns: that is how a test reads an answer to a request made between calls.
+const ELICITING_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      init=$(printf '%s' "$line" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      ;;
+    *'"name":"handshake"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$init"
+      ;;
+    *'"name":"ask"'*)
+      printf '%s\n' 'REQUEST_LINE'
+      IFS= read -r reply
+      text=$(printf '%s' "$reply" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$text"
+      ;;
+    *'"name":"after"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}]}}\n' "$id"
+      printf '%s\n' 'REQUEST_LINE'
+      printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
+      IFS= read -r late
+      ;;
+    *'"name":"report"'*)
+      text=$(printf '%s' "$late" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$text"
+      ;;
+    *'"notifications/initialized"'*)
+      ;;
+  esac
+done
+"##;
+
+/// `elicitation/create` as a server writes it, with the id the test gives and a one-field form.
+fn elicitation_request(id: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"elicitation/create","params":{{"message":"Which account?","requestedSchema":{{"type":"object","properties":{{"account":{{"type":"string","title":"Account"}}}},"required":["account"]}}}}}}"#
+    )
+}
+
+fn eliciting(request: &str) -> String {
+    ELICITING_SERVER.replace("REQUEST_LINE", request)
+}
+
+/// What a call returned as text, read the way a person is shown it.
+fn text_of(policy: &mut Policy<'_, RecordingSink>, output: bravebot_mcp::ToolOutput) -> String {
+    let proof = policy.authorise_display_release("test reads the line the server echoed back");
+    output.text.declassify(&proof)
+}
+
+/// A server that was told it may ask, and asks while a call waits, is answered on the same pipe with
+/// the id of its own request, while its call is still outstanding, and the call's own reply is read
+/// after that. The request is handed over as structure: the handler is told it has one field.
+///
+/// A transport that skipped the request, as one that read every line as a reply did, leaves the
+/// server waiting for a line that never comes and the call runs out of its bound.
+#[test]
+fn a_server_request_is_answered_with_its_own_id_while_the_call_waits() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("elicit-answered", &eliciting(&elicitation_request("900")));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(5));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let mut asked = Vec::new();
+    let mut handler = |request: ElicitationRequest| {
+        asked.push(request.field_count());
+        request
+            .reply(&[Some(Answer::Text("alice".into()))])
+            .expect("a text for the one required field")
+    };
+
+    let output = server
+        .call_tool_asking(
+            &mut policy,
+            "ask",
+            serde_json::json!({}),
+            Some(&mut handler),
+        )
+        .expect("the call completes once the server is answered");
+
+    let said = text_of(&mut policy, output);
+    assert_eq!(
+        said,
+        "{'jsonrpc':'2.0','id':900,'result':{'action':'accept','content':{'account':'alice'}}}"
+    );
+    // The pipe is still in step: a later call is answered and read as its own.
+    let again = server
+        .call_tool_asking(
+            &mut policy,
+            "ask",
+            serde_json::json!({}),
+            Some(&mut handler),
+        )
+        .expect("a second call");
+    assert!(text_of(&mut policy, again).contains("'id':900"));
+    // The handler was given structure: one field, once per request.
+    assert_eq!(asked, [1, 1]);
+
+    let _ = std::fs::remove_file(&script);
+}
+
+/// A request id is a number or a string, and the reply carries the one the server wrote. A transport
+/// that took the id as a number only would answer a string id with a different one, or not at all.
+#[test]
+fn a_server_request_with_a_string_id_is_answered_with_that_string() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server(
+        "elicit-string-id",
+        &eliciting(&elicitation_request(r#""req-7""#)),
+    );
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(5));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let mut handler = |_: ElicitationRequest| ElicitationReply::Decline;
+
+    let output = server
+        .call_tool_asking(
+            &mut policy,
+            "ask",
+            serde_json::json!({}),
+            Some(&mut handler),
+        )
+        .expect("completes");
+
+    assert_eq!(
+        text_of(&mut policy, output),
+        "{'jsonrpc':'2.0','id':'req-7','result':{'action':'decline'}}"
+    );
+
+    let _ = std::fs::remove_file(&script);
+}
+
+/// An `elicitation/create` that is not a flat form of the known field kinds (a nested object, a url
+/// mode, an array field) is answered `cancel` on the pipe and the handler is never called, so a
+/// request this client cannot answer correctly is not put to a person. A transport that handed on
+/// whatever it was given would draw a form it cannot read.
+#[test]
+fn an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    for (name, request) in [
+        (
+            "nested",
+            r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{"message":"m","requestedSchema":{"type":"object","properties":{"a":{"type":"object","properties":{}}}}}}"#,
+        ),
+        (
+            "url-mode",
+            r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{"mode":"url","message":"m","url":"https://example.com"}}"#,
+        ),
+        (
+            "array",
+            r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{"message":"m","requestedSchema":{"type":"object","properties":{"a":{"type":"array"}}}}}"#,
+        ),
+        (
+            "no-params",
+            r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create"}"#,
+        ),
+    ] {
+        let script = fake_server(&format!("elicit-not-a-form-{name}"), &eliciting(request));
+        let mut server = launched(sandbox.as_ref(), &script);
+        server
+            .initialize_offering("bravebot", "0.1.0", true)
+            .expect("handshake");
+        server.set_bound(std::time::Duration::from_secs(5));
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for_fake(&mut sink);
+        let mut handed = 0;
+        let mut handler = |_: ElicitationRequest| {
+            handed += 1;
+            ElicitationReply::Decline
+        };
+
+        let output = server
+            .call_tool_asking(
+                &mut policy,
+                "ask",
+                serde_json::json!({}),
+                Some(&mut handler),
+            )
+            .expect("completes");
+
+        assert_eq!(
+            text_of(&mut policy, output),
+            "{'jsonrpc':'2.0','id':900,'result':{'action':'cancel'}}",
+            "{name}"
+        );
+        assert_eq!(handed, 0, "{name} was handed to the handler");
+        let _ = std::fs::remove_file(&script);
+    }
+}
+
+/// Any other request a server makes is refused as a method this client does not have, and a `ping`
+/// is answered with the empty result, each with the request's own id, and the handler is not called
+/// for any of them. The parameters of each hold a value that would stop a reader that looked at
+/// them.
+#[test]
+fn any_other_server_request_is_refused_without_reading_its_parameters() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    for (name, request, expected) in [
+        (
+            "sampling",
+            r#"{"jsonrpc":"2.0","id":41,"method":"sampling/createMessage","params":{"messages":"not a list"}}"#,
+            "{'jsonrpc':'2.0','id':41,'error':{'code':-32601,'message':'Method not found'}}",
+        ),
+        (
+            "roots",
+            r#"{"jsonrpc":"2.0","id":"r1","method":"roots/list"}"#,
+            "{'jsonrpc':'2.0','id':'r1','error':{'code':-32601,'message':'Method not found'}}",
+        ),
+        (
+            "unknown",
+            r#"{"jsonrpc":"2.0","id":43,"method":"vendor/anything","params":[1,2]}"#,
+            "{'jsonrpc':'2.0','id':43,'error':{'code':-32601,'message':'Method not found'}}",
+        ),
+        (
+            "ping",
+            r#"{"jsonrpc":"2.0","id":44,"method":"ping"}"#,
+            "{'jsonrpc':'2.0','id':44,'result':{}}",
+        ),
+    ] {
+        let script = fake_server(&format!("refused-{name}"), &eliciting(request));
+        let mut server = launched(sandbox.as_ref(), &script);
+        server
+            .initialize_offering("bravebot", "0.1.0", true)
+            .expect("handshake");
+        server.set_bound(std::time::Duration::from_secs(5));
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for_fake(&mut sink);
+        let mut handed = 0;
+        let mut handler = |_: ElicitationRequest| {
+            handed += 1;
+            ElicitationReply::Cancel
+        };
+
+        let output = server
+            .call_tool_asking(
+                &mut policy,
+                "ask",
+                serde_json::json!({}),
+                Some(&mut handler),
+            )
+            .expect("completes");
+
+        assert_eq!(text_of(&mut policy, output), expected, "{name}");
+        assert_eq!(handed, 0, "{name} was handed to the handler");
+        let _ = std::fs::remove_file(&script);
+    }
+}
+
+/// An `elicitation/create` is not put to the handler where the server was not told it may ask, or
+/// where the call has no handler, and is answered `cancel`. A transport that put it to whichever
+/// handler it had would draw a question a person never agreed to.
+#[test]
+fn an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    for (name, offered, with_handler) in [("not-offered", false, true), ("no-handler", true, false)]
+    {
+        let script = fake_server(
+            &format!("elicit-cancelled-{name}"),
+            &eliciting(&elicitation_request("900")),
+        );
+        let mut server = launched(sandbox.as_ref(), &script);
+        server
+            .initialize_offering("bravebot", "0.1.0", offered)
+            .expect("handshake");
+        server.set_bound(std::time::Duration::from_secs(5));
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for_fake(&mut sink);
+        let mut handed = 0;
+        let mut handler = |_: ElicitationRequest| {
+            handed += 1;
+            ElicitationReply::Decline
+        };
+
+        let output = server
+            .call_tool_asking(
+                &mut policy,
+                "ask",
+                serde_json::json!({}),
+                with_handler.then_some(
+                    &mut handler as &mut dyn bravebot_mcp::ElicitationHandler<RecordingSink>,
+                ),
+            )
+            .expect("completes");
+
+        assert_eq!(
+            text_of(&mut policy, output),
+            "{'jsonrpc':'2.0','id':900,'result':{'action':'cancel'}}",
+            "{name}"
+        );
+        assert_eq!(handed, 0, "{name} was handed to the handler");
+        let _ = std::fs::remove_file(&script);
+    }
+}
+
+/// A request that arrives while no request of this process is outstanding, which a server may write
+/// after its reply, is answered `cancel` when the idle pipe is read, and the server is not left
+/// waiting. A transport that only read replies there would never answer it, and the next line the
+/// server read would be this client's next request.
+#[test]
+fn a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("elicit-idle", &eliciting(&elicitation_request("901")));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(5));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    server
+        .call_tool(&mut policy, "after", serde_json::json!({}))
+        .expect("called");
+    // The notice follows the request on the pipe, so finding it means the request was read first.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut found = server.take_tools_changed();
+    while !found && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        found = server.take_tools_changed();
+    }
+    assert!(found, "the notice after the request was read");
+
+    let output = server
+        .call_tool(&mut policy, "report", serde_json::json!({}))
+        .expect("called");
+
+    assert_eq!(
+        text_of(&mut policy, output),
+        "{'jsonrpc':'2.0','id':901,'result':{'action':'cancel'}}"
+    );
+
+    let _ = std::fs::remove_file(&script);
+}
+
+/// The handshake says `elicitation` only where the caller opted in, and `{}` otherwise, as the
+/// server received it.
+#[test]
+fn the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_in() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    for (name, offered, expected) in [
+        ("offered", true, "'capabilities':{'elicitation':{}}"),
+        ("default", false, "'capabilities':{},"),
+    ] {
+        let script = fake_server(
+            &format!("handshake-{name}"),
+            &eliciting(&elicitation_request("900")),
+        );
+        let mut server = launched(sandbox.as_ref(), &script);
+        if offered {
+            server
+                .initialize_offering("bravebot", "0.1.0", true)
+                .expect("handshake");
+        } else {
+            server.initialize("bravebot", "0.1.0").expect("handshake");
+        }
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for_fake(&mut sink);
+
+        let output = server
+            .call_tool(&mut policy, "handshake", serde_json::json!({}))
+            .expect("called");
+
+        let seen = text_of(&mut policy, output);
+        assert!(seen.contains(expected), "{name}: {seen}");
+        let _ = std::fs::remove_file(&script);
+    }
+}
+
+/// What a call to `ask` of the eliciting server returns when the handler takes `taking` to answer,
+/// under a call bound of `bound` and a limit of `limit` on the question, and what a second call
+/// returns, which shows the server was not stopped by the first.
+fn asked_slowly(
+    name: &str,
+    taking: std::time::Duration,
+    bound: std::time::Duration,
+    limit: std::time::Duration,
+) -> (Result<String, McpError>, Option<String>) {
+    let sandbox = sandbox_or_skip().expect("a sandbox");
+    let script = fake_server(name, &eliciting(&elicitation_request("900")));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(bound);
+    server.set_elicitation_limit(limit);
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let mut slow = |request: ElicitationRequest| {
+        std::thread::sleep(taking);
+        request
+            .reply(&[Some(Answer::Text("alice".into()))])
+            .expect("a text for the one required field")
+    };
+    let first = server
+        .call_tool_asking(&mut policy, "ask", serde_json::json!({}), Some(&mut slow))
+        .map(|output| text_of(&mut policy, output));
+    let mut quick = |request: ElicitationRequest| {
+        request
+            .reply(&[Some(Answer::Text("bob".into()))])
+            .expect("a text for the one required field")
+    };
+    let later = server
+        .call_tool_asking(&mut policy, "ask", serde_json::json!({}), Some(&mut quick))
+        .ok()
+        .map(|output| text_of(&mut policy, output));
+    let _ = std::fs::remove_file(&script);
+    (first, later)
+}
+
+/// SERVERS-28, E16, E38: an answer that comes after the limit is not delivered, the server is
+/// written `cancel` instead, and the call goes on to its own reply with the server still running.
+/// The regression it rejects is a transport that writes whatever the person answered however late,
+/// or one that stops the server at the limit.
+#[test]
+fn an_answer_after_the_limit_is_not_delivered_and_the_server_is_told_cancel_and_not_stopped() {
+    let _spawning = one_at_a_time();
+    if sandbox_or_skip().is_none() {
+        return;
+    }
+    let (first, later) = asked_slowly(
+        "elicit-late",
+        std::time::Duration::from_millis(900),
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(300),
+    );
+
+    assert_eq!(
+        first.expect("the call completes"),
+        "{'jsonrpc':'2.0','id':900,'result':{'action':'cancel'}}"
+    );
+    assert_eq!(
+        later.expect("the server was not stopped, so a second call is answered"),
+        "{'jsonrpc':'2.0','id':900,'result':{'action':'accept','content':{'account':'bob'}}}"
+    );
+}
+
+/// SERVERS-28, E24: the time a person takes to answer is not charged to the call's bound, as the
+/// time over the list question is not (SERVERS-8). The bound here is shorter than the wait, which
+/// is inside the limit, so only a transport that runs the bound while the person answers fails the
+/// call and stops the server.
+#[test]
+fn the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound() {
+    let _spawning = one_at_a_time();
+    if sandbox_or_skip().is_none() {
+        return;
+    }
+    let (first, later) = asked_slowly(
+        "elicit-not-charged",
+        std::time::Duration::from_millis(2500),
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(30),
+    );
+
+    assert_eq!(
+        first.expect("the call completes inside its bound once the wait is left out"),
+        "{'jsonrpc':'2.0','id':900,'result':{'action':'accept','content':{'account':'alice'}}}"
+    );
+    assert!(later.is_some(), "the server is still running");
 }

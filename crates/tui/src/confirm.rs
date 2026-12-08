@@ -18,6 +18,7 @@ use bravebot_core::ask::{Answer as UserAnswer, Asking};
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
+use std::io::IsTerminal;
 
 mod chrome;
 mod grants;
@@ -168,12 +169,31 @@ impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
         crate::ask::ask(self.terminal, asking)
     }
 
+    /// The terminal draws the form, but only where stdin and stdout are both a terminal (SERVERS-28).
+    fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+        a_terminal_is_there(
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        )
+    }
+
     /// Never anything. This confirmer runs the turn on the thread that owns the terminal, so while
     /// one is running there is no box to type into and nothing can have arrived. Interjecting
     /// belongs to [`crate::remote_confirm::RemoteConfirmer`], where the turn is off on its own
     /// thread and the interface is still taking keys.
     fn interjection(&mut self) -> Option<String> {
         None
+    }
+}
+
+/// Whether a form can be put: a terminal on both streams, which the person reads and answers at.
+pub(crate) fn a_terminal_is_there(
+    stdin: bool,
+    stdout: bool,
+) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+    match stdin && stdout {
+        true => Ok(()),
+        false => Err(bravebot_core::policy::NobodyToAsk::Headless),
     }
 }
 
