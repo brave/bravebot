@@ -1628,8 +1628,10 @@ def check_allowlist(spec, symbol, listed, sites):
         # the other way round, so that the file below is still recognised as one that was named.
         path, count = (head.strip(), tail.strip()) if separator else (item.strip(), "")
         # A pin saved with Windows separators names the same file as its slash-separated form.
-        # Only a path that is not a file of the tree as written is read that way, so a POSIX name
-        # that holds a backslash still matches itself. Duplicates are looked for after this.
+        # A pin with a backslash is read as the slash form only when no file with counted uses
+        # has the name as written. On a host where `/` is the only separator, `a\b.rs` and
+        # `a/b.rs` are two files, and a pin of `a\b.rs` whose file has lost its last use is read
+        # as a pin of `a/b.rs`. Duplicates are looked for after this.
         if "\\" in path and path not in present:
             path = path.replace("\\", "/")
         problem = None
@@ -1842,18 +1844,19 @@ def watched(spec):
 
     A pinned path counts as well as a governed one. The files a guard allowlist pins are mostly
     not the files the spec governs, so counting `governs` alone would leave a branch run and a
-    repeat run silent about the one edit the allowlist exists to catch."""
-    return [
-        pattern
-        for pattern in list(spec.governs)
-        + [
-            item.rpartition(":")[0].strip().replace("\\", "/")
-            for sites in spec.allowlists.values()
-            if isinstance(sites, list)
-            for item in sites
-        ]
-        if pattern
-    ]
+    repeat run silent about the one edit the allowlist exists to catch.
+
+    A pin with a backslash is listed as written and in its slash form, so a file named with a
+    backslash and the file its Windows reading names both reopen the spec."""
+    pinned = []
+    for sites in spec.allowlists.values():
+        if not isinstance(sites, list):
+            continue
+        for item in sites:
+            written = item.rpartition(":")[0].strip()
+            pinned.append(written)
+            pinned.append(written.replace("\\", "/"))
+    return list(dict.fromkeys(pattern for pattern in list(spec.governs) + pinned if pattern))
 
 
 def select(specs, selectors, changed_base):

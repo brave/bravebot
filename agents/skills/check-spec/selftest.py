@@ -3008,6 +3008,18 @@ def field_access_checks():
         (number, count)
         for _path, number, _text, count in check.field_sites("Holder::hop", {Path("demo.rs"): lines_of(source)})
     ]
+    both = {
+        PurePosixPath("crates/demo/a\\b.rs"): lines_of(body),
+        PurePosixPath("crates/demo/a/b.rs"): lines_of(body),
+    }
+    both_sites = check.field_sites("Holder::hop", both)
+    both_keys = sorted({path for path, _n, _t, _c in both_sites})
+    both_pins = ["crates/demo/a\\b.rs: 1", "crates/demo/a/b.rs: 1"]
+    both_findings = list(check.check_allowlist(stub, "Holder::hop", both_pins, both_sites))
+    pinned_spec = SimpleNamespace(
+        governs=[], allowlists={"Holder::hop": ["crates/demo/a\\b.rs: 1", "crates/demo/lib.rs: 2"]}
+    )
+    watched_forms = check.watched(pinned_spec)
     shifted = "struct Holder<const N: usize = { 1 << 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
     compared = "struct Holder<const N: bool = { 1 > 2 }> {\n    hop: u8,\n}\nfn a(h: &Holder) {\n    h.hop.take();\n}\n"
     return [(f"{name} gives exactly {want} in field_sites", counts(source) == want) for name, source, want in cases] + [
@@ -3036,6 +3048,14 @@ def field_access_checks():
             bool(gate_unseen) and {path for path, _n, _t, _w in gate_unseen} == {"crates/demo/lib.rs"},
         ),
         ("a field declared as a raw identifier is the field a plain access reads", declared_raw == [(5, 1)]),
+        (
+            "a backslash name and a slash name that are both files are two keys, each matched by its own pin",
+            len(both_keys) == 2 and both_findings == [],
+        ),
+        (
+            "a watched pin with a backslash keeps the name as written beside its slash form",
+            "crates/demo/a\\b.rs" in watched_forms and "crates/demo/a/b.rs" in watched_forms,
+        ),
     ]
 
 
