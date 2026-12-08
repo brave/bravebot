@@ -3109,6 +3109,7 @@ fn a_choice_fills_only_the_argument_the_declaration_named() {
 /// declaring the server again, would leave `chosen_number_ref` unanswered by a declaration that
 /// only ever named `element_number`, and the call would reach the server unresolved or be refused.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn an_old_declarations_element_number_choice_still_fills_chosen_number_ref() {
     let ran = choosing_turn(
         "legacy-chosen-number",
