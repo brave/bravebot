@@ -547,13 +547,45 @@ The benchmark controls these, and each can change a result:
   and the rows do not record the model that replied. Repeat 0 of each delegate scenario wrote more than
   the later repeats on both routes (the first delegate's first request read nothing and wrote the
   whole prefix of about 14,000 tokens in `delegate_serial` and `delegate_fanout`), which the medians
-  hide. A second run on the Brave route only, with and without the delegates' first-request wait,
-  found no cost difference with a warm cache and +21% without the wait for a fanout with a new
-  system prompt (one run per cell); the figures, the repeat 0 miss and what is not measured (Bedrock,
-  separate calls that start together) are in [delegation.md](../../docs/specs/delegation.md#DELEGATE-35).
-  Results from builds before #4759, which made the tools and prompt entries one-hour entries,
+  hide. Results from builds before #4759, which made the tools and prompt entries one-hour entries,
   are not comparable. Compare the delegate figures across tools only after checking that each tool's
   totals include its sub-agents.
+- Delegate requests in the first run above (2026-12-08, bravebot 0.25.0, Bedrock and Brave's gateway,
+  five repeats, no build without the first-request wait). A delegate's first request read 12,750 to
+  12,772 tokens and wrote 1,195 to 1,342 for its brief and task in every repeat but the first. In
+  repeat 0 of `delegate_serial` and `delegate_fanout` the first delegate's first request read nothing
+  and wrote about 14,000 tokens on both routes, 0 to 2 ms after the previous request, although the
+  parent's first request had read 10,198 to 10,231 tokens of the tools entry. The three other
+  delegates of `delegate_fanout` read 12,765 of it in that repeat. A delegate's cached prefix was
+  12,765 to 12,772 tokens against the parent's 12,751 to 12,768, so the figures do not show that the
+  delegate read the parent's entry rather than an entry an earlier delegate wrote. Each of the four
+  delegates of `delegate_fanout` wrote its own 1,195 to 1,274 tokens of brief.
+- The delegates' first-request wait (`FIRST_REQUEST_WAIT` in `crates/agent/src/delegate.rs`, which
+  makes the delegates of one call after the first wait for the first one's first request). Measured on
+  2026-12-08 on Brave's gateway only (`claude-3-sonnet`, `--safe`), comparing the build with the wait
+  and a build identical to it but for `FIRST_REQUEST_WAIT` set to zero, which ends the wait at once.
+  In each repeat the build with the wait ran first. Bedrock was not run.
+  - Warm cache, five repeats after a smoke run: the median cost per repeat was 38,277 with the wait
+    and 37,560 without in `delegate_fanout`, and 41,704 with the wait and 41,590 without in
+    `delegate_serial`. The five `delegate_fanout` repeats ranged from 36,778 to 41,896 with the wait,
+    so the difference is inside the spread. No request, of the parent or of a delegate, read about
+    nothing and wrote the whole prefix in either build.
+  - New system prompt of about 2.8k tokens with the tools entry of about 10.2k tokens already cached,
+    one run per cell and no warm-up: `delegate_fanout` cost 44,512 units with the wait and 53,690
+    without, so the run without the wait cost 21% more. With the wait, the first delegate wrote 3,833
+    tokens and the other three read 12,835 and wrote 1,210 each. Without it, all four delegates read
+    10,212 and wrote about 3,830 each. The wait therefore saved about 2.6k tokens of writes per extra
+    delegate, about 3.1k cost units each and 9,178 over the three. In `delegate_serial` the two builds
+    cost 47,599 and 48,335 and behaved the same, since each call has one delegate.
+  - First contact of a smoke run (one repeat, 8 rows): in `delegate_fanout` the first delegate's first
+    request read nothing and wrote 13,976 tokens after the parent's request just before it read
+    10,198. In `delegate_serial` the parent's own first request read nothing and wrote 12,978, and the
+    delegate's first request then read nothing and wrote 14,019. No wait applies to the parent. The
+    build without the wait ran second in the smoke run and showed no miss, so the order of the builds
+    and the wait are not told apart. The miss did not recur in the 140 requests of the later runs,
+    and its cause is not found.
+  - Not measured: Bedrock, other models, and the delegates of two calls that start together, since no
+    scenario starts them. Each warm cell is five repeats and each cold cell is one run.
 - Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
   (`bravebot-openrouter`, `bravebot-openrouter-gpt` and `bravebot-openrouter-gemini` in the example
   config). The five turns are read as "cache hit", the share of prompt tokens read from the cache:

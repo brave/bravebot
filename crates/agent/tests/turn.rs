@@ -2261,6 +2261,30 @@ fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
         named.iter().any(|id| id == "d1") && named.iter().any(|id| id == "d1.1"),
         "the requests were not named d1 and d1.1: {named:?}"
     );
+    // A spawned delegate's first request is measured from the latest request end the turn and its
+    // delegates share, so the first-level and the nested delegate's first requests carry a value.
+    let since_of = |prompt: u64| -> Option<Option<u64>> {
+        reporter
+            .requests_spent
+            .iter()
+            .find(|request| request.usage.prompt_tokens == prompt)
+            .map(|request| request.since_previous_request_ms)
+    };
+    assert_eq!(
+        since_of(1_000),
+        Some(None),
+        "the turn's first request had an earlier one"
+    );
+    assert!(
+        since_of(2_000).is_some_and(|since| since.is_some()),
+        "a first-level delegate's first request was not measured from the parent's latest request end: {:?}",
+        since_of(2_000)
+    );
+    assert!(
+        since_of(3_000).is_some_and(|since| since.is_some()),
+        "a nested delegate's first request was not measured from the latest request end: {:?}",
+        since_of(3_000)
+    );
 }
 
 /// A model-chosen path is untrusted, so the read is only permitted because it is
@@ -95477,6 +95501,24 @@ fn an_empty_reply_is_asked_about_and_the_turn_carries_on() {
         .collect::<Vec<_>>();
     assert_eq!(asked, [0, 1, 1, 2], "{bodies:#?}");
     assert_eq!(reporter.spent.last().unwrap().tokens, 66);
+    // The two empty replies are failed requests: they are not reported and do not set the point
+    // the next request is measured from. The first request reported is the one after the first
+    // empty reply, and it has no earlier request to be measured from; the last is measured from the
+    // answered round before it.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(
+        since[0], None,
+        "a failed request set the baseline the next request was measured from: {since:?}"
+    );
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the request after an answered round was not measured from that round: {since:?}"
+    );
 }
 
 /// TURN-6: the person is told nothing when an empty reply is asked about. The line goes to the
