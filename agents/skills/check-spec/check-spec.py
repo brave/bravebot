@@ -1050,9 +1050,13 @@ def header_opener(text, at):
 
     A `{` inside one of those groups opens a braced const argument, which is an expression: its
     `<` and `>` are a comparison or a shift and are not counted, and the group count of the type
-    around it is saved on entering and restored on leaving, as `invocation_position` does."""
+    around it is saved on entering and restored on leaving, as `invocation_position` does. The
+    length of an array type (after the `;` in `[u8; 1 << 2]`) is an expression too, so a `<` or
+    `>` there is a shift or a comparison and is not counted."""
     depth = 0
     saved = []
+    # The kind of each open `(` or `[`; a `[` becomes `L` at its `;`, which starts a length.
+    brackets = []
     for index in range(at, len(text)):
         char = text[index]
         if saved:
@@ -1070,10 +1074,19 @@ def header_opener(text, at):
             saved.append(depth)
             depth = 0
             continue
+        if char == ";" and brackets and brackets[-1] == "[":
+            brackets[-1] = "L"
+            continue
+        if char in "<>" and brackets and brackets[-1] == "L":
+            continue
         if char in "([<":
             depth += 1
+            if char != "<":
+                brackets.append(char)
         elif char in ")]" or (char == ">" and text[index - 1] != "-"):
             depth = max(depth - 1, 0)
+            if char != ">" and brackets:
+                brackets.pop()
         elif char in "{;" and depth == 0:
             return index
     return None
