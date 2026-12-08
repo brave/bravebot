@@ -2637,9 +2637,9 @@ impl Config {
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
         let name = self.model_named(name);
-        // An entry may name the map key or the id a request sends, bare or joined to the gateway
-        // id, and either form answers however the model was asked for. An account model is the
-        // same, `chatgpt/gpt-5` and the `gpt-5` the account is sent.
+        // A deny may name the asked name, the map key or the sent id. An allow may name only the
+        // sent id: the key is the person's own settings. An account model is still both spellings
+        // for either list, `chatgpt/gpt-5` and the `gpt-5` the account is sent.
         let Some(route) = self.provider_for(&name) else {
             return match self.chatgpt_model(&name).or_else(|| self.xai_model(&name)) {
                 Some(wire) => self.managed_refusal_of(&[&name, wire]),
@@ -2649,13 +2649,16 @@ impl Config {
         let qualified_key = format!("{}/{}", route.provider.id, route.key);
         let qualified_sent = format!("{}/{}", route.provider.id, route.sent);
         // The machine-level layer answers first, since it names a file somebody can act on.
-        self.managed_refusal_of(&[
-            &name,
-            route.sent.as_ref(),
-            route.key.as_ref(),
-            &qualified_key,
-            &qualified_sent,
-        ])
+        self.managed_refusal(
+            &[
+                &name,
+                route.sent.as_ref(),
+                route.key.as_ref(),
+                &qualified_key,
+                &qualified_sent,
+            ],
+            &[route.sent.as_ref(), &qualified_sent],
+        )
         .or_else(|| {
             route
                 .provider
@@ -2669,8 +2672,17 @@ impl Config {
         &self,
         spellings: &[&str],
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
+        self.managed_refusal(spellings, spellings)
+    }
+
+    /// [`Models::refuses_spelled`], with the file that refused as a path that is there.
+    fn managed_refusal(
+        &self,
+        denied_as: &[&str],
+        allowed_as: &[&str],
+    ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
         self.models
-            .refuses_any(spellings)
+            .refuses_spelled(denied_as, allowed_as)
             .map(|(file, why)| (Some(file), why))
     }
 
@@ -5879,13 +5891,14 @@ mod tests {
         }
     }
 
-    /// BACKEND-48: an entry whose map key is not the id it sends is still the model a managed list
-    /// names by either of those, bare or joined to the gateway id.
+    /// BACKEND-48: a deny entry may name the map key or the sent id, and an allow entry may name
+    /// only the sent id.
     ///
-    /// The regression is a list that still qualifies only the map key. A deny entry
-    /// `openrouter/gpt-4o` then lets `openrouter/mine` through, and an allow entry written that way
-    /// refuses it. A neighbouring entry that no spelling names stays outside an allow list, so one
-    /// entry does not open the gateway.
+    /// An allow entry written as the map key would permit a request that sends a different id, which
+    /// is a model the list never named. A deny of the map key still refuses the alias where the
+    /// allow list names the sent id, and it does not refuse a request that asks for the sent id and
+    /// does not select the key. A neighbouring entry whose sent id the allow list does not name
+    /// stays refused.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_sent_id_that_differs_from_the_key_is_matched_by_either_qualified_spelling() {
@@ -5906,6 +5919,8 @@ mod tests {
                     "deny {entry}, asked {asked}"
                 );
             }
+        }
+        for entry in ["gpt-4o", "openrouter/gpt-4o"] {
             let config = resolved("alias-spelling-allow", &format!(r#""allow": ["{entry}"]"#));
             for asked in ["openrouter/mine", "mine"] {
                 assert_eq!(
@@ -5920,6 +5935,27 @@ mod tests {
                 "allow {entry}"
             );
         }
+        for entry in ["mine", "openrouter/mine"] {
+            let config = resolved("alias-key-allow", &format!(r#""allow": ["{entry}"]"#));
+            for asked in ["openrouter/mine", "mine"] {
+                assert_eq!(
+                    config.model_refused(asked).map(|(_, why)| why),
+                    Some(ModelRefusal::NotAllowed),
+                    "allow {entry}, asked {asked}"
+                );
+            }
+        }
+        let denied_key = resolved(
+            "alias-key-deny-wins",
+            r#""deny": ["mine"], "allow": ["gpt-4o"]"#,
+        );
+        assert_eq!(
+            denied_key
+                .model_refused("openrouter/mine")
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied)
+        );
+        assert_eq!(denied_key.model_refused("openrouter/gpt-4o"), None);
     }
 
     /// BACKEND-48: an account model is asked for as `chatgpt/gpt-5` or `xai/grok-4.5` and sent to the

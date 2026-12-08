@@ -4214,12 +4214,17 @@ model under their pick is one the layer allows.
 **How it is built.** The keys are `"models": { "allow": [...], "deny": [...] }` in `managed.json`,
 the file [BACKEND-38](#BACKEND-38) reads. An entry is the model's name as a request carries it,
 compared exactly once trimmed: an inference-profile ARN, or a roster slug such as `z-ai/glm-4.6`.
-A gateway model is matched by the name it was asked as, by the map key, by the id the gateway is
-sent, and by the gateway id joined with a slash to either of those. Where the map key is that id,
-the spellings are `openrouter/z-ai/glm-4.6` and `z-ai/glm-4.6`. Where they differ, `openrouter/mine`
-and `mine` are spellings of an entry `mine` that sends `gpt-4o`, and so are `openrouter/gpt-4o` and
-`gpt-4o`. An entry naming any of them answers for the model however it was asked for: a deny entry
-refuses it and an allow entry permits it. A name that is not a configured key is not that entry
+A gateway model is refused by a deny entry that names the name the person asked for, the map key,
+the id the gateway is sent, or the gateway id joined with a slash to either of those. An allow
+entry permits it only when the entry names the id the gateway is sent, or the gateway id joined to
+that id. The map key is written in the person's own settings, so an allow entry that names only the
+key does not permit a request that sends a different id. Where the map key is the sent id, the
+spellings are `openrouter/z-ai/glm-4.6` and `z-ai/glm-4.6`, and an entry naming either one answers
+for the model. Where they differ, an entry `mine` that sends `gpt-4o` is refused by a deny of
+`mine`, `openrouter/mine`, `gpt-4o` or `openrouter/gpt-4o`, and permitted by an allow of `gpt-4o`
+or `openrouter/gpt-4o` only. A deny of `mine` does not refuse a request that asks for `gpt-4o`
+and does not select `mine`. A deny of the map key refuses the alias even where the allow list
+names the sent id. A name that is not a configured key is not that entry
 ([BACKEND-76](#BACKEND-76)). A ChatGPT or xAI account model has two spellings in the
 same way, `chatgpt/gpt-5` and the `gpt-5` the account is sent, or `xai/grok-4.5` and `grok-4.5`, and
 an entry naming either one answers for it likewise.
