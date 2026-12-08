@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1115,7 +1116,7 @@ def check_with(looks, failed=0, answered=3, paged=False, until_feedback=False):
     with a message saying so if it has not by five seconds.
     With `paged`, the clock stands still so that every page of a look is requested inside its time limit.
     Returns the exit code, what was printed and how many looks were made."""
-    count, enough, started, watchers = [], threading.Event(), threading.Event(), []
+    count, enough, started, watchers, notified = [], threading.Event(), threading.Event(), [], []
     real_watch = pr_fix.watch_feedback
 
     def feedback():
@@ -1131,8 +1132,8 @@ def check_with(looks, failed=0, answered=3, paged=False, until_feedback=False):
 
     def commands(tree, run, log):
         if until_feedback:
-            if started.wait(5):
-                watchers[0].wait(5)
+            deadline = time.monotonic() + 5
+            notified.append(started.wait(5) and watchers[0].wait(max(0.0, deadline - time.monotonic())))
         else:
             enough.wait(1)
         return failed
@@ -1145,7 +1146,7 @@ def check_with(looks, failed=0, answered=3, paged=False, until_feedback=False):
             mock.patch.object(pr_fix, "run", gh(lambda *a, **k: None, feedback)):
         code, out = quietly(pr_fix.check, pr, ["t"])
     if until_feedback:
-        assert watchers and watchers[0].is_set(), \
+        assert notified == [True], \
             f"the feedback watcher had not reported feedback after five seconds ({len(count)} looks made)\n{out}"
     return code, out, len(count)
 
