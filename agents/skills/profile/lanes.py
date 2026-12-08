@@ -22,7 +22,7 @@ START_SECONDS = {"version": 0.5, "terminal": 3.0}  # median of a cold start
 UNIT_SECONDS = 60.0  # one compile unit
 CRITICAL_SECONDS = UNIT_SECONDS / 2  # a compile unit on the critical path
 BINARY_BYTES = 100 * 1024 * 1024  # one release binary
-SCRIPT_SECONDS = 20.0  # one script the commit hook or CI runs
+SCRIPT_SECONDS = 20.0  # one script CI runs
 FUNCTION_SHARE = 0.20  # the samples one function holds itself, of those taken from one command
 INCLUSIVE_SHARE = 0.50  # the samples a function is on the stack for, callees included
 
@@ -233,7 +233,7 @@ def prerequisites(makefile, target):
 
 
 def script_rows(timed):
-    """`timed` is `(make target, seconds)` for each script the commit hook or CI runs."""
+    """`timed` is `(make target, seconds)` for each script CI runs."""
     return [row("scripts", f"scripts:{target}", f"make {target}", seconds, "seconds", SCRIPT_SECONDS)
             for target, seconds in sorted(timed)]
 

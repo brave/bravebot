@@ -69,72 +69,78 @@ use write::{draw, write_answer_for};
 /// Prompts in the terminal for each write.
 pub struct TerminalConfirmer<'t, B: Backend> {
     terminal: &'t mut Terminal<B>,
+    wheel_rows: u16,
 }
 
 impl<'t, B: Backend> TerminalConfirmer<'t, B> {
-    pub fn new(terminal: &'t mut Terminal<B>) -> Self {
-        Self { terminal }
+    pub fn new(terminal: &'t mut Terminal<B>, wheel_rows: u16) -> Self {
+        Self {
+            terminal,
+            wheel_rows,
+        }
     }
 }
 
 impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
-        ask(self.terminal, request).decision()
+        ask(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
-        ask_run(self.terminal, request).decision()
+        ask_run(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_read_output(&mut self, request: &OutputRequest) -> Decision {
-        ask_output(self.terminal, request).decision()
+        ask_output(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_vetted_read(&mut self, request: &VetRequest) -> Decision {
-        ask_vet(self.terminal, request).decision()
+        ask_vet(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
-        ask_fetch(self.terminal, request).decision().decision
+        ask_fetch(self.terminal, self.wheel_rows, request)
+            .decision()
+            .decision
     }
 
     fn confirm_fetch_for_the_session(
         &mut self,
         request: &FetchRequest,
     ) -> bravebot_agent::confirm::FetchDecision {
-        ask_fetch(self.terminal, request).decision()
+        ask_fetch(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_server(&mut self, request: &ServerRequest) -> Decision {
-        ask_server(self.terminal, request).decision()
+        ask_server(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_vouch(&mut self, request: &VouchRequest) -> Decision {
-        ask_vouch(self.terminal, request).decision()
+        ask_vouch(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_exposing_read(&mut self, request: &ExposureRequest) -> Decision {
-        ask_exposure(self.terminal, request).decision()
+        ask_exposure(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_manifest(&mut self, request: &ManifestRequest) -> Decision {
-        ask_manifest(self.terminal, request).decision()
+        ask_manifest(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_tool_list(&mut self, request: &ToolListRequest) -> Decision {
-        ask_tool_list(self.terminal, request).decision()
+        ask_tool_list(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_mcp_call(&mut self, request: &McpCallRequest) -> CallDecision {
-        ask_mcp_call(self.terminal, request).decision()
+        ask_mcp_call(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_path(&mut self, request: &PathRequest) -> Decision {
-        ask_path(self.terminal, request).decision()
+        ask_path(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn confirm_host(&mut self, request: &HostRequest) -> Decision {
-        ask_host(self.terminal, request).decision()
+        ask_host(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn can_ask_about_a_hook(&self) -> bool {
@@ -142,7 +148,7 @@ impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
     }
 
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
-        ask_hook(self.terminal, request).decision()
+        ask_hook(self.terminal, self.wheel_rows, request).decision()
     }
 
     /// Declined: a session in a terminal is offered no way to send, so this is never asked, and a
@@ -155,7 +161,7 @@ impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
     }
 
     fn confirm_move(&mut self, request: &MoveRequest) -> Decision {
-        ask_move(self.terminal, request).decision()
+        ask_move(self.terminal, self.wheel_rows, request).decision()
     }
 
     fn ask_user(&mut self, asking: &Asking) -> Vec<UserAnswer> {
@@ -343,15 +349,15 @@ pub(crate) enum Next {
 }
 
 /// What one read of the terminal means to a prompt.
-fn next_from(read: std::io::Result<TermEvent>) -> Next {
+fn next_from(read: std::io::Result<TermEvent>, wheel_rows: u16) -> Next {
     match read {
         // Presses only: asking for disambiguated keys reports releases too, and a release
         // taken for a press approves whatever the press had just approved, twice.
         Ok(TermEvent::Key(key)) if key.kind != event::KeyEventKind::Press => Next::Skip,
         Ok(TermEvent::Key(key)) => Next::Press(key),
         Ok(TermEvent::Mouse(mouse)) => match mouse.kind {
-            event::MouseEventKind::ScrollUp => Next::Wheel(-wheel_step()),
-            event::MouseEventKind::ScrollDown => Next::Wheel(wheel_step()),
+            event::MouseEventKind::ScrollUp => Next::Wheel(-wheel_step(wheel_rows)),
+            event::MouseEventKind::ScrollDown => Next::Wheel(wheel_step(wheel_rows)),
             _ => Next::Ignored,
         },
         Ok(_) => Next::Skip,
@@ -360,15 +366,14 @@ fn next_from(read: std::io::Result<TermEvent>) -> Next {
     }
 }
 
-/// How far a turn of the wheel moves a body that scrolls. The distance the transcript moves at rest
-/// where `tui.wheelRows` is not set: a question is asked from loops that do not hold the setting.
-fn wheel_step() -> i16 {
-    i16::try_from(crate::state::wheel_rows_named(None)).unwrap_or(i16::MAX)
+/// How far a turn of the wheel moves a body that scrolls, from the session's `tui.wheelRows`.
+fn wheel_step(wheel_rows: u16) -> i16 {
+    i16::try_from(wheel_rows).unwrap_or(i16::MAX)
 }
 
 /// Wait for what the terminal does next.
-fn next_press() -> Next {
-    next_from(input::read())
+fn next_press(wheel_rows: u16) -> Next {
+    next_from(input::read(), wheel_rows)
 }
 
 /// Draw a question with `draw` and wait for an answer, interpreting each press with `key`.
@@ -379,11 +384,12 @@ fn next_press() -> Next {
 /// replied.
 fn ask_scrolled<B: Backend, A>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     refused: A,
     draw: impl FnMut(&mut ratatui::Frame, u16, &mut Seen) -> Drawn,
     key: impl FnMut(KeyEvent, &Drawn) -> Option<Step<A>>,
 ) -> A {
-    ask_scrolled_reading(terminal, refused, draw, key, next_press)
+    ask_scrolled_reading(terminal, refused, draw, key, || next_press(wheel_rows))
 }
 
 /// [`ask_scrolled`], taking each event from `next`, so a test can stand in for the terminal.
@@ -469,12 +475,17 @@ impl<A> From<Response<A>> for Step<A> {
 /// the prompt's own key function.
 fn ask_plain<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     draw: impl FnMut(&mut ratatui::Frame, u16, &mut Seen) -> Drawn,
     mut key: impl FnMut(KeyEvent, &Drawn) -> Option<Response<Answer>>,
 ) -> Answer {
-    ask_scrolled(terminal, Answer::Reject, draw, |pressed, drawn| {
-        key(pressed, drawn).map(Step::from)
-    })
+    ask_scrolled(
+        terminal,
+        wheel_rows,
+        Answer::Reject,
+        draw,
+        |pressed, drawn| key(pressed, drawn).map(Step::from),
+    )
 }
 
 /// Interpret one key press at the question `drawn` put on the screen, or `None` for a key that
@@ -602,6 +613,7 @@ mod tests {
     /// of the metadata service's address.
     pub(super) fn a_metadata_fetch_behind_a_long_userinfo() -> FetchRequest {
         FetchRequest {
+            private_value: false,
             url: format!(
                 "http://docs.example.invalid{}@169.254.169.254/latest/meta-data/",
                 "a".repeat(1_500)
@@ -2084,13 +2096,13 @@ mod tests {
     #[test]
     fn only_a_key_press_reaches_a_prompt() {
         let y = press(KeyCode::Char('y'));
-        assert_eq!(next_from(Ok(TermEvent::Key(y))), Next::Press(y));
+        assert_eq!(next_from(Ok(TermEvent::Key(y)), 3), Next::Press(y));
         let released = KeyEvent::new_with_kind(
             KeyCode::Char('y'),
             KeyModifiers::NONE,
             event::KeyEventKind::Release,
         );
-        assert_eq!(next_from(Ok(TermEvent::Key(released))), Next::Skip);
+        assert_eq!(next_from(Ok(TermEvent::Key(released)), 3), Next::Skip);
     }
 
     /// A resize, a change of focus or a paste is not a key, so a prompt draws itself again and
@@ -2102,14 +2114,15 @@ mod tests {
             TermEvent::FocusGained,
             TermEvent::Paste("y".into()),
         ] {
-            assert_eq!(next_from(Ok(other.clone())), Next::Skip, "{other:?}");
+            assert_eq!(next_from(Ok(other.clone()), 3), Next::Skip, "{other:?}");
         }
     }
 
     /// A report of the mouse answers nothing and changes nothing a question draws but for the wheel,
-    /// which moves a body that scrolls, so a prompt waits on without drawing again for any other
-    /// (MOUSE-44). Rejects: a report of the pointer read as an event that asks for a frame, which a
-    /// pointer crossing the window then asks for at each cell.
+    /// which moves a body that scrolls by the configured wheel rows, so a prompt waits on without
+    /// drawing again for any other (MOUSE-44, MOUSE-46). Rejects: a report of the pointer read as
+    /// an event that asks for a frame, or a wheel step hardcoded to the default instead of using
+    /// `tui.wheelRows`.
     #[test]
     fn a_report_of_the_mouse_that_is_not_the_wheel_changes_nothing_a_question_draws() {
         use event::{MouseButton, MouseEvent, MouseEventKind};
@@ -2128,16 +2141,16 @@ mod tests {
             MouseEventKind::Drag(MouseButton::Left),
             MouseEventKind::Down(MouseButton::Right),
         ] {
-            assert_eq!(next_from(report(kind)), Next::Ignored, "{kind:?}");
+            assert_eq!(next_from(report(kind), 5), Next::Ignored, "{kind:?}");
         }
-        assert!(matches!(
-            next_from(report(MouseEventKind::ScrollDown)),
-            Next::Wheel(rows) if rows > 0
-        ));
-        assert!(matches!(
-            next_from(report(MouseEventKind::ScrollUp)),
-            Next::Wheel(rows) if rows < 0
-        ));
+        assert_eq!(
+            next_from(report(MouseEventKind::ScrollDown), 5),
+            Next::Wheel(5)
+        );
+        assert_eq!(
+            next_from(report(MouseEventKind::ScrollUp), 5),
+            Next::Wheel(-5)
+        );
     }
 
     /// A read that fails ends the question, which every prompt then refuses. Skipped like an event
@@ -2145,7 +2158,7 @@ mod tests {
     #[test]
     fn a_failed_read_is_a_lost_stream() {
         assert_eq!(
-            next_from(Err(std::io::Error::other("the terminal is gone"))),
+            next_from(Err(std::io::Error::other("the terminal is gone")), 3),
             Next::Lost
         );
     }
@@ -2338,35 +2351,35 @@ mod tests {
             plugin: None,
         };
         assert_eq!(
-            ask_to_start(&mut terminal, &start),
+            ask_to_start(&mut terminal, 3, &start),
             bravebot_agent::servers::Answer::No,
             "server start"
         );
         let answers = [
             (
                 "fetch",
-                match ask_fetch(&mut terminal, &a_metadata_fetch_behind_a_long_userinfo()) {
+                match ask_fetch(&mut terminal, 3, &a_metadata_fetch_behind_a_long_userinfo()) {
                     FetchAnswer::Plain(answer) => answer,
                     FetchAnswer::ForTheSession => Answer::Approve,
                 },
             ),
-            ("server", ask_server(&mut terminal, &server)),
-            ("move", ask_move(&mut terminal, &a_move(false))),
-            ("path", ask_path(&mut terminal, &a_path_request(false))),
-            ("host", ask_host(&mut terminal, &host)),
+            ("server", ask_server(&mut terminal, 3, &server)),
+            ("move", ask_move(&mut terminal, 3, &a_move(false))),
+            ("path", ask_path(&mut terminal, 3, &a_path_request(false))),
+            ("host", ask_host(&mut terminal, 3, &host)),
             (
                 "remove checkout",
-                ask_remove_checkout(&mut terminal, &a_checkout_forty_files_were_written_in()),
+                ask_remove_checkout(&mut terminal, 3, &a_checkout_forty_files_were_written_in()),
             ),
             (
                 "vouch",
-                ask_vouch(&mut terminal, &a_vouch("notes.md", "a note", false)),
+                ask_vouch(&mut terminal, 3, &a_vouch("notes.md", "a note", false)),
             ),
-            ("tool list", ask_tool_list(&mut terminal, &tool_list())),
-            ("exposure", ask_exposure(&mut terminal, &exposure)),
+            ("tool list", ask_tool_list(&mut terminal, 3, &tool_list())),
+            ("exposure", ask_exposure(&mut terminal, 3, &exposure)),
             (
                 "manifest",
-                ask_manifest(&mut terminal, &a_plan(&["move a note"])),
+                ask_manifest(&mut terminal, 3, &a_plan(&["move a note"])),
             ),
         ];
         for (prompt, answer) in answers {

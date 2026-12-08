@@ -317,7 +317,7 @@ check-maintenance: check-maintenance-selftest
 
 # The measurement half of the profile skill. It runs the real programs in a scratch home directory:
 # the tests, a cold start of each built binary, a cold release build with cargo's timings, the size
-# of each release binary, the scripts the commit hook and CI run, and a perf sample of the slow tests
+# of each release binary, the scripts CI runs, and a perf sample of the slow tests
 # and starts, which ranks the functions in them. It builds the workspace in release mode, so it takes as long as that does, and nothing runs it in CI. A candidate is a
 # measurement over a stated threshold or well over docs/profile-reviewed, which holds the value of
 # an earlier run; it prints them and exits zero. A lane whose tool is missing says so and has no

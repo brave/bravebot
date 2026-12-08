@@ -145,6 +145,9 @@ pub(crate) fn before_the_session(config: &mut Config, named: Option<&str>) -> Op
                 crate::model::unconfigured_service(&model, &id),
             ));
         }
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            return Some(fail(Ending::Configuration, crate::auth::no_bedrock_model()));
+        }
         bravebot_agent::backend::Serving::NothingConfigured {
             a_service_is_configured,
             chatgpt,
@@ -284,6 +287,9 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
             Ending::Configuration,
             crate::model::unconfigured_service(&model, &id),
         )),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            Start::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
+        }
         bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
     }
 }

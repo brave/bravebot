@@ -27,7 +27,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [recall.md](recall.md) | `RECALL` | 11 | what a person's sessions remember across projects: rules loaded in full every turn, facts ranked and recalled, and how neither lets untrusted content in (proposed: built, thresholds not yet measured on a bravebot store) |
 | [checkouts.md](checkouts.md) | `CHECKOUT` | 23 | a delegate given a checkout of its own, so workers stop editing and building in one tree, and how its work comes back (partly built) |
 | [worktrees.md](worktrees.md) | `WORKTREE` | 10 | a session working in a worktree the driver made for it: asking for one, its name, what the session keeps of it, resuming into it and leaving it (proposed, nothing built) |
-| [turns.md](turns.md) | `TURN` | 16 | how long a turn may go on, what happens when it does not stop, what is said when it produces nothing, checks nothing or runs into its output ceiling, what a session does when it has spent its limit, what is done about the same call three times running (it is refused and nobody is asked), how the reads of one round are run together, what the note under a finished turn says about refusals, what is done about the planner's task list when a turn answers with tasks still open, what the planner is told when a turn ends in a failure, and what a limit a person gave a run does to it |
+| [turns.md](turns.md) | `TURN` | 17 | how long a turn may go on, what happens when it does not stop, what is said when it produces nothing, checks nothing or runs into its output ceiling, what a session does when it has spent its limit, what is done about the same call three times running (it is refused and nobody is asked), how the reads of one round are run together, what the note under a finished turn says about refusals, what is done about the planner's task list when a turn answers with tasks still open, what the planner is told when a turn ends in a failure, and what a limit a person gave a run does to it |
 | [prompting.md](prompting.md) | `PROMPT` | 14 | every moment the system stops and puts something to a human, what an answer grants, and where each answer is kept |
 | [permission-modes.md](permission-modes.md) | `MODE` | 15 | a standing answer to those prompts: accepting edits, planning, auto, accepting runs, or asking about nothing at all |
 | [auto-mode.md](auto-mode.md) | `AUTO` | 9 | a fifth permission mode in which a classifier that reads only the person's typed lines and the action answers a confined run and the first fetch question, and every other question is asked (the setting that removes the mode from the ladder and from the desktop window's menu, and a model of its own, are not built) |
@@ -56,7 +56,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [desktop-host-client.md](desktop-host-client.md) | `HOSTCLIENT` | 7 | the desktop started by the local host as one of its clients: when it is one, what its window draws from the shared view, what it may ask the host for, a refused send keeping its draft, closing the window closing no session, and offering the phones a yes would stop |
 | [watching.md](watching.md) | `WATCH` | 25 | work done outside the transcript: a delegate's own lines, what a command printed, a question asked beside it, the mode Ctrl-L opens over the delegates and the questions, `/outputs` and Alt-L, which open it over what commands printed, and the row that says a session whose turn has ended is still active |
 | [scroller.md](scroller.md) | `SCROLL` | 10 | reading back through what happened: the mode Ctrl-O opens over the transcript, and the keys inside it |
-| [credential-protection.md](credential-protection.md) | `CRED` | 25 | where credentials come from, which of them may be held at all, and what each tier owes |
+| [credential-protection.md](credential-protection.md) | `CRED` | 26 | where credentials come from, which of them may be held at all, what each tier owes, and asking before a run line or fetch URL carries a value the person registered as private |
 | [premium-credentials.md](premium-credentials.md) | `PREM` | 9 | the key Brave's premium service authorises a request with: how a person stores it, where it is sent, what it is counted against and who may read it |
 | [chatgpt-sign-in.md](chatgpt-sign-in.md) | `CHATGPT` | 17 | signing in to OpenAI with a ChatGPT account through a browser, from a typed command or the window's own sign-in, and offering the account's models in the picker (proposed, built and exercised against a real account; whether OpenAI's terms allow it is undecided, and what that account did not show is listed in the spec) |
 | [xai-sign-in.md](xai-sign-in.md) | `XAI` | 22 | signing in to xAI with a SuperGrok subscription through a code a person enters on any device, from a typed command or the window's own sign-in, the file the tokens are kept in, replacing an access token before it expires, and how the account's models are named (proposed; the command, the turn's request and the account's models are built) |
@@ -191,6 +191,15 @@ Front matter, then numbered clauses. Everything outside a clause is commentary a
   then takes from what was released. A count rather than a line number, so moving a call inside a
   file changes nothing, while adding or removing one is an edit to this spec that a reviewer
   sees. `make check-spec` prints the number it found, which is the number to record.
+  An entry that says `field: yes` guards a field of a struct instead of a method, as `Policy::fetch_hop`
+  does. It has to pin `sites:`, and a `struct` of the qualifier has to declare the field, or the entry
+  fails as missing. The count is of `.field` accesses that are not calls, in every file under `crates/`
+  whether or not it spells the struct, and of struct patterns of the type or `Self` that bind the field
+  (`let Type { field, .. } = value`, a `match` arm, a `for` loop pattern, a pattern nested in
+  another): a read, a write, a clear, a clone and a binding each count once, and
+  the declaration and a struct literal do not. A function added that reads
+  the field raises its file's count, so `make check-spec` fails until the spec records it. `field: yes`
+  and `every-spelling: yes` do not combine.
   Within one spec, either every entry pins its sites or none does: an unpinned entry beside pinned
   ones reads as though it were checked too.
 - **`documented-by`** names the pages under `docs/website/docs/` that describe this spec to somebody

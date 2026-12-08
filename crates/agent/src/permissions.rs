@@ -223,6 +223,9 @@ pub fn for_an_unattended_run(
     );
     let (mut permissions, mut rejected) =
         Permissions::parse(&lists.deny, &lists.ask, &[], &anchors);
+    permissions = permissions.with_private_values(
+        bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
+    );
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     // Read for its rejects and then dropped, rather than not read at all. A line the person
@@ -466,6 +469,9 @@ pub fn with_granted(
     );
     let (mut permissions, mut rejected) =
         Permissions::parse(&lists.deny, &lists.ask, &allow, &anchors);
+    permissions = permissions.with_private_values(
+        bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
+    );
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     rejected.extend(entries_that_are_not_lines(lists));
@@ -1186,6 +1192,49 @@ mod tests {
             Decision::Unmatched,
             "a rule nobody granted answered the run prompt"
         );
+    }
+
+    /// CRED-27: the values a person registered under `privateValues` reach the policy through the
+    /// constructor a session uses and through the one an unattended run uses. The fault this
+    /// rejects is a constructor that leaves the register empty, so the setting parses and the
+    /// policy never asks. A settings file naming no value gives an empty register through both, so
+    /// a register that matched everything would not pass either.
+    #[test]
+    fn a_registered_private_value_reaches_the_policy_through_both_constructors() {
+        let registered = Settings::parse(r#"{"privateValues": ["person@example.test"]}"#);
+        let nothing = Settings::default();
+        let profile = PathBuf::from("/home/x");
+        let workspace = Path::new("/nonexistent");
+
+        let (session, rejected) = with_granted(&registered, &[], Some(&profile), workspace);
+        assert!(rejected.is_empty(), "{rejected:?}");
+        let (unattended, rejected) = for_an_unattended_run(&registered, Some(&profile), workspace);
+        assert!(rejected.is_empty(), "{rejected:?}");
+        for (constructor, permissions) in [("with_granted", &session), ("unattended", &unattended)]
+        {
+            assert!(
+                permissions
+                    .private_values()
+                    .in_text("echo PERSON@example.test"),
+                "{constructor}: the registered value did not reach the policy"
+            );
+            assert!(
+                !permissions.private_values().in_text("echo nobody"),
+                "{constructor}: a line with no registered value was matched"
+            );
+        }
+
+        let (session, _) = with_granted(&nothing, &[], Some(&profile), workspace);
+        let (unattended, _) = for_an_unattended_run(&nothing, Some(&profile), workspace);
+        for (constructor, permissions) in [("with_granted", &session), ("unattended", &unattended)]
+        {
+            assert!(
+                !permissions
+                    .private_values()
+                    .in_text("echo person@example.test"),
+                "{constructor}: a register nobody filled matched a line"
+            );
+        }
     }
 
     /// PERM-2, PERM-15: a granted rule cannot outrank a narrowing one. Granting is the person

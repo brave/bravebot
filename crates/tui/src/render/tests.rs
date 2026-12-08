@@ -2138,12 +2138,47 @@ mod scroller {
         );
 
         session.type_char('x');
-        let ((drawn, _), typed) = counted::during(|| frame_of(&session, 90, 24));
+        let ((drawn, laid), typed) = counted::during(|| frame_of(&session, 90, 24));
         assert!(drawn.contains("and a reply still arriving"));
         assert!(
             typed.asked <= 4,
             "a keystroke measured {} lines of the transcript",
             typed.asked
+        );
+        assert!(
+            laid.line_starts.is_empty(),
+            "a keystroke with no selection recorded {} line starts, one for each line of the transcript",
+            laid.line_starts.len()
+        );
+    }
+
+    /// INPUT-45. A redraw that keeps a selection of cells, as an Up key that only scrolls does,
+    /// records no line starts either: only a selection of whole lines reads them. Rejects building
+    /// them for every selection held, which copies one offset per line of the transcript.
+    #[test]
+    fn a_redraw_holding_a_selection_of_cells_records_no_line_starts() {
+        let mut session = a_long_session();
+        let (_, laid) = frame_of(&session, 90, 24);
+        session.note_layout(laid);
+        session.begin_selection(5, 3);
+        assert!(
+            session.selection.is_some_and(|held| held.scrolls()),
+            "the press did not begin a selection of the transcript"
+        );
+
+        let (_, laid) = frame_of(&session, 90, 24);
+        assert!(
+            laid.line_starts.is_empty(),
+            "a selection of cells recorded {} line starts",
+            laid.line_starts.len()
+        );
+
+        session.begin_selection_by(5, 3, crate::select::Unit::Line);
+        let (_, laid) = frame_of(&session, 90, 24);
+        assert!(
+            laid.line_starts.len() > 1000,
+            "a selection of whole lines recorded {} line starts, so the guard observes nothing",
+            laid.line_starts.len()
         );
     }
 
