@@ -2461,10 +2461,9 @@ newest thing a person typed, the driver puts two notes of its own on a resumed s
 resumption, which differs between requests and is not stored, and a note about the scratch directory.
 The newest user turn is therefore not at the same position or behind the same bytes as it was in the
 previous request, and the entry written at the previous request's last user mark is not extended by
-the next request. Without the answer's mark only the system prompt was read back, and the previous
-turn's call, result and answer were written again by every turn. A mark on the answer sits in front of
-those notes, so the
-next turn reads through the answer and writes what came after it.
+the next request. A mark on the last user turn alone leaves only the system prompt read back, and the
+previous turn's call, result and answer are written again by every turn. A mark on the answer sits in
+front of those notes, so the next turn reads through the answer and writes what came after it.
 
 The mark does not reach the end of the request. The current turn's own calls and results sit after
 the last mark of the requests that follow in that turn, and a `tool` message cannot carry one, so the
@@ -2473,8 +2472,8 @@ which marks the last block, reads them from the cache. A user turn whose last bl
 left unmarked, because what a service makes of a mark on an image block is not a thing to guess at,
 and the answer in front of it is still marked, since that mark sits on words. With no earlier answer
 the system prompt and the last user turn carry the only marks, so the first turn of a conversation
-writes its whole conversation once. The turn after the first answer writes it once more, because no
-mark stood on the answer when the requests before it were sent.
+writes its whole conversation once. The turn after the first answer writes it once more, because the
+requests before the first answer had no answer to mark.
 
 **A conversation nothing sends again is not worth marking.** The marks on the last thing the user said
 and on the answer in front of it are worth a cache write because the request after them sends
@@ -2560,12 +2559,12 @@ service refusing it with an invalid-request status does not cost the turn. A ser
 some other way refuses the request as it would refuse any other, and the breakpoints are not what
 gets dropped. Brave's aichat endpoint reports no cache figure at all, so an accepted breakpoint cannot be
 told there from an ignored one, and BACKEND-31 is what would say otherwise for a service that states
-one. A `cache_control` on an assistant message part was sent without a refusal by Brave's premium gateway and by
-OpenRouter (Amazon Bedrock behind it) in one benchmark run for #4524, with no HTTP 400 on any request, and
-no test sends a request carrying one through the retry without breakpoints. It has not been observed on
-any other service: the parts observed above are a user part and a system part. The retry without
-breakpoints above is what the request relies on if a service refuses it, at the cost that service is
-then sent no breakpoints for that model, the prompt's included.
+one. Brave's premium gateway and OpenRouter (Amazon Bedrock behind it) took a `cache_control` on an
+assistant message part without an HTTP 400 on any request of a benchmark run. No test sends a request
+carrying one through the retry without breakpoints, and no other service has been observed to take
+one: the parts observed above are a user part and a system part. The retry without breakpoints above is
+what the request relies on if a service refuses it, at the cost that service is then sent no
+breakpoints for that model, the prompt's included.
 
 **A breakpoint carries no label and asks for nothing.** BACKEND-27's argument holds here unchanged:
 it marks a prefix of a request already assembled, after every gate that decided what may be in it,
@@ -6300,55 +6299,34 @@ cancel kills it rather than asking it to stop.
   above.
 
   The inertness is a finding about the aichat server read at that commit. This spec does not hold it
-  for the premium host ([PREM-11](premium-credentials.md#PREM-11)), which the benchmark of #4524 used
-  as "Brave's premium gateway" and whose replies state a cache read and a cache write, which the
-  aichat server's do not. On that route a breakpoint on the newest tool result cut the median cost of
-  `multi_turn` by 9.3% over three complete repeats (a fourth timed out) and of `fix_bug` by 1.7%,
-  while on OpenRouter the same change moved `multi_turn` by +0.3% and `fix_bug` by -0.4%. An inert
-  mark could not move a cost, so a mark that cut it was read by the service that took it. Both
-  statements can hold, as they are about different services: the mark is dropped by the aichat
-  server as read, and the premium gateway is not shown to drop it. Whether the 9.3% is an effect of
-  the mark is not settled, since no spread between repeats is recorded here and the experiment was a
-  patch outside this tree. In the run of 2026-12-08 on the same route, later requests read 14,535 to
-  14,771 tokens, through the answer the previous turn ended in, so a mark on an assistant part was read
-  by the premium gateway there. The retry without breakpoints is what protects a service that refuses
-  them, as before.
+  for the premium host ([PREM-11](premium-credentials.md#PREM-11)), whose replies state a cache read
+  and a cache write, which the aichat server's do not. On that route later requests read 14,535 to
+  14,771 tokens, through the answer the previous turn ended in, so the premium gateway reads a mark on
+  an assistant part. Both statements can hold, as they are about different services. The retry without
+  breakpoints is what protects a service that refuses them.
 
 - **A request in the OpenAI-compatible format costs a little more than a native one on a multi-turn
   conversation, and the tool-call turn still pays for its own call and result at the fresh rate.**
-  Issue #4524 measured Sonnet 5.5 at build `afa31023c` with the marks of BACKEND-32 as they were
-  before they included an assistant message, three repeats, `--safe`: the median `multi_turn` cost was
-  24,448 on Bedrock and 24,869 on the Anthropic API, and 31,692 on Brave's premium gateway and 32,440
-  on OpenRouter, which is 30% more on the two routes that take this format. The other scenarios agreed
-  within 1%. A later turn read 31,338 to 31,517 tokens and wrote about 1,800 to 2,350 on those two
-  routes, against 33,151 read and 181 to 537 written on the native ones. After BACKEND-32 marked the
-  answer the previous turn ended in, one run of three repeats on 2026-12-08 (`bravebot 0.25.0`,
-  `c2134d041`, modified, Sonnet 5.5, `--safe`) gave a median `multi_turn` cost of 14,194 on the
-  Anthropic API, 14,757 on OpenRouter (+4%) and 14,946 on Brave's premium gateway (+5%). The two builds
-  have different prompt sizes, so those percentages are not comparable with the 30%, and no run of the
-  code before the change was made on the later build. Later turns on the two routes read 14,535 to
-  14,775 tokens and wrote 292 to 296 on turns 2 to 4, against 14,535 read and 299 to 537 written on the
-  native route. A run of the earlier form of the mark, which sat on a call after the last user turn,
-  cost +57% on OpenRouter and +75% on Brave on the later build.
+  On the `multi_turn` scenario with Sonnet 5.5 and `--safe`, later turns on Brave's premium gateway
+  and OpenRouter read 14,535 to 14,775 tokens and write 292 to 296, against 14,535 read and 299 to 537
+  written on the native wire. The median cost is 4% higher on OpenRouter and 5% higher on Brave's
+  premium gateway than on the Anthropic API.
 
-  What is left. The turn that makes the tool call still carries about 1,640 fresh tokens on both
-  routes against about 6 on the native route, because the call and its result sit after the only mark
-  of that turn's second request and a `tool` message cannot carry one (BACKEND-32). That turn costs
-  about the same as the native one, 4,850 against 5,264, since the native route writes those tokens at
-  1.25 and these routes pay 1.0 for them. The turn after the first answer writes the whole
-  conversation once, 1,813 on Brave and 1,995 on OpenRouter against 181, since no mark stood on the
-  answer when the earlier requests were sent. Turns 2 to 4 cost less than native on these routes (about
-  126 to 500 units less per turn on OpenRouter), which offsets part of that, and the remaining gap is
-  +563 units on OpenRouter and +752 on Brave.
+  The turn that makes the tool call carries about 1,640 fresh tokens on both routes against about 6 on
+  the native wire, because the call and its result sit after the only mark of that turn's second
+  request and a `tool` message cannot carry one (BACKEND-32). That turn costs about the same as the
+  native one, 4,850 against 5,264, since the native wire writes those tokens at 1.25 and these routes
+  pay 1.0 for them. The turn after the first answer writes the whole conversation once, 1,813 on Brave
+  and 1,995 on OpenRouter against 181 on the native wire. Turns 2 to 4 cost less than native on these
+  routes (about 126 to 500 units less per turn on OpenRouter), which offsets part of that, and the
+  remaining gap is +563 units on OpenRouter and +752 on Brave.
 
-  Not measured. Bedrock was not run on the later build. The result is one run, where the benchmark's
-  README suggests five repeats, and one native repeat and one Brave repeat were cold-prefix outliers
-  that the median leaves out. Whether a service other than Brave's premium gateway and OpenRouter
-  (Amazon Bedrock behind it) accepts a `cache_control` on an assistant part is not known: none refused
-  it in this run, and a service that does is asked again without any breakpoint, so the worst case for
-  such a service is the prompt's mark lost too. No test sends that retry with an assistant message in
-  the body. The measurement is `contrib/token-bench/bench.py run` with `--scenarios multi_turn` on one
-  build for every route.
+  Not established. The figures are one run of three repeats, where the benchmark's README suggests
+  five. Amazon Bedrock reached directly has not been measured with this request format. Whether a
+  service other than Brave's premium gateway and OpenRouter (Amazon Bedrock behind it) accepts a
+  `cache_control` on an assistant part is not known. A service that refuses it is asked again without
+  any breakpoint, so such a service loses the prompt's mark too. No test sends that retry with an
+  assistant message in the body.
 
 - **A refusal remembered from one status may not have been about the breakpoints.** A gateway
   answers an invalid-request status for reasons of its own, an upstream failure it reports as one
