@@ -735,7 +735,8 @@ fn a_steps_own_assignment_of_a_withheld_name_does_not_reach_that_step() {
 /// out for the line, the list the policy judged the line with, and not a list read again from the
 /// settings as each step starts. A list that withholds `BRAVEBOT_ONLY_THE_CALLERS` and the settings
 /// do not, and one that leaves the settings' `ACME_GATEWAY_TOKEN` alone, are each applied as given,
-/// in the foreground and in a background job. Rejects a step that reads the settings for itself,
+/// in the foreground, on the road a line that may be moved to the background takes, and in a
+/// background job. Rejects a step that reads the settings for itself,
 /// which a settings file edited while the line runs would make differ from what was judged.
 #[cfg(unix)]
 #[test]
@@ -774,6 +775,23 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
         )
     })
     .expect("it runs");
+    // The road a line that may be moved to the background takes, waited for to its end here.
+    let movable = match past_text_file_busy(|| {
+        exec::run_plan_movable(
+            &plan,
+            &Cancel::new(),
+            &Handoff::new(),
+            exec::LIMIT,
+            None,
+            None,
+            &given,
+        )
+    })
+    .expect("it runs")
+    {
+        exec::Waited::Ran(ran) => ran,
+        exec::Waited::Moved(_) => panic!("a line nobody moved was moved to the background"),
+    };
     let mut job = past_text_file_busy(|| {
         exec::start_steps_within(
             &steps,
@@ -793,7 +811,11 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(job.ended(), "the job did not end within 5 s");
-    for (whose, printed) in [("the foreground", ran.stdout), ("a job", job.printed())] {
+    for (whose, printed) in [
+        ("the foreground", ran.stdout),
+        ("a movable line", movable.stdout),
+        ("a job", job.printed()),
+    ] {
         assert_eq!(
             value_of(&printed, "BRAVEBOT_ONLY_THE_CALLERS"),
             None,
