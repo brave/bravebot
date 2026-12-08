@@ -9040,6 +9040,23 @@ fn a_stopped_prompt_comes_back_where_nothing_is_waiting() {
     assert_eq!(s.input(), "first");
 }
 
+/// MOUSE-32. Tab after `/panel task ` completes from the finished tasks of the plan the session
+/// holds, by their one-based place in it.
+#[test]
+fn tab_after_panel_task_completes_the_number_of_the_one_finished_task() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut s = session();
+    s.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("Still working on this task", Status::Active),
+        Item::new("Finished task", Status::Done),
+    ])));
+    for c in "/panel task ".chars() {
+        s.type_char(c);
+    }
+    assert_eq!(s.argument_completion().as_deref(), Some("/panel task 2"));
+}
+
 /// MOUSE-31. A plan task is linked to the delegate its own turn started, also where the turn took an
 /// interjection after starting that delegate, both while the plan is the one the turn in flight
 /// reported and once the turn ended and wrote it into the transcript.

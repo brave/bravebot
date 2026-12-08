@@ -1055,6 +1055,27 @@ fn complete_exact_word(command: &str, after: &str, words: &[&str]) -> Option<Str
     complete(command, after, words, str::to_string)
 }
 
+/// The line `/panel task ` plus the start of a task number becomes, with `finished` the one-based
+/// numbers of the finished tasks of the plan (the only ones the command opens), or `None` where
+/// Tab has nothing to add. With nothing typed yet, a single finished task is completed to its
+/// number. The numbers come from the plan's statuses and no task's words are read.
+pub(crate) fn complete_panel_task(line: &str, finished: &[usize]) -> Option<String> {
+    let after = line
+        .trim_start()
+        .strip_prefix(PANEL_COMMAND)?
+        .strip_prefix(" task")?;
+    let numbers: Vec<String> = finished.iter().map(ToString::to_string).collect();
+    let words: Vec<&str> = numbers.iter().map(String::as_str).collect();
+    let command = format!("{PANEL_COMMAND} task");
+    match after.strip_prefix(' ') {
+        Some("") => match words.as_slice() {
+            [only] => Some(format!("{command} {only}")),
+            _ => None,
+        },
+        _ => complete_exact_word(&command, after, &words),
+    }
+}
+
 fn complete(
     command: &str,
     after: &str,
@@ -1996,6 +2017,34 @@ mod tests {
         );
         assert_eq!(complete_argument("/schedule remove 1", &[]), None);
         assert_eq!(complete_argument("/schedule add --cron", &[]), None);
+    }
+
+    /// Tab after `/panel task ` offers only the numbers of finished tasks, the ones the command
+    /// opens. Rejects offering an unfinished task's number, and completing a number the plan lacks.
+    #[test]
+    fn tab_completes_the_numbers_of_finished_tasks_after_panel_task() {
+        assert_eq!(
+            complete_panel_task("/panel task ", &[2]),
+            Some("/panel task 2".to_string()),
+            "one finished task is completed from nothing"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task ", &[1, 3]),
+            None,
+            "two fit, and they agree on nothing"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[1, 10, 11]),
+            None,
+            "10 and 11 agree on `1`, which is typed"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[10]),
+            Some("/panel task 10".to_string())
+        );
+        assert_eq!(complete_panel_task("/panel task 4", &[1, 2]), None);
+        assert_eq!(complete_panel_task("/panel width 4", &[4]), None);
+        assert_eq!(complete_panel_task("/panel task ", &[]), None);
     }
 
     /// Every command that can wait is placed against what a waiting line could change in the commands
