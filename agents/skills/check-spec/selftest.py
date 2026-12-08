@@ -2940,6 +2940,7 @@ def field_binding_checks():
         ("a struct literal that is the right operand of a bitwise or", "let flags = other | Holder { hop };\n"),
         ("a struct literal after a closure in a bitwise or", "let flags = |x| x | Holder { hop };\n"),
         ("a struct literal that is the body of a closure", "let make = |hop| Holder { hop };\n"),
+        ("a struct literal in the value of matches! after a turbofish with a braced const comparison and a following generic argument", "let ok = matches!(make::<{ A > B }, u8>(Holder { hop: 1 }), _);\n"),
         ("a struct literal that is returned", "fn make(hop: u8) -> Holder {\n    Holder { hop }\n}\n"),
         ("a struct literal that is a call argument", "keep(Holder { hop }, 1);\n"),
         ("a struct literal that is a field of another literal", "let x = Outer { inner: Holder { hop }, other: 1 };\n"),
