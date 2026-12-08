@@ -50,7 +50,7 @@ function writeFixtureSettings(model) {
 }
 writeFixtureSettings('local/test')
 // The usage ping off, so its notice does not take the composer height the narrow approval steps are measured at.
-const env = Object.assign(inheritedEnv(), { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), NO_PROXY: '127.0.0.1,localhost', BRAVEBOT_USAGE_PING: '0' })
+const env = Object.assign(inheritedEnv(), { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), NO_PROXY: '127.0.0.1,localhost', BRAVEBOT_USAGE_PING: '0', BRAVEBOT_DEFAULT_MODEL: 'claude-3-haiku' })
 async function until(predicate, label) {
   const deadline = Date.now() + 20000
   while (!await predicate()) { assert(Date.now() < deadline, `${label} timed out; fixture errors: ${failures}`); await delay(50) }

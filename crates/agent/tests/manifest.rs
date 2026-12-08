@@ -1782,6 +1782,7 @@ fn a_manifest_processor_answered_by_another_model_than_the_configured_one_says_s
 
 /// The default is a model like any other: a processor naming it and answered by another says so.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_manifest_processor_naming_the_default_and_answered_by_another_model_says_so() {
     let scratch = Scratch::new("manifest-processor-default-substituted");
     std::fs::write(scratch.path.join("in.md"), "raw text").unwrap();

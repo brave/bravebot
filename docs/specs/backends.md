@@ -5969,8 +5969,8 @@ cancel kills it rather than asking it to stop.
 - **A name Brave's roster might list under a recognised service id is refused.** BACKEND-3 refuses
   `<id>/<name>` for each id it lists where no `provider` block has that id, on Brave's endpoint as
   on any other. The roster belongs to the service and this repository holds no copy of it: the
-  names compiled in are `automatic-bravebot` and the three tier names of `Tier::brave_model`, and
-  the roster fixtures in `crates/aichat/src/models.rs` use bare names, so nothing here shows a
+  only model names compiled in are the three tier names of `Tier::brave_model`, one of which is
+  `DEFAULT_MODEL`, and the roster fixtures in `crates/aichat/src/models.rs` use bare names, so nothing here shows a
   qualified one. If the endpoint lists a model named `openai/<name>`, `anthropic/<name>` or
   `openrouter/<name>`, that model cannot be requested without a block of that id, and a name
   picked from `/model` is refused at the next start. Anyone who can reach the endpoint with the

@@ -32649,6 +32649,7 @@ fn a_processor_answered_by_another_model_than_the_configured_one_says_so() {
 
 /// The default is a model like any other: a processor naming it and answered by another says so.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_processor_naming_the_default_and_answered_by_another_model_says_so() {
     let scratch = Scratch::new("processor-default-substituted");
     std::fs::write(scratch.path.join("config.py"), "original\n").unwrap();
@@ -105563,6 +105564,7 @@ fn a_skill_answered_by_a_model_other_than_its_own_says_so() {
 
 /// The default is a model like any other: a skill naming it and answered by another says so.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_skill_naming_the_default_and_answered_by_another_model_says_so() {
     let scratch = Scratch::new("skill-default-substituted");
     write_project_skill_declaring(&scratch.path, "typo", "model: claude-3-haiku\n");
