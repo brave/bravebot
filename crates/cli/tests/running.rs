@@ -10774,8 +10774,10 @@ fn a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it(
         .find("offers these models")
         .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
     let unset = transcript
-        .find("OPENROUTER_API_KEY, which is not set here")
-        .unwrap_or_else(|| panic!("the unset variable was not said: {transcript}"));
+        .find("OPENROUTER_API_KEY, which is not set here: export it, then run bravebot again")
+        .unwrap_or_else(|| {
+            panic!("the blocking unset-variable diagnostic was not said: {transcript}")
+        });
     assert!(offered < unset, "{transcript}");
     assert!(
         !transcript.contains("trust this directory?"),

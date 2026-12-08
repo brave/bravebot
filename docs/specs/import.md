@@ -641,11 +641,13 @@ again.
   session: its models answer once the variable is exported, since a gateway's credential is read
   when a request needs it ([backends.md](backends.md)).
 - Otherwise the refusal for that case is shown: a decline, where the question above was put and
-  answered with neither a row nor nothing to run on; or a service that lists no model, where the
-  source named no default model and the question above had nothing to list either. Either way it is
-  the refusal naming the `model` key. The exception is an import that turns Bedrock on with a valid
-  region and no tier model: the account then holds no model, and the refusal is the one for that
-  case, which names the tier variables and the import remedy.
+  answered with neither a row nor nothing to run on; a service that lists no model, where the
+  source named no default model and the question above had nothing to list either; or a pick the
+  start does not read back, which [BACKEND-39](backends.md#BACKEND-39) says is not said to be
+  remembered and ends the start as a decline does. Either way it is the refusal naming the `model`
+  key. The exception is an import that turns Bedrock on with a valid region and no tier model: the
+  account then holds no model, and the refusal is the one for that case, which names the tier
+  variables and the import remedy.
 
 **Why.** It re-reads rather than using what it just built, because the file on disk is what every
 later start reads. The first session then runs on the same configuration as the ones after it, and
