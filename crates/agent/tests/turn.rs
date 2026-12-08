@@ -112749,7 +112749,7 @@ fn a_download_redirected_to_another_host_saves_nothing() {
 
     // The gate refuses the hop before anything is sent to it, so this host is never reached.
     let moved = "HTTP/1.1 302 Found\r\nLocation: https://sentinel-redirect.test/data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let (site, _count) = serve_raw(moved.as_bytes().to_vec());
+    let (site, count) = serve_raw(moved.as_bytes().to_vec());
     let (endpoint, received) = serve_sequence(vec![
         tool_request_2(
             "download_url",
@@ -112789,6 +112789,13 @@ fn a_download_redirected_to_another_host_saves_nothing() {
         "the redirect question carried something other than the URL that was approved"
     );
     assert!(!scratch.path.join("data.bin").exists());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "a no must not send a second request to the origin: a retry that landed on the same \
+         redirect would leave the same refusal, one recorded question, and no file, which the \
+         other assertions here would not tell apart from a correct refusal"
+    );
     let _first = received.recv().expect("first request");
     let second = received.recv().expect("second request");
     assert!(
@@ -113053,6 +113060,78 @@ fn a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes() {
     assert_eq!(
         std::fs::read(scratch.path.join("second.bin")).expect("the second file was saved"),
         b"the second bytes",
+    );
+}
+
+/// DOWNLOAD-2: a `deny` rule on the host a redirect leads to refuses the hop before anybody is
+/// asked, as it does for `fetch_url`. The origin is reached and runs the redirect; the host it
+/// named is never contacted, no redirect question is asked, and nothing is saved.
+///
+/// Skipped, loudly, where `127.0.0.2` will not bind, as the other tests that use it are.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_download_redirected_to_a_denied_host_is_refused_without_asking() {
+    let scratch = Scratch::new("download-redirect-denied");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, landed)) = serve_a_page_on_the_second_loopback(page("never served")) else {
+        eprintln!(
+            "skipping a_download_redirected_to_a_denied_host_is_refused_without_asking: \
+             127.0.0.2 did not bind on this machine"
+        );
+        return;
+    };
+    let (site, count) = serve_raw(moved_to(&format!("{landing}/landed")).into_bytes());
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/asset","path":"data.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+    let task = Task::new("save it")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(&["WebFetch(domain:127.0.0.2)"], &[], &[]));
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert!(
+        confirmer.hops.is_empty(),
+        "a deny rule on the redirect's target did not stop the question from being asked: {:?}",
+        confirmer.hops
+    );
+    assert!(
+        landed
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "a host a deny rule covers was reached"
+    );
+    assert!(!scratch.path.join("data.bin").exists());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "the origin was asked more than once for a hop that was refused without asking anybody"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains(&format!("error: downloading {site}/asset failed"))
+            && second.contains("a rule in the settings file denies")
+            && !second.contains("127.0.0.2"),
+        "the planner was not told a deny rule refused the download, or the host it covers \
+         reached the planner's context: {second}"
     );
 }
 

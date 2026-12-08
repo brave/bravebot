@@ -91,6 +91,7 @@ person names, which a yes to reading pages from the host did not agree to.
 `verified-by: bravebot_agent::turn::a_download_from_a_denied_host_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::a_download_from_another_spelling_of_a_denied_host_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::a_download_redirected_to_another_host_saves_nothing`
+`verified-by: bravebot_agent::turn::a_download_redirected_to_a_denied_host_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::a_download_redirected_to_another_host_is_saved_on_a_yes`
 `verified-by: bravebot_agent::turn::a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again`
 `verified-by: bravebot_agent::turn::a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes`
