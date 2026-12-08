@@ -1551,6 +1551,7 @@ impl Jobs {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )
@@ -11811,6 +11812,45 @@ struct Settled {
     lent_a_kept_scope: bool,
 }
 
+/// The names of the variables a `run` step inherits: this process's environment less `withheld`,
+/// the names every step of the line is started without, which is what `exec::command_for` hands
+/// it before the line's own assignments.
+fn inherited_variable_names(withheld: &[String]) -> Vec<String> {
+    names_inherited(std::env::vars_os().map(|(name, _)| name), withheld)
+}
+
+/// [`inherited_variable_names`] over the names `names` and the withheld names `withheld`.
+///
+/// A name that is not text is left out, and is never rendered with a replacement character: no
+/// entry of the audited table names one, and a lossy rendering would make a name that is not
+/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003). A withheld name is
+/// taken out as [`bravebot_core::same_variable`] compares it on this host, the comparison a stage
+/// is started without it by, so a spelling a stage is not given is not one the policy is told of.
+fn names_inherited(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+) -> Vec<String> {
+    names_inherited_folding(names, withheld, cfg!(windows))
+}
+
+/// [`names_inherited`] with whether names are compared without regard to ASCII case said, so a
+/// test can ask both answers on one host.
+fn names_inherited_folding(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+    fold_case: bool,
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .filter(|name| {
+            !withheld
+                .iter()
+                .any(|gone| bravebot_core::same_variable(gone, name, fold_case))
+        })
+        .collect()
+}
+
 /// The other names each file a `run` line's audited steps read has, by the operand as the line
 /// spelled it (TRUST-2, CMDLINE-8): what [`Policy::learn_operand_names`] is given.
 ///
@@ -12999,6 +13039,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),
     };
 
+    // The names of the variables a step is started with, after what is withheld from every step,
+    // said before any road that proves a step reads them: an audited program that inherits one its
+    // entry names is not proven (CMDLINE-8). Names only; no value reaches the policy. What is
+    // withheld is read once, here, and the same list starts every step of the line below, so a
+    // settings file changed while the line is judged or run cannot start a step with a name the
+    // policy judged it without.
+    let withheld = bravebot_config::scrub::withheld();
+    policy.set_inherited_variables(inherited_variable_names(&withheld));
+
     // Asked of the plan with its patterns left as the line wrote them: the names a pattern took out
     // of a directory nobody may have vouched for do not decide it (CMDLINE-4). A plan that cannot
     // be paired with the line is one nothing is known about.
@@ -13269,6 +13318,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             &plan.directory,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
             tools.cancel,
             limit,
         ) {
@@ -13355,6 +13405,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             limit,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
         ) {
             Ok(crate::exec::Waited::Moved(moved)) => {
                 // Everything the background branch above does once its line has started, at the
@@ -13396,6 +13447,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             tools.workspace.own_scratch(),
             supplied.as_ref().map(|(bytes, _)| bytes.as_str()),
             confinement.as_ref(),
+            &withheld,
             &mut |path| {
                 let mut asking = asked.borrow_mut();
                 let policy = &mut **asking;

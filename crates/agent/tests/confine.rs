@@ -235,6 +235,7 @@ impl Places {
             scratch,
             None,
             confinement,
+            &bravebot_config::scrub::withheld(),
             &mut |_| Ok(()),
         )
     }
@@ -1105,6 +1106,7 @@ fn a_commit_in_a_linked_worktree_is_refused_named_and_let_through_by_a_write_gra
             None,
             None,
             confinement,
+            &bravebot_config::scrub::withheld(),
             &mut |_| Ok(()),
         )
         .unwrap_or_else(|error| panic!("`{line}` should start: {error}"));
@@ -1882,6 +1884,7 @@ fn run_in(root: &Path, line: &str, confinement: &Confinement) -> exec::Ran {
         None,
         None,
         Some(confinement),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     )
     .unwrap_or_else(|error| panic!("`{line}` should start: {error}"))
@@ -2269,6 +2272,7 @@ fn a_program_left_running_is_confined_as_well() {
             &places.session,
             None,
             Some(&places.confinement()),
+            &bravebot_config::scrub::withheld(),
             &Cancel::new(),
             exec::LIMIT,
         )
@@ -2445,6 +2449,7 @@ fn a_platform_that_cannot_close_the_network_refuses_the_stage() {
         None,
         None,
         Some(&closed),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     );
 
@@ -2476,6 +2481,7 @@ fn a_cmd_line_cmd_would_read_otherwise_is_refused_before_its_redirection_is_open
         None,
         None,
         Some(&confinement),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     );
 
@@ -2955,6 +2961,7 @@ fn a_denial_that_cannot_be_applied_stops_the_stage() {
             None,
             None,
             Some(&listed),
+            &bravebot_config::scrub::withheld(),
             &mut |_| Ok(()),
         );
 
@@ -3172,6 +3179,7 @@ fn a_denied_entry_under_the_session_stops_the_stage() {
         None,
         None,
         Some(&listed),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     );
 
@@ -3274,6 +3282,7 @@ fn a_session_opened_on_the_home_directory_is_refused_the_credential_locations() 
             None,
             None,
             Some(&confinement),
+            &bravebot_config::scrub::withheld(),
             &mut |_| Ok(()),
         );
 
@@ -3331,6 +3340,7 @@ fn a_platform_that_cannot_hold_a_stage_to_the_proxy_refuses_it() {
         None,
         None,
         Some(&listed),
+        &bravebot_config::scrub::withheld(),
         &mut |_| Ok(()),
     );
 
@@ -3373,6 +3383,7 @@ fn a_confined_stage_stopped_at_the_limit_is_asked_to_end_and_what_it_started_end
             None,
             None,
             Some(&confinement),
+            &bravebot_config::scrub::withheld(),
             &mut |_| Ok(()),
         )
         .unwrap_or_else(|error| panic!("the stage should start: {error}"));

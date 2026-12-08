@@ -465,6 +465,7 @@ for the same reason: anything it does not fully recognise asks.
 `verified-by: bravebot_core::policy::a_held_recursive_copy_of_a_directory_holding_an_untrusted_file_asks`
 `verified-by: bravebot_core::policy::a_held_line_naming_a_path_outside_the_root_with_no_rule_asks`
 `verified-by: bravebot_core::policy::a_held_line_the_table_proves_read_only_is_not_asked_about_the_paths_it_reads`
+`verified-by: bravebot_core::policy::a_held_read_of_a_distrusted_path_is_asked_about_where_it_inherits_a_listed_variable`
 `verified-by: bravebot_agent::confined_lines::a_held_audited_read_of_an_unruled_outside_path_runs_unasked_and_a_line_that_writes_asks`
 `verified-by: bravebot_core::policy::a_held_key_equals_path_operand_is_asked_about_as_the_path_it_names`
 `verified-by: bravebot_core::policy::a_held_line_with_a_path_attached_to_a_short_option_is_asked_about_as_the_path_it_names`
@@ -985,7 +986,11 @@ environment ([SANDBOX-16](#SANDBOX-16)), and the prompt says what the profile is
 confines a run and that there is none where it does not. A person who wants a name of their own withheld may
 list it, and a list of names can only ever take something away. That list is read once when the
 process starts, so editing it applies to the next session rather than to a run already in flight. An
-entry in it may be a pattern over variable names ([RUN-28](#RUN-28)).
+entry in it may be a pattern over variable names ([RUN-28](#RUN-28)). What a `run` line's steps are
+started without is worked out once for the line, and the same list is what the policy judges the line
+with ([CMDLINE-8](command-line.md#CMDLINE-8)) and what every step of it, a background job's
+included, is started without, so a settings file edited while the line is judged or run does not start
+a step with a name the line was judged without.
 
 **Not a confinement mechanism, and it must not be read as one.** A program that reaches the network
 is unpoliced, so it can send anything it can read, which is what its profile
@@ -1003,6 +1008,8 @@ as their own terminal does, and nothing else about it is gated either.
 
 `verified-by: bravebot_agent::exec::this_agents_own_credentials_do_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::exec::no_stage_of_a_pipeline_sees_this_agents_credentials`
+`verified-by: bravebot_agent::exec::every_step_is_started_without_the_names_its_caller_gave_for_the_line`
+`verified-by: bravebot_agent::exec::a_substitution_is_started_without_the_names_its_caller_gave_for_the_line`
 `verified-by: bravebot_agent::exec::the_users_own_environment_still_reaches_a_program`
 `verified-by: bravebot_agent::exec::the_plumbing_a_program_needs_is_still_inherited`
 `verified-by: bravebot_agent::exec::the_filtering_can_be_switched_off_by_its_documented_spelling_only`
