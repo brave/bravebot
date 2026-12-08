@@ -1286,8 +1286,39 @@ tokens of the tools entry. The three other delegates of `delegate_fanout` read 1
 repeat. A delegate's cached prefix was 12,765 to 12,772 tokens against the parent's 12,751 to 12,768,
 so the figures do not show that the delegate read the parent's entry rather than an entry an earlier
 delegate wrote. Each of the four delegates of `delegate_fanout` wrote its own 1,195 to 1,274 tokens of
-brief. The cause of the miss in repeat 0 is not found, and no run was made without the wait for the
-first request, so whether the wait is needed is not settled.
+brief. The first run made no request without the wait for the first request.
+
+A second bench run on 2026-12-08 compared the build above with a build identical to it but for
+`FIRST_REQUEST_WAIT = 0` at `crates/agent/src/delegate.rs:659`, which ends the wait at once. It ran
+Brave's gateway only (`claude-3-sonnet`, `--safe`), with the wait first in each repeat. These are
+its figures:
+
+- With a warm cache (five repeats, after a smoke run), the median cost per repeat was 38,277 with the
+  wait and 37,560 without in `delegate_fanout`, and 41,704 with the wait and 41,590 without in
+  `delegate_serial`. The five `delegate_fanout` repeats ranged from 36,778 to 41,896 with the wait, so
+  the difference is inside the spread. No request, of the parent or of a delegate, read about nothing
+  and wrote the whole prefix in either build.
+- With a new system prompt of about 2.8k tokens and the tools entry of about 10.2k tokens already
+  cached (one run per cell, no warm-up), `delegate_fanout` cost 44,512 with the wait and 53,690
+  without. With the wait, the first delegate wrote 3,833 tokens and the other three read 12,835 and
+  wrote 1,210 each. Without it, all four delegates read 10,212 and wrote about 3,830 each. In
+  `delegate_serial` the two builds cost 47,599 and 48,335 and behaved the same, since each call has one
+  delegate.
+- The first contact of a smoke run showed the repeat 0 miss with the wait. In `delegate_fanout` the
+  first delegate's first request read nothing and wrote 13,976 tokens after the parent's request just
+  before it read 10,198. In `delegate_serial` the parent's own first request read nothing and wrote
+  12,978, and the delegate's first request then read nothing and wrote 14,019. No wait applies to the
+  parent. The build without the wait ran second in the smoke run and showed no miss, so the order of
+  the builds and the wait are not told apart. The miss did not recur in the 140 requests of the later
+  runs.
+
+The wait is kept. It saved about 3.8k tokens of writes per extra delegate when a new system prompt
+was written, and it cost nothing measurable with a warm cache. That evidence covers one route, five
+repeats of each warm cell, and one run of each cold cell. The wait is not shown to cause or to prevent
+the miss of the first contact, and the cause of that miss is not found: in `delegate_fanout` the
+delegate read nothing right after the parent read the same tools entry, and in `delegate_serial` the
+parent missed where no wait applies. No scenario starts the delegates of two calls together, so the
+cost of separate calls that start together is not measured. Bedrock was not run.
 
 **The known limits stay.** Delegates of separate calls that run one after the other need no wait:
 the earlier call's first request has returned, so a later delegate reads the prefix it wrote for as

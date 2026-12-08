@@ -547,7 +547,11 @@ The benchmark controls these, and each can change a result:
   and the rows do not record the model that replied. Repeat 0 of each delegate scenario wrote more than
   the later repeats on both routes (the first delegate's first request read nothing and wrote the
   whole prefix of about 14,000 tokens in `delegate_serial` and `delegate_fanout`), which the medians
-  hide. Results from builds before #4759, which made the tools and prompt entries one-hour entries,
+  hide. A second run on the Brave route only, with and without the delegates' first-request wait,
+  found no cost difference with a warm cache and +21% without the wait for a fanout with a new
+  system prompt (one run per cell); the figures, the repeat 0 miss and what is not measured (Bedrock,
+  separate calls that start together) are in [delegation.md](../../docs/specs/delegation.md#DELEGATE-35).
+  Results from builds before #4759, which made the tools and prompt entries one-hour entries,
   are not comparable. Compare the delegate figures across tools only after checking that each tool's
   totals include its sub-agents.
 - Prompt caching through OpenRouter, `multi_turn` with one repeat per route, bravebot `--safe`
