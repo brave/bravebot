@@ -496,6 +496,11 @@ impl Selection {
         }
     }
 
+    /// Whether the selection takes whole lines, as a triple click does.
+    pub fn by_whole_lines(&self) -> bool {
+        self.unit == Unit::Line
+    }
+
     /// Whether the rows held are the transcript's.
     pub fn scrolls(&self) -> bool {
         self.view.is_some()
@@ -1195,10 +1200,14 @@ pub fn highlight(
     wrapped: &[(u16, bool)],
     paragraph: impl Fn(u16) -> Option<(u16, u16)>,
 ) {
+    // A whole-line selection stops each row at its text, as one in the panel does, because the
+    // blanks the widget padded a row with are not copied (MOUSE-6). Resolving turns the unit into
+    // cells, so the unit is read before it.
+    let by_text = selection.pane == Pane::Panel || selection.unit == Unit::Line;
     let selection = &selection.resolved(buffer, wrapped, paragraph);
     let area = buffer.area.intersection(selection.bounds);
     for row in area.top()..area.bottom() {
-        let end = if selection.pane == Pane::Panel {
+        let end = if by_text {
             text_end(buffer, row, area)
         } else {
             area.right()
@@ -2319,6 +2328,18 @@ mod tests {
             assert_eq!(painted[(0, 1)].style().bg, marked, "row 1 marked");
             assert_eq!(painted[(0, 2)].style().bg, marked, "row 2 marked");
             assert_eq!(painted[(0, 3)].style().bg, marked, "row 3 marked");
+            assert_eq!(painted[(9, 1)].style().bg, marked, "row 1 end marked");
+            assert_ne!(
+                painted[(10, 1)].style().bg,
+                marked,
+                "row 1 padding unmarked"
+            );
+            assert_eq!(painted[(10, 2)].style().bg, marked, "row 2 end marked");
+            assert_ne!(
+                painted[(11, 2)].style().bg,
+                marked,
+                "row 2 padding unmarked"
+            );
             assert_eq!(painted[(6, 3)].style().bg, marked, "row 3 end marked");
             assert_ne!(painted[(7, 3)].style().bg, marked, "row 3 padding unmarked");
             assert_ne!(painted[(0, 4)].style().bg, marked, "row 4 not marked");
