@@ -11823,15 +11823,31 @@ fn inherited_variable_names(withheld: &[String]) -> Vec<String> {
 ///
 /// A name that is not text is left out, and is never rendered with a replacement character: no
 /// entry of the audited table names one, and a lossy rendering would make a name that is not
-/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003).
+/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003). A withheld name is
+/// taken out as [`bravebot_core::same_variable`] compares it on this host, the comparison a stage
+/// is started without it by, so a spelling a stage is not given is not one the policy is told of.
 fn names_inherited(
     names: impl IntoIterator<Item = std::ffi::OsString>,
     withheld: &[String],
 ) -> Vec<String> {
+    names_inherited_folding(names, withheld, cfg!(windows))
+}
+
+/// [`names_inherited`] with whether names are compared without regard to ASCII case said, so a
+/// test can ask both answers on one host.
+fn names_inherited_folding(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+    fold_case: bool,
+) -> Vec<String> {
     names
         .into_iter()
         .filter_map(|name| name.into_string().ok())
-        .filter(|name| !withheld.iter().any(|gone| gone == name))
+        .filter(|name| {
+            !withheld
+                .iter()
+                .any(|gone| bravebot_core::same_variable(gone, name, fold_case))
+        })
         .collect()
 }
 

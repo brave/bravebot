@@ -475,6 +475,32 @@ fn the_run_tool_quotes_the_deadlines_in_force() {
     );
 }
 
+/// CMDLINE-8 and RUN-12: a withheld name is taken out of the names the policy is told of as a stage
+/// is started without it. Where names are compared without regard to case, as on Windows, a
+/// `grep_options` the stage is not given is not reported, and where they are compared as written
+/// it is another variable and is. Rejects a filter that compares exactly whatever the host, which
+/// would tell the policy of a spelling no stage is started with.
+#[test]
+fn a_withheld_name_is_taken_out_in_the_case_the_host_compares_it_in() {
+    let given = || {
+        [
+            std::ffi::OsString::from("grep_options"),
+            std::ffi::OsString::from("PATH"),
+        ]
+    };
+    let withheld = ["GREP_OPTIONS".to_string()];
+    assert_eq!(
+        super::names_inherited_folding(given(), &withheld, true),
+        ["PATH"],
+        "a spelling a folding host withholds was reported"
+    );
+    assert_eq!(
+        super::names_inherited_folding(given(), &withheld, false),
+        ["grep_options", "PATH"],
+        "another variable on a host that tells the two apart was taken out"
+    );
+}
+
 /// CMDLINE-8 and PATH-003: the names of the variables a stage inherits keep a real `GREP_OPTIONS`
 /// and leave out a name that is not text, so neither `GREP_OPTIONS` followed by a byte that is not
 /// UTF-8 nor the name its lossy rendering spells, `GREP_OPTIONS\u{FFFD}`, is read as
