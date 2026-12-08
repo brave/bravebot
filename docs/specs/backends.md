@@ -2560,8 +2560,10 @@ some other way refuses the request as it would refuse any other, and the breakpo
 gets dropped. Brave's aichat endpoint reports no cache figure at all, so an accepted breakpoint cannot be
 told there from an ignored one, and BACKEND-31 is what would say otherwise for a service that states
 one. Brave's premium gateway and OpenRouter (Amazon Bedrock behind it) took a `cache_control` on an
-assistant message part without an HTTP 400 on any request of a benchmark run. No test sends a request
-carrying one through the retry without breakpoints, and no other service has been observed to take
+assistant message part without an HTTP 400 on any request of a benchmark run. A request carrying one
+that a gateway refuses is sent again with no breakpoint and with the answer's content as the bare
+string it was stored as, as `a_refused_request_carrying_the_answers_mark_is_asked_again_with_the_answer_unmarked`
+pins. No other service has been observed to take
 one: the parts observed above are a user part and a system part. The retry without breakpoints above is
 what the request relies on if a service refuses it, at the cost that service is then sent no
 breakpoints for that model, the prompt's included.
@@ -2599,6 +2601,8 @@ sent.
 `verified-by: bravebot_aichat::protocol::an_empty_turn_is_left_alone`
 `verified-by: bravebot_aichat::client::the_request_asks_the_service_to_cache_the_prefix_it_will_be_sent_again`
 `verified-by: bravebot_aichat::client::a_request_refused_on_its_contents_is_asked_again_without_the_breakpoints`
+`verified-by: bravebot_aichat::client::a_refused_request_carrying_the_answers_mark_is_asked_again_with_the_answer_unmarked`
+`verified-by: bravebot_aichat::protocol::a_lifetime_asked_of_the_answers_mark_alone_is_a_lifetime_stated`
 `verified-by: bravebot_aichat::client::a_service_that_refused_the_breakpoints_is_not_asked_for_them_again`
 `verified-by: bravebot_aichat::client::a_refusal_on_one_service_does_not_stop_the_asking_on_another`
 `verified-by: bravebot_aichat::client::a_refusal_the_retry_did_not_fix_is_not_remembered`
@@ -6325,8 +6329,8 @@ cancel kills it rather than asking it to stop.
   five. Amazon Bedrock reached directly has not been measured with this request format. Whether a
   service other than Brave's premium gateway and OpenRouter (Amazon Bedrock behind it) accepts a
   `cache_control` on an assistant part is not known. A service that refuses it is asked again without
-  any breakpoint, so such a service loses the prompt's mark too. No test sends that retry with an
-  assistant message in the body.
+  any breakpoint, so such a service loses the prompt's mark too. A test sends that retry with an
+  assistant message in the body and checks that no breakpoint remains and the answer is restored.
 
 - **A refusal remembered from one status may not have been about the breakpoints.** A gateway
   answers an invalid-request status for reasons of its own, an upstream failure it reports as one

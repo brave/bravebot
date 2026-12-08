@@ -3424,6 +3424,44 @@ mod tests {
             assert!(!given_up.states_a_lifetime(lifetimes));
         }
 
+        /// A lifetime asked of the conversation is a lifetime stated when the answer's mark is the
+        /// only one on the conversation. The last user turn ends in a picture and is left
+        /// unmarked, and the prompt and the tools carry no lifetime, so the request states one
+        /// only through the mark on the assistant message.
+        ///
+        /// Rejects `states_a_lifetime` counting the marks on user messages alone.
+        #[test]
+        fn a_lifetime_asked_of_the_answers_mark_alone_is_a_lifetime_stated() {
+            let lifetimes = CacheLifetimes {
+                prefix: None,
+                conversation: Some(CacheTtl::FiveMinutes),
+            };
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user_parts(vec![
+                        Part::Text {
+                            text: "what is this".into(),
+                        },
+                        picture(),
+                    ]),
+                ],
+            );
+
+            let body = request.marked_body(lifetimes).unwrap();
+            assert_eq!(
+                body["messages"][1]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "5m"}),
+                "{body}"
+            );
+            assert_eq!(body.to_string().matches("cache_control").count(), 1);
+
+            assert!(request.states_a_lifetime(lifetimes));
+            assert!(!request.states_a_lifetime(CacheLifetimes::NONE));
+        }
+
         /// A user turn that ends in a picture is left unmarked, and the answer in front of it keeps
         /// its own mark: that one sits on words, and what precedes the picture is the prefix it
         /// covers.
