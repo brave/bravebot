@@ -539,9 +539,10 @@ table above. Two jobs:
   `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all --locked`
   over every workspace member. The `Front end` job adds the desktop build, Node regression tests, and
   the real manual walkthrough under Xvfb with a local model fixture, then `drive:project-actions`
-  and `drive:open-loops` (`make check-ui-linux-drivers`, `xvfb-run -a node
-  scripts/drive-project-actions.mjs` and `scripts/drive-open-loops.mjs`, which print `PASS: project
-  actions` and `PASS: open loops`) against the bridge and build that job has just made, on Linux only,
+  and the open-loops driver `scripts/drive-open-loops.mjs`, which has no package script
+  (`make check-ui-linux-drivers`, `xvfb-run -a node scripts/drive-project-actions.mjs` and
+  `xvfb-run -a node scripts/drive-open-loops.mjs`, which print `PASS: project actions` and
+  `PASS: open loops`) against the bridge and build that job has just made, on Linux only,
   under `xvfb-run`. `make check-ui` at the
   repository root runs the Node tests on their own, `marking.test.mjs` among them, so the marking
   rule has a local gate as well as this job: it installs with `--ignore-scripts` and builds only

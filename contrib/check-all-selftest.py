@@ -44,11 +44,12 @@ class CheckTargets(unittest.TestCase):
         self.bin.mkdir()
         self.log = self.root / "calls"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                        CALL_LOG=str(self.log), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
+                        CALL_LOG=str(self.log), CWD_LOG=str(self.root / "cwds"), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
         for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
             tool.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                             'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
+                            '[ "$(basename "$0")" != xvfb-run ] || printf "%s\\n" "$(basename "$PWD")" >> "$CWD_LOG"\n'
                             'if [ "$command" = "pnpm --dir ui run build" ]; then\n'
                             '  [ "$BRAVEBOT_BUILD_UNCONFIGURED" = 1 ] || exit 9\nfi\n'
                             '[ "$command" != "$FAIL_COMMAND" ]\n')
@@ -59,6 +60,7 @@ class CheckTargets(unittest.TestCase):
 
     def run_make(self, *args, **env):
         self.log.write_text("")
+        (self.root / "cwds").write_text("")
         return subprocess.run(["make", "--no-print-directory", *args], cwd=self.root,
                               env=dict(self.env, **env), capture_output=True, text=True, timeout=20)
 
@@ -260,8 +262,9 @@ class CheckTargets(unittest.TestCase):
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
     def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
-        """The two bridge-seeding drivers run on a virtual display, and a failed project-actions
-        driver stops the open-loops driver."""
+        """CI has no desktop display, so the two drivers that seed the bridge run under a virtual
+        display, from `ui/` where their scripts are. A failed project-actions driver must be reported
+        as that failure, which the open-loops driver would hide by running after it and passing."""
         commands = ["xvfb-run -a node scripts/drive-project-actions.mjs",
                     "xvfb-run -a node scripts/drive-open-loops.mjs"]
         for failing in ("", *commands):
@@ -270,6 +273,7 @@ class CheckTargets(unittest.TestCase):
                 self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
+                self.assertEqual((self.root / "cwds").read_text().splitlines(), ["ui"] * len(expected))
 
     def test_the_installer_test_precedes_the_lockfile_checks_and_each_failure_stops_the_gate(self):
         """Every project's lockfile gets the same gate, and the installer test and the lint's own
