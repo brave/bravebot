@@ -905,6 +905,16 @@ def _selftest_long_runs():
     compact, large, warm, cold, nested = (by_name[n] for n in (
         "compaction_recall", "large_output", "resume_warm", "resume_after_gap", "delegate_nested"))
 
+    # The digest is the first eight hex characters of the SHA-256 of the label. The literals were
+    # computed with hashlib outside bench.py ("" and "abc" are the published SHA-256 test vectors), so
+    # a different hash or a different length fails here, and so does a fixture key that stops using it.
+    assert bench._digest("") == "e3b0c442" and bench._digest("abc") == "ba7816bf"
+    assert bench._digest("abc") != bench.hashlib.md5(b"abc").hexdigest()[:8]
+    assert bench._digest("skill-word") == "40ac32fb" and bench.SKILL_WORD == "40ac32fb"
+    assert bench.SKILL_STEP == "R-fc143efc"
+    assert bench._big_key(1) == "2abcf193" and bench.NESTED_KEY == "5c0564f7"
+    assert bench.RETRY_KEY == "86df9ac2" and bench.LARGE_KEY == "74a1f29d"
+
     # compaction_recall: COMPACT_FILES files, each with its own key once among filler and a known line
     # count, and no prompt gives a key away. The first turns ask for a line count, which a reply can
     # only give after reading, and the last asks for the first file's key, so a tool that dropped
@@ -921,6 +931,9 @@ def _selftest_long_runs():
     assert len({bench._big_key(n) for n in range(1, bench.COMPACT_FILES + 1)}) == bench.COMPACT_FILES
     assert len(compact.turns) == bench.COMPACT_FILES + 1 and compact.tools == ("bravebot",)
     assert compact.env == {"BRAVEBOT_CONTEXT_BUDGET": str(bench.COMPACT_BUDGET)} and bench.COMPACT_BUDGET > 0
+    # The budget is the 12,000 tokens the README and the description state, and it reaches the command
+    # as the environment variable the scenario sets.
+    assert bench.COMPACT_BUDGET == 12000 and compact.env["BRAVEBOT_CONTEXT_BUDGET"] == "12000"
     assert not any(bench._big_key(n) in t.prompt for t in compact.turns for n in range(1, bench.COMPACT_FILES + 1))
     for turn in compact.turns[:-1]:
         assert turn.check(None, f"{bench.BIG_LINES} lines") and not turn.check(None, str(bench.BIG_LINES - 1))
@@ -1014,7 +1027,7 @@ def _selftest_long_runs():
         records, seen = run(compact, FAKE_RECALL="1", FAKE_COMPACT="1", BRAVEBOT_CONTEXT_BUDGET="999999")
         assert [r["ok"] for r in records] == [True] * (bench.COMPACT_FILES + 1), records
         assert all("--trace" in s["args"] for s in seen), seen
-        assert {s["budget"] for s in seen} == {str(bench.COMPACT_BUDGET)}, seen
+        assert {s["budget"] for s in seen} == {str(bench.COMPACT_BUDGET)} == {"12000"}, seen
         assert "--resume" not in seen[0]["args"] and "--incognito" not in seen[0]["args"]
         assert all(s["args"][s["args"].index("--resume") + 1] == "s-1" for s in seen[1:]), seen
         assert [r["reads"] for r in records] == [[f"big_{n}.txt"] for n in range(1, bench.COMPACT_FILES + 1)] + [[]]
