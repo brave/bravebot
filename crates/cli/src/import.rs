@@ -250,18 +250,45 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
 
     // Where this write put a service in force that nothing serves, the start asks which of its
     // models to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block
-    // already configured, records the pick as `/model` does, and opens on it (IMPORT-9). The
-    // unset-variable check below reads the model whatever this leaves in force, so a pick served
-    // by an entry whose variable is not set still ends the start naming it, and a service whose
-    // roster cannot be listed, because its key is not exported, offers nothing to choose from and
-    // falls through to the same check and the refusal after it.
+    // already configured, records the pick as `/model` does, and opens on it (IMPORT-9). A pick
+    // the store does not read back as the one just recorded, such as one trailing whitespace is
+    // trimmed from, declines the same way an empty answer does, and the start refuses here rather
+    // than reading whatever the store ended up holding for the check below. The unset-variable
+    // check below reads the model an answer in force leaves there, so a pick served by an entry
+    // whose variable is not set still ends the start naming it, and a service whose roster cannot
+    // be listed, because its key is not exported, offers nothing to choose from and falls through
+    // to the same check and the refusal after it.
     let serving_before_a_pick = bravebot_agent::backend::serving(
         &config,
         &bravebot_net::Egress::new(),
         &crate::model::model_for_this_run(named, &config),
     );
-    if crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named) {
-        crate::model::ask_which_of_the_configured_models(&config);
+    if crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
+        && !matches!(
+            crate::model::ask_which_of_the_configured_models(&config),
+            crate::model::Asked::InForce
+        )
+    {
+        let bravebot_agent::backend::Serving::NothingConfigured {
+            a_service_is_configured,
+            chatgpt,
+            xai,
+        } = serving_before_a_pick
+        else {
+            unreachable!(
+                "asks_which_of_the_configured_models only answers true for NothingConfigured"
+            );
+        };
+        return Start::Ended(fail(
+            Ending::Configuration,
+            crate::model::how_to_configure_a_model(
+                a_service_is_configured,
+                chatgpt,
+                xai,
+                &Looked::default(),
+                None,
+            ),
+        ));
     }
 
     // Only the session's own model has to answer before it opens. Another entry's key can be

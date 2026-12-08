@@ -10254,6 +10254,47 @@ fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
     assert!(scratch.settings().exists(), "the import was not written");
 }
 
+/// IMPORT-9: a pick the model store does not read back as the one just recorded, such as one
+/// trailing whitespace is trimmed from, declines the same way an empty answer does, and the start
+/// refuses rather than opening on whatever the store ended up holding.
+///
+/// `openrouter`'s routing only reads the provider id off the model string
+/// (`Config::provider_for`), not the exact model name, so the trimmed id this records is still
+/// one `openrouter` would serve: a start that ignored the decline would open a session on it
+/// instead of refusing, which is the regression this rejects.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let not_remembered = transcript
+        .find("Could not remember")
+        .unwrap_or_else(|| panic!("the failed read-back was not said: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(
+        offered < not_remembered && not_remembered < refusal,
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened on the trimmed id instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
 /// IMPORT-9: a written service that lists a model and nothing serving the model in force is asked
 /// which to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block already
 /// configured. The pick is recorded as `/model` records one, and the session opens on it.
