@@ -259,7 +259,29 @@ impl Session {
         Some(named.map_or(model, |(_, label)| label.as_str()))
     }
 
-    /// Record the model the user picked, keeping it for later sessions.
+    /// The workspace root when one has been set on this session.
+    fn project_dir(&self) -> Option<&std::path::Path> {
+        (!self.workspace.as_os_str().is_empty()).then_some(self.workspace.as_path())
+    }
+
+    /// Recompute the effective `model` from the three layers (`session > project > global`).
+    fn sync_model(&mut self) {
+        self.model = self
+            .session_model
+            .clone()
+            .or_else(|| self.project_model.clone())
+            .or_else(|| self.base_model.clone());
+    }
+
+    /// Recompute the effective `effort` from the three layers (`session > project > global`).
+    fn sync_effort(&mut self) {
+        self.effort = match self.session_effort {
+            Some(level) => level,
+            None => self.project_effort.or(self.base_effort),
+        };
+    }
+
+    /// Record the model the user picked globally, keeping it for later sessions.
     ///
     /// Written through to disk only for a session that persists, which is the same rule history
     /// follows and for the same reason: a test must not rewrite the developer's own choice. A tier's
@@ -269,24 +291,79 @@ impl Session {
         if self.persist {
             bravebot_session::store::record_model(config, &model);
         }
-        self.model = Some(model);
-        self.model_is_for_this_session = false;
+        self.base_model = Some(model);
+        self.sync_model();
+    }
+
+    /// Record `model` for this project, over the global pick and under any session-only pick
+    /// (`/model project`, CMD-17).
+    pub fn choose_model_for_this_project(
+        &mut self,
+        model: impl Into<String>,
+        config: &bravebot_config::Config,
+    ) {
+        let model = model.into();
+        if self.persist
+            && let Some(project) = self.project_dir()
+        {
+            bravebot_session::store::record_project_model(project, config, &model);
+        }
+        self.project_model = Some(model);
+        self.sync_model();
     }
 
     /// Put `model` in force for this session only, over every saved pick and file, and record
     /// nothing: `/model session` and Tab in the picker (CMD-17).
-    ///
-    /// Like [`Session::name_model`] it leaves the pick the next session opens on alone. It also
-    /// notes that the model in force is not the recorded one, for the info panel to say so.
     pub fn choose_model_for_this_session(&mut self, model: impl Into<String>) {
-        self.model = Some(model.into());
-        self.model_is_for_this_session = true;
+        self.session_model = Some(model.into());
+        self.sync_model();
+    }
+
+    /// Clear the session-only model override, falling back to the project or global model.
+    /// Returns `true` if a session model was set.
+    pub fn clear_model_for_this_session(&mut self) -> bool {
+        if self.session_model.take().is_none() {
+            return false;
+        }
+        self.sync_model();
+        true
+    }
+
+    /// Clear the project-level model override (removing the saved file when persisting), falling
+    /// back to the global model unless a session model is active. Returns `true` if a project
+    /// model was set.
+    pub fn clear_model_for_this_project(&mut self) -> bool {
+        if self.project_model.take().is_none() {
+            return false;
+        }
+        if self.persist
+            && let Some(project) = self.project_dir()
+        {
+            bravebot_session::store::clear_project_model(project);
+        }
+        self.sync_model();
+        true
+    }
+
+    /// Whether a session-only model override is currently set.
+    pub fn has_session_model(&self) -> bool {
+        self.session_model.is_some()
+    }
+
+    /// Whether a project-level model override is currently set.
+    pub fn has_project_model(&self) -> bool {
+        self.project_model.is_some()
     }
 
     /// Whether the model in force was picked for this session only, and so is not the one the
     /// next session opens on.
     pub fn model_is_for_this_session(&self) -> bool {
-        self.model_is_for_this_session
+        self.session_model.is_some()
+    }
+
+    /// Whether the model in force is a project-level pick (no session-only pick above it).
+    pub fn model_is_for_this_project(&self) -> bool {
+        self.session_model.is_none() && self.project_model.is_some()
     }
 
     /// Put `model` in force for this session, over every saved pick and file, and record nothing.
@@ -294,7 +371,10 @@ impl Session {
     /// The command line's own choice (CLI-31): it describes this start and no other, so unlike
     /// [`Session::choose_model`] it does not rewrite the pick the next session opens on.
     pub fn name_model(&mut self, model: String) {
-        self.model = Some(model);
+        self.base_model = Some(model);
+        self.project_model = None;
+        self.session_model = None;
+        self.sync_model();
     }
 
     /// The variant `/variant` named, or `None` where none is picked.
@@ -498,36 +578,83 @@ impl Session {
         self.model_reads_effort = reads;
     }
 
-    /// Record the level the user picked, keeping it for later sessions.
+    /// Record the level the user picked globally, keeping it for later sessions.
     ///
     /// `None` is a choice too: it puts the session back to sending no level at all, which is what
     /// somebody who has never picked one is already doing. Written through to disk only for a
-    /// session that persists, the same rule the model follows and for the same reason. A recorded
-    /// choice ends the mark a level chosen for this session only left.
+    /// session that persists, the same rule the model follows and for the same reason.
     pub fn choose_effort(&mut self, effort: Option<Effort>) {
         if self.persist {
             bravebot_session::store::save_effort(effort);
         }
-        self.effort = effort;
-        self.effort_is_for_this_session = false;
+        self.base_effort = effort;
+        self.sync_effort();
+    }
+
+    /// Record `effort` for this project, over the global pick and under any session-only pick
+    /// (`/effort project`, CMD-35).
+    pub fn choose_effort_for_this_project(&mut self, effort: Option<Effort>) {
+        if self.persist
+            && let Some(project) = self.project_dir()
+        {
+            bravebot_session::store::save_project_effort(project, effort);
+        }
+        self.project_effort = effort;
+        self.sync_effort();
     }
 
     /// Put `effort` in force for this session only, over every saved pick and file, and record
     /// nothing: `/effort session` and Tab in the effort picker (CMD-35).
-    ///
-    /// Like [`Session::name_effort`] it leaves the level the next session opens on alone, and
-    /// `None` is a choice too: this session sends no level and the recorded one stays. It also
-    /// notes that the level in force is not the recorded one, for the info panel and `/status`
-    /// to say so.
     pub fn choose_effort_for_this_session(&mut self, effort: Option<Effort>) {
-        self.effort = effort;
-        self.effort_is_for_this_session = true;
+        self.session_effort = Some(effort);
+        self.sync_effort();
+    }
+
+    /// Clear the session-only effort override, falling back to the project or global effort.
+    /// Returns `true` if a session effort was set.
+    pub fn clear_effort_for_this_session(&mut self) -> bool {
+        if self.session_effort.take().is_none() {
+            return false;
+        }
+        self.sync_effort();
+        true
+    }
+
+    /// Clear the project-level effort override (removing the saved file when persisting), falling
+    /// back to the global effort unless a session effort is active. Returns `true` if a project
+    /// effort was set.
+    pub fn clear_effort_for_this_project(&mut self) -> bool {
+        if self.project_effort.take().is_none() {
+            return false;
+        }
+        if self.persist
+            && let Some(project) = self.project_dir()
+        {
+            bravebot_session::store::clear_project_effort(project);
+        }
+        self.sync_effort();
+        true
+    }
+
+    /// Whether a session-only effort override is currently set.
+    pub fn has_session_effort(&self) -> bool {
+        self.session_effort.is_some()
+    }
+
+    /// Whether a project-level effort override is currently set.
+    pub fn has_project_effort(&self) -> bool {
+        self.project_effort.is_some()
     }
 
     /// Whether the level in force was chosen for this session only, and so is not the one the
     /// next session opens on.
     pub fn effort_is_for_this_session(&self) -> bool {
-        self.effort_is_for_this_session
+        self.session_effort.is_some()
+    }
+
+    /// Whether the level in force is a project-level pick (no session-only pick above it).
+    pub fn effort_is_for_this_project(&self) -> bool {
+        self.session_effort.is_none() && self.project_effort.is_some()
     }
 
     /// Whether the level [`Session::effort_in_force`] names is the one chosen for this session
@@ -537,7 +664,12 @@ impl Session {
     /// `/effort session` the level in force can be another one. That level is the account's and
     /// is not the session-only one, so it is not marked.
     pub fn effort_in_force_is_for_this_session(&self) -> bool {
-        self.effort_is_for_this_session && self.effort_in_force() == self.effort
+        self.effort_is_for_this_session() && self.effort_in_force() == self.effort
+    }
+
+    /// Whether the level [`Session::effort_in_force`] names is the project-level pick (PANEL-9).
+    pub fn effort_in_force_is_for_this_project(&self) -> bool {
+        self.effort_is_for_this_project() && self.effort_in_force() == self.effort
     }
 
     /// The language `/language` last saved, for saying so.
@@ -566,8 +698,10 @@ impl Session {
     /// The command line's own choice (CLI-31), so unlike [`Session::choose_effort_for_this_session`]
     /// it is not marked: the info panel says nothing of a level `--effort` named.
     pub fn name_effort(&mut self, effort: Effort) {
-        self.effort = Some(effort);
-        self.effort_is_for_this_session = false;
+        self.base_effort = Some(effort);
+        self.project_effort = None;
+        self.session_effort = None;
+        self.sync_effort();
     }
 
     /// Settle the style of editing for this session, given what a settings file said.
@@ -613,28 +747,49 @@ impl Session {
         settings: &bravebot_config::Settings,
         config: &bravebot_config::Config,
     ) {
-        let recorded = self
+        let project_recorded = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_model)
+            })
+            .flatten();
+        let global_recorded = self
             .persist
             .then(bravebot_session::store::load_model)
             .flatten();
-        let pick = bravebot_agent::backend::pick(
+        let global_pick = bravebot_agent::backend::pick(
             config,
-            bravebot_session::store::model(recorded, settings),
+            bravebot_session::store::model(global_recorded, settings),
         );
-        match &pick {
+        let note_pick = |session: &mut Self, pick: &bravebot_agent::backend::Pick| match pick {
             bravebot_agent::backend::Pick::SetAside(model) => {
-                self.note(t!(session_model_pick_set_aside, model = model.as_str()));
+                session.note(t!(session_model_pick_set_aside, model = model.as_str()));
             }
             bravebot_agent::backend::Pick::Refused { recorded, reason } => {
-                self.note(t!(
+                session.note(t!(
                     session_model_pick_refused,
                     model = recorded.as_str(),
                     reason = reason.as_str()
                 ));
             }
             bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => {}
+        };
+        if project_recorded.is_some() && !settings.model_outranks_a_pick() {
+            let project_pick = bravebot_agent::backend::pick(
+                config,
+                bravebot_session::store::model(project_recorded, settings),
+            );
+            note_pick(self, &project_pick);
+            self.project_model = project_pick.into_model();
+            self.base_model = global_pick.into_model();
+        } else {
+            note_pick(self, &global_pick);
+            self.project_model = None;
+            self.base_model = global_pick.into_model();
         }
-        self.model = pick.into_model();
+        self.session_model = None;
+        self.sync_model();
     }
 
     /// Settle how hard this session asks the model to think, given the settings in force.
@@ -653,12 +808,47 @@ impl Session {
     /// [`Session::adopt_editing`] follows: a test must not be handed the developer's own choice, or
     /// what it asks for would depend on the machine it ran on.
     pub fn adopt_effort(&mut self, settings: &bravebot_config::Settings) {
-        let recorded = self
+        let project_recorded = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_effort)
+            })
+            .flatten();
+        let global_recorded = self
             .persist
             .then(bravebot_session::store::load_effort)
             .flatten();
-        self.effort = bravebot_session::store::effort(recorded, settings);
-        self.effort_is_for_this_session = false;
+        if settings.effort_outranks_a_pick() {
+            self.project_effort = None;
+            self.base_effort = bravebot_session::store::effort(None, settings);
+        } else {
+            self.project_effort = project_recorded;
+            self.base_effort = bravebot_session::store::effort(global_recorded, settings);
+        }
+        self.session_effort = None;
+        self.sync_effort();
+    }
+
+    /// Refresh project-scoped model and effort overrides for the current workspace directory,
+    /// leaving global and session overrides untouched.
+    pub(crate) fn reload_project_overrides(&mut self) {
+        self.project_model = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_model)
+            })
+            .flatten();
+        self.project_effort = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_effort)
+            })
+            .flatten();
+        self.sync_model();
+        self.sync_effort();
     }
 
     /// Settle whether a check that finds nothing may promote a slot without anybody being asked.

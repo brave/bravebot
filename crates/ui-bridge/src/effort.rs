@@ -16,11 +16,16 @@ use serde_json::{Value, json};
 /// is sent for the whole session ([CHATGPT-10](../../../docs/specs/chatgpt-sign-in.md#CHATGPT-10)).
 /// Where one is given it is reported as `sessionBegan`, null for a session that began with no level.
 /// Where no open session is known, `None`, the report has no `sessionBegan` key.
-pub fn get(settings: &Settings, began: Option<Option<Effort>>) -> Value {
+pub fn get(
+    project: Option<&std::path::Path>,
+    settings: &Settings,
+    began: Option<Option<Effort>>,
+) -> Value {
+    let project_recorded = project.and_then(store::load_project_effort);
     let recorded = store::load_effort();
-    let in_force = store::effort(recorded, settings);
+    let in_force = store::effort_for_project(project_recorded, recorded, settings);
     let mut report = json!({
-        "recorded": recorded.map(Effort::as_str),
+        "recorded": project_recorded.or(recorded).map(Effort::as_str),
         "inForce": in_force.map(Effort::as_str),
         "outranked": settings.effort_outranks_a_pick(),
     });
@@ -69,16 +74,19 @@ mod tests {
             return;
         }
         let settings = Settings::default();
-        assert!(get(&settings, None).get("sessionBegan").is_none());
-        assert_eq!(get(&settings, Some(None))["sessionBegan"], Value::Null);
+        assert!(get(None, &settings, None).get("sessionBegan").is_none());
+        assert_eq!(
+            get(None, &settings, Some(None))["sessionBegan"],
+            Value::Null
+        );
         assert!(
-            get(&settings, Some(None))
+            get(None, &settings, Some(None))
                 .as_object()
                 .unwrap()
                 .contains_key("sessionBegan")
         );
         assert_eq!(
-            get(&settings, Some(Some(Effort::High)))["sessionBegan"],
+            get(None, &settings, Some(Some(Effort::High)))["sessionBegan"],
             "high"
         );
     }

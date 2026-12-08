@@ -1497,6 +1497,14 @@ fn a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope() {
         )],
     );
     session.choose_model_for_this_session("only-this-time");
+    // Blocked while a session model is active; clearing it lets the prompt file open the global picker.
+    assert_eq!(
+        enter_line(&mut session, "/audit the parser"),
+        Action::Redraw
+    );
+    assert!(last_note(&session).contains("/model session clear"));
+    assert!(session.clear_model_for_this_session());
+    session.clear_input();
 
     assert_eq!(
         enter_line(&mut session, "/audit the parser"),
@@ -3504,4 +3512,138 @@ fn a_checkouts_away_recap_does_not_turn_the_recap_on() {
         owes_a_recap(r#"{"awaySummaryEnabled": true}"#),
         "the person's own true"
     );
+}
+
+/// CMD-17, BACKEND-11: project model persists per project, outranks global model, yields to
+/// session model, clears with `/model project clear` and `/model session clear`, and refuses
+/// lower-scope changes while a higher-precedence override is active (both on command dispatch and
+/// on picker confirmation).
+#[test]
+fn project_model_precedence_clear_and_conflict_refusals() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project_a = crate::test_profile::project("project-model-a");
+    let project_b = crate::test_profile::project("project-model-b");
+    bravebot_session::store::clear_project_model(&project_a);
+    bravebot_session::store::clear_project_model(&project_b);
+
+    let mut config = a_config_with_a_named_roster();
+    let settings = bravebot_config::Settings::default();
+    bravebot_session::store::save_model("global-model");
+
+    let mut session_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    session_a.adopt_model(&settings, &config);
+    assert_eq!(session_a.model(), Some("global-model"));
+    assert!(!session_a.model_is_for_this_project());
+    assert!(!session_a.model_is_for_this_session());
+
+    // `/model project` opens in project scope and persists for project_a only.
+    assert_eq!(
+        enter_line(&mut session_a, "/model project"),
+        Action::ChooseModel(Scope::ThisProject)
+    );
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("proj-model", None),
+        Scope::ThisProject,
+    );
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(session_a.model_is_for_this_project());
+    assert!(!session_a.model_is_for_this_session());
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a).as_deref(),
+        Some("proj-model")
+    );
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_b),
+        None
+    );
+
+    // Next session in project_a loads proj-model; project_b loads global-model.
+    let mut next_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    next_a.adopt_model(&settings, &config);
+    assert_eq!(next_a.model(), Some("proj-model"));
+    assert!(next_a.model_is_for_this_project());
+
+    let mut next_b = Session::new("none")
+        .in_workspace(&project_b)
+        .with_stored_history();
+    next_b.adopt_model(&settings, &config);
+    assert_eq!(next_b.model(), Some("global-model"));
+    assert!(!next_b.model_is_for_this_project());
+
+    // Global `/model` is refused while project model is active.
+    assert_eq!(enter_line(&mut session_a, "/model"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model project clear"));
+    // Picker confirmation in EverySession is also refused while project model is active.
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("other-global", None),
+        Scope::EverySession,
+    );
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(last_note(&session_a).contains("/model project clear"));
+
+    // `/model session` is allowed over project model and is never saved to disk.
+    assert_eq!(
+        enter_line(&mut session_a, "/model session"),
+        Action::ChooseModel(Scope::ThisSession)
+    );
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("sess-model", None),
+        Scope::ThisSession,
+    );
+    assert_eq!(session_a.model(), Some("sess-model"));
+    assert!(session_a.model_is_for_this_session());
+    assert!(!session_a.model_is_for_this_project());
+
+    // Both `/model` and `/model project` are refused while session model is active.
+    assert_eq!(enter_line(&mut session_a, "/model"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model session clear"));
+    assert!(last_note(&session_a).contains("/model project clear"));
+    assert_eq!(enter_line(&mut session_a, "/model project"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/model session clear"));
+
+    // `/model session clear` falls back to project model.
+    assert_eq!(
+        enter_line(&mut session_a, "/model session clear"),
+        Action::ClearModel(Scope::ThisSession)
+    );
+    clear_model(&mut session_a, &config, Scope::ThisSession);
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert!(!session_a.model_is_for_this_session());
+    assert!(session_a.model_is_for_this_project());
+    assert!(last_note(&session_a).contains("proj-model"));
+
+    // Clearing again when not set prints notice and changes nothing.
+    clear_model(&mut session_a, &config, Scope::ThisSession);
+    assert_eq!(session_a.model(), Some("proj-model"));
+    assert_eq!(last_note(&session_a), t!(session_model_session_not_set));
+
+    // `/model project clear` deletes the saved file and falls back to global model.
+    assert_eq!(
+        enter_line(&mut session_a, "/model project clear"),
+        Action::ClearModel(Scope::ThisProject)
+    );
+    clear_model(&mut session_a, &config, Scope::ThisProject);
+    assert_eq!(session_a.model(), Some("global-model"));
+    assert!(!session_a.model_is_for_this_project());
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a),
+        None
+    );
+
+    // Clearing project again when not set prints notice and changes nothing.
+    clear_model(&mut session_a, &config, Scope::ThisProject);
+    assert_eq!(last_note(&session_a), t!(session_model_project_not_set));
 }

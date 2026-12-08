@@ -1116,6 +1116,8 @@ fn carry_out_effort_line(session: &mut Session, line: &str) {
     match enter_line(session, line) {
         Action::SetEffort(level, scope) => set_effort(session, &level, scope),
         Action::ChooseEffort(scope) => open_effort_picker(session, scope),
+        Action::ClearEffort(scope) => clear_effort(session, scope),
+        Action::Redraw => {}
         other => panic!("{line:?} was not an effort command: {other:?}"),
     }
 }

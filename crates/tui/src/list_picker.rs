@@ -193,9 +193,12 @@ pub fn handle_key<R: PickerRow>(
 
     match code {
         KeyCode::Esc => Outcome::Cancel,
-        // Either direction, since there are two scopes. A picker with no scope has no use for Tab.
-        KeyCode::Tab | KeyCode::BackTab => {
-            picker.scope = picker.scope.map(Scope::other);
+        KeyCode::Tab => {
+            picker.scope = picker.scope.map(Scope::next);
+            Outcome::Continue
+        }
+        KeyCode::BackTab => {
+            picker.scope = picker.scope.map(Scope::prev);
             Outcome::Continue
         }
         KeyCode::Enter => Outcome::Select,

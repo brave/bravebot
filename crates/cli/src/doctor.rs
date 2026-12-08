@@ -1133,7 +1133,14 @@ fn report_model(config: &Config, settings: &bravebot_config::Settings) {
     // the wrong thing the other way round.
     match bravebot_agent::backend::pick(
         config,
-        bravebot_session::store::model(bravebot_session::store::load_model(), settings),
+        bravebot_session::store::model_for_project(
+            std::env::current_dir()
+                .ok()
+                .as_deref()
+                .and_then(bravebot_session::store::load_project_model),
+            bravebot_session::store::load_model(),
+            settings,
+        ),
     ) {
         bravebot_agent::backend::Pick::InForce(chosen) => fact(
             t!(doctor_model),

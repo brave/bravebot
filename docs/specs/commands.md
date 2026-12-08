@@ -1007,12 +1007,14 @@ is drawn. The skills are held while the line holds a slash word, and not only wh
 typed, because a finished word's name is what is checked. A turn running holds none, so a skill
 is not drawn as recognised then, while a command is.
 
-A space typed after `/model` offers the one word it takes, `session`, as the row `/model session`
-with a one-line description saying that it chooses a model for this session only and records
-nothing. Tab, or a click, finishes a started word to it, and a model name or another word offers
-nothing. Enter on `/model ` with nothing after the space opens the picker as the bare word does,
-and Enter on a started word takes the offered row. The hint drawn after the space is `[session]`,
-and `--help` lists `/model [session]`.
+A space typed after `/model` offers the scope words it takes, `project` and `session`, as the rows
+`/model project` and `/model session`, and after `/model project ` or `/model session ` offers
+`/model project clear` or `/model session clear`. Tab, or a click, finishes a started word to it,
+and a model name or another word offers nothing. Enter on `/model `, `/model project `, or
+`/model session ` with nothing after the space opens the picker as the word does, and Enter on a
+started word takes the offered row. The hint drawn after `/model ` is `[project | session]`, the
+hint after `/model project ` or `/model session ` is `[clear]`, and `--help` lists
+`/model [project | session]`.
 
 `verified-by: bravebot_tui::render::tests::a_word_that_names_a_command_or_skill_is_drawn_in_its_own_colour`
 `verified-by: bravebot_tui::render::tests::nothing_is_drawn_as_recognised_in_shell_mode`
@@ -1430,15 +1432,23 @@ keys, are refused as a file that cannot be used is, since the box holds one form
 that has a `model` key is held to the same rule as one that has none: it may not begin with a
 command word.
 
-`/model` takes one word, `session`, and no model name. `/model session` opens the same picker as the
-bare word, with the same roster, search and rows, in the scope that records nothing: Enter puts the
-row in force for this session only and writes nothing to `~/.bravebot/model`, so the next session
-opens on the model it would have had without this one. The bare word opens the picker in the scope
-that records the pick for every session, and Tab in the open picker switches
-between the two scopes in both directions ([VIEW-14](terminal-transcript.md#VIEW-14)). The word is
-matched whole and in lower case, so `/model sessions`, `/model Session` and `/model session now` are
-prompts. In a session started under a definition that fixes the model, `/model session` opens no
-picker and says so, as the bare word does. An incognito session takes either pick and records
+`/model` takes the scope words `project` and `session`, each optionally followed by `clear`, and no
+model name. `/model project` opens the same picker in the project scope, recording the pick per
+project under `~/.bravebot/project-model/<key>`. `/model session` opens the same picker in the scope
+that records nothing: Enter puts the row in force for this session only and writes nothing to disk,
+so the next session opens on the model it would have had without this one. `/model project clear`
+and `/model session clear` clear the corresponding override, falling back to the next precedence
+level (`session > project > global`), or report that none is set. Attempting to set a lower scope
+while a higher-precedence override is active (global `/model` while a project or session model is
+set, or `/model project` while a session model is set) is refused with an error naming the clear
+command to run first. The bare word opens the picker in the scope
+that records the pick for every session, and Tab in the open picker cycles
+through the three scopes (`every session`, `this project`, `this session only`) in both directions
+([VIEW-14](terminal-transcript.md#VIEW-14)). The words are
+matched whole and in lower case, so `/model sessions`, `/model Session`, `/model Project`, and
+`/model session now` are prompts. In a session started under a definition that fixes the model,
+`/model project`, `/model session`, `/model project clear`, and `/model session clear` are refused
+as the bare word is. An incognito session takes any pick and records
 nothing. A `model` key in a prompt file opens the picker in the scope of the bare word.
 
 A pick made with `/model session` belongs to the session that made it. `/clear` and `/handoff` begin
@@ -1603,30 +1613,34 @@ least likely to remember what it was doing, and the first thing they would do is
 <a id="CMD-21"></a>
 ### CMD-21: `/effort` spells out `session` and its levels after the word, and Tab finishes one
 
-Once `/effort ` is typed, the box draws the word `session` and the five levels it takes, `low`,
-`medium`, `high`, `xhigh` and `max`, as `[session | low | medium | high | xhigh | max]` after the
-caret in place of `[level]`. Once `/effort session ` is typed, with the caret at the end of the line
-and outside shell mode, it draws the five levels alone, `[low | medium | high | xhigh | max]`. That
-hint is drawn after the exact lower-case word `session` and after no other word: `/effort sessions `,
-`/effort Session `, `/effort high ` and `/model session ` have none, and neither has a line where a
-level is already being typed. The completion list keeps `[level]` in the table, because every row's
-description starts after the longest word in the list and a spelled-out hint would push all of them
-to the right, and it has no row for `/effort ` or `/effort s`: the word and the levels are offered by
-the hint and by Tab. `--help` prints the spelled-out form,
-`/effort [session | low | medium | high | xhigh | max]`. The hint, Tab and `--help` are built from
-the set of levels the program accepts and the one word `session`, so a level added there appears in
-all of them. The hint is cut at the edge of the row where the terminal is narrower than it.
+Once `/effort ` is typed, the box draws the scope words `project` and `session` and the five levels
+it takes, `low`, `medium`, `high`, `xhigh` and `max`, as
+`[project | session | low | medium | high | xhigh | max]` after the
+caret in place of `[level]`. Once `/effort project ` or `/effort session ` is typed, with the caret
+at the end of the line and outside shell mode, it draws `clear` and the five levels,
+`[clear | low | medium | high | xhigh | max]`. That
+hint is drawn after the exact lower-case words `project` and `session` and after no other word:
+`/effort sessions `, `/effort Session `, `/effort Project `, and `/effort high ` have none, and
+neither has a line where a second word is already being typed. The completion list keeps `[level]`
+in the table, because every row's description starts after the longest word in the list and a
+spelled-out hint would push all of them to the right, and it has no row for `/effort ` or
+`/effort s`: the words and the levels are offered by the hint and by Tab. `--help` prints the
+spelled-out form, `/effort [project | session | low | medium | high | xhigh | max]`. The hint, Tab
+and `--help` are built from the set of levels the program accepts and the scope words, so a level
+added there appears in all of them. The hint is cut at the edge of the row where the terminal is
+narrower than it.
 
 Tab after `/effort ` and the start of a word, with the caret at the end of the line, replaces the
-start with the word `session` or the level it fits, so `/effort s` becomes `/effort session` and
-`/effort h` becomes `/effort high`. Tab after `/effort session ` and the start of a level replaces
-the start with the level it fits, so `/effort session h` becomes `/effort session high`, and `session`
-is not offered as a level there. A start that fits several words is carried as far as they agree and
-no further, so `m`, which fits `medium` and `max`, is left as typed after `/effort ` and after
-`/effort session `. A finished word or level, a word that fits none, a bare `/effort `,
-`/effort session` with nothing after it, `/effort sessions`, a level after `/effort Session`,
-another command, a prompt that only mentions `/effort`, a line in shell mode and a line whose caret
-is not at its end are left as typed. Tab never submits the line.
+start with `project`, `session`, or the level it fits, so `/effort p` becomes `/effort project`,
+`/effort s` becomes `/effort session`, and `/effort h` becomes `/effort high`. Tab after
+`/effort project ` or `/effort session ` and the start of a word replaces the start with `clear` or
+the level it fits, so `/effort session h` becomes `/effort session high` and `/effort project c`
+becomes `/effort project clear`, and scope words are not offered there. A start that fits several
+words is carried as far as they agree and no further, so `m`, which fits `medium` and `max`, is
+left as typed after `/effort `, `/effort project `, and `/effort session `. A finished word or level,
+a word that fits none, a bare `/effort `, `/effort session` with nothing after it, `/effort sessions`,
+a level after `/effort Session`, another command, a prompt that only mentions `/effort`, a line in
+shell mode and a line whose caret is not at its end are left as typed. Tab never submits the line.
 
 Nothing from the conversation reaches either. They read the typed line, the word `session` and the
 fixed set of levels.
@@ -2312,15 +2326,22 @@ code the terminal calls, so both front ends send the same requests and refuse th
 <a id="CMD-35"></a>
 ### CMD-35: `/effort session` sets the effort level for this session only and records nothing
 
-`/effort` takes one word of its own, `session`, besides the five levels `low`, `medium`, `high`,
-`xhigh` and `max`. `/effort session <level>` puts the level in force for the running session and
-writes nothing to `~/.bravebot/effort`: the next session opens on the level it would have had
-without this one. `/effort <level>` records the level for the sessions after this one, as it does
-without the word, and the bare `/effort` opens the picker in the scope that records the pick for
-every session. `/effort session` with nothing after it opens the same picker in the scope that
-records nothing, and Tab in the open picker switches between the two scopes
-([VIEW-46](terminal-transcript.md#VIEW-46)). A row taken in the picker is carried out in the scope
-the picker is in when it is taken, whichever scope it was opened in.
+`/effort` takes the scope words `project` and `session`, each optionally followed by `clear` or one
+of the five levels `low`, `medium`, `high`, `xhigh` and `max`. `/effort project <level>` records the
+level per project under `~/.bravebot/project-effort/<key>`. `/effort session <level>` puts the level
+in force for the running session and writes nothing to `~/.bravebot/effort`: the next session opens
+on the level it would have had without this one. `/effort project clear` and `/effort session clear`
+clear the corresponding override, falling back to the next precedence level
+(`session > project > global`), or report that none is set. `/effort <level>` records the level for
+the sessions after this one, as it does without the word, and the bare `/effort` opens the picker in
+the scope that records the pick for every session. `/effort project` and `/effort session` with
+nothing after them open the same picker in the project or session scope, and Tab in the open picker
+cycles through the three scopes ([VIEW-46](terminal-transcript.md#VIEW-46)). A row taken in the
+picker is carried out in the scope the picker is in when it is taken, whichever scope it was opened
+in. Attempting to set a lower scope while a higher-precedence override is active (global `/effort`
+while a project or session effort is set, or `/effort project` while a session effort is set) is
+refused with an error naming the clear command to run first, both on command dispatch and when
+confirming a pick in the picker.
 
 The word is matched whole and in lower case. The level after it is read in any case, as `/effort
 <level>` reads it, so `/effort session HIGH` is the level `high`. A word after `session` that is no
@@ -2338,9 +2359,10 @@ read by the parse a line typed at rest is read by. A turn is sent with the level
 begins, so a level set with `/effort session`, mid-turn or not, is the next turn's.
 
 A level chosen with `/effort session` ranks as a level chosen in the running session
-([BACKEND-43](backends.md#BACKEND-43)): it outranks the level `--effort` named, the recorded level
-and every settings file for this session. `--effort` is not marked as a session-only choice, and a
-level recorded afterwards replaces the session-only level and ends its mark. An incognito session
+([BACKEND-43](backends.md#BACKEND-43)): it outranks `/effort project`, the level `--effort` named,
+the global recorded level and every settings file for this session. `--effort` is not marked as a
+session-only choice. Clearing the session or project override with `clear` restores the next
+precedence level and removes its mark. An incognito session
 takes the level and records nothing, as it records nothing for a recorded one.
 
 The level belongs to the session that chose it. `/clear` and `/handoff` begin a new conversation in

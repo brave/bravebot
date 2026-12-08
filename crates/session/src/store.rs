@@ -38,7 +38,7 @@
 /// here and hands it back; naming it through the same door is what lets it keep one.
 pub use bravebot_aichat::protocol::Effort;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One prompt as it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,11 +108,17 @@ const HISTORY_LOCK_FILE: &str = "history.lock";
 /// The chosen model, one line, inside the global state directory.
 const MODEL_FILE: &str = "model";
 
+/// Per-project chosen models, one file per project inside the global state directory.
+const PROJECT_MODEL_DIR: &str = "project-model";
+
 /// The chosen theme, one line, inside the global state directory.
 const THEME_FILE: &str = "theme";
 
 /// The chosen effort level, one line, inside the global state directory.
 const EFFORT_FILE: &str = "effort";
+
+/// Per-project chosen effort levels, one file per project inside the global state directory.
+const PROJECT_EFFORT_DIR: &str = "project-effort";
 
 /// The chosen style of editing, one line, inside the global state directory.
 ///
@@ -266,6 +272,48 @@ fn forget(file: &str) -> bool {
         return false;
     };
     match std::fs::remove_file(dir.join(file)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The path of a per-project record under `subdir` in the global state directory.
+///
+/// Calls [`bravebot_agent::home::adopt_earlier_key`] so a record written under an earlier
+/// Windows prefix key is found under the current key.
+fn project_file(subdir: &str, project: &Path) -> Option<PathBuf> {
+    let parent = directory()?.join(subdir);
+    bravebot_agent::home::adopt_earlier_key(&parent, project, "");
+    Some(parent.join(bravebot_agent::home::key_for(project)))
+}
+
+/// Write `contents` for `project` under `subdir` in the global state directory, and say whether
+/// it was kept.
+fn keep_for_project(subdir: &str, project: &Path, contents: &[u8]) -> bool {
+    let Some(dir) = ready() else {
+        return false;
+    };
+    let parent = dir.join(subdir);
+    if bravebot_agent::home::create_directory(&parent).is_err() {
+        return false;
+    }
+    bravebot_agent::home::adopt_earlier_key(&parent, project, "");
+    bravebot_agent::home::replace(
+        &parent.join(bravebot_agent::home::key_for(project)),
+        contents,
+    )
+    .is_ok()
+}
+
+/// Remove the record for `project` under `subdir` in the global state directory, and say whether
+/// it is gone.
+fn forget_for_project(subdir: &str, project: &Path) -> bool {
+    let Some(dir) = ready() else {
+        return false;
+    };
+    let parent = dir.join(subdir);
+    bravebot_agent::home::adopt_earlier_key(&parent, project, "");
+    match std::fs::remove_file(parent.join(bravebot_agent::home::key_for(project))) {
         Ok(()) => true,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
@@ -480,6 +528,33 @@ pub fn record_model(config: &bravebot_config::Config, model: &str) {
     save_model(config.name_to_record(model));
 }
 
+/// The model the user chose for `project`, or `None` if they never have.
+///
+/// Stored under `~/.bravebot/project-model/<key>` rather than inside the checkout, so a cloned
+/// repository cannot pick a model ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)).
+pub fn load_project_model(project: &Path) -> Option<String> {
+    let path = project_file(PROJECT_MODEL_DIR, project)?;
+    parse_model(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Record the model the user chose for `project`.
+///
+/// Best-effort like everything else here: nothing is written in an incognito session.
+pub fn save_project_model(project: &Path, model: &str) {
+    keep_for_project(PROJECT_MODEL_DIR, project, format!("{model}\n").as_bytes());
+}
+
+/// Record the model the user chose for `project`, as `config` says it is to be recorded
+/// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+pub fn record_project_model(project: &Path, config: &bravebot_config::Config, model: &str) {
+    save_project_model(project, config.name_to_record(model));
+}
+
+/// Remove the recorded model for `project`.
+pub fn clear_project_model(project: &Path) {
+    forget_for_project(PROJECT_MODEL_DIR, project);
+}
+
 /// The theme the user chose, or `None` if they never have.
 ///
 /// Global rather than per-directory: which inks the interface draws in is not a property of a
@@ -540,6 +615,18 @@ pub fn model(recorded: Option<String>, settings: &bravebot_config::Settings) -> 
     recorded.filter(|_| !settings.model_outranks_a_pick())
 }
 
+/// The saved model pick for a project, where it is in force over the settings.
+///
+/// A project-level pick outranks a global pick, and both yield when `settings` outranks a pick
+/// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)).
+pub fn model_for_project(
+    project_recorded: Option<String>,
+    recorded: Option<String>,
+    settings: &bravebot_config::Settings,
+) -> Option<String> {
+    model(project_recorded.or(recorded), settings)
+}
+
 /// The level in force, given the pick that was recorded and the settings in force.
 ///
 /// Ranked as [`model`] is: a checkout's file, or the one `--settings` named, answers over the pick,
@@ -559,6 +646,19 @@ pub fn effort(recorded: Option<Effort>, settings: &bravebot_config::Settings) ->
     }
 }
 
+/// The effort level in force for a project, given the project pick, the global pick, and the
+/// settings in force.
+///
+/// A project-level pick outranks a global pick, and both yield when `settings` outranks a pick
+/// ([BACKEND-43](../../../docs/specs/backends.md#BACKEND-43)).
+pub fn effort_for_project(
+    project_recorded: Option<Effort>,
+    recorded: Option<Effort>,
+    settings: &bravebot_config::Settings,
+) -> Option<Effort> {
+    effort(project_recorded.or(recorded), settings)
+}
+
 /// Record the effort level the user chose, or forget the choice where they asked for none.
 ///
 /// Best-effort like everything else here.
@@ -570,6 +670,30 @@ pub fn save_effort(effort: Option<Effort>) {
         None => forget(EFFORT_FILE),
         Some(effort) => keep(EFFORT_FILE, format!("{}\n", effort.as_str()).as_bytes()),
     };
+}
+
+/// The effort level the user chose for `project`, or `None` if they never have.
+pub fn load_project_effort(project: &Path) -> Option<Effort> {
+    let path = project_file(PROJECT_EFFORT_DIR, project)?;
+    parse_effort(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Record the effort level the user chose for `project`, or forget the choice where they asked for
+/// none.
+pub fn save_project_effort(project: &Path, effort: Option<Effort>) {
+    match effort {
+        None => forget_for_project(PROJECT_EFFORT_DIR, project),
+        Some(effort) => keep_for_project(
+            PROJECT_EFFORT_DIR,
+            project,
+            format!("{}\n", effort.as_str()).as_bytes(),
+        ),
+    };
+}
+
+/// Remove the recorded effort level for `project`.
+pub fn clear_project_effort(project: &Path) {
+    forget_for_project(PROJECT_EFFORT_DIR, project);
 }
 
 /// The word naming the style of editing the user chose, or `None` if they never chose one.
@@ -1681,5 +1805,88 @@ and this?
 
         assert!(save_language(None));
         assert_eq!(load_language(), None);
+    }
+
+    /// Project-level model and effort picks round-trip per project, stay isolated between
+    /// projects, and are removed when cleared.
+    #[test]
+    fn project_model_and_effort_round_trip_isolate_and_clear() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project_a = Path::new("/tmp/bravebot-project-store-a");
+        let project_b = Path::new("/tmp/bravebot-project-store-b");
+        clear_project_model(project_a);
+        clear_project_model(project_b);
+        clear_project_effort(project_a);
+        clear_project_effort(project_b);
+
+        assert_eq!(load_project_model(project_a), None);
+        assert_eq!(load_project_effort(project_a), None);
+
+        save_project_model(project_a, "claude-opus-4-6");
+        save_project_effort(project_a, Some(Effort::High));
+
+        assert_eq!(
+            load_project_model(project_a).as_deref(),
+            Some("claude-opus-4-6")
+        );
+        assert_eq!(load_project_model(project_b), None);
+        assert_eq!(load_project_effort(project_a), Some(Effort::High));
+        assert_eq!(load_project_effort(project_b), None);
+
+        save_project_model(project_b, "claude-haiku-4-5");
+        assert_eq!(
+            load_project_model(project_a).as_deref(),
+            Some("claude-opus-4-6")
+        );
+        assert_eq!(
+            load_project_model(project_b).as_deref(),
+            Some("claude-haiku-4-5")
+        );
+
+        clear_project_model(project_a);
+        clear_project_effort(project_a);
+        assert_eq!(load_project_model(project_a), None);
+        assert_eq!(load_project_effort(project_a), None);
+        assert_eq!(
+            load_project_model(project_b).as_deref(),
+            Some("claude-haiku-4-5")
+        );
+        clear_project_model(project_b);
+    }
+
+    /// BACKEND-11, BACKEND-43: a project pick outranks a global pick, and both yield when
+    /// settings outrank a pick.
+    #[test]
+    fn project_pick_outranks_global_pick_and_yields_to_outranking_settings() {
+        let own = layered("project-own", r#"{"model": "mine", "effort": "low"}"#, "{}");
+        assert_eq!(
+            model_for_project(Some("proj".into()), Some("glob".into()), &own).as_deref(),
+            Some("proj")
+        );
+        assert_eq!(
+            model_for_project(None, Some("glob".into()), &own).as_deref(),
+            Some("glob")
+        );
+        assert_eq!(
+            effort_for_project(Some(Effort::Max), Some(Effort::Medium), &own),
+            Some(Effort::Max)
+        );
+        assert_eq!(
+            effort_for_project(None, Some(Effort::Medium), &own),
+            Some(Effort::Medium)
+        );
+        assert_eq!(effort_for_project(None, None, &own), Some(Effort::Low));
+
+        let checkout = layered(
+            "project-checkout-effort",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert_eq!(
+            effort_for_project(Some(Effort::Max), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
     }
 }

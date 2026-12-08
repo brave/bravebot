@@ -51,25 +51,37 @@ pub enum Arrival {
     Failed(String),
 }
 
-/// How long a pick lasts: the models every later session opens on, or the one session it is made in.
+/// How long a pick lasts: every later session, this project, or the one session it is made in.
 ///
 /// Chosen by the word the person typed after `/model` and by Tab in the picker, and by nothing
 /// else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scope {
-    /// The pick is recorded, so the next session opens on it. What `/model` does.
+    /// The pick is recorded globally, so the next session opens on it. What `/model` does.
     #[default]
     EverySession,
+    /// The pick is recorded for this project. What `/model project` does.
+    ThisProject,
     /// The pick is in force here and recorded nowhere. What `/model session` does.
     ThisSession,
 }
 
 impl Scope {
-    /// The other scope, which is what Tab moves to from this one.
-    pub fn other(self) -> Self {
+    /// The next scope in Tab order: every session, then this project, then this session only.
+    pub fn next(self) -> Self {
+        match self {
+            Scope::EverySession => Scope::ThisProject,
+            Scope::ThisProject => Scope::ThisSession,
+            Scope::ThisSession => Scope::EverySession,
+        }
+    }
+
+    /// The previous scope in Shift-Tab order.
+    pub fn prev(self) -> Self {
         match self {
             Scope::EverySession => Scope::ThisSession,
-            Scope::ThisSession => Scope::EverySession,
+            Scope::ThisProject => Scope::EverySession,
+            Scope::ThisSession => Scope::ThisProject,
         }
     }
 }
@@ -597,9 +609,19 @@ pub fn handle_key(picker: &mut Picker, code: KeyCode, modifiers: KeyModifiers) -
 
     match code {
         KeyCode::Esc => Outcome::Cancel,
-        // Either direction, since there are two scopes and the picker has no other use for Tab.
-        KeyCode::Tab | KeyCode::BackTab => {
-            picker.scope = picker.scope.other();
+        KeyCode::Tab => {
+            picker.scope = picker.scope.next();
+            // `/image-model` has no project scope, so Tab goes past it.
+            if picker.image && picker.scope == Scope::ThisProject {
+                picker.scope = picker.scope.next();
+            }
+            Outcome::Continue
+        }
+        KeyCode::BackTab => {
+            picker.scope = picker.scope.prev();
+            if picker.image && picker.scope == Scope::ThisProject {
+                picker.scope = picker.scope.prev();
+            }
             Outcome::Continue
         }
         // The cursor is in a section folded away, so there is no model drawn to take, and leaving
@@ -750,7 +772,7 @@ pub fn placed(frame: Rect, picker: &Picker) -> Placed {
     let inside = Block::default().borders(Borders::ALL).inner(area);
     Placed {
         area,
-        list: split(inside, footer_height(picker.scope, area.width))[2],
+        list: split(inside, footer_height(picker, area.width))[2],
     }
 }
 
@@ -794,7 +816,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
     let inside = block.inner(area);
     frame.render_widget(block, area);
 
-    let layout = split(inside, footer_height(picker.scope, area.width));
+    let layout = split(inside, footer_height(picker, area.width));
 
     let search = match picker.search.is_empty() {
         true => Span::styled(
@@ -822,7 +844,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
     // on it. The scope has its own row because both of them with the keys are wider than the widest
     // panel, and it takes a second row where the panel is too narrow for the scope alone.
     let mut footer: Vec<Line> = list_picker::scope_rows(
-        &scope_keys(picker.scope),
+        &picker_scope_keys(picker),
         list_picker::scope_room(area.width),
     )
     .into_iter()
@@ -844,25 +866,39 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
 fn heading(picker: &Picker) -> String {
     match (picker.image, picker.scope) {
         (true, Scope::EverySession) => t!(image_model_picker_heading_every_session),
-        (true, Scope::ThisSession) => t!(image_model_picker_heading_this_session),
+        // `/image-model` has no project scope, so the image picker never rests here.
+        (true, Scope::ThisProject | Scope::ThisSession) => {
+            t!(image_model_picker_heading_this_session)
+        }
         (false, Scope::EverySession) => t!(model_picker_heading_every_session),
+        (false, Scope::ThisProject) => t!(model_picker_heading_this_project),
         (false, Scope::ThisSession) => t!(model_picker_heading_this_session),
     }
     .to_string()
 }
 
-/// What Enter does in `scope`, and the Tab that switches to the other.
+/// What Enter does in `scope`, and the Tab that switches to the next scope.
 fn scope_keys(scope: Scope) -> String {
     match scope {
         Scope::EverySession => t!(model_picker_scope_every_session),
+        Scope::ThisProject => t!(model_picker_scope_this_project),
         Scope::ThisSession => t!(model_picker_scope_this_session),
     }
     .to_string()
 }
 
+/// What Enter and Tab do in the scope `picker` is in: the image picker has no project scope, so
+/// its first line names the session as the one Tab goes to.
+fn picker_scope_keys(picker: &Picker) -> String {
+    match (picker.image, picker.scope) {
+        (true, Scope::EverySession) => t!(image_model_picker_scope_every_session).to_string(),
+        (_, scope) => scope_keys(scope),
+    }
+}
+
 /// How many rows the footer takes in a panel `panel_width` wide: the scope rows and the keys row.
-fn footer_height(scope: Scope, panel_width: u16) -> u16 {
-    list_picker::footer_height(Some(scope_keys(scope).as_str()), panel_width)
+fn footer_height(picker: &Picker, panel_width: u16) -> u16 {
+    list_picker::footer_height(Some(picker_scope_keys(picker).as_str()), panel_width)
 }
 
 /// One drawn row of the list.
@@ -1176,7 +1212,7 @@ fn centred(area: Rect, picker: &Picker) -> Rect {
     let width = available.min(76).max(available.min(28));
     // Borders, the search box and the blank under it, and the footer rows under their own blank.
     let outside = area.height.saturating_sub(2).max(1);
-    let around = 5 + footer_height(picker.scope, width);
+    let around = 5 + footer_height(picker, width);
     let height = (picker.rows_needed() as u16)
         .saturating_add(around)
         .min(outside)
@@ -1401,9 +1437,10 @@ mod tests {
     /// rejects are a Tab that only goes one way, one that does nothing, and one that takes the row.
     #[test]
     fn tab_switches_the_scope_in_both_directions_and_touches_nothing_else() {
-        for (start, other) in [
-            (Scope::EverySession, Scope::ThisSession),
-            (Scope::ThisSession, Scope::EverySession),
+        for (start, next, third) in [
+            (Scope::EverySession, Scope::ThisProject, Scope::ThisSession),
+            (Scope::ThisProject, Scope::ThisSession, Scope::EverySession),
+            (Scope::ThisSession, Scope::EverySession, Scope::ThisProject),
         ] {
             let mut picker = Picker::new(offered(), None).starting_in(start);
             assert_eq!(picker.scope(), start);
@@ -1413,8 +1450,14 @@ mod tests {
                 handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
                 Outcome::Continue
             );
-            assert_eq!(picker.scope(), other, "Tab did not switch from {start:?}");
+            assert_eq!(picker.scope(), next, "Tab did not switch from {start:?}");
             assert_eq!(named(&picker).map(str::to_string), before);
+
+            assert_eq!(
+                handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
+                Outcome::Continue
+            );
+            assert_eq!(picker.scope(), third, "second Tab did not switch");
 
             assert_eq!(
                 handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE),
@@ -1423,7 +1466,9 @@ mod tests {
             assert_eq!(picker.scope(), start, "Tab did not switch back");
 
             handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
-            assert_eq!(picker.scope(), other, "Shift-Tab did not switch");
+            assert_eq!(picker.scope(), third, "Shift-Tab did not switch");
+            handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(picker.scope(), next, "second Shift-Tab did not switch");
             handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
             assert_eq!(picker.scope(), start, "Shift-Tab did not switch back");
         }
@@ -3335,7 +3380,7 @@ mod tests {
         );
         let footer = &screen[row_holding(&screen, t!(model_picker_scope_every_session))];
         assert!(footer.contains("Enter: every session"), "{footer}");
-        assert!(footer.contains("Tab: this session only"), "{footer}");
+        assert!(footer.contains("Tab: this project"), "{footer}");
     }
 
     /// R12, R13, R14, R15, R16. Rejects: a picker opened in the session-only scope that still draws
@@ -3368,15 +3413,26 @@ mod tests {
         pressed(&mut picker, &[KeyCode::Tab]);
         let output = rendered_at(&picker, 80, 24);
         assert!(
+            output.contains(t!(model_picker_heading_this_project)),
+            "{output}"
+        );
+        assert!(
+            output.contains(t!(model_picker_scope_this_project)),
+            "{output}"
+        );
+        assert!(
+            !output.contains(t!(model_picker_scope_every_session)),
+            "{output}"
+        );
+
+        pressed(&mut picker, &[KeyCode::Tab]);
+        let output = rendered_at(&picker, 80, 24);
+        assert!(
             output.contains(t!(model_picker_heading_this_session)),
             "{output}"
         );
         assert!(
             output.contains(t!(model_picker_scope_this_session)),
-            "{output}"
-        );
-        assert!(
-            !output.contains(t!(model_picker_scope_every_session)),
             "{output}"
         );
 

@@ -1205,14 +1205,17 @@ pub struct Session {
     /// An `Instant` rather than a stored elapsed value so the display advances between redraws
     /// without anything having to tick it.
     started: Option<Instant>,
-    /// The model the user chose, or `None` to use the configured default.
+    /// The effective model in force, or `None` to use the configured default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/model` picks one, so the choice outlives
-    /// the session that made it and applies in every directory.
+    /// Synchronized from `session_model`, `project_model`, and `base_model` in precedence order
+    /// (`session > project > global`).
     model: Option<String>,
-    /// Whether `model` was picked for this session only (`/model session`), so it is not the one
-    /// the next session opens on. Set by that pick and cleared by a pick that is recorded.
-    model_is_for_this_session: bool,
+    /// The global/configured/CLI model layer, or `None` for the configured default.
+    base_model: Option<String>,
+    /// The project-level model override (`/model project`), if set.
+    project_model: Option<String>,
+    /// The session-only model override (`/model session`), if set. Recorded nowhere.
+    session_model: Option<String>,
     /// The model the turn in flight was begun with.
     ///
     /// `/model` is carried out while a turn runs and changes `model` for the turn after, so what the
@@ -1221,16 +1224,18 @@ pub struct Session {
     /// The name the configuration gives each Bedrock model, by request name, for the panel to draw
     /// `model` by. Empty where no account is configured.
     model_labels: Vec<(String, String)>,
-    /// How hard to think, or `None` to leave the service its own default.
+    /// The effective effort level in force, or `None` to leave the service its own default.
     ///
-    /// Read from `~/.bravebot` at startup and rewritten when `/effort` picks one, the same as the
-    /// model: how hard to think is a preference about the work rather than a property of a
-    /// checkout. A level chosen with `/effort session` is held here and written nowhere.
+    /// Synchronized from `session_effort`, `project_effort`, and `base_effort` in precedence order
+    /// (`session > project > global`).
     effort: Option<Effort>,
-    /// Whether `effort` was chosen for this session only (`/effort session`), so it is not the
-    /// level the next session opens on. Set by that choice and cleared by a choice that is
-    /// recorded, by `--effort` and by settling the level from the files.
-    effort_is_for_this_session: bool,
+    /// The global/settings/CLI effort layer.
+    base_effort: Option<Effort>,
+    /// The project-level effort override (`/effort project`), if set.
+    project_effort: Option<Effort>,
+    /// The session-only effort override (`/effort session`), if set (`Some(None)` means explicitly
+    /// no level for this session). Recorded nowhere.
+    session_effort: Option<Option<Effort>>,
     /// Whether the model in force reads the effort level, as its roster row stated.
     ///
     /// True until a listing says otherwise, so a session that has never reached one sends what the
@@ -1610,11 +1615,15 @@ impl Session {
             said: Vec::new(),
             started: None,
             model: None,
-            model_is_for_this_session: false,
+            base_model: None,
+            project_model: None,
+            session_model: None,
             turn_model: None,
             model_labels: Vec::new(),
             effort: None,
-            effort_is_for_this_session: false,
+            base_effort: None,
+            project_effort: None,
+            session_effort: None,
             model_reads_effort: true,
             breakpoints_given_up: false,
             awaited_listing: None,
@@ -1679,6 +1688,7 @@ impl Session {
         // A path of the list `/open` printed names a file of the directory it was listed in, and a
         // number typed here would show the file of that name in this one.
         self.links_listed = None;
+        self.reload_project_overrides();
     }
 
     /// How long the turn in flight has been running, or zero when idle.

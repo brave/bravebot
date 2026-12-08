@@ -19359,12 +19359,13 @@ fn help_lists_the_effort_command_with_the_session_word_and_the_levels() {
             .join("  ")
     };
     assert!(
-        row("/effort").starts_with("/effort [session | low | medium | high | xhigh | max]"),
+        row("/effort")
+            .starts_with("/effort [project | session | low | medium | high | xhigh | max]"),
         "{}",
         row("/effort")
     );
     assert!(
-        row("/model").starts_with("/model [session]"),
+        row("/model").starts_with("/model [project | session]"),
         "{}",
         row("/model")
     );

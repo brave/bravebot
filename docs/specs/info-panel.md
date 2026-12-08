@@ -259,13 +259,18 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    ARN. `/status` draws it the same way and keeps the request name on the line beneath, since an
    error from the service quotes that. A model the configuration does not name is drawn by its
    request name. A pick made with `/model session` is drawn with a row under the model that says
-   `this session only`, and no other pick, nor the model `--model` named, has that row. The row goes
-   when a later pick is recorded. The effort level in force is drawn the same way: a level chosen with
-   `/effort session` has a row under the effort that says `this session only`, and a level that was
-   recorded, a level `--effort` named and a level the settings file named have none. `/status` says
+   `this session only`, a pick made with `/model project` (when no session pick is active) is drawn
+   with a row under the model that says `this project`, and no other pick, nor the model `--model`
+   named, has that row. The row goes when the override is cleared. The effort level in force is drawn
+   the same way: a level chosen with `/effort session` has a row under the effort that says
+   `this session only`, a level chosen with `/effort project` (when no session level is active) has a
+   row under the effort that says `this project`, and a level that was
+   recorded globally, a level `--effort` named and a level the settings file named have none. `/status`
+   says `chosen with /model project, for this project` or `chosen with /model session, for this session only`
+   for scoped models, and `chosen with /effort project, for this project` or
    `chosen with /effort session, for this session only` beside such a level, except where a ChatGPT
    account is sent another level, which `/status` says in the words of
-   [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10). The row goes when a later level is recorded, and it
+   [CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10). The row goes when the override is cleared, and it
    is not drawn where the level drawn is not the one chosen,
    which is where a ChatGPT account is sent the level its session began with and not the level
    chosen. The row is not a click target ([MOUSE-11](mouse.md#MOUSE-11)). A session-only choice of no

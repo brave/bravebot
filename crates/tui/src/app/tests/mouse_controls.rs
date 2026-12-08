@@ -1966,6 +1966,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
     let mut session = Session::new("none");
     a_model_picker_open_in(&mut session, &config, Scope::EverySession);
     handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisProject);
+    handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisSession);
     handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::EverySession);
@@ -1975,6 +1977,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
 
     let mut working = a_turn_running_on("first");
     a_model_picker_open_in(&mut working, &config, Scope::EverySession);
+    handle_key_while_working(&mut working, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisProject);
     handle_key_while_working(&mut working, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisSession);
     assert!(working.input().is_empty(), "Tab edited the line");

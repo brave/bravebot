@@ -479,7 +479,11 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
         named.map(|name| config.model_named(name)),
         bravebot_agent::backend::pick(
             config,
-            bravebot_session::store::model(
+            bravebot_session::store::model_for_project(
+                std::env::current_dir()
+                    .ok()
+                    .as_deref()
+                    .and_then(bravebot_session::store::load_project_model),
                 bravebot_session::store::load_model(),
                 &bravebot_config::Settings::load(),
             ),

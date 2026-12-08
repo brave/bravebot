@@ -428,16 +428,23 @@ on the `model` key marks that model, and one with nothing chosen marks the defau
 level is read, and the one the sign-in a session makes and the refusal of a level a turn learned are asked
 about, so none of them is read for the pick alone.
 
-A choice recorded with `/model` is read back by every later session. A pick made with `/model session`
-is not recorded. It ranks as a pick made in the running session does, above every file and above the
+A choice recorded with `/model` is read back by every later session. A choice recorded with
+`/model project` is stored per project under `~/.bravebot/project-model/<key>` rather than inside
+the checkout, outranks a global `/model` pick in that project, yields when settings outrank a pick
+(such as `--settings`), and is cleared with `/model project clear`. A pick made with `/model session`
+is not recorded. It ranks above both `/model project` and `/model`, above every file and above the
 build, for the session that made it and for no other, so the next session opens on the model it
-would have had without it. It is outranked, as a recorded pick is, by the model a skill names for
+would have had without it, and is cleared with `/model session clear`. Attempting to set a lower
+scope while a higher-precedence override is active (global `/model` while a project or session model
+is set, or `/model project` while a session model is set) is refused with an error naming the clear
+command to run first. It is outranked, as a recorded pick is, by the model a skill names for
 plan mode and by the model a definition names. Under a definition that names a model, `/model
-session` opens no picker, as `/model` does not. `--model` does not change this: it applies to the
+session`, `/model project`, `/model project clear`, and `/model session clear` are refused as
+`/model` is. `--model` does not change this: it applies to the
 session it starts and a pick made in that session replaces it. The model a session record names is
-the one the service answered with, so a resumed session opens on the recorded pick and not on a
-session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for the session
-that made it.
+the one the service answered with, so a resumed session opens on the project or global recorded pick
+and not on a session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for
+the session that made it.
 
 **Why.** A build made with a default model bakes it in, so this value ranked like the rest of the file would
 lose on every binary made that way: the key would parse, `doctor` would report it, and nothing
@@ -3938,17 +3945,23 @@ and writing one down would make reading a file once enough to outlive the file.
 Nothing else names a level: no release bakes one in, no variable is read for one, and the
 machine-level layer of [BACKEND-38](#BACKEND-38) does not pin it.
 
-A level chosen with `/effort session` ranks as a level chosen in the running session does: above
-`--effort`, above the recorded level and above every settings file, for the session that chose it
-and for no other. It is written to no file of the effort setting, so the next session opens on the
-level it would have had without it. A level recorded with `/effort` afterwards replaces it. The
+A level chosen with `/effort project` or `/effort project <level>` is stored per project under
+`~/.bravebot/project-effort/<key>`, outranks a global `/effort` pick in that project, yields when a
+checkout's settings or `--settings` outrank a pick, and is cleared with `/effort project clear`. A
+level chosen with `/effort session` ranks as a level chosen in the running session does: above
+`/effort project`, above `--effort`, above the global recorded level and above every settings file,
+for the session that chose it and for no other. It is written to no file of the effort setting, so
+the next session opens on the level it would have had without it, and is cleared with
+`/effort session clear`. Attempting to set a lower scope while a higher-precedence override is active
+(global `/effort` while a project or session effort is set, or `/effort project` while a session
+effort is set) is refused with an error naming the clear command to run first. The
 session record, which the Sessions screen reads for its Reasoning line, holds the level in force when
 a turn finished. A turn that finished while a session-only level was in force leaves that level in the
 record, as it does for a recorded level, and a level chosen after the last turn finished is not in it.
-A resumed session opens on the recorded level or the settings file's and not on a session-only one,
-because nothing reads a level back out of a record into a running session. `/clear`, `/handoff` and
-`/branch` keep a session-only level for the session that chose it. An incognito session takes it and
-writes nothing.
+A resumed session opens on the project or global recorded level or the settings file's and not on a
+session-only one, because nothing reads a level back out of a record into a running session. `/clear`,
+`/handoff` and `/branch` keep a session-only level for the session that chose it. An incognito session
+takes it and writes nothing.
 
 **Why.** A pick is stored once per person and read back by every run. Ranked above every file, it
 would be the one thing a checkout cannot override: two checkouts in one account cannot want

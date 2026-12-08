@@ -54,6 +54,17 @@ fn a_recorded_level_replaces_a_session_only_one_and_ends_the_mark() {
     session.choose_effort_for_this_session(Some(Effort::Max));
     assert!(session.effort_is_for_this_session());
 
+    // Setting global effort while a session effort is active is refused until cleared.
+    effort_picked(
+        &mut session,
+        Some(Effort::High),
+        crate::model_prompt::Scope::EverySession,
+    );
+    assert_eq!(session.effort(), Some(Effort::Max));
+    assert!(session.effort_is_for_this_session());
+    assert!(last_note(&session).contains("/effort session clear"));
+
+    assert!(session.clear_effort_for_this_session());
     session.choose_effort(Some(Effort::High));
 
     assert_eq!(session.effort(), Some(Effort::High));
@@ -274,8 +285,7 @@ fn a_level_picked_in_the_every_session_scope_is_recorded() {
     let mut config = a_config_needing_no_sign_in();
     bravebot_session::store::save_effort(Some(Effort::Low));
     let mut session = Session::new("none").with_stored_history();
-    session.choose_effort_for_this_session(Some(Effort::Max));
-    assert!(session.effort_is_for_this_session());
+    session.choose_effort(Some(Effort::Max));
 
     // The cursor opens on max, the level in force, so three presses of `k` reach medium.
     let up = [KeyCode::Char('k'); 3];
@@ -372,14 +382,14 @@ fn the_effort_hint_lists_every_level_and_the_list_stays_short() {
 
     assert_eq!(
         command.typed_hint(),
-        "[session | low | medium | high | xhigh | max]"
+        "[project | session | low | medium | high | xhigh | max]"
     );
     assert_eq!(command.argument, "[level]");
     assert!(crate::command_table::completions("/effort ").is_empty());
     assert!(crate::command_table::completions("/effort s").is_empty());
     assert_eq!(
         crate::command_table::typed_hint_after_word("/effort session").as_deref(),
-        Some("[low | medium | high | xhigh | max]")
+        Some("[clear | low | medium | high | xhigh | max]")
     );
 }
 
@@ -738,6 +748,15 @@ fn a_level_named_without_session_is_recorded_and_ends_a_session_only_mark() {
     assert!(session.effort_is_for_this_session());
     assert_eq!(bravebot_session::store::load_effort(), Some(Effort::Low));
 
+    // Blocked until session effort is cleared.
+    carry_out_effort_line(&mut session, "/effort max");
+    assert_eq!(session.effort(), Some(Effort::High));
+    assert!(session.effort_is_for_this_session());
+    assert!(last_note(&session).contains("/effort session clear"));
+
+    carry_out_effort_line(&mut session, "/effort session clear");
+    assert!(!session.effort_is_for_this_session());
+
     carry_out_effort_line(&mut session, "/effort max");
     assert_eq!(session.effort(), Some(Effort::Max));
     assert!(
@@ -786,6 +805,9 @@ fn a_turn_begun_after_effort_session_is_asked_for_that_level() {
     );
     assert_eq!(bravebot_session::store::load_effort(), Some(Effort::Low));
 
+    carry_out_effort_line(&mut session, "/effort session clear");
+    assert_eq!(asked(&session), Some(Effort::Low));
+
     carry_out_effort_line(&mut session, "/effort high");
     assert_eq!(asked(&session), Some(Effort::High));
 
@@ -826,4 +848,113 @@ fn a_level_this_program_does_not_know_changes_nothing_and_says_so() {
             .any(|entry| entry.text.contains("highest")),
         "nothing was said about the word"
     );
+}
+
+/// CMD-35, BACKEND-43: project effort persists per project, outranks global effort, yields to
+/// session effort, clears with `/effort project clear` and `/effort session clear`, and refuses
+/// lower-scope changes while a higher-precedence override is active (both on command dispatch and
+/// on picker confirmation).
+#[test]
+fn project_effort_precedence_clear_and_conflict_refusals() {
+    use crate::model_prompt::Scope;
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project_a = crate::test_profile::project("project-effort-a");
+    let project_b = crate::test_profile::project("project-effort-b");
+    bravebot_session::store::clear_project_effort(&project_a);
+    bravebot_session::store::clear_project_effort(&project_b);
+    bravebot_session::store::save_effort(Some(Effort::Low));
+    let settings = bravebot_config::Settings::default();
+
+    let mut session_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    session_a.adopt_effort(&settings);
+    assert_eq!(session_a.effort(), Some(Effort::Low));
+    assert!(!session_a.effort_is_for_this_project());
+    assert!(!session_a.effort_is_for_this_session());
+
+    // `/effort project high` persists for project_a only.
+    carry_out_effort_line(&mut session_a, "/effort project high");
+    assert_eq!(session_a.effort(), Some(Effort::High));
+    assert!(session_a.effort_is_for_this_project());
+    assert!(!session_a.effort_is_for_this_session());
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        Some(Effort::High)
+    );
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_b),
+        None
+    );
+
+    // Next session in project_a loads High; project_b loads Low.
+    let mut next_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    next_a.adopt_effort(&settings);
+    assert_eq!(next_a.effort(), Some(Effort::High));
+    assert!(next_a.effort_is_for_this_project());
+
+    let mut next_b = Session::new("none")
+        .in_workspace(&project_b)
+        .with_stored_history();
+    next_b.adopt_effort(&settings);
+    assert_eq!(next_b.effort(), Some(Effort::Low));
+    assert!(!next_b.effort_is_for_this_project());
+
+    // Global `/effort` and `/effort max` are refused while project effort is active.
+    assert_eq!(enter_line(&mut session_a, "/effort"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/effort project clear"));
+    carry_out_effort_line(&mut session_a, "/effort max");
+    assert_eq!(session_a.effort(), Some(Effort::High));
+    assert!(last_note(&session_a).contains("/effort project clear"));
+
+    // `/effort session xhigh` overrides project effort and writes nothing to disk.
+    carry_out_effort_line(&mut session_a, "/effort session xhigh");
+    assert_eq!(session_a.effort(), Some(Effort::Xhigh));
+    assert!(session_a.effort_is_for_this_session());
+    assert!(!session_a.effort_is_for_this_project());
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        Some(Effort::High)
+    );
+
+    // Both global and project `/effort` are refused while session effort is active.
+    assert_eq!(enter_line(&mut session_a, "/effort"), Action::Redraw);
+    assert!(last_note(&session_a).contains("/effort session clear"));
+    assert!(last_note(&session_a).contains("/effort project clear"));
+    assert_eq!(
+        enter_line(&mut session_a, "/effort project"),
+        Action::Redraw
+    );
+    assert!(last_note(&session_a).contains("/effort session clear"));
+    effort_picked(&mut session_a, Some(Effort::Medium), Scope::ThisProject);
+    assert_eq!(session_a.effort(), Some(Effort::Xhigh));
+    assert!(last_note(&session_a).contains("/effort session clear"));
+
+    // `/effort session clear` falls back to project effort.
+    carry_out_effort_line(&mut session_a, "/effort session clear");
+    assert_eq!(session_a.effort(), Some(Effort::High));
+    assert!(!session_a.effort_is_for_this_session());
+    assert!(session_a.effort_is_for_this_project());
+
+    // Clearing session effort again prints notice and changes nothing.
+    carry_out_effort_line(&mut session_a, "/effort session clear");
+    assert_eq!(last_note(&session_a), t!(session_effort_session_not_set));
+
+    // `/effort project clear` deletes the saved file and falls back to global effort.
+    carry_out_effort_line(&mut session_a, "/effort project clear");
+    assert_eq!(session_a.effort(), Some(Effort::Low));
+    assert!(!session_a.effort_is_for_this_project());
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        None
+    );
+
+    // Clearing project effort again prints notice and changes nothing.
+    carry_out_effort_line(&mut session_a, "/effort project clear");
+    assert_eq!(last_note(&session_a), t!(session_effort_project_not_set));
 }

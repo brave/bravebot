@@ -1363,7 +1363,11 @@ fn prepare_the_run(
         true => bravebot_agent::backend::Pick::Absent,
         false => bravebot_agent::backend::pick(
             &config,
-            bravebot_session::store::model(bravebot_session::store::load_model(), &settings),
+            bravebot_session::store::model_for_project(
+                bravebot_session::store::load_project_model(workspace.root()),
+                bravebot_session::store::load_model(),
+                &settings,
+            ),
         ),
     };
     if let Some(said) = the_model_pick_said(&pick) {
@@ -1422,7 +1426,7 @@ fn prepare_the_run(
                 ..bravebot_agent::turn::AboutTheLine::default()
             },
         ));
-    task = task_from_the_settings(task, &settings, effort);
+    task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
     // A one-shot run puts no question to anybody (ASK-7), so the planner is told to say in its
     // reply what it could not read. A run reading lines sends its questions to the program feeding
     // it, which answers them.
@@ -2412,14 +2416,19 @@ fn failure_message(error: &bravebot_agent::TurnError) -> String {
 fn task_from_the_settings(
     task: Task,
     settings: &bravebot_config::Settings,
+    project: Option<&std::path::Path>,
     effort: Option<bravebot_session::store::Effort>,
 ) -> Task {
     task
-        // The flag, then the settings layers and the saved pick ranked as BACKEND-43 ranks them.
+        // The flag, then the settings layers and the saved picks ranked as BACKEND-43 ranks them.
         // The layers are the only route a machine where nobody ever opens the interface has to a
         // level that outlives one run.
         .with_effort(effort.or_else(|| {
-            bravebot_session::store::effort(bravebot_session::store::load_effort(), settings)
+            bravebot_session::store::effort_for_project(
+                project.and_then(bravebot_session::store::load_project_effort),
+                bravebot_session::store::load_effort(),
+                settings,
+            )
         }))
         // What the settings say this run may add to a commit message or a pull request it writes
         // (BACKEND-30). Read off the same resolved settings the permission rules came from.
@@ -2945,8 +2954,8 @@ mod tests {
     #[test]
     fn a_one_shot_run_is_a_session_its_clones_share_and_another_run_is_not() {
         let settings = bravebot_config::Settings::default();
-        let run = task_from_the_settings(Task::new("a"), &settings, Some(Effort::Low));
-        let another = task_from_the_settings(Task::new("a"), &settings, Some(Effort::Low));
+        let run = task_from_the_settings(Task::new("a"), &settings, None, Some(Effort::Low));
+        let another = task_from_the_settings(Task::new("a"), &settings, None, Some(Effort::Low));
 
         let before_the_session_began = run.clone();
 

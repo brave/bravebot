@@ -2775,10 +2775,13 @@ granted-rules-too-small = y grants nothing: a rule is taller than this box
 theme-picker-title = themes
 theme-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
 model-picker-heading-every-session = Select model · every session
+model-picker-heading-this-project = Select model · this project
 model-picker-heading-this-session = Select model · this session only
 image-model-picker-heading-every-session = Select image model · every session
 image-model-picker-heading-this-session = Select image model · this session only
-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+model-picker-scope-every-session = Enter: every session  ·  Tab: this project
+model-picker-scope-this-project = Enter: this project  ·  Tab: this session only
+image-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
 model-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 model-picker-keys = ↑↓ PgUp PgDn choose  ·  ←→ fold  ·  Esc keep current
 model-picker-search-placeholder = Search
@@ -2791,8 +2794,10 @@ picker-current = current
 # Choosing how hard to think. The level names are the words sent and stored, so they are not
 # translated; only what each one is for is.
 effort-picker-heading-every-session = effort · every session
+effort-picker-heading-this-project = effort · this project
 effort-picker-heading-this-session = effort · this session only
-effort-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+effort-picker-scope-every-session = Enter: every session  ·  Tab: this project
+effort-picker-scope-this-project = Enter: this project  ·  Tab: this session only
 effort-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 effort-picker-keys = ↑↓ choose  ·  Esc keep current
 effort-unset = default
@@ -3451,6 +3456,8 @@ status-checkout = Checkout
 status-checkout-note = { $id }, of commit { $commit }, made for delegate { $delegate }
 status-model = Model
 status-model-chosen = chosen with /model
+status-model-chosen-project = chosen with /model project, for this project
+status-model-chosen-session = chosen with /model session, for this session only
 status-model-default = the configured default
 status-model-definitions = the one { $definition } asks for
 # Under the model line when the line gives the name the configuration chose and not what a request
@@ -3461,12 +3468,14 @@ status-agent-every-turn = every turn is addressed to it, named with --agent
 status-agent-by-setting = every turn is addressed to it, chosen by the agent setting
 status-effort = Effort
 status-effort-chosen = chosen with /effort
+status-effort-chosen-project = chosen with /effort project, for this project
 status-effort-chosen-this-session = chosen with /effort session, for this session only
 status-effort-default = whatever the service does on its own
 status-effort-not-read = chosen with /effort, but this model reads none
 # The level shown is the one a ChatGPT session began with, which that account is sent for the whole
 # session. The level chosen since is a level word or the word for the default.
 status-effort-kept-for-account = the level this ChatGPT session began with; { $chosen } was chosen with /effort and applies from the next session
+status-effort-kept-for-account-project = the level this ChatGPT session began with; { $chosen } was chosen with /effort project and applies from the next session
 # The same where the level chosen was chosen with /effort session, which nothing records and which /clear
 # carries into the next ChatGPT session.
 status-effort-kept-for-account-this-session = the level this ChatGPT session began with; { $chosen } was chosen with /effort session, is not recorded and applies from /clear
@@ -4095,8 +4104,9 @@ panel-more-references = +{ $count } more
 # Left in the transcript when a click on the session's name in the info panel finds the line in
 # use, so /rename was not put in it.
 panel-rename-line-in-use = The line is in use, so the session's name was not put in it. Clear the line and click the name again, or type /rename.
-# Under the model in the info panel where it was picked with /model session, and under the effort
-# level where it was chosen with /effort session, so the next session does not open on it.
+# Under the model in the info panel where it was picked with /model session or /model project,
+# and under the effort level where it was chosen with /effort session or /effort project.
+panel-model-this-project = this project
 panel-model-this-session = this session only
 # The reasoning effort and the session's token total in the info panel, one to a row.
 panel-effort = effort { $level }
@@ -4308,7 +4318,10 @@ command-open = List the links in the latest reply, and open one by its number
 command-limit = Show the session's spend limit, set it in tokens or credits, or remove it
 command-request = Show the last request sent to the model, and where each part of it came from
 command-model = Choose which model to think with
+command-model-project = Choose a model for this project
+command-model-project-clear = Clear this project's model
 command-model-session = Choose a model for this session only, and record nothing
+command-model-session-clear = Clear this session's model
 command-theme = Choose which theme paints the interface
 command-effort = Choose how hard to think before answering
 command-variant = Pick a named set of options the model offers, list them, or drop the pick
@@ -4709,6 +4722,22 @@ session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
 session-effort-not-read = this model reads no effort level, so requests carry none
+session-model-session-cleared = cleared session model; using { $model }
+session-model-session-not-set = no session model is set
+session-model-project-cleared = cleared project model; using { $model }
+session-model-project-not-set = no project model is set
+session-effort-session-cleared = cleared session effort; thinking at { $effort }
+session-effort-session-cleared-unset = cleared session effort; thinking as the service decides
+session-effort-session-not-set = no session effort is set
+session-effort-project-cleared = cleared project effort; thinking at { $effort }
+session-effort-project-cleared-unset = cleared project effort; thinking as the service decides
+session-effort-project-not-set = no project effort is set
+session-model-blocked-by-session = a session model is active; run /model session clear first
+session-model-blocked-by-project = a project model is active; run /model project clear first
+session-model-blocked-by-session-and-project = session and project models are active; run /model session clear and /model project clear first
+session-effort-blocked-by-session = a session effort is active; run /effort session clear first
+session-effort-blocked-by-project = a project effort is active; run /effort project clear first
+session-effort-blocked-by-session-and-project = session and project efforts are active; run /effort session clear and /effort project clear first
 # Said where the level chosen is not the one a session on a ChatGPT model began with, because that
 # account is sent one level for a whole session. Both are level words or the word for the default.
 session-effort-kept-for-account = a ChatGPT session keeps the effort level it began with, { $began }, so { $chosen } applies from the next session, which /clear begins

@@ -975,20 +975,24 @@ fn head(session: &Session, text: usize, refs_room: usize) -> Body {
             ending(&crate::render::printable(chosen), text),
             Style::default(),
         ));
-        // A pick made with `/model session` is not the one the next session opens on, and nothing
-        // else on the screen says so (PANEL-9).
+        // A pick made with `/model session` or `/model project` is marked under the model row
+        // (PANEL-9).
         if session.model_is_for_this_session() {
             model.push(row(t!(panel_model_this_session).to_string(), dim()));
+        } else if session.model_is_for_this_project() {
+            model.push(row(t!(panel_model_this_project).to_string(), dim()));
         }
     }
     if let Some(level) = session.effort_in_force() {
         model_targets.push((model.len(), Target::Effort));
         model.push(row(t!(panel_effort, level = level.as_str()), dim()));
-        // The row says the level drawn is the one `/effort session` chose. A level the ChatGPT
-        // account is sent instead of it is not that level, so it has no such row (PANEL-9). The
-        // row is not a click target: a click on the level opens the every-session picker.
+        // The row says the level drawn is the one `/effort session` or `/effort project` chose.
+        // A level the ChatGPT account is sent instead of it is not that level, so it has no such
+        // row (PANEL-9).
         if session.effort_in_force_is_for_this_session() {
             model.push(row(t!(panel_model_this_session).to_string(), dim()));
+        } else if session.effort_in_force_is_for_this_project() {
+            model.push(row(t!(panel_model_this_project).to_string(), dim()));
         }
     }
     if !model.is_empty() && shown.shows(Section::Model) {
@@ -1530,11 +1534,22 @@ mod tests {
         );
         assert_eq!(drawn.iter().filter(|row| **row == marker).count(), 1);
 
-        session.choose_model("claude-sonnet".to_string(), &model_config());
+        assert!(session.clear_model_for_this_session());
         assert!(
             !rows(&session).contains(&marker),
-            "the marker outlived the pick"
+            "the marker outlived the cleared session pick"
         );
+
+        let project_marker = t!(panel_model_this_project).to_string();
+        session.choose_model_for_this_project("claude-opus", &model_config());
+        let drawn = rows(&session);
+        let at = drawn
+            .iter()
+            .position(|row| row == "claude-opus")
+            .unwrap_or_else(|| panic!("the project model is not named: {drawn:?}"));
+        assert_eq!(drawn[at + 1], project_marker);
+        assert!(session.clear_model_for_this_project());
+        assert!(!rows(&session).contains(&project_marker));
     }
 
     /// PANEL-9. The effort row names the level in force whatever scope it was
@@ -1645,10 +1660,25 @@ mod tests {
         assert_eq!(after(&drawn, &effort("low")), Some(marker.clone()));
 
         session.choose_effort_for_this_session(Some(Effort::Max));
+        assert!(session.clear_effort_for_this_session());
         session.choose_effort(Some(Effort::High));
         let drawn = rows(&session);
         assert!(drawn.contains(&effort("high")), "{drawn:?}");
-        assert_eq!(markers(&drawn), 0, "the marker outlived the recorded level");
+        assert_eq!(
+            markers(&drawn),
+            0,
+            "the marker outlived the cleared session level"
+        );
+
+        let project_marker = t!(panel_model_this_project).to_string();
+        session.choose_effort_for_this_project(Some(Effort::Xhigh));
+        let drawn = rows(&session);
+        assert_eq!(
+            after(&drawn, &effort("xhigh")),
+            Some(project_marker.clone())
+        );
+        assert!(session.clear_effort_for_this_project());
+        assert!(!rows(&session).contains(&project_marker));
     }
 
     /// PANEL-9. The Sandbox section is drawn right after Model, as one row holding the name of the
