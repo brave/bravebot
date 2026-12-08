@@ -4237,6 +4237,11 @@ mod tests {
     /// without the key is not reported. Rejects: the line missing, a file that states the key but
     /// registers nothing going unreported, and the sentence carrying a listed value.
     #[test]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
     fn doctor_says_a_managed_file_naming_the_private_values_setting_decides_nothing() {
         let scratch = Scratch::new("doctor-managed-private-values");
         let path = scratch.path.join("managed.json");
