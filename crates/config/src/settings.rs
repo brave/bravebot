@@ -690,8 +690,8 @@ pub fn named_settings_file() -> Option<&'static Path> {
 
 /// An `env` block's names and values, holding [`Settings::env`] with a `Debug` of its own so a
 /// `Debug` of the settings never shows [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value: NET-11
-/// says that value is in no `Debug` text, and a settings file's `env` block is now one of the
-/// places it may be read from.
+/// says that value is in no `Debug` text, and a settings file's `env` block is one of the places
+/// it is read from.
 ///
 /// [`std::ops::Deref`] and [`std::ops::DerefMut`] to the map, rather than a wrapper around every
 /// method it offers: every other name in it is a plain setting a `Debug` may show, so only the one
@@ -749,9 +749,9 @@ impl std::fmt::Debug for EnvMap {
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
-    /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, now
-    /// that a settings file may state it (NET-11): the passphrase is in no `Debug` text, and this
-    /// block is the one a settings file's passphrase is read into.
+    /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, which
+    /// a settings file may state (NET-11): the passphrase is in no `Debug` text, and this block is
+    /// the one a settings file's passphrase is read into.
     env: EnvMap,
     scrub: Vec<String>,
     permissions: PermissionLists,
@@ -5625,9 +5625,9 @@ mod tests {
         }
     }
 
-    /// NET-11: the passphrase is in no `Debug` text, which now includes [`Settings`] itself, since
-    /// the person's own settings layers may state it (NET-11, BACKEND-33). Every other name in the
-    /// `env` block still shows, so a reader of the report still sees what else was set.
+    /// NET-11: the passphrase is in no `Debug` text, including that of [`Settings`] itself. Every
+    /// other name in the `env` block still shows, so a reader of the report still sees what else
+    /// was set.
     #[test]
     fn a_debug_of_the_settings_never_shows_the_client_key_passphrase() {
         let passphrase = "a-passphrase-nobody-should-see";

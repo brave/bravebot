@@ -2293,6 +2293,42 @@ mod tests {
         assert!(problem.detail.contains(CLIENT_CERTIFICATE), "{problem}");
     }
 
+    /// NET-11: an environment-named key that is not UTF-8 is reported byte for byte, and not the
+    /// key its U+FFFD rendering spells. A selection that went through text would report the
+    /// lookalike for either name, or the two as the same key.
+    ///
+    /// Uses the key-only branch of [`load_client_pair`], which reports the missing certificate
+    /// before any file is opened, so the names above never have to resolve to a real file.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn an_environment_key_that_is_not_text_is_reported_byte_for_byte_and_not_its_lookalike() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let invalid = OsStr::from_bytes(b"/client-\xff.key");
+        let lookalike = OsStr::new("/client-\u{FFFD}.key");
+        let path_for = |key: &OsStr| -> PathBuf {
+            let key = key.to_os_string();
+            let transport = Transport::from_sources(
+                &move |name: &str| (name == CLIENT_KEY).then(|| key.clone()),
+                &|_| None,
+                &|_| None,
+                || None,
+            );
+            let [problem] = transport.client_problems() else {
+                panic!("one problem expected: {:?}", transport.client_problems());
+            };
+            problem.path.clone()
+        };
+
+        let from_invalid = path_for(invalid);
+        let from_lookalike = path_for(lookalike);
+        assert_eq!(from_invalid, PathBuf::from(invalid));
+        assert_eq!(from_lookalike, PathBuf::from(lookalike));
+        assert_ne!(from_invalid, from_lookalike);
+    }
+
     /// NET-11: a key that opens but belongs to another certificate is refused as any other
     /// mismatched pair is. Rejects an implementation that skips the agreement check for a key it
     /// had to decrypt.
