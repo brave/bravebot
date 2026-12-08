@@ -3191,7 +3191,7 @@ mod tests {
             &cmd,
             &["/c".to_string(), helper.to_string_lossy().into_owned()],
             environment,
-            &|_| true,
+            &|_: &Path| true,
         )
         .status()
         .unwrap();
@@ -3254,7 +3254,7 @@ mod tests {
             .iter()
             .map(|argument| (*argument).to_string())
             .collect();
-        opening_against(&program, &arguments, std::env::vars_os(), &|_| true)
+        opening_against(&program, &arguments, std::env::vars_os(), &|_: &Path| true)
             .status()
             .is_ok_and(|status| status.success())
     }
