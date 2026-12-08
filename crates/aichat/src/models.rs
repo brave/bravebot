@@ -5,7 +5,8 @@
 //! field of a later request. That field is routing, and the endorsement for it is the choice.
 //!
 //! The endpoint answers with a bare array rather than an OpenAI-style `{"data": [...]}` envelope.
-//! The rows are what it lists and nothing is added to them.
+//! The rows are the listed entries that can call tools, in the endpoint's order, less the retired
+//! routing names.
 
 use bravebot_config::Config;
 use bravebot_core::event::Sink;

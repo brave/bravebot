@@ -31,7 +31,6 @@ use bravebot_agent::turn::{
     ROUNDS_BEFORE_LIST_REMINDER, ROUNDS_BEFORE_WRITING, Task,
 };
 use bravebot_config::Config;
-use bravebot_config::DEFAULT_MODEL;
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::label::Label;
 use serde_json::json;
@@ -62128,17 +62127,21 @@ fn a_delegate_answered_by_a_model_other_than_its_definitions_says_so() {
         3,
         "not every delegate ran, so this says nothing about the ones that did not"
     );
-    let expected = vec![
+    let mut expected = vec![
         "typo-reader asked for a-model-the-service-does-not-hold and was answered by a different \
          model"
             .to_string(),
         "auto-reader asked for automatic and was answered by a different model".to_string(),
     ];
+    expected.sort();
     let about_models = |said: &[String]| -> Vec<String> {
-        said.iter()
+        let mut found: Vec<String> = said
+            .iter()
             .filter(|notice| notice.contains("asked for"))
             .cloned()
-            .collect()
+            .collect();
+        found.sort();
+        found
     };
     assert_eq!(
         about_models(&reporter.notices),

@@ -195,8 +195,8 @@ a fallback rather than the usual case: see COMPACT-9.
 ### COMPACT-9: the budget is the window the endpoint advertises, where it advertises one
 
 `GET /v1/models` reports a figure per model, and it is used as the budget for whichever model the
-person chose. The default only stands in for an entry that reports nothing. A budget set by hand
-outranks both.
+person chose. The default stands in wherever the roster gives no window for the model in force,
+whether its entry reports none or the roster does not list it. A budget set by hand outranks both.
 A figure the endpoint advertises is believed even where it is small, and never raised toward
 something more comfortable.
 

@@ -589,9 +589,9 @@ nothing about having done so, which is the substitution the flag exists to make 
 
 Where the endpoint answers with a model other than the one in force, both names are said on
 stderr. Where the model in force is the one `--model` named, the run also exits non-zero. The reply
-still goes to stdout, and stdout carries nothing else. Two cases are neither reported nor failed: a
-name that asks for whichever model the server picks rather than for a particular one, and a backend
-that does not report the name it was asked for.
+still goes to stdout, and stdout carries nothing else. The default is a model like any other, so a
+different one answering it is reported. One case is neither reported nor failed: a backend that does
+not report the name it was asked for.
 
 **Why.** A model a run cannot be served is substituted rather than refused. A request for one that
 needs the premium key, sent without it, is answered by a weaker model with an ordinary reply and
@@ -617,6 +617,8 @@ every run made against one.
 `verified-by: bravebot_cli::main::a_substituted_model_is_reported_beside_the_reply_never_in_it`
 `verified-by: bravebot_cli::main::a_run_answered_by_a_model_other_than_the_one_it_named_does_not_succeed`
 `verified-by: bravebot_cli::main::a_substitution_the_command_line_did_not_ask_for_is_reported_and_not_failed`
+`verified-by: bravebot_cli::model::the_default_answered_by_a_different_model_is_reported`
+`verified-by: bravebot_cli::running::a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds`
 
 <a id="CLI-11"></a>
 ### CLI-11: `--add-dir` makes a directory reachable, and trusted where the run trusts its working directory
