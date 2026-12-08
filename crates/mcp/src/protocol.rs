@@ -595,20 +595,79 @@ pub(crate) fn declares_tools_list_changed(initialized: &Value) -> bool {
         .is_some_and(|changed| changed == &Value::Bool(true))
 }
 
-/// Whether a line a server wrote is its notice that its tools changed: a message with the method
-/// and no id. The notice carries nothing else that is read, so what the server put in its
-/// parameters decides nothing. MCP-12.
-pub(crate) fn is_tools_list_changed(line: &str) -> bool {
+/// A JSON-RPC id as the peer wrote it: a number or a string. It is kept as received so that a
+/// reply to a request carries exactly the id the request had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum RpcId {
+    Number(serde_json::Number),
+    Text(String),
+}
+
+impl RpcId {
+    /// The id as the number this client gave a request, which is how it recognises the reply to
+    /// one: a string, a negative number and a fraction are none of the ids this client sends.
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Number(number) => number.as_u64(),
+            Self::Text(_) => None,
+        }
+    }
+}
+
+/// What kind of message a line a server wrote is, decided by its `method` and `id` and by nothing
+/// else in it.
+///
+/// The parameters, result and error of a line are not read to classify it, so what the server put
+/// there decides nothing here. MCP-12.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incoming {
+    /// No `method`: the answer to a request this client made, or a stray line that has no id.
+    Reply { id: Option<RpcId> },
+    /// A `method` and an `id`: the server asks this client for something and waits for the answer.
+    Request { id: RpcId, method: String },
+    /// A `method` and no `id`: the server tells this client something and expects no answer.
+    Notification { method: String },
+    /// Anything else: not JSON, not an object, a `method` that is not a string, or an `id` that is
+    /// neither a number nor a string.
+    Other,
+}
+
+impl Incoming {
+    /// Whether this is the server's notice that its tools changed: the method with no id. MCP-12.
+    pub(crate) fn is_tools_list_changed(&self) -> bool {
+        matches!(self, Self::Notification { method } if method == TOOLS_LIST_CHANGED)
+    }
+}
+
+/// Classify a line a server wrote by its `method` and `id`.
+pub fn classify(line: &str) -> Incoming {
     #[derive(Deserialize)]
     struct Message {
         #[serde(default)]
         id: Option<Value>,
         #[serde(default)]
-        method: Option<String>,
+        method: Option<Value>,
     }
-    serde_json::from_str::<Message>(line).is_ok_and(|message| {
-        message.id.is_none() && message.method.as_deref() == Some(TOOLS_LIST_CHANGED)
-    })
+    // A struct would also be read from a JSON array, so only an object is looked at.
+    if !line.trim_start().starts_with('{') {
+        return Incoming::Other;
+    }
+    let Ok(message) = serde_json::from_str::<Message>(line) else {
+        return Incoming::Other;
+    };
+    let id = match message.id {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => Some(RpcId::Number(number)),
+        Some(Value::String(text)) => Some(RpcId::Text(text)),
+        Some(_) => return Incoming::Other,
+    };
+    match (message.method, id) {
+        (None | Some(Value::Null), id) => Incoming::Reply { id },
+        (Some(Value::String(method)), Some(id)) => Incoming::Request { id, method },
+        (Some(Value::String(method)), None) => Incoming::Notification { method },
+        (Some(_), _) => Incoming::Other,
+    }
 }
 
 impl PromptList {
@@ -2078,12 +2137,16 @@ mod tests {
     /// client to answer, and a reply or another notification is not it.
     #[test]
     fn only_a_message_with_the_method_and_no_id_is_the_notice() {
-        assert!(is_tools_list_changed(
-            r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#
-        ));
-        assert!(is_tools_list_changed(
-            r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"x":1}}"#
-        ));
+        assert!(
+            classify(r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#)
+                .is_tools_list_changed()
+        );
+        assert!(
+            classify(
+                r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"x":1}}"#
+            )
+            .is_tools_list_changed()
+        );
         for other in [
             r#"{"jsonrpc":"2.0","id":3,"method":"notifications/tools/list_changed"}"#,
             r#"{"jsonrpc":"2.0","method":"notifications/prompts/list_changed"}"#,
@@ -2091,8 +2154,79 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"result":{"tools":[]}}"#,
             "notifications/tools/list_changed",
         ] {
-            assert!(!is_tools_list_changed(other), "{other}");
+            assert!(!classify(other).is_tools_list_changed(), "{other}");
         }
+    }
+
+    /// A line is a reply, a request, a notification or something else by its `method` and `id`
+    /// alone, and an id comes back as it was written, so a reply to a request can carry it. A
+    /// classifier that read a request as a notification, or took the id as a number only, would
+    /// answer a string id with a number or not at all.
+    #[test]
+    fn a_line_is_classified_by_its_method_and_its_id() {
+        let number = |n: u64| RpcId::Number(n.into());
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#),
+            Incoming::Reply {
+                id: Some(number(3))
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":3,"error":{"code":-1}}"#),
+            Incoming::Reply {
+                id: Some(number(3))
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{}}"#),
+            Incoming::Request {
+                id: number(900),
+                method: "elicitation/create".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":"a-1","method":"ping"}"#),
+            Incoming::Request {
+                id: RpcId::Text("a-1".into()),
+                method: "ping".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#),
+            Incoming::Notification {
+                method: "notifications/progress".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","id":null,"method":"notifications/progress"}"#),
+            Incoming::Notification {
+                method: "notifications/progress".into()
+            }
+        );
+        assert_eq!(
+            classify(r#"{"jsonrpc":"2.0","result":{}}"#),
+            Incoming::Reply { id: None }
+        );
+        for other in [
+            "",
+            "not json",
+            "[1,2]",
+            "[null,\"notifications/tools/list_changed\"]",
+            "42",
+            r#"{"jsonrpc":"2.0","id":{"a":1},"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            r#"{"jsonrpc":"2.0","method":5}"#,
+        ] {
+            assert_eq!(classify(other), Incoming::Other, "{other}");
+        }
+        // The id is carried as the number the server wrote and nothing is made of it here.
+        let large = classify(r#"{"id":18446744073709551615,"method":"ping"}"#);
+        assert!(matches!(&large, Incoming::Request { id, .. } if id.as_u64() == Some(u64::MAX)));
+        assert_eq!(
+            serde_json::to_string(&RpcId::Text("x".into())).unwrap(),
+            r#""x""#
+        );
+        assert_eq!(serde_json::to_string(&number(7)).unwrap(), "7");
     }
 
     /// A tool its server says is read-only is drawn as one, and a tool that says nothing, says

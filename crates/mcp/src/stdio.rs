@@ -11,9 +11,9 @@
 //! on, which the tests do to read it.
 
 use crate::protocol::{
-    Listing, PromptListing, PromptResult, RpcNotification, RpcRequest, RpcResponse, ToolOutput,
-    ToolResult, call_params, declares_prompts, declares_tools_list_changed, get_prompt_params,
-    initialize_params, is_tools_list_changed, paged, paged_prompts,
+    Incoming, Listing, PromptListing, PromptResult, RpcId, RpcNotification, RpcRequest,
+    RpcResponse, ToolOutput, ToolResult, call_params, classify, declares_prompts,
+    declares_tools_list_changed, get_prompt_params, initialize_params, paged, paged_prompts,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::event::Sink;
@@ -303,17 +303,25 @@ impl StdioServer {
             if line.trim().is_empty() {
                 continue;
             }
-            self.tools_changed |= self.announces_tools && is_tools_list_changed(&line);
+            let incoming = classify(&line);
+            self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
+
+            // The id a line carries, whichever kind it is: a line is the reply to this request
+            // when its id is this request's.
+            let carried = match &incoming {
+                Incoming::Reply { id } => id.as_ref(),
+                Incoming::Request { id, .. } => Some(id),
+                Incoming::Notification { .. } | Incoming::Other => None,
+            };
+            if carried.and_then(RpcId::as_u64) != Some(id) {
+                continue;
+            }
 
             let response: RpcResponse = match serde_json::from_str(&line) {
                 Ok(r) => r,
                 // Not JSON-RPC we understand; ignore rather than fail the call.
                 Err(_) => continue,
             };
-
-            if response.id != Some(id) {
-                continue;
-            }
 
             if let Some(error) = response.error {
                 // The code and the method are structure, and they are the whole of what is
@@ -373,7 +381,8 @@ impl StdioServer {
     pub fn take_tools_changed(&mut self) -> bool {
         while let Ok(line) = self.lines.try_recv() {
             if let Ok(line) = line {
-                self.tools_changed |= self.announces_tools && is_tools_list_changed(&line);
+                self.tools_changed |=
+                    self.announces_tools && classify(&line).is_tools_list_changed();
             }
         }
         std::mem::take(&mut self.tools_changed)
