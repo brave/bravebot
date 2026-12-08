@@ -1235,6 +1235,13 @@ delegate's. Each delegate takes its own copy when it is spawned and nothing send
 copy again or brings it up to date. `a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
 pins this.
 
+A nested `AGENTS.md` follows the same rule as the system message: a delegate carries the nested file
+the parent's next request holds, so one read in an earlier turn is carried and one read in the round
+that spawned the delegate is not, because a file read in a turn takes effect from the next turn
+([INSTR-14](instructions.md#INSTR-14)). The delegate's prefix therefore matches the parent's next
+request in both cases.
+`a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before` pins this.
+
 A turn that spawned a delegate and read its result leaves the parent's conversation as the next turn
 of the session sends it: the next turn's first request holds the messages of the earlier turn's last
 request unchanged and adds to them, so the cache entry the earlier turn wrote is read.
@@ -1277,6 +1284,9 @@ each write, since the wait covers one call's delegates only. That case stays a l
 measurement shows it is common.
 
 `verified-by: bravebot_agent::turn::a_delegates_first_request_starts_with_its_parents_tools_and_system_message`
+`verified-by: bravebot_agent::turn::a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before`
+`verified-by: bravebot_aichat::client::a_delegates_first_anthropic_request_starts_with_its_parents_tools_and_system_bytes`
+`verified-by: bravebot_bedrock::lib::a_delegates_first_bedrock_request_starts_with_its_parents_tools_and_system_bytes`
 `verified-by: bravebot_agent::turn::a_delegates_model_request_is_reported_with_the_delegate_that_made_it`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`

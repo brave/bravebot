@@ -5566,6 +5566,72 @@ mod tests {
         );
     }
 
+    /// DELEGATE-35 on the Bedrock wire: the tools and the system prompt of a delegate's first request
+    /// are the bytes of its parent's first request, with the same breakpoints, and the messages after
+    /// them differ. The delegate holds the parent's tool list and system message with a brief and a
+    /// task after the system message. Each portion is compared as the bytes it serializes to.
+    ///
+    /// This pins that the wire writes equal tools and an equal system message the same way whatever
+    /// the conversation after them holds. It does not show that the agent hands a delegate the
+    /// parent's tools and system message, which the turn tests of DELEGATE-35 pin, or what the
+    /// service's cache does with them.
+    ///
+    /// Rejects a wire that writes something of the conversation into the tool list or the system
+    /// prompt (a message count, a timestamp) or that moves a tool or prompt breakpoint when the
+    /// conversation after them is longer.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_first_bedrock_request_starts_with_its_parents_tools_and_system_bytes() {
+        let model = "a-model-whose-prefix-is-read-back";
+        let config = config_for(model);
+        let tools = vec![
+            Tool::function("read_file", "Read a file", json!({})),
+            Tool::function("write_file", "Write a file", json!({})),
+        ];
+        let parent = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("read x"),
+            ],
+        )
+        .with_tools(tools.clone());
+        let delegate = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("You are a delegated agent"),
+                Message::user("look at the task words"),
+            ],
+        )
+        .with_tools(tools);
+
+        let mut bodies = Vec::new();
+        for request in [&parent, &delegate] {
+            let (result, sent) = stream_against(&config, request, vec![answered()]);
+            result.expect("the request answers");
+            assert_eq!(sent.len(), 1);
+            bodies.extend(sent);
+        }
+        let (a, b) = (&bodies[0], &bodies[1]);
+
+        for portion in ["toolConfig", "system"] {
+            assert_eq!(
+                a[portion].to_string(),
+                b[portion].to_string(),
+                "the {portion} of the delegate's request differ from its parent's"
+            );
+            assert!(
+                a[portion].to_string().contains("cachePoint"),
+                "the {portion} carry no breakpoint, so the comparison does not cover one: {a}"
+            );
+        }
+        assert_ne!(
+            a["messages"], b["messages"],
+            "the two requests hold the same conversation, so the portions were not compared across a difference"
+        );
+    }
+
     /// A model that reads a breakpoint and refuses a lifetime on it keeps its caching: the lifetime
     /// is given up first, the request answers with its breakpoints, and the next turn starts
     /// without the lifetime and with the breakpoints.

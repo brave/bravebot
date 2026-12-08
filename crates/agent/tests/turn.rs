@@ -117466,6 +117466,98 @@ fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
     }
 }
 
+/// INSTR-14, DELEGATE-35. A delegate's system message is the bytes the planner's next request
+/// holds. A nested `AGENTS.md` takes effect from the turn after the read ([INSTR-7](instructions.md)), so a file read
+/// in the round that spawns a delegate is in neither the delegate's message nor the planner's next
+/// request, and the same file is in both where an earlier turn read it.
+///
+/// Rejects: a delegate sent a nested file the planner's own next request does not hold, which ends
+/// the shared prefix at the system message, and a delegate that drops a nested file its parent
+/// carries.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before() {
+    let scratch = Scratch::new("nested-delegate-matches-parent");
+    for (path, contents) in [
+        ("docs/AGENTS.md", "NESTED-MARKER the docs convention\n"),
+        ("docs/other.md", "an ordinary page\n"),
+    ] {
+        let path = scratch.path.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ROOT-NESTED",
+            vec![
+                two_tool_requests(
+                    ("read_file", r#"{"path":"docs/other.md"}"#),
+                    ("spawn_agent", r#"{"kind":"reader","task":"CHILD-ONE"}"#),
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"CHILD-TWO"}"#),
+                reply_with("waiting"),
+                reply_with("relayed"),
+                reply_with("done"),
+            ],
+        ),
+        ("CHILD-ONE", vec![reply_with("reported")]),
+        ("CHILD-TWO", vec![reply_with("reported")]),
+    ]);
+    let config = config_for(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+    for words in ["ROOT-NESTED ONE-WORDS", "ROOT-NESTED TWO-WORDS"] {
+        run_turn_saying_notices(&config, &workspace, &mut conversation, &Task::new(words));
+    }
+
+    let bodies = every_request(&received);
+    let planner: Vec<serde_json::Value> = bodies
+        .iter()
+        .filter(|body| body.contains("ROOT-NESTED"))
+        .map(|body| serde_json::from_str(body).expect("JSON"))
+        .collect();
+    // The second turn's requests hold its words and the first turn's requests cannot.
+    let (second_turn, first_turn): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) = planner
+        .iter()
+        .partition(|body| body.to_string().contains("TWO-WORDS"));
+    let firsts = first_requests_of_a_fan_out(&bodies, "ROOT-NESTED", &["CHILD-ONE", "CHILD-TWO"]);
+    let [(_, one), (_, two)] = &firsts[..] else {
+        panic!("two delegates were not asked: {firsts:?}");
+    };
+
+    // The turn that read the file and spawned in the same round.
+    let next_in_the_first_turn = first_turn
+        .get(1)
+        .expect("the first turn asked the planner again");
+    assert_eq!(
+        one["messages"][0].to_string(),
+        next_in_the_first_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's next one"
+    );
+    assert!(
+        !message_words(&one["messages"][0]).contains("NESTED-MARKER"),
+        "the delegate carried a nested file the planner's next request does not hold"
+    );
+
+    // The turn after it.
+    let first_in_the_second_turn = second_turn
+        .first()
+        .expect("the second turn asked the planner");
+    assert_eq!(
+        two["messages"][0].to_string(),
+        first_in_the_second_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's"
+    );
+    let system = message_words(&two["messages"][0]);
+    assert!(
+        system.contains("NESTED-MARKER") && system.contains("From docs/AGENTS.md"),
+        "the delegate dropped the nested file its parent carries: {system}"
+    );
+}
+
 /// INSTR-14: a delegate started after a read in a package whose `AGENTS.md` repeats the project's
 /// carries the text once, and so does the turn that started it. A delegate composes its own
 /// standing instructions, so each request would otherwise carry every copy.
