@@ -4230,6 +4230,9 @@ names the sent id. A name that is not a configured key is not that entry
 matched by that name alone, including where a gateway lists the same key and sends a different id.
 An allow entry that names only that sent id does not permit the Bedrock request, and a deny of the
 sent id does not refuse it. The gateway's qualified spelling is still matched as the gateway route.
+The same holds where the gateway entry names no separate sent id, so that qualified spelling is the
+gateway id joined to the Bedrock id. A deny or an allow written only as that spelling answers for
+the gateway route and does not answer for the bare name.
 A ChatGPT or xAI account model has two spellings in the
 same way, `chatgpt/gpt-5` and the `gpt-5` the account is sent, or `xai/grok-4.5` and `grok-4.5`, and
 an entry naming either one answers for it likewise.
@@ -4260,6 +4263,7 @@ models, and the goal judge.
 `verified-by: bravebot_config::lib::a_gateway_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_config::lib::a_sent_id_that_differs_from_the_key_is_matched_by_either_qualified_spelling`
 `verified-by: bravebot_config::lib::a_bedrock_name_a_gateway_alias_shares_is_matched_as_the_name_bedrock_is_sent`
+`verified-by: bravebot_config::lib::a_qualified_gateway_entry_does_not_decide_the_bedrock_name_it_overlaps`
 `verified-by: bravebot_config::lib::an_account_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_agent::backend::a_model_the_managed_layer_refuses_is_served_by_nothing`
 `verified-by: bravebot_agent::backend::a_pick_the_managed_layer_refuses_is_set_aside_with_the_file_that_refused_it`

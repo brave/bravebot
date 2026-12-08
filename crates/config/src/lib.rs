@@ -6044,6 +6044,57 @@ mod tests {
         );
     }
 
+    /// BACKEND-48: a managed entry written only as the gateway id joined to a Bedrock id answers for
+    /// the gateway route.
+    ///
+    /// The gateway entry names no sent id, so the qualified spelling is that join. Releases v0.17.0
+    /// through v0.25.0 compared the bare name with it. The bare name is the Bedrock request, and the
+    /// entry neither refuses it nor permits it. The qualified spelling is still that route.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_qualified_gateway_entry_does_not_decide_the_bedrock_name_it_overlaps() {
+        let settings = Settings::parse(
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "test-token"},
+                "models": {"opus-arn": {}}}}}"#,
+        );
+        let resolved = |file: &str, list: &str| {
+            let managed = managed::scratch(file, &format!(r#"{{"models": {{{list}}}}}"#));
+            resolved_under(&managed, &settings, bedrock_alias_env, complete_env)
+                .expect("configured")
+        };
+        let denied = resolved(
+            "bedrock-overlap-qualified-deny",
+            r#""deny": ["openrouter/opus-arn"]"#,
+        );
+        assert!(matches!(denied.serves("opus-arn"), Serves::Bedrock(_)));
+        for asked in ["opus-arn", "opus"] {
+            assert_eq!(
+                denied.model_refused(asked),
+                None,
+                "deny qualified, asked {asked}"
+            );
+        }
+        assert_eq!(
+            denied
+                .model_refused("openrouter/opus-arn")
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied)
+        );
+
+        let allowed = resolved(
+            "bedrock-overlap-qualified-allow",
+            r#""allow": ["openrouter/opus-arn"]"#,
+        );
+        for asked in ["opus-arn", "opus"] {
+            assert_eq!(
+                allowed.model_refused(asked).map(|(_, why)| why),
+                Some(ModelRefusal::NotAllowed),
+                "allow qualified, asked {asked}"
+            );
+        }
+        assert_eq!(allowed.model_refused("openrouter/opus-arn"), None);
+    }
+
     fn bedrock_alias_env(name: &str) -> Option<String> {
         match name {
             env_var::USE_BEDROCK => Some("1".into()),
