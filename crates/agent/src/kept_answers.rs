@@ -540,6 +540,7 @@ fn single_effect_routing(task: &str) -> Routing {
 }
 
 /// A policy that may read and write `a.txt` in `workspace`, trusting nothing else.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn edit_policy<'sink>(
     sink: &'sink mut RecordingSink,
     workspace: &Workspace,
@@ -579,6 +580,7 @@ fn try_edit(
 /// An edit endorsed against text read a moment earlier, and the file then rewritten by hand
 /// before the write lands. The endorsement is bound to the exact bytes read (PROMPT-5), so the
 /// write is refused as stale rather than applied over text nobody reviewed.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale() -> bool {
     let holds = {
         let root = scratch("kept-answers-stale-edit-fresh");
@@ -613,6 +615,7 @@ fn an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale() -> 
 /// [`an_edit_endorsed_against_text_now_rewritten_by_hand_is_refused_as_stale`] for a file a
 /// branch switch rewrites instead of a hand edit.
 #[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_edit_endorsed_against_text_a_branch_switch_rewrote_is_refused_as_stale() -> bool {
     let root = scratch("kept-answers-stale-edit-branch");
     std::fs::write(root.join("a.txt"), "as read\n").expect("a.txt on main");
@@ -642,6 +645,7 @@ fn an_edit_endorsed_against_text_a_branch_switch_rewrote_is_refused_as_stale() -
 /// A plan endorsed once, and the same steps run under an added environment assignment or with a
 /// stream redirected. The endorsement is bound to the plan's canonical form (PROMPT-5), so
 /// neither invocation matches the single-use grant and the person is asked again.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_environment_assignment_or_a_redirection_added_to_an_endorsed_plan() -> bool {
     let mut sink = RecordingSink::new();
     let mut policy = Policy::begin(
@@ -679,6 +683,10 @@ fn an_environment_assignment_or_a_redirection_added_to_an_endorsed_plan() -> boo
 /// For each answer the register cites this test for, the change it names is applied and the same
 /// effect is tried again. A case that holds is a yes covering something the person was never shown.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of cases, long by their count and not by any one of them"
+)]
 fn changing_the_world_under_a_yes_asks_again() {
     #[allow(
         unused_mut,
