@@ -227,6 +227,8 @@ single press.
 `verified-by: bravebot_tui::select::a_triple_click_takes_a_whole_wrapped_paragraph`
 `verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_wrapped_paragraphs`
 `verified-by: bravebot_tui::select::a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows`
+`verified-by: bravebot_tui::select::a_long_wrapped_paragraph_expands_in_chunked_render_windows`
+`verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`
 `verified-by: bravebot_tui::select::a_word_never_leaves_its_pane`
 `verified-by: bravebot_tui::select::a_press_counts_as_part_of_a_run_only_on_the_same_cell_in_time`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_double_click_selects_a_word_and_a_triple_click_a_row`
@@ -946,13 +948,13 @@ mouse.
 In the info panel, a left click that sweeps nothing on a task of the plan acts on that task. A
 delegate still cannot call `todo_write` ([DELEGATE-12](delegation.md#DELEGATE-12)), but the parent
 planner may attach an optional positive `delegate` number to a task of its plan. When the clicked
-task carries a `delegate` number and a matching delegate exists in the turn that wrote the plan, a
-plain click opens that delegate's view, and Escape closes it back to the plain view
-([MOUSE-23](#MOUSE-23)); hovering that task shows the delegate hint ([MOUSE-51](#MOUSE-51)). A
-Ctrl-click on a delegate-linked task jumps directly to the task's transcript row instead of opening
-the delegate's view. When the task carries no `delegate` number or no matching delegate exists in
-the turn that wrote the plan, the click moves the transcript to where the turn that wrote the plan
-drew that task, and puts that row at the top of the view, as `{` and `}` do for a prompt
+task carries a `delegate` number and a matching delegate exists in the turn that wrote the plan
+(the turn begins at the prompt it began with, so an interjection it took does not end it), a
+Ctrl-click opens that delegate's view, and Escape closes it back to the plain view
+([MOUSE-23](#MOUSE-23)); hovering that task shows a hint that names both clicks
+([MOUSE-51](#MOUSE-51)). A plain click on any task, linked or not, and a Ctrl-click on a task with no
+matching delegate, move the transcript to where the turn that wrote the plan drew that task, and
+put that row at the top of the view, as `{` and `}` do for a prompt
 ([SCROLL-3](scroller.md#SCROLL-3)). A plan whose turn has ended is drawn in the transcript
 under that turn's last entry, one line for each task ([PANEL-10](info-panel.md#PANEL-10)), and the
 line of the task clicked is the row. The plan the turn in flight has reported is drawn above the box
@@ -973,10 +975,11 @@ row at the top, which is what the click adds.
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_a_plan_longer_than_the_room_goes_to_that_task`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_the_turn_in_flight_moves_the_view_to_the_end`
 `verified-by: bravebot_tui::panel::a_click_that_is_not_on_a_task_leaves_the_view_where_it_was`
-`verified-by: bravebot_tui::panel::a_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it`
+`verified-by: bravebot_tui::panel::a_ctrl_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_with_no_matching_delegate_falls_back_to_the_turn_that_wrote_it`
 `verified-by: bravebot_tui::panel::a_click_on_a_linked_task_scopes_delegate_lookup_to_the_turn_that_wrote_the_plan`
-`verified-by: bravebot_tui::panel::a_ctrl_click_on_a_delegate_linked_task_jumps_directly_to_its_transcript_row`
+`verified-by: bravebot_tui::panel::a_plain_click_on_a_delegate_linked_task_jumps_to_its_transcript_row`
+`verified-by: bravebot_tui::state::tests::an_interjection_after_a_delegate_started_does_not_unlink_its_task`
 `verified-by: bravebot_tui::panel::hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view`
 `verified-by: bravebot_tui::render::tests::a_click_on_a_task_measures_the_entry_that_holds_the_plan_and_not_the_entries_above`
 

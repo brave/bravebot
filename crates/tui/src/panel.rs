@@ -2215,6 +2215,16 @@ mod tests {
         }
     }
 
+    /// Press and release the left button on one cell with Ctrl held.
+    fn ctrl_clicked(session: &mut Session, row: u16, column: u16) {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton::Left, MouseEventKind::*};
+        for kind in [Down(Left), Up(Left)] {
+            let mut event = mouse(kind, row, column);
+            event.modifiers = KeyModifiers::CONTROL;
+            crate::app::handle_mouse(session, event);
+        }
+    }
+
     /// The screen row the last frame drew the first row of the view on, which is under the prompt
     /// drawn above the view where one is (VIEW-44).
     fn first_row_of_the_view(session: &Session) -> usize {
@@ -2356,11 +2366,12 @@ mod tests {
         );
     }
 
-    /// MOUSE-31. A click on a task carrying a delegate number that matches a delegate in the
+    /// MOUSE-31. A Ctrl-click on a task carrying a delegate number that matches a delegate in the
     /// session opens that delegate's view, and Escape returns directly to the plain view.
     #[test]
     #[expect(clippy::expect_used, reason = "test fixture setup")]
-    fn a_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it() {
+    fn a_ctrl_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it()
+    {
         use bravebot_agent::report::{DelegateId, Delegation};
         use bravebot_core::todo::{Item, List};
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -2392,7 +2403,7 @@ mod tests {
 
         let drawn = screen(&mut session, 120, 30);
         let inside = 120 - WIDTH + 4;
-        clicked(
+        ctrl_clicked(
             &mut session,
             panel_row(&drawn, 120, "Inspect parser"),
             inside,
@@ -2400,7 +2411,7 @@ mod tests {
 
         let watched = session
             .watched_delegate()
-            .expect("clicking a linked task opened no delegate view");
+            .expect("ctrl-clicking a linked task opened no delegate view");
         assert_eq!(watched.id, DelegateId::nth(1));
         assert_eq!(watched.task, "inspect the parser");
         assert!(session.watching_a_delegate());
@@ -2415,10 +2426,10 @@ mod tests {
         );
 
         let drawn = screen(&mut session, 120, 30);
-        clicked(&mut session, panel_row(&drawn, 120, "Write docs"), inside);
+        ctrl_clicked(&mut session, panel_row(&drawn, 120, "Write docs"), inside);
         let watched = session
             .watched_delegate()
-            .expect("clicking the second linked task opened no delegate view");
+            .expect("ctrl-clicking the second linked task opened no delegate view");
         assert_eq!(watched.id, DelegateId::nth(2));
         assert_eq!(watched.task, "write the docs");
     }
@@ -2458,8 +2469,9 @@ mod tests {
         }
     }
 
-    /// MOUSE-31 and MOUSE-51. Hovering a task linked to an existing delegate shows the delegate
-    /// hover hint, while an unlinked task or one naming a missing delegate shows the plan-task hint.
+    /// MOUSE-31 and MOUSE-51. Hovering a task linked to an existing delegate shows the hint that
+    /// names the Ctrl-click as well, while an unlinked task or one naming a missing delegate shows
+    /// the plan-task hint alone.
     #[test]
     #[expect(clippy::expect_used, reason = "test fixture setup")]
     fn hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view() {
@@ -2500,13 +2512,9 @@ mod tests {
 
         let linked_hint = hover_hint(&mut session, "Linked task");
         assert!(
-            linked_hint.contains(t!(hover_delegate)),
+            linked_hint.contains(t!(hover_panel_task_delegate)),
             "linked task hint was {linked_hint:?}, expected {:?}",
-            t!(hover_delegate)
-        );
-        assert!(
-            !linked_hint.contains(t!(hover_panel_task)),
-            "linked task showed plain task hint: {linked_hint:?}"
+            t!(hover_panel_task_delegate)
         );
 
         for needle in ["Plain task", "Stale link"] {
@@ -2517,14 +2525,14 @@ mod tests {
                 t!(hover_panel_task)
             );
             assert!(
-                !hint.contains(t!(hover_delegate)),
+                !hint.contains(t!(hover_panel_task_delegate)),
                 "{needle} showed delegate hint: {hint:?}"
             );
         }
     }
 
     /// MOUSE-31. Delegate lookup for a plan task is scoped to the turn that wrote the plan: when a
-    /// later turn starts its own delegates without replacing the plan, clicking a task from the
+    /// later turn starts its own delegates without replacing the plan, Ctrl-clicking a task from the
     /// earlier turn opens that turn's matching delegate (never the later turn's) and falls back to
     /// scrolling to the task row when the earlier turn has no matching delegate.
     #[test]
@@ -2577,14 +2585,14 @@ mod tests {
 
         let drawn = screen(&mut session, 120, 30);
         let inside = 120 - WIDTH + 4;
-        clicked(
+        ctrl_clicked(
             &mut session,
             panel_row(&drawn, 120, "Turn A task one"),
             inside,
         );
         let watched = session
             .watched_delegate()
-            .expect("clicking turn A task 1 opened no delegate view");
+            .expect("ctrl-clicking turn A task 1 opened no delegate view");
         assert_eq!(watched.id, DelegateId::nth(1));
         assert_eq!(watched.task, "turn A delegate 1");
 
@@ -2595,7 +2603,7 @@ mod tests {
         assert!(session.watching().is_none());
 
         let drawn = screen(&mut session, 120, 30);
-        clicked(
+        ctrl_clicked(
             &mut session,
             panel_row(&drawn, 120, "Turn A task two"),
             inside,
@@ -2612,15 +2620,12 @@ mod tests {
         );
     }
 
-    /// MOUSE-31. Ctrl-clicking a delegate-linked task jumps directly to the task's transcript row
-    /// instead of opening the linked delegate's view.
+    /// MOUSE-31 and PANEL-10. A plain click on a delegate-linked task jumps to the task's transcript
+    /// row and opens no delegate view.
     #[test]
-    fn a_ctrl_click_on_a_delegate_linked_task_jumps_directly_to_its_transcript_row() {
+    fn a_plain_click_on_a_delegate_linked_task_jumps_to_its_transcript_row() {
         use bravebot_agent::report::{DelegateId, Delegation};
         use bravebot_core::todo::{Item, List};
-        use ratatui::crossterm::event::{
-            KeyModifiers, MouseButton::Left, MouseEvent, MouseEventKind,
-        };
 
         let mut session = Session::new("kernel-enforced");
         session.type_char('a');
@@ -2646,27 +2651,17 @@ mod tests {
         let drawn = screen(&mut session, 120, 30);
         let row = panel_row(&drawn, 120, "Linked parser task");
         let column = 120 - WIDTH + 4;
-        for kind in [MouseEventKind::Down(Left), MouseEventKind::Up(Left)] {
-            crate::app::handle_mouse(
-                &mut session,
-                MouseEvent {
-                    kind,
-                    column,
-                    row,
-                    modifiers: KeyModifiers::CONTROL,
-                },
-            );
-        }
+        clicked(&mut session, row, column);
 
         assert!(
             session.watching().is_none(),
-            "Ctrl-click opened a delegate view instead of jumping to the task row"
+            "a plain click opened a delegate view instead of jumping to the task row"
         );
         let after = screen(&mut session, 120, 30);
         let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
         assert!(
             top.contains("Linked parser task"),
-            "Ctrl-click did not scroll to the task row, top was {top:?}"
+            "a plain click did not scroll to the task row, top was {top:?}"
         );
     }
 

@@ -160,7 +160,7 @@ fn says(session: &Session, laid: &Laid, hit: Hit) -> Option<Says> {
         Hit::Panel(Target::NextEdit) => said(t!(hover_panel_edit_next)),
         Hit::Panel(Target::Name) => said(t!(hover_panel_name)),
         Hit::Panel(Target::Task(task)) if session.delegate_entry_for_task(task).is_some() => {
-            said(t!(hover_delegate))
+            said(t!(hover_panel_task_delegate))
         }
         Hit::Panel(Target::Task(_)) => said(t!(hover_panel_task)),
         Hit::Panel(Target::Detail(_)) => said(t!(hover_panel_detail)),

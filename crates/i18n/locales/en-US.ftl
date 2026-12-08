@@ -6688,6 +6688,7 @@ hover-panel-edit-previous = click to go to the previous edit
 hover-panel-edit-next = click to go to the next edit
 hover-panel-name = click to rename this session
 hover-panel-task = click to go to the turn that wrote this task
+hover-panel-task-delegate = click to go to the turn that wrote this task, ctrl-click to open its delegate's view
 hover-panel-detail = click to open or close the words of this task
 hover-panel-link = click to open this address in the browser
 hover-footer-mode = click to change the permission mode

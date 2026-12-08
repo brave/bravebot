@@ -494,11 +494,12 @@ fn click_shortcut(session: &mut Session, hit: Hit, modifiers: KeyModifiers) -> A
             session.toggle_plan_detail(task);
             Action::Redraw
         }
-        // A task linked to a delegate in the plan's turn opens that delegate's view; Ctrl-click
-        // jumps directly to the task's transcript row, as does a click on any other task
+        // A click on a task moves the view to the turn that wrote it (PANEL-10). Where the task is
+        // linked to a delegate in that turn, Ctrl-click opens the delegate's view instead
         // (MOUSE-31).
         Hit::Panel(crate::panel::Target::Task(task)) => {
-            if modifiers.contains(KeyModifiers::CONTROL) || !session.open_delegate_for_task(task) {
+            if !(modifiers.contains(KeyModifiers::CONTROL) && session.open_delegate_for_task(task))
+            {
                 session.go_to_task(task, render::plan_item_row);
             }
             Action::Redraw
