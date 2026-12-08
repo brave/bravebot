@@ -2999,6 +2999,7 @@ mod tests {
             as_the_planner_had_it: "read the parser".to_string(),
             marker: "✓",
             status: Status::Done,
+            delegate: None,
         }];
         call.trail = vec![TrailLine {
             text: "read allowed".to_string(),
@@ -3576,6 +3577,7 @@ mod tests {
             as_the_planner_had_it: "still to do".to_string(),
             marker: "■",
             status: Status::Active,
+            delegate: None,
         }];
         session.transcript.push(call);
 

@@ -2356,6 +2356,171 @@ mod tests {
         );
     }
 
+    /// MOUSE-31. A click on a task carrying a delegate number that matches a delegate in the
+    /// session opens that delegate's view, and Escape returns directly to the plain view.
+    #[test]
+    fn a_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(2),
+            kind: "writer".to_string(),
+            task: "write the docs".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Inspect parser", Status::Active).with_delegate(Some(1)),
+            Item::new("Write docs", Status::Pending).with_delegate(Some(2)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        screen(&mut session, 120, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 120, 30);
+        let inside = 120 - WIDTH + 4;
+        clicked(
+            &mut session,
+            panel_row(&drawn, 120, "Inspect parser"),
+            inside,
+        );
+
+        let watched = session
+            .watched_delegate()
+            .expect("clicking a linked task opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(1));
+        assert_eq!(watched.task, "inspect the parser");
+        assert!(session.watching_a_delegate());
+
+        crate::app::handle_key(
+            &mut session,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        );
+        assert!(
+            session.watching().is_none(),
+            "Escape did not return to the plain view"
+        );
+
+        let drawn = screen(&mut session, 120, 30);
+        clicked(&mut session, panel_row(&drawn, 120, "Write docs"), inside);
+        let watched = session
+            .watched_delegate()
+            .expect("clicking the second linked task opened no delegate view");
+        assert_eq!(watched.id, DelegateId::nth(2));
+        assert_eq!(watched.task, "write the docs");
+    }
+
+    /// MOUSE-31. A task with no delegate link, or one naming a delegate number not present in the
+    /// session, falls back to moving the transcript to the turn that wrote the plan.
+    #[test]
+    fn a_click_on_a_task_with_no_matching_delegate_falls_back_to_the_turn_that_wrote_it() {
+        use bravebot_core::todo::{Item, List};
+
+        let make_rows = || {
+            bravebot_core::todo::rows(&List::new(vec![
+                Item::new("Unlinked task", Status::Done),
+                Item::new("Missing delegate task", Status::Active).with_delegate(Some(99)),
+            ]))
+        };
+
+        for needle in ["Unlinked task", "Missing delegate task"] {
+            let mut session = a_plan_a_long_way_up(make_rows());
+            let drawn = screen(&mut session, 120, 30);
+            clicked(
+                &mut session,
+                panel_row(&drawn, 120, needle),
+                120 - WIDTH + 4,
+            );
+
+            assert!(
+                session.watching().is_none(),
+                "{needle}: opened a delegate view unexpectedly"
+            );
+            let after = screen(&mut session, 120, 30);
+            let top = transcript_part(&after[first_row_of_the_view(&session)], 120);
+            assert!(
+                top.contains(needle),
+                "{needle}: did not jump to the task row, top was {top:?}"
+            );
+        }
+    }
+
+    /// MOUSE-31 and MOUSE-51. Hovering a task linked to an existing delegate shows the delegate
+    /// hover hint, while an unlinked task or one naming a missing delegate shows the plan-task hint.
+    #[test]
+    fn hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view() {
+        use bravebot_agent::report::{DelegateId, Delegation};
+        use bravebot_core::todo::{Item, List};
+        use ratatui::crossterm::event::MouseEventKind;
+
+        let mut session = Session::new("kernel-enforced");
+        session.type_char('a');
+        session.submit();
+        session.delegate_started(Delegation {
+            stop: Default::default(),
+            id: DelegateId::nth(1),
+            kind: "reader".to_string(),
+            task: "inspect the parser".to_string(),
+        });
+        let rows = bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Linked task", Status::Active).with_delegate(Some(1)),
+            Item::new("Plain task", Status::Pending),
+            Item::new("Stale link", Status::Pending).with_delegate(Some(99)),
+        ]));
+        session.set_todos(rows);
+        session.complete("done", Vec::new(), 0);
+        screen(&mut session, 140, 30);
+        session.toggle_panel();
+        assert!(session.panel_open(), "the panel did not open");
+
+        let drawn = screen(&mut session, 140, 30);
+        let inside = 140 - WIDTH + 4;
+
+        let hover_hint = |session: &mut Session, needle: &str| {
+            let row = panel_row(&drawn, 140, needle);
+            crate::app::handle_mouse(session, mouse(MouseEventKind::Moved, row, inside));
+            let after = screen(session, 140, 30);
+            let hint_y = usize::from(session.laid.hint_row.expect("hint row").area.y);
+            after[hint_y].clone()
+        };
+
+        let linked_hint = hover_hint(&mut session, "Linked task");
+        assert!(
+            linked_hint.contains(t!(hover_delegate)),
+            "linked task hint was {linked_hint:?}, expected {:?}",
+            t!(hover_delegate)
+        );
+        assert!(
+            !linked_hint.contains(t!(hover_panel_task)),
+            "linked task showed plain task hint: {linked_hint:?}"
+        );
+
+        for needle in ["Plain task", "Stale link"] {
+            let hint = hover_hint(&mut session, needle);
+            assert!(
+                hint.contains(t!(hover_panel_task)),
+                "{needle} hint was {hint:?}, expected {:?}",
+                t!(hover_panel_task)
+            );
+            assert!(
+                !hint.contains(t!(hover_delegate)),
+                "{needle} showed delegate hint: {hint:?}"
+            );
+        }
+    }
+
     const LONG_TASK: &str = "Read the tokenizer and list every place a token is consumed twice, then write down what each does";
 
     /// A plan of a finished task whose words are longer than the panel's row, a finished one that

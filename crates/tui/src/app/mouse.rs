@@ -492,9 +492,12 @@ fn click_shortcut(session: &mut Session, hit: Hit) -> Action {
             session.toggle_plan_detail(task);
             Action::Redraw
         }
-        // The view goes to the turn that wrote the task (MOUSE-31).
+        // A task linked to a delegate in this session opens that delegate's view; any other task
+        // moves the transcript to the turn that wrote it (MOUSE-31).
         Hit::Panel(crate::panel::Target::Task(task)) => {
-            session.go_to_task(task, render::plan_item_row);
+            if !session.open_delegate_for_task(task) {
+                session.go_to_task(task, render::plan_item_row);
+            }
             Action::Redraw
         }
         // The address of a row of the Pull requests or Issues section: the one `/pr` or `/issue` set,

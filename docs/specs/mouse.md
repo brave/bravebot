@@ -53,8 +53,6 @@ What is not built, each named in the clause it bears on:
 
 - Branching from an earlier turn. The menu's `branch this session` copies the whole session, since
   nothing cuts a copy at a turn ([MOUSE-52](#MOUSE-52)).
-- A link from a task of the plan to a delegate: no task belongs to a delegate, so a click on one never
-  opens a delegate's view ([MOUSE-31](#MOUSE-31)).
 - A modifier that every terminal sends. Terminals do not report the Cmd key, and one that keeps
   ctrl-click or shift for its own use never sends it, so the link clicks need ctrl, a right click can be
   left to the terminal with `tui.contextMenu`, and the bypass modifier is the terminal's
@@ -942,30 +940,39 @@ mouse.
 `verified-by: bravebot_tui::panel::only_the_rows_of_the_sessions_name_are_name_targets`
 
 <a id="MOUSE-31"></a>
-### MOUSE-31: a click on a task of the plan moves the view to the turn that wrote it
+### MOUSE-31: a click on a task of the plan opens its delegate's view or moves to the turn that wrote it
 
-In the info panel, a left click that sweeps nothing on a task of the plan moves the transcript to
-where the turn that wrote the plan drew that task, and puts that row at the top of the view, as `{`
-and `}` do for a prompt ([SCROLL-3](scroller.md#SCROLL-3)). A plan whose turn has ended is drawn in
-the transcript under that turn's last entry, one line for each task ([PANEL-10](info-panel.md#PANEL-10)),
-and the line of the task clicked is the row. The plan the turn in flight has reported is drawn above
-the box and not in the transcript, so the view goes to the end of the transcript, where that turn's
-words are. The row is worked out from where the plan is held and how the transcript wraps, laying
-out the entry that holds the plan and taking the rows above it from the frame, and nothing in a
-task's words decides it. No task belongs to a delegate: a delegate cannot call
-`todo_write` ([DELEGATE-12](delegation.md#DELEGATE-12)), so a click never opens a delegate's view. As
-for [MOUSE-12](#MOUSE-12), the press and the release are on one cell and the press is a single click,
-so a drag is a selection, and a click over the scroller or a history search moves nothing. The
-heading, the row that counts what was left out and the row that names the key are not targets, and
-the rows of a plan longer than the room are the tasks they draw and not their places among the rows.
-The keys that move the view reach the turn that wrote the task, a prompt at a time
-with `{` and `}` in the scroller, and the scroller's search reaches the task's words, but no key puts
-the task's own row at the top, which is what the click adds.
+In the info panel, a left click that sweeps nothing on a task of the plan acts on that task. A
+delegate still cannot call `todo_write` ([DELEGATE-12](delegation.md#DELEGATE-12)), but the parent
+planner may attach an optional positive `delegate` number to a task of its plan. When the clicked
+task carries a `delegate` number and a matching delegate exists in the session, the click opens that
+delegate's view, and Escape closes it back to the plain view ([MOUSE-23](#MOUSE-23)); hovering that
+task shows the delegate hint ([MOUSE-51](#MOUSE-51)). When the task carries no `delegate` number or
+no matching delegate exists in the session, the click moves the transcript to where the turn that
+wrote the plan drew that task, and puts that row at the top of the view, as `{` and `}` do for a
+prompt ([SCROLL-3](scroller.md#SCROLL-3)). A plan whose turn has ended is drawn in the transcript
+under that turn's last entry, one line for each task ([PANEL-10](info-panel.md#PANEL-10)), and the
+line of the task clicked is the row. The plan the turn in flight has reported is drawn above the box
+and not in the transcript, so the view goes to the end of the transcript, where that turn's words
+are. The row is worked out from where the plan is held and how the transcript wraps, laying out the
+entry that holds the plan and taking the rows above it from the frame, and nothing in a task's words
+decides it. As for [MOUSE-12](#MOUSE-12), the press and the release are on one cell and the press is
+a single click, so a drag is a selection, and a click over the scroller or a history search moves
+nothing. The heading, the row that counts what was left out and the row that names the key are not
+targets, and the rows of a plan longer than the room are the tasks they draw and not their places
+among the rows. The keys that move the view reach the turn that wrote the task, a prompt at a time
+with `{` and `}` in the scroller, and the scroller's search reaches the task's words, while the watch
+key (Ctrl-L, [WATCH-7](watching.md#WATCH-7)) reaches any delegate's view; no key puts the task's own
+row at the top, which is what the click adds.
 
+`verified-by: bravebot_agent::tools::tests::todos::a_task_may_carry_an_optional_positive_delegate_number`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_moves_the_view_to_the_row_its_turn_drew_it_on`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_a_plan_longer_than_the_room_goes_to_that_task`
 `verified-by: bravebot_tui::panel::a_click_on_a_task_of_the_turn_in_flight_moves_the_view_to_the_end`
 `verified-by: bravebot_tui::panel::a_click_that_is_not_on_a_task_leaves_the_view_where_it_was`
+`verified-by: bravebot_tui::panel::a_click_on_a_task_linked_to_a_delegate_opens_that_delegates_view_and_escape_closes_it`
+`verified-by: bravebot_tui::panel::a_click_on_a_task_with_no_matching_delegate_falls_back_to_the_turn_that_wrote_it`
+`verified-by: bravebot_tui::panel::hovering_a_task_linked_to_a_delegate_says_it_opens_the_delegate_view`
 `verified-by: bravebot_tui::render::tests::a_click_on_a_task_measures_the_entry_that_holds_the_plan_and_not_the_entries_above`
 
 <a id="MOUSE-32"></a>

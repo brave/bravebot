@@ -970,6 +970,23 @@ impl Session {
         }
     }
 
+    /// Transcript index of the delegate linked from task `item` of the current plan, if the task
+    /// names a delegate number and a matching delegate exists in this session (MOUSE-31).
+    pub fn delegate_entry_for_task(&self, item: usize) -> Option<usize> {
+        let number = self.plan().get(item)?.delegate?;
+        self.at(bravebot_agent::report::DelegateId::nth(number))
+    }
+
+    /// Open the view of the delegate linked from task `item` of the current plan, when the task
+    /// names one and a matching delegate exists in this session (MOUSE-31). Returns whether a
+    /// delegate view was opened.
+    pub fn open_delegate_for_task(&mut self, item: usize) -> bool {
+        let Some(index) = self.delegate_entry_for_task(item) else {
+            return false;
+        };
+        self.watch_delegate(index)
+    }
+
     /// Return the view to the tail, where it follows what arrives again. The key `ctrl-end` asks for
     /// it, and so does a click on the hint that names it and on the button drawn above the box
     /// (VIEW-1, VIEW-45, MOUSE-55).

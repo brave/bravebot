@@ -8770,7 +8770,12 @@ fn todo_write<S: Sink, R: Reporter>(
                 .and_then(Value::as_str)
                 .map(Status::parse)
                 .unwrap_or(Status::Pending);
-            Some(Item::new(content, status))
+            let delegate = entry
+                .get("delegate")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0);
+            Some(Item::new(content, status).with_delegate(delegate))
         })
         .collect();
 
