@@ -1024,7 +1024,7 @@ the keys that move the view and the scroller's search reach ([SCROLL-3](scroller
 `verified-by: bravebot_tui::panel::a_drag_on_a_mark_or_a_click_on_it_over_the_scroller_leaves_the_task_closed`
 `verified-by: bravebot_tui::panel::a_double_click_on_a_mark_opens_the_words_once`
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn`
-`verified-by: bravebot_tui::command_table::tests::tab_completes_the_numbers_of_finished_tasks_after_panel_task`
+`verified-by: bravebot_tui::command_table::tab_completes_the_numbers_of_finished_tasks_after_panel_task`
 `verified-by: bravebot_tui::state::tests::tab_after_panel_task_completes_the_number_of_the_one_finished_task`
 
 <a id="MOUSE-33"></a>
