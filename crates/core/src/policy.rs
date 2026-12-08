@@ -30191,6 +30191,7 @@ five
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn before_image_generate_refuses_a_private_prompt_without_quoting_it() {
         let secret_prompt = "draw the secret roadmap for project-zephyr";
 
@@ -30237,6 +30238,7 @@ five
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn before_image_generate_releases_a_public_prompt_and_records_no_words() {
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink);

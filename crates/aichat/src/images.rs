@@ -222,6 +222,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn decode_image_response_extracts_bytes_and_usage_and_enforces_cap() {
         let body = serde_json::json!({
             "data": [{

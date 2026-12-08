@@ -1064,7 +1064,7 @@ pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(),
 pub(super) fn image_model_picked(
     session: &mut Session,
     config: &mut Config,
-    chosen: bravebot_aichat::models::Model,
+    chosen: &bravebot_aichat::models::Model,
     scope: crate::model_prompt::Scope,
 ) {
     session.choose_image_model(Some(chosen.key.clone()));

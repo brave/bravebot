@@ -66,6 +66,240 @@ fn egress_failure(error: &EgressError) -> Produced {
     }
 }
 
+struct ImageEndpoint {
+    url: String,
+    host: String,
+    wire_model: String,
+    auth_header: Option<(&'static str, String)>,
+    extra_headers: Vec<bravebot_config::provider::Header>,
+}
+
+fn resolve_image_endpoint(
+    config: &bravebot_config::Config,
+    configured_model: &str,
+) -> Result<ImageEndpoint, Box<Produced>> {
+    if let Some((_, why)) = config.model_refused(configured_model) {
+        return Err(Box::new(Produced::problem(match why {
+            bravebot_config::ModelRefusal::Retrieves => {
+                "refused: the configured image model searches the web before replying, so it is \
+                 not used."
+            }
+            _ => "refused: the settings on this machine do not allow the configured image model.",
+        })));
+    }
+    let Some((provider, wire_model)) = config.provider_for(configured_model) else {
+        let non_api_route = config.chatgpt_model(configured_model).is_some()
+            || config.xai_model(configured_model).is_some()
+            || configured_model.starts_with("amazon-bedrock/")
+            || configured_model.starts_with("bedrock/");
+        if non_api_route {
+            return Err(Box::new(Produced::problem(
+                "refused: the configured image model uses a sign-in or non-API-key route that \
+                 image_generate does not support. Configure an API-key provider model in \
+                 imageModel.",
+            )));
+        }
+        return Err(Box::new(Produced::problem(
+            "refused: no configured API-key provider serves the configured image model. Configure \
+             an API-key provider and imageModel in settings.json.",
+        )));
+    };
+    if !matches!(
+        provider.protocol(),
+        Protocol::ChatCompletions | Protocol::Responses
+    ) {
+        return Err(Box::new(Produced::problem(
+            "refused: the configured image model's provider does not serve OpenAI-style \
+             /images/generations requests.",
+        )));
+    }
+    let credential = match provider.credential(|name| std::env::var(name).ok()) {
+        Credential::Token(token) => Some(token),
+        Credential::NotNeeded => None,
+        Credential::Absent | Credential::KeyFileUnusable(_) => {
+            return Err(Box::new(Produced::problem(
+                "refused: the configured image model's provider has no usable API key.",
+            )));
+        }
+    };
+    let url = provider.images_generations_url();
+    let host = bravebot_core::url::host_of(&url).unwrap_or_default();
+    let extra_headers = provider.headers.clone();
+    let auth_header = credential
+        .as_ref()
+        .map(|token| provider.credential_header(token.expose()));
+    Ok(ImageEndpoint {
+        url,
+        host,
+        wire_model: wire_model.to_string(),
+        auth_header,
+        extra_headers,
+    })
+}
+
+fn build_image_request(
+    endpoint: &ImageEndpoint,
+    prompt: &str,
+) -> Result<bravebot_net::Request, Box<Produced>> {
+    let Ok(payload) = serde_json::to_vec(&serde_json::json!({
+        "model": endpoint.wire_model,
+        "prompt": prompt,
+    })) else {
+        return Err(Box::new(Produced::problem(
+            "error: could not encode the image generation request, so nothing was saved.",
+        )));
+    };
+
+    let mut http = bravebot_net::Request::post(&endpoint.url, payload)
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .refusing_redirects()
+        .with_client_certificate()
+        .stream_within(IMAGE_GENERATE_WITHIN);
+    if let Some((name, value)) = &endpoint.auth_header {
+        http = http.socket_header(*name, value);
+    }
+    for header in &endpoint.extra_headers {
+        http = http.socket_header(&header.name, header.value.expose());
+    }
+    Ok(http)
+}
+
+fn image_error_problem(error: ImageError, download_cap: usize) -> Produced {
+    match error {
+        ImageError::Egress(error) => egress_failure(&error),
+        ImageError::TooLarge => Produced::problem(format!(
+            "error: the generated image is larger than the {download_cap} bytes allowed, so \
+             nothing was saved. Do not retry; say that the limit is download.maxBytes in \
+             settings.json."
+        )),
+        ImageError::Cancelled => {
+            Produced::problem("error: image generation was cancelled, so nothing was saved.")
+        }
+        ImageError::Malformed => Produced::problem(
+            "error: the image generation service returned an unusable response, so nothing was \
+             saved.",
+        ),
+        ImageError::Failed => Produced::problem(
+            "error: receiving the generated image failed part-way, so nothing was saved.",
+        ),
+    }
+}
+
+fn confirm_image_generate<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    tools: &Tools<'_>,
+    confirmer: &mut C,
+    configured_model: &str,
+    host: &str,
+    proposed_path: &str,
+    replaces: bool,
+) -> Result<bool, Box<Produced>> {
+    // Always put to the person, whatever the trust map would have said about the path: the
+    // generated bytes are untrusted and the call spends money at an external service.
+    let request = WriteRequest {
+        written_since_checkout: false,
+        intent: Intent::of_a_write(replaces),
+        existing: replaces.then(String::new),
+        path: format!("{configured_model} @ {host} -> {proposed_path}"),
+        contents: String::new(),
+        diff: Diff::compute("", ""),
+        untrusted: true,
+        remark: None,
+        protected: write_is_protected(tools.workspace, proposed_path),
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+    };
+    let mode = tools.permission_mode.get();
+    let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+    let answered_by = crate::confirm::answered_by(who, || {
+        mode.answers_a_write_unasked(false, request.protected)
+            .then(|| mode.name())
+    });
+    let person_asked = answered_by.is_none();
+    policy.record_answer(answered_by);
+    keep_the_note(policy, "image_generate", answer.approved(), answer.note());
+    if !answer.approved() {
+        policy.refuse_unapproved_write("image_generate");
+        return Err(Box::new(Produced::problem(format!(
+            "refused: the user did not approve generating an image there. Do not retry the same \
+             request{}",
+            what_next(answer.note().is_some())
+        ))));
+    }
+    Ok(person_asked)
+}
+
+struct WriteContext<'a> {
+    configured_model: &'a str,
+    host: &'a str,
+    path: &'a bravebot_core::Labelled<String>,
+    shown_path: &'a str,
+    proposed_path: &'a str,
+    replaces: bool,
+    prepared: crate::workspace::Prepared,
+    reach: &'a crate::workspace::Aimed,
+    prompt_chars: usize,
+}
+
+fn write_generated_image<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &crate::workspace::Workspace,
+    ctx: &WriteContext<'_>,
+    generated: bravebot_aichat::images::GeneratedImage,
+) -> Produced {
+    // The approval is the path's authority, and it is bound to this exact value (WRITE-3).
+    policy.issue_grant("file_write", "path", ctx.proposed_path.to_string());
+
+    let written_bytes = generated.byte_count;
+    let usage = generated.usage;
+    let image_bytes = generated.bytes;
+    let outcome = workspace.write_streamed_endorsed(
+        policy,
+        ctx.path,
+        image_bytes.label(),
+        Some(ctx.prepared),
+        Some(ctx.reach),
+        |file, proof| {
+            let bytes = image_bytes.declassify(proof);
+            file.write_all(&bytes)
+        },
+    );
+
+    match outcome {
+        Ok(landed) => {
+            workspace.record_write(Some(ctx.shown_path));
+            policy.record_image_generate(
+                ctx.configured_model,
+                ctx.host,
+                usage.total(),
+                ctx.prompt_chars,
+            );
+            let verb = if ctx.replaces { "replaced" } else { "created" };
+            confirmed(
+                format!(
+                    "{verb} {} with {written_bytes} bytes generated by {}. It is written and \
+                     quarantined: you cannot read it, and there is nothing further to do for it.",
+                    ctx.shown_path, ctx.configured_model
+                ),
+                format!("{written_bytes} bytes, {}", ctx.configured_model),
+            )
+            .marked_untrusted(true)
+            .costing(usage)
+            .having_changed_a_file_at(workspace, &landed)
+        }
+        Err(e) => Produced::problem(workspace_failure(
+            policy,
+            "image_generate",
+            "path",
+            &e,
+            ctx.shown_path,
+        )),
+    }
+}
+
 pub(super) fn image_generate<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -93,57 +327,10 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
 
     // Model and provider resolution per call, so a bad `imageModel` setting refuses only
     // `image_generate` calls without stopping unrelated turns.
-    if let Some((_, why)) = tools.chat.config.model_refused(configured_model) {
-        return Produced::problem(match why {
-            bravebot_config::ModelRefusal::Retrieves => {
-                "refused: the configured image model searches the web before replying, so it is \
-                 not used."
-            }
-            _ => "refused: the settings on this machine do not allow the configured image model.",
-        });
-    }
-    let Some((provider, wire_model)) = tools.chat.config.provider_for(configured_model) else {
-        let non_api_route = tools.chat.config.chatgpt_model(configured_model).is_some()
-            || tools.chat.config.xai_model(configured_model).is_some()
-            || configured_model.starts_with("amazon-bedrock/")
-            || configured_model.starts_with("bedrock/");
-        if non_api_route {
-            return Produced::problem(
-                "refused: the configured image model uses a sign-in or non-API-key route that \
-                 image_generate does not support. Configure an API-key provider model in \
-                 imageModel.",
-            );
-        }
-        return Produced::problem(
-            "refused: no configured API-key provider serves the configured image model. Configure \
-             an API-key provider and imageModel in settings.json.",
-        );
+    let endpoint = match resolve_image_endpoint(tools.chat.config, configured_model) {
+        Ok(endpoint) => endpoint,
+        Err(refusal) => return *refusal,
     };
-    if !matches!(
-        provider.protocol(),
-        Protocol::ChatCompletions | Protocol::Responses
-    ) {
-        return Produced::problem(
-            "refused: the configured image model's provider does not serve OpenAI-style \
-             /images/generations requests.",
-        );
-    }
-    let credential = match provider.credential(|name| std::env::var(name).ok()) {
-        Credential::Token(token) => Some(token),
-        Credential::NotNeeded => None,
-        Credential::Absent | Credential::KeyFileUnusable(_) => {
-            return Produced::problem(
-                "refused: the configured image model's provider has no usable API key.",
-            );
-        }
-    };
-    let url = provider.images_generations_url();
-    let host = bravebot_core::url::host_of(&url).unwrap_or_default();
-    let extra_headers = provider.headers.clone();
-    let auth_header = credential
-        .as_ref()
-        .map(|token| provider.credential_header(token.expose()));
-    let wire_model = wire_model.to_string();
 
     let workspace = tools.workspace;
     let found = match path_argument(
@@ -177,68 +364,25 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
             capture.stamp_of(&workspace.trust_key(&proposed_path)),
         )
     });
-    let intent = Intent::of_a_write(replaces);
     let reach = workspace.reach_of(&proposed_path);
 
-    // Always put to the person, whatever the trust map would have said about the path: the
-    // generated bytes are untrusted and the call spends money at an external service.
-    let request = WriteRequest {
-        written_since_checkout: false,
-        intent,
-        existing: replaces.then(String::new),
-        path: format!("{configured_model} @ {host} -> {proposed_path}"),
-        contents: String::new(),
-        diff: Diff::compute("", ""),
-        untrusted: true,
-        remark: None,
-        protected: write_is_protected(workspace, &proposed_path),
-        credentials: Vec::new(),
-        may_always: false,
-        record: None,
-        may_edit: false,
-    };
-    let mode = tools.permission_mode.get();
-    let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
-    let answered_by = crate::confirm::answered_by(who, || {
-        mode.answers_a_write_unasked(false, request.protected)
-            .then(|| mode.name())
-    });
-    let person_asked = answered_by.is_none();
-    policy.record_answer(answered_by);
-    keep_the_note(policy, "image_generate", answer.approved(), answer.note());
-    if !answer.approved() {
-        policy.refuse_unapproved_write("image_generate");
-        return Produced::problem(format!(
-            "refused: the user did not approve generating an image there. Do not retry the same \
-             request{}",
-            what_next(answer.note().is_some())
-        ));
-    }
-
-    let payload = match serde_json::to_vec(&serde_json::json!({
-        "model": wire_model,
-        "prompt": prompt,
-    })) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return Produced::problem(
-                "error: could not encode the image generation request, so nothing was saved.",
-            );
-        }
+    let person_asked = match confirm_image_generate(
+        policy,
+        tools,
+        confirmer,
+        configured_model,
+        &endpoint.host,
+        &proposed_path,
+        replaces,
+    ) {
+        Ok(asked) => asked,
+        Err(refusal) => return *refusal,
     };
 
-    let mut http = bravebot_net::Request::post(&url, payload)
-        .header("content-type", "application/json")
-        .header("accept", "application/json")
-        .refusing_redirects()
-        .with_client_certificate()
-        .stream_within(IMAGE_GENERATE_WITHIN);
-    if let Some((name, value)) = auth_header {
-        http = http.socket_header(name, value);
-    }
-    for header in &extra_headers {
-        http = http.socket_header(&header.name, header.value.expose());
-    }
+    let http = match build_image_request(&endpoint, &prompt) {
+        Ok(http) => http,
+        Err(problem) => return *problem,
+    };
 
     let generated = match generate_image(
         policy,
@@ -248,83 +392,29 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
         Some(tools.cancel),
     ) {
         Ok(generated) => generated,
-        Err(ImageError::Egress(error)) => return egress_failure(&error),
-        Err(ImageError::TooLarge) => {
-            return Produced::problem(format!(
-                "error: the generated image is larger than the {} bytes allowed, so nothing was \
-                 saved. Do not retry; say that the limit is download.maxBytes in settings.json.",
-                tools.download_cap
-            ));
-        }
-        Err(ImageError::Cancelled) => {
-            return Produced::problem(
-                "error: image generation was cancelled, so nothing was saved.",
-            );
-        }
-        Err(ImageError::Malformed) => {
-            return Produced::problem(
-                "error: the image generation service returned an unusable response, so nothing was \
-                 saved.",
-            );
-        }
-        Err(ImageError::Failed) => {
-            return Produced::problem(
-                "error: receiving the generated image failed part-way, so nothing was saved.",
-            );
-        }
+        Err(error) => return image_error_problem(error, tools.download_cap),
     };
 
-    // The approval is the path's authority, and it is bound to this exact value (WRITE-3).
-    policy.issue_grant("file_write", "path", proposed_path.clone());
-
-    let written_bytes = generated.byte_count;
-    let usage = generated.usage;
-    let image_bytes = generated.bytes;
-    let outcome = workspace.write_streamed_endorsed(
+    write_generated_image(
         policy,
-        &path,
-        image_bytes.label(),
-        Some(crate::workspace::Prepared::new(approved_at, person_asked)),
-        Some(&reach),
-        |file, proof| {
-            let bytes = image_bytes.declassify(proof);
-            file.write_all(&bytes)
+        workspace,
+        &WriteContext {
+            configured_model,
+            host: &endpoint.host,
+            path: &path,
+            shown_path: &shown_path,
+            proposed_path: &proposed_path,
+            replaces,
+            prepared: crate::workspace::Prepared::new(approved_at, person_asked),
+            reach: &reach,
+            prompt_chars: prompt.chars().count(),
         },
-    );
-
-    match outcome {
-        Ok(landed) => {
-            workspace.record_write(Some(&shown_path));
-            policy.record_image_generate(
-                configured_model,
-                &host,
-                usage.total(),
-                prompt.chars().count(),
-            );
-            let verb = if replaces { "replaced" } else { "created" };
-            confirmed(
-                format!(
-                    "{verb} {shown_path} with {written_bytes} bytes generated by \
-                     {configured_model}. It is written and quarantined: you cannot read it, and \
-                     there is nothing further to do for it."
-                ),
-                format!("{written_bytes} bytes, {configured_model}"),
-            )
-            .marked_untrusted(true)
-            .costing(usage)
-            .having_changed_a_file_at(workspace, &landed)
-        }
-        Err(e) => Produced::problem(workspace_failure(
-            policy,
-            "image_generate",
-            "path",
-            &e,
-            &shown_path,
-        )),
-    }
+        generated,
+    )
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 mod tests {
     use super::*;
     use crate::confirm::{
@@ -543,7 +633,7 @@ mod tests {
                         response.body.len(),
                         response.body
                     );
-                    let _ = stream.write_all(reply.as_bytes());
+                    drop(stream.write_all(reply.as_bytes()));
                 }
             });
 
@@ -587,7 +677,7 @@ mod tests {
         config
     }
 
-    fn call_json(name: &str, args: serde_json::Value) -> ToolCall {
+    fn call_json(name: &str, args: &serde_json::Value) -> ToolCall {
         ToolCall {
             id: Some("call_1".to_string()),
             function: ToolCallFunction {
@@ -631,7 +721,7 @@ mod tests {
         sandbox: bravebot_sandbox::SandboxMode,
         download_cap: usize,
         cancel: &Cancel,
-        call: ToolCall,
+        call: &ToolCall,
     ) -> Output {
         let skills = crate::skills::Catalogue::default();
         let mut slots = SlotStore::new();
@@ -691,7 +781,65 @@ mod tests {
             found: Vec::new(),
         };
         let mut reporter = IgnoreReports;
-        dispatch(policy, &mut tools, confirmer, &mut reporter, &call)
+        dispatch(policy, &mut tools, confirmer, &mut reporter, call)
+    }
+
+    struct Harness<'a> {
+        workspace: &'a Workspace,
+        config: &'a Config,
+        egress: &'a bravebot_net::Egress,
+        cancel: &'a Cancel,
+    }
+
+    impl Harness<'_> {
+        fn call<C: Confirmer>(
+            &self,
+            policy: &mut Policy<'_, RecordingSink>,
+            confirmer: &mut C,
+            image_model: Option<&str>,
+            call: &ToolCall,
+        ) -> Output {
+            run_dispatch(
+                policy,
+                self.workspace,
+                self.config,
+                self.egress,
+                confirmer,
+                image_model,
+                None,
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                DOWNLOAD_CAP,
+                self.cancel,
+                call,
+            )
+        }
+
+        fn call_with_cap<C: Confirmer>(
+            &self,
+            policy: &mut Policy<'_, RecordingSink>,
+            confirmer: &mut C,
+            download_cap: usize,
+            cancel: &Cancel,
+            call: &ToolCall,
+        ) -> Output {
+            run_dispatch(
+                policy,
+                self.workspace,
+                self.config,
+                self.egress,
+                confirmer,
+                Some("openai/gpt-image-1"),
+                None,
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                download_cap,
+                cancel,
+                call,
+            )
+        }
     }
 
     #[test]
@@ -776,9 +924,9 @@ mod tests {
                 sandbox,
                 DOWNLOAD_CAP,
                 &cancel,
-                call_json(
+                &call_json(
                     "image_generate",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "path": "out.png",
                         "prompt": "a cat",
                         "why": "test"
@@ -811,130 +959,74 @@ mod tests {
         let egress = bravebot_net::Egress::new();
         let cancel = Cancel::new();
 
-        // Undeclared `model` argument refused.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            Some(&offered),
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "image_generate",
+        let cases = [
+            // Undeclared `model` argument refused.
+            (
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
                 serde_json::json!({
                     "path": "out.png",
                     "prompt": "a cat",
                     "model": "other/model",
                     "why": "test"
                 }),
+                "model",
             ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("model"), "{text}");
-        assert!(confirmer.writes.is_empty());
-
-        // `path_ref` refused with its own message.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            Some(&offered),
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "image_generate",
+            // `path_ref` refused with its own message.
+            (
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
                 serde_json::json!({
                     "path": "out.png",
                     "path_ref": "ref:1",
                     "prompt": "a cat",
                     "why": "test"
                 }),
+                "image_generate takes 'path' and no reference",
             ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(
-            text.contains("image_generate takes 'path' and no reference"),
-            "{text}"
-        );
-        assert!(confirmer.writes.is_empty());
+            // Plan mode refused before asking.
+            (
+                crate::PermissionMode::Plan,
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
+                "plan mode",
+            ),
+            // Read-only sandbox refused before asking.
+            (
+                crate::PermissionMode::default(),
+                true,
+                bravebot_sandbox::SandboxMode::ReadOnly,
+                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
+                "read-only",
+            ),
+        ];
 
-        // Plan mode refused before asking.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            Some(&offered),
-            crate::PermissionMode::Plan,
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({
-                    "path": "out.png",
-                    "prompt": "a cat",
-                    "why": "test"
-                }),
-            ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("plan mode"), "{text}");
-        assert!(confirmer.writes.is_empty());
-
-        // Read-only sandbox refused before asking.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            Some(&offered),
-            crate::PermissionMode::default(),
-            true,
-            bravebot_sandbox::SandboxMode::ReadOnly,
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({
-                    "path": "out.png",
-                    "prompt": "a cat",
-                    "why": "test"
-                }),
-            ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("read-only"), "{text}");
-        assert!(confirmer.writes.is_empty());
+        for (mode, confine, sandbox, args, expected) in cases {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut confirmer = RecordingConfirmer::approving();
+            let out = run_dispatch(
+                &mut policy,
+                &workspace,
+                &config,
+                &egress,
+                &mut confirmer,
+                Some("openai/gpt-image-1"),
+                Some(&offered),
+                mode,
+                confine,
+                sandbox,
+                DOWNLOAD_CAP,
+                &cancel,
+                &call_json("image_generate", &args),
+            );
+            let text = text_of(&mut policy, &out);
+            assert!(text.contains(expected), "{text}");
+            assert!(confirmer.writes.is_empty());
+        }
     }
 
     #[test]
@@ -962,9 +1054,9 @@ mod tests {
             bravebot_sandbox::SandboxMode::default(),
             DOWNLOAD_CAP,
             &cancel,
-            call_json(
+            &call_json(
                 "image_generate",
-                serde_json::json!({
+                &serde_json::json!({
                     "path": "out.png",
                     "prompt": "secret-project-apollo diagram",
                     "why": "test"
@@ -1052,9 +1144,9 @@ mod tests {
                 bravebot_sandbox::SandboxMode::default(),
                 DOWNLOAD_CAP,
                 &cancel,
-                call_json(
+                &call_json(
                     "image_generate",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "path": "out.png",
                         "prompt": "a cat",
                         "why": "test"
@@ -1097,9 +1189,9 @@ mod tests {
             bravebot_sandbox::SandboxMode::default(),
             DOWNLOAD_CAP,
             &cancel,
-            call_json(
+            &call_json(
                 "image_generate",
-                serde_json::json!({
+                &serde_json::json!({
                     "path": "../escape.png",
                     "prompt": "a cat",
                     "why": "test"
@@ -1128,9 +1220,9 @@ mod tests {
             bravebot_sandbox::SandboxMode::default(),
             DOWNLOAD_CAP,
             &cancel,
-            call_json(
+            &call_json(
                 "image_generate",
-                serde_json::json!({
+                &serde_json::json!({
                     "path": "existing.png",
                     "prompt": "a cat",
                     "why": "test"
@@ -1168,10 +1260,7 @@ mod tests {
                 "b64_json": b64,
                 "revised_prompt": "SECRET_REVISED_PROMPT_NEVER_SHOWN"
             }],
-            "usage": {
-                "input_tokens": 12,
-                "output_tokens": 34
-            }
+            "usage": { "input_tokens": 12, "output_tokens": 34 }
         })
         .to_string();
         let server = StubServer::start(vec![StubResponse { status: 200, body }]);
@@ -1180,31 +1269,29 @@ mod tests {
         let config = config_with_openai_stub(&server.base_url, Some("secret-bearer-token"));
         let egress = bravebot_net::Egress::new();
         let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
 
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink);
         let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({
+                "path": "art/cat.png",
+                "prompt": "a watercolor cat",
+                "why": "test"
+            }),
+        );
+        let out = harness.call(
             &mut policy,
-            &workspace,
-            &config,
-            &egress,
             &mut confirmer,
             Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({
-                    "path": "art/cat.png",
-                    "prompt": "a watercolor cat",
-                    "why": "test"
-                }),
-            ),
+            &call,
         );
         let text = text_of(&mut policy, &out);
         assert!(text.contains("art/cat.png"), "{text}");
@@ -1244,26 +1331,15 @@ mod tests {
         assert_eq!(entries, vec!["cat.png"]);
 
         // Verify the trust map recorded the file as untrusted so a later `read_file` quarantines it.
-        let read_out = run_dispatch(
+        let read_call = call_json(
+            "read_file",
+            &serde_json::json!({ "path": "art/cat.png", "why": "check quarantine" }),
+        );
+        let read_out = harness.call(
             &mut policy,
-            &workspace,
-            &config,
-            &egress,
             &mut confirmer,
             Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            DOWNLOAD_CAP,
-            &cancel,
-            call_json(
-                "read_file",
-                serde_json::json!({
-                    "path": "art/cat.png",
-                    "why": "check quarantine"
-                }),
-            ),
+            &read_call,
         );
         let read_text = text_of(&mut policy, &read_out);
         assert!(
@@ -1311,113 +1387,42 @@ mod tests {
         let config = config_with_openai_stub(&server.base_url, Some("k"));
         let egress = bravebot_net::Egress::new();
         let cancel = Cancel::new();
-
-        // 1. HTTP 500 hides upstream prose.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            128,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
-            ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("HTTP 500"), "{text}");
-        assert!(!text.contains("SENSITIVE_UPSTREAM_ERROR_PROSE"), "{text}");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
-
-        // 2. Malformed response (missing b64_json) leaves destination untouched and no staging file.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            128,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
-            ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("unusable response"), "{text}");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
-
-        // 3. Oversized decoded image (256 > cap 128) leaves destination untouched.
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            128,
-            &cancel,
-            call_json(
-                "image_generate",
-                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
-            ),
-        );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("larger than the 128 bytes"), "{text}");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
-
-        // 4. Pre-cancelled token leaves destination untouched.
         let stopped = Cancel::new();
         stopped.cancel();
-        let mut sink = RecordingSink::new();
-        let mut policy = open_policy(&mut sink);
-        let mut confirmer = RecordingConfirmer::approving();
-        let out = run_dispatch(
-            &mut policy,
-            &workspace,
-            &config,
-            &egress,
-            &mut confirmer,
-            Some("openai/gpt-image-1"),
-            None,
-            crate::PermissionMode::default(),
-            false,
-            bravebot_sandbox::SandboxMode::default(),
-            128,
-            &stopped,
-            call_json(
-                "image_generate",
-                serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
-            ),
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
         );
-        let text = text_of(&mut policy, &out);
-        assert!(text.contains("cancelled"), "{text}");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
+
+        let cases: [(&Cancel, &str, Option<&str>); 4] = [
+            // 1. HTTP 500 hides upstream prose.
+            (&cancel, "HTTP 500", Some("SENSITIVE_UPSTREAM_ERROR_PROSE")),
+            // 2. Malformed response (missing b64_json) leaves destination untouched.
+            (&cancel, "unusable response", None),
+            // 3. Oversized decoded image (256 > cap 128) leaves destination untouched.
+            (&cancel, "larger than the 128 bytes", None),
+            // 4. Pre-cancelled token leaves destination untouched.
+            (&stopped, "cancelled", None),
+        ];
+
+        for (token, expected, forbidden) in cases {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut confirmer = RecordingConfirmer::approving();
+            let out = harness.call_with_cap(&mut policy, &mut confirmer, 128, token, &call);
+            let text = text_of(&mut policy, &out);
+            assert!(text.contains(expected), "{text}");
+            if let Some(secret) = forbidden {
+                assert!(!text.contains(secret), "{text}");
+            }
+            assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
+        }
 
         // Verify no leftover staging files in workspace root.
         let entries: Vec<_> = std::fs::read_dir(dir.path())

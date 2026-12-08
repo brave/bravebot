@@ -398,24 +398,8 @@ fn carry_out_while_working(
             None,
             false,
         ),
-        Action::SessionsScreen(crate::sessions_screen::Effect::Rename { task, name })
-            if task.current =>
-        {
-            session.answer_while_working(|session| {
-                rename_session(session, beside.stored, &name);
-            });
-            sessions_screen::read_sessions_screen(session, Instant::now());
-        }
-        // The question answered, so the turn is stopped as its stop key stops it, and what was
-        // asked waits for the turn to end (SCREEN-15).
-        Action::SessionsScreen(crate::sessions_screen::Effect::StopTurnThen(then)) => {
-            session.hold_for_the_end_of_the_turn(*then);
-            keys::stop_what_is_running(session, cancel);
-        }
-        // Opening, copying and beginning a session end this one, so the question is put before the
-        // turn is touched (SCREEN-15).
         Action::SessionsScreen(effect) => {
-            sessions_screen::ask_to_stop_the_turn(session, beside.root, effect)
+            carry_out_sessions_screen_while_working(session, cancel, beside, effect);
         }
         Action::ChooseTheme => open_theme_picker(session),
         Action::Aside(question, pasted, attached) => session.answer_while_working(|session| {
@@ -426,6 +410,31 @@ fn carry_out_while_working(
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None
+}
+
+fn carry_out_sessions_screen_while_working(
+    session: &mut Session,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+    effect: crate::sessions_screen::Effect,
+) {
+    match effect {
+        crate::sessions_screen::Effect::Rename { task, name } if task.current => {
+            session.answer_while_working(|session| {
+                rename_session(session, beside.stored, &name);
+            });
+            sessions_screen::read_sessions_screen(session, Instant::now());
+        }
+        // The question answered, so the turn is stopped as its stop key stops it, and what was
+        // asked waits for the turn to end (SCREEN-15).
+        crate::sessions_screen::Effect::StopTurnThen(then) => {
+            session.hold_for_the_end_of_the_turn(*then);
+            keys::stop_what_is_running(session, cancel);
+        }
+        // Opening, copying and beginning a session end this one, so the question is put before the
+        // turn is touched (SCREEN-15).
+        effect => sessions_screen::ask_to_stop_the_turn(session, beside.root, effect),
+    }
 }
 
 /// Carry out the row a picker was left on, if it was left on one.
@@ -455,7 +464,7 @@ fn carry_out_pick(session: &mut Session, config: &mut Config, picked: crate::pic
     use crate::picking::Picked;
     match picked {
         Picked::Model(model, scope) => model_picked(session, config, model, scope),
-        Picked::ImageModel(model, scope) => image_model_picked(session, config, model, scope),
+        Picked::ImageModel(model, scope) => image_model_picked(session, config, &model, scope),
         Picked::Theme(theme) => theme_picked(session, &theme.name),
         Picked::Effort(row, scope) => effort_picked(session, row.0, scope),
         Picked::Editing(row) => config_picked(session, row),
