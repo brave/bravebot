@@ -7971,6 +7971,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_what_it_reads_under_home`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_row_held_where_the_account_can_write_is_inside_a_root`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names`
+`verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
 `verified-by: bravebot_bedrock::credentials::a_pager_the_cli_runs_for_its_help_is_kept_only_when_it_is_an_installed_program`
 `verified-by: bravebot_bedrock::credentials::a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_configuration_from`

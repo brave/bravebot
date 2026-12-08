@@ -3450,6 +3450,56 @@ mod tests {
         }
     }
 
+    /// SANDBOX-30, PATH-003. A row is inside the root `ASDF_DATA_DIR` or `PYENV_ROOT` names only
+    /// where its path has the bytes of the root's name. The regression it rejects: comparing them
+    /// as text (`to_string_lossy`), which reads the root `asdf-\xff` and the root `asdf-\u{FFFD}`
+    /// as one, so a row below one removes `HOME` for a shim of the other. Both roots exist, since
+    /// the checked start keeps only a root that exists and `HOME` is judged against a root it
+    /// keeps, so the test needs a file system that holds the name and is Linux-only. The controls
+    /// are `HOME` before a row is recorded, and the lookalike root once a row is below it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form() {
+        use std::os::unix::ffi::OsStrExt;
+        let (session, _safe, _planted, _genuine) = planted_and_genuine("t1x");
+        let home = scratch_dir("programs-selectors-t1x-home");
+
+        for variable in ["ASDF_DATA_DIR", "PYENV_ROOT"] {
+            let parent = scratch_dir(&format!("programs-selectors-t1x-{variable}"));
+            let not_text = parent.join(OsStr::from_bytes(b"asdf-\xff"));
+            let lookalike = parent.join("asdf-\u{FFFD}");
+            let row = |root: &Path| root.join("installs").join("python");
+            std::fs::create_dir_all(row(&not_text)).unwrap();
+            std::fs::create_dir_all(row(&lookalike)).unwrap();
+            let checked_home = |root: &Path| {
+                let shim = root.join("shims").join("git");
+                let extra = [(variable, root)];
+                home_removed(CodeSelectors::Checked(&[]), &shim, &home, &extra, &session)
+            };
+
+            assert!(
+                !checked_home(&not_text) && !checked_home(&lookalike),
+                "{variable}: HOME removed before a row was recorded"
+            );
+            keep_out(&row(&not_text));
+            assert!(
+                checked_home(&not_text),
+                "{variable}: HOME reached a row below the root of that name"
+            );
+            assert!(
+                !checked_home(&lookalike),
+                "{variable}: a row below `asdf-\\xff` removed HOME for `asdf-\\u{{FFFD}}`"
+            );
+            keep_out(&row(&lookalike));
+            assert!(
+                checked_home(&lookalike),
+                "{variable}: HOME reached a row below the lookalike root"
+            );
+        }
+    }
+
     /// SANDBOX-30. The regression it rejects: judging `HOME` for every checked start, which takes
     /// it from gcloud, `ssh` and `git`, which need it, or for a program in a directory named
     /// `shims` that is not a version manager's. The same `HOME` a stage may write is kept for a
