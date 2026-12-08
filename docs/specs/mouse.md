@@ -1009,9 +1009,13 @@ single click, so a drag is a selection, and a click over the scroller or a histo
 nothing.
 
 **The keyboard.** `/panel task <n>` (with `n` counted from 1) opens and closes the full words of a
-finished task in the current plan, both at rest and while a turn runs. Tab after `/panel task `
-completes `n` from the numbers of the finished tasks, so a person does not count the rows the panel
-shortened. Where there is no plan, `n`
+finished task in the current plan, both at rest and while a turn runs. Where the panel is closed
+and the terminal has room for it, opening a task's words also opens the panel, and where the panel
+is open or the terminal is too narrow for it the panel is left as it is. Where the Plan section is
+turned off in `/sidebar` the command leaves the task closed and the choice alone, and says so. Tab
+after `/panel task ` gives the first finished task's number, a start of one is carried to the
+number it fits, and Tab on a finished number steps to the next finished one and wraps, so a person
+chooses among several without counting rows. Where there is no plan, `n`
 is out of range, or the task is not finished, it leaves a note and changes nothing. Once the turn
 that wrote the plan has ended, the transcript also holds the words of a task whole under it, which
 the keys that move the view and the scroller's search reach ([SCROLL-3](scroller.md#SCROLL-3)).
@@ -1024,6 +1028,9 @@ the keys that move the view and the scroller's search reach ([SCROLL-3](scroller
 `verified-by: bravebot_tui::panel::a_drag_on_a_mark_or_a_click_on_it_over_the_scroller_leaves_the_task_closed`
 `verified-by: bravebot_tui::panel::a_double_click_on_a_mark_opens_the_words_once`
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_opens_a_closed_panel_when_there_is_room`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_leaves_the_panel_closed_on_a_narrow_terminal`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_says_so_when_the_plan_section_is_turned_off`
 `verified-by: bravebot_tui::command_table::tab_completes_the_numbers_of_finished_tasks_after_panel_task`
 `verified-by: bravebot_tui::state::tests::tab_after_panel_task_completes_the_number_of_the_one_finished_task`
 

@@ -1057,23 +1057,38 @@ fn complete_exact_word(command: &str, after: &str, words: &[&str]) -> Option<Str
 
 /// The line `/panel task ` plus the start of a task number becomes, with `finished` the one-based
 /// numbers of the finished tasks of the plan (the only ones the command opens), or `None` where
-/// Tab has nothing to add. With nothing typed yet, a single finished task is completed to its
-/// number. The numbers come from the plan's statuses and no task's words are read.
+/// Tab has nothing to add. With nothing typed, Tab gives the first finished number. A start that
+/// fits several numbers is carried as far as they agree, or, where they agree on nothing more, to
+/// the first of them. Pressed on a number that is itself finished, Tab gives the next finished
+/// number and wraps after the last, so a person steps through the choices without counting rows.
+/// The numbers come from the plan's statuses and no task's words are read.
 pub(crate) fn complete_panel_task(line: &str, finished: &[usize]) -> Option<String> {
     let after = line
         .trim_start()
         .strip_prefix(PANEL_COMMAND)?
         .strip_prefix(" task")?;
+    let typed = after.strip_prefix(' ')?;
+    if typed.contains(char::is_whitespace) {
+        return None;
+    }
+    let command = format!("{PANEL_COMMAND} task");
+    if let Some(at) = typed
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| finished.iter().position(|&held| held == number))
+        .filter(|_| !typed.starts_with('0'))
+    {
+        let next = finished[(at + 1) % finished.len()];
+        return (finished.len() > 1).then(|| format!("{command} {next}"));
+    }
     let numbers: Vec<String> = finished.iter().map(ToString::to_string).collect();
     let words: Vec<&str> = numbers.iter().map(String::as_str).collect();
-    let command = format!("{PANEL_COMMAND} task");
-    match after.strip_prefix(' ') {
-        Some("") => match words.as_slice() {
-            [only] => Some(format!("{command} {only}")),
-            _ => None,
-        },
-        _ => complete_exact_word(&command, after, &words),
-    }
+    complete_exact_word(&command, after, &words).or_else(|| {
+        words
+            .iter()
+            .find(|word| word.starts_with(typed))
+            .map(|word| format!("{command} {word}"))
+    })
 }
 
 fn complete(
@@ -2020,7 +2035,9 @@ mod tests {
     }
 
     /// Tab after `/panel task ` offers only the numbers of finished tasks, the ones the command
-    /// opens. Rejects offering an unfinished task's number, and completing a number the plan lacks.
+    /// opens, and steps through them where several are finished. Rejects offering an unfinished
+    /// task's number, completing a number the plan lacks, and doing nothing where more than one
+    /// finished task fits.
     #[test]
     fn tab_completes_the_numbers_of_finished_tasks_after_panel_task() {
         assert_eq!(
@@ -2030,19 +2047,35 @@ mod tests {
         );
         assert_eq!(
             complete_panel_task("/panel task ", &[1, 3]),
-            None,
-            "two fit, and they agree on nothing"
+            Some("/panel task 1".to_string()),
+            "several start at the first"
         );
         assert_eq!(
-            complete_panel_task("/panel task 1", &[1, 10, 11]),
+            complete_panel_task("/panel task 1", &[1, 3]),
+            Some("/panel task 3".to_string()),
+            "Tab on a finished number gives the next"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 3", &[1, 3]),
+            Some("/panel task 1".to_string()),
+            "and wraps after the last"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 2", &[2]),
             None,
-            "10 and 11 agree on `1`, which is typed"
+            "the only finished number is already there"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[10, 11]),
+            Some("/panel task 10".to_string()),
+            "10 and 11 agree on `1`, which is typed, so the first is given"
         );
         assert_eq!(
             complete_panel_task("/panel task 1", &[10]),
             Some("/panel task 10".to_string())
         );
         assert_eq!(complete_panel_task("/panel task 4", &[1, 2]), None);
+        assert_eq!(complete_panel_task("/panel task 01", &[1]), None);
         assert_eq!(complete_panel_task("/panel width 4", &[4]), None);
         assert_eq!(complete_panel_task("/panel task ", &[]), None);
     }

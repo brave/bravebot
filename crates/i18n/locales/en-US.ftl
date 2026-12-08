@@ -3940,6 +3940,8 @@ panel-task-out-of-range = { $count ->
     }
 # Left in the transcript when /panel task <n> names a task that is not finished.
 panel-task-not-done = Task { $number } is not finished, so it has no folded detail to open.
+# Left in the transcript when /panel task <n> is run while the Plan section is turned off in /sidebar.
+panel-task-plan-hidden = The Plan section is turned off in /sidebar, so there is nothing to open.
 # Left in the transcript by the first /caffeinate, which turns nothing on.
 caffeinate-explained =
     /caffeinate keeps the computer from going to sleep while a turn runs or a loop waits for its

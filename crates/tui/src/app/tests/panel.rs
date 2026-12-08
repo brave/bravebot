@@ -1234,4 +1234,63 @@ fn the_panel_task_command_opens_a_closed_panel_when_there_is_room() {
     dispatch_command(&mut wide, commanded("/panel task 1"));
     assert!(wide.panel_open(), "/panel task 1 did not open the panel");
     assert!(wide.plan_detail_open(0));
+
+    // Already open: the command leaves the panel open and does not toggle it shut.
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(!wide.plan_detail_open(0));
+    assert!(wide.panel_open(), "closing the words closed the panel");
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(wide.plan_detail_open(0));
+    assert!(wide.panel_open(), "/panel task closed an open panel");
+}
+
+/// MOUSE-32. A terminal narrower than the panel needs is left without it, and the words are
+/// still opened for the transcript.
+#[test]
+fn the_panel_task_command_leaves_the_panel_closed_on_a_narrow_terminal() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut narrow = Session::new("none");
+    narrow.note_layout(crate::state::Laid {
+        columns: crate::panel::NARROWEST - 1,
+        ..crate::state::Laid::default()
+    });
+    narrow.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    dispatch_command(&mut narrow, commanded("/panel task 1"));
+    assert!(narrow.plan_detail_open(0));
+    assert!(
+        !narrow.panel_open(),
+        "/panel task opened the panel on a terminal too narrow for it"
+    );
+}
+
+/// MOUSE-32. With the Plan section turned off in `/sidebar` the command leaves the task closed,
+/// the panel as it was and the saved choice alone, and says why.
+#[test]
+fn the_panel_task_command_says_so_when_the_plan_section_is_turned_off() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = Session::new("none");
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    let hidden = crate::panel::Sections::default().toggled(crate::panel::Section::Plan);
+    session.set_panel_sections(hidden);
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(!session.plan_detail_open(0), "the task was opened unseen");
+    assert!(!session.panel_open(), "the panel was opened for nothing");
+    assert_eq!(session.panel_sections(), hidden, "the choice was changed");
+    assert!(
+        last_note(&session).contains(t!(panel_task_plan_hidden)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
 }

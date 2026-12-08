@@ -928,7 +928,7 @@ Subcommands:
 
 - `/panel width <cols>` sets the panel width in columns, clamped to the allowed bounds for the terminal, and saves it for future sessions.
 - `/panel width reset` restores the default panel width and saves it.
-- `/panel task <n>` (with `n` counted from 1) expands or folds the full words of finished task `n` in the current plan, and opens the panel when it is closed and the terminal has room. Tab after `/panel task ` completes `n` from the numbers of the finished tasks.
+- `/panel task <n>` (with `n` counted from 1) expands or folds the full words of finished task `n` in the current plan, and opens the panel when it is closed and the terminal has room. Tab after `/panel task ` completes `n` from the numbers of the finished tasks, and pressed again on a finished number steps to the next one.
 
 All forms work both at rest and while a turn runs.
 

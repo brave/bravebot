@@ -983,6 +983,10 @@ fn handle_panel_command(session: &mut Session, argument: &str) {
                     ));
                 } else if plan[number - 1].status != bravebot_core::todo::Status::Done {
                     session.note(t!(panel_task_not_done, number = number));
+                } else if !session.panel_sections().shows(crate::panel::Section::Plan) {
+                    // The panel draws no Plan section, so there are no words to show, and the
+                    // saved sidebar choice is the person's to change with `/sidebar`.
+                    session.note(t!(panel_task_plan_hidden));
                 } else {
                     let index = number - 1;
                     session.toggle_plan_detail(index);
