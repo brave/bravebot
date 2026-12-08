@@ -414,21 +414,20 @@ fn section(body: &mut Vec<Line<'static>>, title: String, rows: Vec<Line<'static>
 }
 
 /// Whether a frame `columns` by `lines` draws the row of task `task` of the plan in the panel, from
-/// the layout [`draw`] uses, so the answer is what the next frame shows. A panel in the files or
-/// peek state draws no plan, and is left to the frame that follows its end, so it answers `true`.
+/// the layout of the ordinary state [`draw`] uses, so the answer is what the next frame shows once
+/// the files or peek state, if one is open, has ended.
 pub fn draws_task(session: &Session, columns: u16, lines: u16, task: usize) -> bool {
-    if session.peek_state().is_some() || session.files_state().is_some() {
-        return true;
+    // The panel takes every row above the hint line. A files or peek state laid over the panel is
+    // asked about the ordinary state it returns to, since that is what a command queued behind it
+    // leaves the person looking at.
+    let height = usize::from(lines.saturating_sub(1));
+    if height == 0 {
+        return false;
     }
-    // The panel takes every row above the hint line.
-    laid_out(
-        session,
-        session.panel_columns(columns),
-        lines.saturating_sub(1),
-    )
-    .3
-    .iter()
-    .any(|place| place.target == Target::Task(task))
+    ordinary_laid_out(session, session.ordinary_panel_columns(columns), height)
+        .3
+        .iter()
+        .any(|place| place.target == Target::Task(task))
 }
 
 /// The panel's rows, `height` of them, the last naming the key that hides it.
@@ -695,6 +694,12 @@ fn laid_out(session: &Session, width: u16, height: u16) -> Body {
         );
         return (rows, Vec::new(), Vec::new(), targets);
     }
+    ordinary_laid_out(session, width, height)
+}
+
+/// The rows of the ordinary state of the panel, which the files and peek states are drawn over and
+/// which comes back when they end.
+fn ordinary_laid_out(session: &Session, width: u16, height: usize) -> Body {
     let text = text_width(width);
     let shown = session.panel_sections();
     let refs_room = if wants_references(session) {

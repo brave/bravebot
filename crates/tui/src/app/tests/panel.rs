@@ -1352,6 +1352,29 @@ fn the_panel_task_command_refuses_a_finished_task_the_plan_section_has_no_room_t
     );
 }
 
+/// MOUSE-32. A `/panel task <n>` carried out while the files state is open over the panel, as a
+/// command queued behind `/diff` is, is judged by the ordinary Plan layout the panel returns to, so a
+/// finished task that layout leaves out is left closed and the note says why. The regression it
+/// rejects is a check that treats an open files state as having room, which leaves the task open and
+/// unseen once the state ends.
+#[test]
+fn the_panel_task_command_refuses_a_task_the_plan_has_no_room_for_while_the_files_state_is_open() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = super::popups::in_the_files_state();
+    let mut items = vec![Item::new("Finished task with words", Status::Done)];
+    items.extend((0..60).map(|n| Item::new(format!("Outstanding task {n}"), Status::Pending)));
+    session.set_todos(bravebot_core::todo::rows(&List::new(items)));
+    assert!(session.files_open());
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(!session.plan_detail_open(0), "the task was opened unseen");
+    assert!(
+        last_note(&session).contains(&t!(panel_task_no_room, number = 1)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+}
+
 /// MOUSE-32. With the Plan section turned off in `/sidebar` the command leaves the task closed,
 /// the panel as it was and the saved choice alone, and says why.
 #[test]

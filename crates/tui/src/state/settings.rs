@@ -892,6 +892,12 @@ impl Session {
         if self.files.is_some() || self.peek.is_some() {
             return crate::files_mode::columns(columns);
         }
+        self.ordinary_panel_columns(columns)
+    }
+
+    /// The columns the ordinary state of the info panel takes on a frame `columns` wide, whether or not
+    /// the files or peek state is open over it: the state the panel returns to when that one ends.
+    pub fn ordinary_panel_columns(&self, columns: u16) -> u16 {
         crate::panel::clamped(self.panel_width, columns)
     }
 

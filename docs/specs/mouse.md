@@ -1025,7 +1025,8 @@ chooses among several without counting rows. Where there is no plan, `n`
 is out of range, or the task is not finished, it leaves a note and changes nothing. Where the
 terminal is wide enough for the panel and the tasks still to do fill the rows the Plan section has,
 so that the panel would not draw the finished task, the command leaves the task closed and says
-the panel has no room for it. Once the turn
+the panel has no room for it, including where the files state is open over the panel, since the
+ordinary panel is what comes back when it ends. Once the turn
 that wrote the plan has ended, the transcript also holds the words of a task whole under it, which
 the keys that move the view and the scroller's search reach ([SCROLL-3](scroller.md#SCROLL-3)).
 
@@ -1041,6 +1042,7 @@ the keys that move the view and the scroller's search reach ([SCROLL-3](scroller
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_leaves_the_panel_closed_on_a_narrow_terminal`
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_says_so_when_the_plan_section_is_turned_off`
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_refuses_a_finished_task_the_plan_section_has_no_room_to_draw`
+`verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_refuses_a_task_the_plan_has_no_room_for_while_the_files_state_is_open`
 `verified-by: bravebot_tui::command_table::tab_completes_the_numbers_of_finished_tasks_after_panel_task`
 `verified-by: bravebot_tui::state::tests::tab_after_panel_task_completes_the_number_of_the_one_finished_task`
 `verified-by: bravebot_tui::app::tests::panel::tab_after_panel_task_steps_through_the_finished_tasks_and_wraps`
