@@ -2138,12 +2138,17 @@ mod scroller {
         );
 
         session.type_char('x');
-        let ((drawn, _), typed) = counted::during(|| frame_of(&session, 90, 24));
+        let ((drawn, laid), typed) = counted::during(|| frame_of(&session, 90, 24));
         assert!(drawn.contains("and a reply still arriving"));
         assert!(
             typed.asked <= 4,
             "a keystroke measured {} lines of the transcript",
             typed.asked
+        );
+        assert!(
+            laid.line_starts.is_empty(),
+            "a keystroke with no selection recorded {} line starts, one for each line of the transcript",
+            laid.line_starts.len()
         );
     }
 

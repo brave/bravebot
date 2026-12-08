@@ -1405,16 +1405,21 @@ fn draw_measured(
             .zip(starts.windows(2).map(|pair| pair[1] - pair[0]))
             .chain(tail.iter().map(|(line, rows)| (line, *rows))),
     );
-    let mut line_starts = Vec::with_capacity(starts.len() + tail.len());
-    line_starts.extend(
-        starts
-            .iter()
-            .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
-    );
-    let mut tail_at = *starts.last().unwrap_or(&0);
-    for (_, rows) in &tail {
-        tail_at += rows;
-        line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
+    // Only a selection that scrolls with the transcript reads these (MOUSE-6), so a frame with none
+    // copies nothing and a keystroke costs no more as the transcript grows (INPUT-45).
+    let mut line_starts = Vec::new();
+    if session.selection.is_some_and(|held| held.scrolls()) {
+        line_starts.reserve(starts.len() + tail.len());
+        line_starts.extend(
+            starts
+                .iter()
+                .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
+        );
+        let mut tail_at = *starts.last().unwrap_or(&0);
+        for (_, rows) in &tail {
+            tail_at += rows;
+            line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
+        }
     }
     let mut laid = Laid {
         width,
