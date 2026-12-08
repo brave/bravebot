@@ -103,6 +103,9 @@ pub struct Picker {
     page: Cell<usize>,
     /// How long the pick lasts, which Enter takes along with the row.
     scope: Scope,
+    /// Whether the picker is selecting the image-generation model (`/image-model`) rather than
+    /// the main conversation model (`/model`).
+    image: bool,
 }
 
 impl Picker {
@@ -119,6 +122,7 @@ impl Picker {
             folded: Vec::new(),
             page: Cell::new(0),
             scope: Scope::EverySession,
+            image: false,
         };
         picker.select_current();
         picker
@@ -127,6 +131,12 @@ impl Picker {
     /// Open in `scope`, which Tab changes while the picker is open.
     pub fn starting_in(mut self, scope: Scope) -> Self {
         self.scope = scope;
+        self
+    }
+
+    /// Label the panel for `/image-model` rather than `/model`.
+    pub fn for_image_models(mut self) -> Self {
+        self.image = true;
         self
     }
 
@@ -775,7 +785,7 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme::brand_primary()))
         .title(Span::styled(
-            format!(" {} ", heading(picker.scope)),
+            format!(" {} ", heading(picker)),
             Style::default()
                 .fg(theme::brand_primary())
                 .add_modifier(Modifier::BOLD),
@@ -831,10 +841,12 @@ pub fn draw(frame: &mut Frame, picker: &Picker) {
 }
 
 /// The panel's title, which names how long a pick lasts.
-fn heading(scope: Scope) -> String {
-    match scope {
-        Scope::EverySession => t!(model_picker_heading_every_session),
-        Scope::ThisSession => t!(model_picker_heading_this_session),
+fn heading(picker: &Picker) -> String {
+    match (picker.image, picker.scope) {
+        (true, Scope::EverySession) => t!(image_model_picker_heading_every_session),
+        (true, Scope::ThisSession) => t!(image_model_picker_heading_this_session),
+        (false, Scope::EverySession) => t!(model_picker_heading_every_session),
+        (false, Scope::ThisSession) => t!(model_picker_heading_this_session),
     }
     .to_string()
 }

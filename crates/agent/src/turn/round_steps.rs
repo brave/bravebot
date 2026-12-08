@@ -2295,6 +2295,7 @@ pub(super) fn tools_for_a_call<'a>(
         task,
         cancel,
         advisor,
+        image_model,
         ..
     } = inputs;
     tools::Tools {
@@ -2336,6 +2337,7 @@ pub(super) fn tools_for_a_call<'a>(
             context: messages,
             asked: &mut state.advice_asked,
         }),
+        image_model,
         // Only a session the person has typed to, and never a delegate: its task is a sentence the
         // driver composed, so there is nothing of the person's for the classifier to read (AUTO-3).
         classifying: (task.delegate.is_none()

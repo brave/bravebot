@@ -1771,6 +1771,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "fetch_url" => t!(verb_fetch_url),
         "web_search" => t!(verb_web_search),
         "download_url" => t!(verb_download_url),
+        "image_generate" => t!(verb_image_generate),
         "job_output" => t!(verb_job_output),
         // Named for what it is rather than for what it does, exactly as a processor is: a person
         // watching a line go by should be able to see that the work moved somewhere else.
@@ -2261,6 +2262,7 @@ mod tests {
         .chain({
             let mut added = Vec::new();
             crate::tools::offer_advisor(&mut added);
+            crate::tools::offer_image_generate(&mut added);
             crate::tools::offer_message_session(&mut added);
             crate::tools::offer_remember(&mut added);
             crate::tools::offer_propose_rule(&mut added);

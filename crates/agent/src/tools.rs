@@ -44,10 +44,12 @@ use serde_json::{Value, json};
 use crate::lsp::LanguageServers;
 use crate::workspace::{Listing, Page, Paging, Workspace};
 
+mod image_generate;
 mod link;
 mod message;
 mod recall;
 mod web_search;
+use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
 use web_search::web_search;
@@ -58,10 +60,10 @@ use offered::checkouts_share_refs;
 use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
-    for_planner, offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule,
-    offer_recall, offer_remember, offer_set_link, offer_tool_loader, offer_web_search,
-    state_confinement, state_read_output_answer, state_vet_content_answer, state_watching_route,
-    state_what_is_beside, state_what_is_held, state_withheld_variables,
+    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
+    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_tool_loader,
+    offer_web_search, state_confinement, state_read_output_answer, state_vet_content_answer,
+    state_watching_route, state_what_is_beside, state_what_is_held, state_withheld_variables,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -637,6 +639,9 @@ pub struct Tools<'a> {
     /// this turn was not offered is answered the way any other unknown name is rather than
     /// quietly working.
     pub advising: Option<crate::advisor::Advising<'a>>,
+    /// The configured image model for `image_generate`, or `None` when no image model is
+    /// configured (or on a delegate's turn).
+    pub image_model: Option<&'a str>,
     /// What the auto mode's classifier is given of the session, or `None` where it is not to be
     /// consulted: another mode, a delegate, or a session the person has typed nothing to (AUTO-3).
     ///
@@ -2493,7 +2498,7 @@ pub(crate) fn keeps_links(keeps: bool) -> bool {
 pub(crate) fn writes_a_file(name: &str) -> bool {
     matches!(
         strip_namespace(name),
-        "write_file" | "edit_file" | "apply_checkout" | "download_url"
+        "write_file" | "edit_file" | "apply_checkout" | "download_url" | "image_generate"
     )
 }
 
@@ -2563,7 +2568,9 @@ pub(crate) fn strip_namespace(name: &str) -> &str {
 /// new. `None` for a tool with no single argument naming a target.
 fn target_key(tool: &str) -> Option<&'static str> {
     match tool {
-        "read_file" | "write_file" | "edit_file" | "download_url" => Some("path"),
+        "read_file" | "write_file" | "edit_file" | "download_url" | "image_generate" => {
+            Some("path")
+        }
         "apply_checkout" => Some("checkout"),
         "list_files" => Some("directory"),
         "search" => Some("pattern"),
@@ -3314,6 +3321,7 @@ pub(crate) fn read_ahead<S: Sink>(
 const READ_THOUGH_UNDECLARED: &[(&str, &str)] = &[
     ("watch_file", "path_ref"),
     ("download_url", "path_ref"),
+    ("image_generate", "path_ref"),
     ("fetch_url", "read"),
     ("web_search", "read"),
     ("spawn_processor", "read"),
@@ -3630,6 +3638,12 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // Refused before the tool is reached, so nothing runs and nobody is asked about a call
         // that would have done something other than what the planner meant.
         _ if undeclared.is_some() => Produced::problem(undeclared.clone().unwrap_or_default()),
+        // Offered only when an image model is configured and never to a delegate: refuse as an
+        // unknown tool before plan-mode or read-only-sandbox checks so unconfigured turns do not
+        // report a write-mode refusal for a tool that is not offered.
+        "image_generate" if tools.image_model.is_none() || tools.delegated => {
+            Produced::problem("error: no such tool 'image_generate'")
+        }
         // A mode that refuses writes refuses them whether or not anybody would have been asked,
         // which is what makes it a statement about the turn rather than an answer given on the
         // person's behalf. Checked before the tool runs, so nothing is read and no path resolved.
@@ -3758,6 +3772,10 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         },
         // The same refusal for the same reason, and a write on top of it.
         "download_url" if !tools.delegated => download_url(policy, tools, confirmer, &arguments),
+        // Offered only when an image model is configured and never to a delegate.
+        "image_generate" if !tools.delegated && tools.image_model.is_some() => {
+            image_generate(policy, tools, confirmer, &arguments)
+        }
         // Offered only where a variable or a key file offered a key when the turn started, and never
         // to a delegate: a call to it from anywhere else is answered as an unknown name is. Refused
         // here as well as absent from the list. The list the turn settled decides it, and the
@@ -10955,6 +10973,7 @@ pub(crate) const TOOLS_NAMING_A_PATH: &[(&str, &str, bool)] = &[
     ("write_file", "path", true),
     ("edit_file", "path", true),
     ("download_url", "path", true),
+    ("image_generate", "path", true),
     ("list_files", "directory", false),
     ("repo_map", "directory", false),
     ("search", "directory", false),

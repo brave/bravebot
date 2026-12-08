@@ -345,6 +345,54 @@ pub(super) fn set_advisor(session: &mut Session, config: &Config, word: &str) {
     }
 }
 
+/// Handle `/image-model <model | off>`: turn off image generation for this session or set a
+/// specific OpenAI-style API-key model by name.
+pub(super) fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
+    let word = word.trim();
+    if word == IMAGE_MODEL_OFF {
+        session.choose_image_model(Some(String::new()));
+        session.note(match config.image_model() {
+            Some(model) => t!(session_image_model_off_setting_remains, model = model),
+            None => t!(session_image_model_off).to_string(),
+        });
+        return;
+    }
+    let model = config.model_named(word);
+    if let Some((file, why)) = config.model_refused(&model) {
+        session.note(t!(
+            managed_model_refused,
+            model = model,
+            reason = bravebot_agent::backend::refusal_reason(file, why)
+        ));
+        return;
+    }
+    let Some((provider, _)) = config.provider_for(&model) else {
+        session.note(t!(session_image_model_not_supported, model = model));
+        return;
+    };
+    if !matches!(
+        provider.protocol(),
+        bravebot_config::provider::Protocol::ChatCompletions
+            | bravebot_config::provider::Protocol::Responses
+    ) {
+        session.note(t!(session_image_model_not_supported, model = model));
+        return;
+    }
+    session.choose_image_model(Some(model.clone()));
+    if session.persists()
+        && let Err(problem) = persist_image_model_in_settings(Some(&model))
+    {
+        session.note(t!(
+            session_image_model_save_failed,
+            model = model.as_str(),
+            problem = problem
+        ));
+        return;
+    }
+    config.image_model = Some(model.clone());
+    session.note(t!(session_image_model_set, model = model.as_str()));
+}
+
 /// What the session has spent, counted in `unit`.
 pub(super) fn spent_in(session: &Session, unit: bravebot_config::limit::Unit) -> u64 {
     bravebot_agent::spend_limit::spent_in(unit, session.spend_limit(), session.spent_tokens())

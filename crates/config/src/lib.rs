@@ -1418,6 +1418,10 @@ pub struct Config {
     ///
     /// `None` offers no advisor. [`Config::advisor`] resolves a tier word in it.
     pub advisor_model: Option<String>,
+    /// The model the settings in force name for `image_generate`, as the file spelled it.
+    ///
+    /// `None` offers no `image_generate` tool.
+    pub image_model: Option<String>,
     /// The size in tokens above which a server's tools are offered by name only, from the
     /// `deferMcpToolsAbove` setting. `None` offers every tool in full (`mcp-servers.md`
     /// SERVERS-16).
@@ -1840,6 +1844,7 @@ impl Config {
             config.chatgpt_models = settings.chatgpt_models().to_vec();
         }
         config.advisor_model = settings.advisor_model().map(str::to_string);
+        config.image_model = settings.image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
         config.fallback_model = settings.fallback_model().map(str::to_string);
@@ -1992,6 +1997,7 @@ impl Config {
             premium_key: None,
             default_model,
             advisor_model: None,
+            image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
             fallback_model: None,
@@ -2567,6 +2573,11 @@ impl Config {
         self.advisor_model
             .as_deref()
             .map(|name| self.model_named(name))
+    }
+
+    /// The model the settings in force name for `image_generate`, if they name one.
+    pub fn image_model(&self) -> Option<&str> {
+        self.image_model.as_deref()
     }
 
     /// The model a turn moves to when its own keeps failing, resolved like `--model` (BACKEND-53).

@@ -361,6 +361,12 @@ fn carry_out_while_working(
         Action::Advisor(word) => {
             session.answer_while_working(|session| set_advisor(session, beside.config, &word));
         }
+        Action::ChooseImageModel(scope) => session.answer_while_working(|session| {
+            open_image_model_picker(session, beside.config, scope);
+        }),
+        Action::ImageModel(word) => {
+            session.answer_while_working(|session| set_image_model(session, beside.config, &word));
+        }
         Action::Style(word) => {
             session.answer_while_working(|session| set_style(session, beside.workspace, &word));
         }
@@ -449,6 +455,7 @@ fn carry_out_pick(session: &mut Session, config: &mut Config, picked: crate::pic
     use crate::picking::Picked;
     match picked {
         Picked::Model(model, scope) => model_picked(session, config, model, scope),
+        Picked::ImageModel(model, scope) => image_model_picked(session, config, model, scope),
         Picked::Theme(theme) => theme_picked(session, &theme.name),
         Picked::Effort(row, scope) => effort_picked(session, row.0, scope),
         Picked::Editing(row) => config_picked(session, row),
@@ -559,6 +566,16 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(word) = argument_to(line, ADVISOR_COMMAND) {
         return Action::Advisor(word.to_string());
+    }
+    if let Some(word) = argument_to(line, IMAGE_MODEL_COMMAND) {
+        let word = word.trim();
+        if word.is_empty() {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::EverySession);
+        }
+        if word == crate::command_table::MODEL_SESSION_WORD {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::ThisSession);
+        }
+        return Action::ImageModel(word.to_string());
     }
     if let Some(word) = argument_to(line, STYLE_COMMAND) {
         return Action::Style(word.to_string());
@@ -3109,6 +3126,8 @@ fn event_loop(
             Action::SetEffort(level, scope) => set_effort(held.session, &level, scope),
             Action::Variant(word) => set_variant(held.session, config, &word),
             Action::Advisor(word) => set_advisor(held.session, config, &word),
+            Action::ChooseImageModel(scope) => open_image_model_picker(held.session, config, scope),
+            Action::ImageModel(word) => set_image_model(held.session, config, &word),
             Action::Style(word) => set_style(held.session, held.workspace, &word),
             Action::Mode(word) => set_mode(
                 held.session,

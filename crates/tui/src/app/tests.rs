@@ -2123,6 +2123,7 @@ mod herdr;
 mod hints;
 mod history_search;
 mod hover;
+mod image_model;
 mod input_history_and_box;
 mod input_keys;
 mod input_terminal;

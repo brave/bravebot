@@ -615,6 +615,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             remembering: task.remembering.as_deref(),
             budget_left: None,
             advising: None,
+            image_model: None,
             classifying: None,
             typed: &[],
             messaging: None,
@@ -2538,6 +2539,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
     let mut done = Worked::default();
 
     let advisor = advisor_for(task, config);
+    let image_model = image_model_for(task, config);
     let mut outcome = one_turn(
         Inputs {
             config,
@@ -2549,6 +2551,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
             plugin_hooks: &plugin_hooks,
             prompt_notices: &prompt_notices,
             advisor: advisor.as_deref(),
+            image_model: image_model.as_deref(),
             lent_premium_key,
         },
         conversation,
@@ -2618,6 +2621,21 @@ fn advisor_for(task: &Task, config: &Config) -> Option<String> {
         .filter(|_| task.delegate.is_none())
 }
 
+/// The model a turn's `image_generate` tool uses: the session's choice if set (empty turns it off
+/// for the session), else the `imageModel` setting. Never offered to a delegate.
+fn image_model_for(task: &Task, config: &Config) -> Option<String> {
+    if task.delegate.is_some() {
+        return None;
+    }
+    match task.image_model.as_deref() {
+        Some(explicit) => {
+            let trimmed = explicit.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        None => config.image_model().map(str::to_string),
+    }
+}
+
 /// What a turn reads and never changes, taken by `one_turn` and by the two functions it hands the
 /// work to.
 #[derive(Clone, Copy)]
@@ -2635,6 +2653,8 @@ struct Inputs<'a> {
     prompt_notices: &'a std::sync::Mutex<Vec<String>>,
     /// The model the planner may consult, where it may consult one. See [`advisor_for`].
     advisor: Option<&'a str>,
+    /// The model `image_generate` uses, where it is offered. See [`image_model_for`].
+    image_model: Option<&'a str>,
     /// The premium key the run that started this one is presenting, where this is a delegate's
     /// turn. See [`run_inner`].
     lent_premium_key: Option<&'a dyn crate::shared::Spends>,
@@ -2999,6 +3019,7 @@ where
         plugin_hooks: _,
         prompt_notices: _,
         advisor,
+        image_model,
         lent_premium_key,
     } = inputs;
     let Opening {
@@ -3063,6 +3084,7 @@ where
         workspace,
         &delegates,
         advisor,
+        image_model,
         scheduling,
         arming,
         policy,
@@ -4266,6 +4288,7 @@ where
         plugin_hooks,
         prompt_notices: _,
         advisor: _,
+        image_model: _,
         lent_premium_key: _,
     } = inputs;
     let (confirming, reporting, recording) =

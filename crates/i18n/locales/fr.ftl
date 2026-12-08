@@ -662,6 +662,9 @@ doctor-settings-default-model-ignored =
 doctor-settings-advisor-ignored =
     advisorModel dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-image-model-ignored =
+    imageModel dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings
 doctor-settings-fallback-ignored =
     fallbackModel dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -2079,6 +2082,8 @@ theme-picker-title = thèmes
 theme-picker-keys = ↑↓ choisir  ·  Entrée valider  ·  Échap garder l'actuel
 model-picker-heading-every-session = Choisir un modèle · toutes les sessions
 model-picker-heading-this-session = Choisir un modèle · cette session seulement
+image-model-picker-heading-every-session = Choisir un modèle d'image · toutes les sessions
+image-model-picker-heading-this-session = Choisir un modèle d'image · cette session seulement
 model-picker-scope-every-session = Entrée : toutes les sessions · Tab : cette session
 model-picker-scope-this-session = Entrée : cette session · Tab : toutes les sessions
 model-picker-keys =
@@ -3085,6 +3090,7 @@ command-theme = Choisir quel thème habille l'interface
 command-effort = Choisir l'effort de réflexion avant de répondre
 command-variant = Choisir un jeu d'options nommé que le modèle propose, les lister, ou abandonner le choix
 command-advisor = Nommer le modèle que le planificateur peut consulter, dire lequel, ou abandonner le choix
+command-image-model = Choisir le modèle de génération d'images, ou le désactiver
 command-style = Choisir la manière dont le planificateur répond : lister les styles, en choisir un, ou effacer le choix
 command-mode = Garder une compétence appliquée à chaque tour : lister, choisir ou quitter
 session-mode-set = la compétence { $skill } est en vigueur dès le prochain tour, jusqu'à ce que vous la quittiez avec /mode off
@@ -3495,6 +3501,18 @@ session-advisor-dropped = conseiller abandonné
 session-advisor-dropped-setting-remains = conseiller abandonné ; le réglage advisorModel nomme encore { $model }
 session-advisor-nothing-serves = rien n'est configuré pour répondre à { $model } ; il ne peut donc pas conseiller
 session-advisor-needs-sign-in = { $model } exige d'abord une connexion ; il ne peut donc pas conseiller
+session-image-model-set = la génération d'images utilise désormais { $model }
+session-image-model-set-for-session = la génération d'images utilise { $model } pour cette session seulement
+session-image-model-off = génération d'images désactivée pour cette session
+session-image-model-off-setting-remains = génération d'images désactivée pour cette session ; le réglage imageModel nomme encore { $model }
+session-image-model-not-supported = { $model } n'utilise pas un fournisseur à clé API de style OpenAI pour la génération d'images
+session-image-model-save-failed = la génération d'images utilise { $model } pour cette session, mais l'enregistrement de ~/.bravebot/settings.json a échoué : { $problem }
+session-image-model-settings-not-object = settings.json n'est pas un objet JSON
+session-image-model-settings-parse-failed = impossible d'analyser settings.json : { $error }
+session-image-model-settings-read-failed = impossible de lire settings.json : { $error }
+session-image-model-settings-serialize-failed = impossible de sérialiser settings.json : { $error }
+session-image-model-settings-write-failed = impossible d'écrire settings.json : { $error }
+session-image-model-home-not-found = impossible de trouver le répertoire ~/.bravebot
 session-trusting = { $directory } approuvé
 session-trusting-as-left = { $directory } approuvé (comme cette session l'avait laissé)
 session-trusting-unasked =
@@ -4330,6 +4348,7 @@ verb-read-output = Lire la sortie
 verb-vet-content = Vérifier
 verb-fetch-url = Récupérer
 verb-download-url = Télécharger
+verb-image-generate = Générer une image
 verb-job-output = Tâche
 verb-spawn-agent = Déléguer
 verb-schedule-next = Programmer

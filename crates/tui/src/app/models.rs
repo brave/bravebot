@@ -927,6 +927,171 @@ pub(super) fn model_picked(
     }
 }
 
+/// Filter a picker roster to models that can serve OpenAI-style `/images/generations` requests:
+/// image-capable (advertised `output_modalities` containing `"image"` or known image-model ID),
+/// not refused by machine settings, and served by a configured OpenAI-style API-key provider
+/// (excluding ChatGPT sign-in, xAI sign-in, Bedrock, and Anthropic-only routes).
+pub(super) fn filter_image_models(
+    config: &Config,
+    models: Vec<bravebot_aichat::models::Model>,
+) -> Vec<bravebot_aichat::models::Model> {
+    models
+        .into_iter()
+        .filter(|model| {
+            model.supports_image_generation()
+                && config.model_refused(&model.key).is_none()
+                && config
+                    .provider_for(&model.key)
+                    .is_some_and(|(provider, _)| {
+                        matches!(
+                            provider.protocol(),
+                            bravebot_config::provider::Protocol::ChatCompletions
+                                | bravebot_config::provider::Protocol::Responses
+                        )
+                    })
+        })
+        .collect()
+}
+
+/// Open the `/image-model` picker filtered to image-capable API-key models.
+pub(super) fn open_image_model_picker(
+    session: &mut Session,
+    config: &Config,
+    scope: crate::model_prompt::Scope,
+) {
+    let listing =
+        listed_image_models_in_the_background(config, session.image_model_in_force(config));
+    open_image_model_picker_awaiting(session, config, listing, scope);
+}
+
+/// [`open_image_model_picker`] with an explicit listing channel for tests.
+pub(super) fn open_image_model_picker_awaiting(
+    session: &mut Session,
+    config: &Config,
+    listing: mpsc::Receiver<crate::model_prompt::Listed>,
+    scope: crate::model_prompt::Scope,
+) {
+    session.open_picking(crate::picking::Picking::ImageModel(
+        crate::model_prompt::Picker::loading(session.image_model_in_force(config), listing)
+            .for_image_models()
+            .starting_in(scope),
+    ));
+}
+
+/// Ask the configured endpoints for models and filter them to image-capable API-key models.
+fn listed_image_models_in_the_background(
+    config: &Config,
+    chosen: Option<&str>,
+) -> mpsc::Receiver<crate::model_prompt::Listed> {
+    let (send, receive) = mpsc::channel();
+    let config = config.clone();
+    let chosen = chosen.map(str::to_string);
+    let ask = move || {
+        let listed = list_models_for_picker(&config, chosen.as_deref()).map(
+            |PickerRoster { models, problems }| (filter_image_models(&config, models), problems),
+        );
+        send.send(listed).ok();
+    };
+    #[cfg(test)]
+    ask();
+    #[cfg(not(test))]
+    drop(thread::spawn(ask));
+    receive
+}
+
+/// Write or remove `"imageModel"` in `path` (`~/.bravebot/settings.json`), preserving every other
+/// top-level key and writing atomically through `bravebot_agent::home::write_file`.
+pub(super) fn persist_image_model_to_file(
+    path: &std::path::Path,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let mut map = match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(obj)) => obj,
+            Ok(_) => return Err(t!(session_image_model_settings_not_object).to_string()),
+            Err(err) => {
+                return Err(t!(
+                    session_image_model_settings_parse_failed,
+                    error = err.to_string()
+                ));
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(err) => {
+            return Err(t!(
+                session_image_model_settings_read_failed,
+                error = err.to_string()
+            ));
+        }
+    };
+    match model {
+        Some(name) => {
+            map.insert(
+                "imageModel".to_string(),
+                serde_json::Value::String(name.to_string()),
+            );
+        }
+        None => {
+            map.remove("imageModel");
+        }
+    }
+    let mut encoded =
+        serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|err| {
+            t!(
+                session_image_model_settings_serialize_failed,
+                error = err.to_string()
+            )
+        })?;
+    encoded.push('\n');
+    bravebot_agent::home::write_file(path, encoded.as_bytes()).map_err(|err| {
+        t!(
+            session_image_model_settings_write_failed,
+            error = err.to_string()
+        )
+    })
+}
+
+/// Persist `"imageModel"` to `~/.bravebot/settings.json`.
+pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(), String> {
+    let home = bravebot_agent::home::directory()
+        .ok_or_else(|| t!(session_image_model_home_not_found).to_string())?;
+    let path = bravebot_config::user_settings_file(&home);
+    persist_image_model_to_file(&path, model)
+}
+
+/// Put the picked image model in force, persisting `"imageModel"` to `~/.bravebot/settings.json`
+/// when `scope` is [`Scope::EverySession`] and the session persists.
+pub(super) fn image_model_picked(
+    session: &mut Session,
+    config: &mut Config,
+    chosen: bravebot_aichat::models::Model,
+    scope: crate::model_prompt::Scope,
+) {
+    session.choose_image_model(Some(chosen.key.clone()));
+    match scope {
+        crate::model_prompt::Scope::EverySession => {
+            if session.persists()
+                && let Err(problem) = persist_image_model_in_settings(Some(&chosen.key))
+            {
+                session.note(t!(
+                    session_image_model_save_failed,
+                    model = chosen.key.as_str(),
+                    problem = problem
+                ));
+                return;
+            }
+            config.image_model = Some(chosen.key.clone());
+            session.note(t!(session_image_model_set, model = chosen.key.as_str()));
+        }
+        crate::model_prompt::Scope::ThisSession => {
+            session.note(t!(
+                session_image_model_set_for_session,
+                model = chosen.key.as_str()
+            ));
+        }
+    }
+}
+
 /// The models a unit test says the backend crate's record holds as refusing the cache breakpoints,
 /// on this thread, in place of that record.
 #[cfg(test)]

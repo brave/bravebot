@@ -1352,6 +1352,11 @@ impl Provider {
         format!("{}/chat/completions", self.base_url)
     }
 
+    /// The URL one OpenAI-style image generation request goes to.
+    pub fn images_generations_url(&self) -> String {
+        format!("{}/images/generations", self.base_url)
+    }
+
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
     /// The one a refusal is remembered against and a diagnostic names, so neither says a route this

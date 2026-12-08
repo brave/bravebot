@@ -312,6 +312,30 @@ impl Session {
         self.advisor.as_deref()
     }
 
+    /// The session override for `image_generate`: `None` inherits `config.image_model()`,
+    /// `Some("")` disables it for this session, and `Some(model)` overrides it.
+    pub fn image_model(&self) -> Option<&str> {
+        self.image_model.as_deref()
+    }
+
+    /// The effective image model for the next turn, combining any session override with
+    /// `config.image_model()`.
+    pub fn image_model_in_force<'a>(
+        &'a self,
+        config: &'a bravebot_config::Config,
+    ) -> Option<&'a str> {
+        match self.image_model.as_deref() {
+            Some("") => None,
+            Some(model) => Some(model),
+            None => config.image_model(),
+        }
+    }
+
+    /// Whether this session writes persistent user choices to disk (false in incognito and tests).
+    pub fn persists(&self) -> bool {
+        self.persist
+    }
+
     /// The session's spend limit, which each turn it starts is held to.
     pub fn spend_limit(&self) -> &bravebot_agent::SpendLimit {
         &self.spend_limit
@@ -386,6 +410,12 @@ impl Session {
     /// Not recorded anywhere: a session that is resumed starts with the setting's advisor, if any.
     pub fn choose_advisor(&mut self, model: Option<String>) {
         self.advisor = model;
+    }
+
+    /// Set the session's image-generation model override: `None` inherits `settings.json`,
+    /// `Some("")` turns image generation off for this session, and `Some(model)` selects `model`.
+    pub fn choose_image_model(&mut self, model: Option<String>) {
+        self.image_model = model;
     }
 
     /// How hard to think, or `None` to leave the service its own default.

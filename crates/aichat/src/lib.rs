@@ -21,6 +21,7 @@ pub mod call;
 pub mod conversation;
 pub mod embeddings;
 pub mod generate_content;
+pub mod images;
 pub mod llama_server;
 pub mod lm_studio;
 pub mod models;

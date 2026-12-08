@@ -222,6 +222,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The model it names is sent the whole conversation, which makes it a destination, and a
     // checkout cannot choose one.
     ("advisorModel", Entitled::OwnOrNamed),
+    // The model it names is sent image generation prompts, which makes it a destination, and a
+    // checkout cannot choose one.
+    ("imageModel", Entitled::OwnOrNamed),
     // The model it names is sent the whole conversation once the primary fails, which makes it a
     // destination, and a checkout cannot choose one.
     ("fallbackModel", Entitled::OwnOrNamed),
@@ -615,6 +618,7 @@ const READ_KEYS: &[&str] = &[
     "env",
     "fallbackModel",
     crate::git_identities::BLOCK,
+    "imageModel",
     "keybindings",
     "language",
     "limit",
@@ -776,6 +780,11 @@ pub struct Settings {
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
     advisor_model: Option<String>,
+    /// What the top-level `imageModel` key named, if it named anything.
+    ///
+    /// The name as the file spelled it, resolved against configured providers when `image_generate`
+    /// is called.
+    image_model: Option<String>,
     /// What the top-level `fallbackModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -2223,6 +2232,7 @@ impl Settings {
         settings.permissions = permission_lists(root);
         settings.model = word(root, "model");
         settings.advisor_model = word(root, "advisorModel");
+        settings.image_model = word(root, "imageModel");
         settings.fallback_model = word(root, "fallbackModel");
         settings.summary_model = word(root, "summaryModel");
         settings.plan_model = word(root, "planModel");
@@ -2381,6 +2391,14 @@ impl Settings {
     /// [`Settings::model`] is.
     pub fn advisor_model(&self) -> Option<&str> {
         self.advisor_model.as_deref()
+    }
+
+    /// The model the settings in force name for image generation, if they name one.
+    ///
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn image_model(&self) -> Option<&str> {
+        self.image_model.as_deref()
     }
 
     /// The model the settings in force name for a turn to move to when its own keeps failing.
@@ -3100,6 +3118,7 @@ impl Settings {
             && self.references_unread.is_empty()
             && self.network_ignored.is_empty()
             && self.advisor_model.is_none()
+            && self.image_model.is_none()
             && self.fallback_model.is_none()
             && self.summary_model.is_none()
             && self.plan_model.is_none()
@@ -3366,6 +3385,7 @@ impl Settings {
             .then_some("model")
             .into_iter()
             .chain(self.advisor_model.is_some().then_some("advisorModel"))
+            .chain(self.image_model.is_some().then_some("imageModel"))
             .chain(self.fallback_model.is_some().then_some("fallbackModel"))
             .chain(self.summary_model.is_some().then_some("summaryModel"))
             .chain(self.plan_model.is_some().then_some("planModel"))
@@ -5949,6 +5969,7 @@ mod tests {
             r#"{"references": {"docs": "/tmp"}}"#,
             r#"{"references": {"bad alias!": "/tmp"}}"#,
             r#"{"advisorModel": "a"}"#,
+            r#"{"imageModel": "a"}"#,
             r#"{"fallbackModel": "a"}"#,
             r#"{"summaryModel": "a"}"#,
             r#"{"planModel": "a"}"#,
@@ -11705,6 +11726,7 @@ mod tests {
         ("model", false, false),
         ("provider", false, false),
         ("advisorModel", false, false),
+        ("imageModel", false, false),
         ("fallbackModel", false, false),
         ("summaryModel", false, false),
         ("planModel", false, false),
@@ -14094,6 +14116,41 @@ mod tests {
             .read();
         assert_eq!(named.advisor_model(), Some("named-advisor"));
         assert_eq!(named.not_obeyed("advisorModel").count(), 0);
+    }
+
+    #[test]
+    fn a_project_or_local_layer_cannot_name_an_image_model() {
+        let settings = Layers::new("image-model-checkout")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .project(r#"{"imageModel": "project/image"}"#)
+            .local(r#"{"imageModel": "local/image"}"#)
+            .read();
+        assert_eq!(settings.image_model(), Some("openai/gpt-image-1"));
+        assert_eq!(settings.not_obeyed("imageModel").count(), 2);
+
+        let only_project = Layers::new("image-model-project-only")
+            .project(r#"{"imageModel": "project/image"}"#)
+            .read();
+        assert_eq!(only_project.image_model(), None);
+        assert_eq!(only_project.not_obeyed("imageModel").count(), 1);
+    }
+
+    /// The file `--settings` named is the person's own act, so it may name an image model and wins
+    /// over the home file.
+    #[test]
+    fn the_home_and_the_named_file_may_name_an_image_model() {
+        let home = Layers::new("image-model-home")
+            .global(r#"{"imageModel": "  openai/gpt-image-1 "}"#)
+            .read();
+        assert_eq!(home.image_model(), Some("openai/gpt-image-1"));
+        assert_eq!(home.not_obeyed("imageModel").count(), 0);
+
+        let named = Layers::new("image-model-named")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .named(r#"{"imageModel": "openai/dall-e-3"}"#)
+            .read();
+        assert_eq!(named.image_model(), Some("openai/dall-e-3"));
+        assert_eq!(named.not_obeyed("imageModel").count(), 0);
     }
 
     /// The reason to report an override at all: somebody seeing a value they did not set has three

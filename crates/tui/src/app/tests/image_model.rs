@@ -1,0 +1,243 @@
+use super::*;
+
+use bravebot_aichat::models::{Advertised, Model};
+use bravebot_config::Settings;
+
+fn test_config() -> Config {
+    let raw = serde_json::json!({
+        "imageModel": "openai/gpt-image-1",
+        "provider": {
+            "openai": {
+                "options": { "baseURL": "https://api.openai.com/v1", "apiKey": "k" },
+                "models": {
+                    "gpt-image-1": {},
+                    "gpt-4o": {},
+                    "custom-artist": {}
+                }
+            },
+            "chatgpt": {
+                "models": { "gpt-image-1": {} }
+            },
+            "anthropic": {
+                "options": { "baseURL": "https://api.anthropic.com/v1", "apiKey": "k" },
+                "models": { "claude-image": {} }
+            }
+        }
+    })
+    .to_string();
+    let settings = Settings::parse(&raw);
+    let mut config = Config::from_lookup(|key| match key {
+        bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key".to_string()),
+        bravebot_config::env_var::KEY_ID => Some("test-key-id".to_string()),
+        bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".to_string()),
+        _ => None,
+    })
+    .expect("config");
+    config.providers = settings.providers().to_vec();
+    config.chatgpt_models = settings.chatgpt_models().to_vec();
+    config.image_model = settings.image_model().map(str::to_string);
+    config
+}
+
+fn candidate(key: &str, provider: Option<&str>, inputs: &[&str], outputs: &[&str]) -> Model {
+    Model {
+        key: key.to_string(),
+        display_name: key.to_string(),
+        premium: false,
+        provider: provider.map(str::to_string),
+        conversation_tokens: None,
+        reads_effort: false,
+        advertised: Advertised {
+            input_modalities: inputs.iter().map(|s| (*s).to_string()).collect(),
+            output_modalities: outputs.iter().map(|s| (*s).to_string()).collect(),
+            ..Advertised::default()
+        },
+    }
+}
+
+#[test]
+fn image_model_picker_filters_to_image_capable_api_key_models() {
+    let config = test_config();
+    let roster = vec![
+        candidate("openai/gpt-image-1", Some("openai"), &[], &[]),
+        candidate(
+            "openai/gpt-4o",
+            Some("openai"),
+            &["text", "image"],
+            &["text"],
+        ),
+        candidate(
+            "openai/custom-artist",
+            Some("openai"),
+            &["text"],
+            &["text", "image"],
+        ),
+        candidate("chatgpt/gpt-image-1", Some("chatgpt"), &[], &["image"]),
+        candidate("anthropic/claude-image", Some("anthropic"), &[], &["image"]),
+        candidate(
+            "amazon-bedrock/titan-image",
+            Some("bedrock"),
+            &[],
+            &["image"],
+        ),
+        Model::automatic(),
+    ];
+
+    let filtered = filter_image_models(&config, roster);
+    let keys: Vec<&str> = filtered.iter().map(|m| m.key.as_str()).collect();
+    assert_eq!(keys, vec!["openai/gpt-image-1", "openai/custom-artist"]);
+
+    // Verify slash-command dispatch for `/image-model` and `/image-model session`.
+    let mut session = Session::new("test");
+    let action = dispatch_command(
+        &mut session,
+        crate::state::Commanded {
+            line: IMAGE_MODEL_COMMAND.to_string(),
+            pasted: Vec::new(),
+            attached: Vec::new(),
+            typed_at: Instant::now(),
+            names: Default::default(),
+        },
+    );
+    assert_eq!(
+        action,
+        Action::ChooseImageModel(crate::model_prompt::Scope::EverySession)
+    );
+
+    let action = dispatch_command(
+        &mut session,
+        crate::state::Commanded {
+            line: format!("{IMAGE_MODEL_COMMAND} {MODEL_SESSION_WORD}"),
+            pasted: Vec::new(),
+            attached: Vec::new(),
+            typed_at: Instant::now(),
+            names: Default::default(),
+        },
+    );
+    assert_eq!(
+        action,
+        Action::ChooseImageModel(crate::model_prompt::Scope::ThisSession)
+    );
+}
+
+#[test]
+fn image_model_pick_persists_every_session_and_preserves_other_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings_path = dir.path().join("settings.json");
+    std::fs::write(
+        &settings_path,
+        r#"{
+  "advisorModel": "anthropic/claude-opus-4-5",
+  "download": {
+    "maxBytes": 4096
+  }
+}
+"#,
+    )
+    .expect("seed settings");
+
+    persist_image_model_to_file(&settings_path, Some("openai/gpt-image-1"))
+        .expect("persist imageModel");
+    let raw = std::fs::read_to_string(&settings_path).expect("read settings");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+    assert_eq!(parsed["imageModel"], "openai/gpt-image-1");
+    assert_eq!(parsed["advisorModel"], "anthropic/claude-opus-4-5");
+    assert_eq!(parsed["download"]["maxBytes"], 4096);
+
+    // Picking in EverySession updates both session and config (without touching real $HOME in tests).
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = Session::new("test");
+    assert!(
+        !session.persists(),
+        "test sessions must not write real $HOME"
+    );
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    carry_out_pick(&mut session, &mut config, picked);
+    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+}
+
+#[test]
+fn image_model_session_scope_does_not_write_settings() {
+    let mut config = test_config();
+    config.image_model = Some("openai/dall-e-3".to_string());
+    let mut session = Session::new("test");
+
+    // Open picker in EverySession, press Tab to toggle to ThisSession, press Enter to pick.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let model = candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]);
+    tx.send(Ok((vec![model.clone()], Vec::new())))
+        .expect("send");
+    open_image_model_picker_awaiting(
+        &mut session,
+        &config,
+        rx,
+        crate::model_prompt::Scope::EverySession,
+    );
+    assert!(session.settle_picking());
+    assert!(matches!(
+        session.picking(),
+        Some(crate::picking::Picking::ImageModel(_))
+    ));
+    session.press_in_picking(KeyCode::Tab, KeyModifiers::NONE);
+    session.press_in_picking(KeyCode::Enter, KeyModifiers::NONE);
+    let picked = session.take_pick().expect("picked image model");
+    assert_eq!(
+        picked,
+        crate::picking::Picked::ImageModel(model, crate::model_prompt::Scope::ThisSession)
+    );
+
+    carry_out_pick(&mut session, &mut config, picked);
+    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(
+        config.image_model(),
+        Some("openai/dall-e-3"),
+        "ThisSession scope must not overwrite config.image_model"
+    );
+    let task = with_session_image_model(Task::new("draw a cat"), &session);
+    assert_eq!(task.image_model.as_deref(), Some("openai/gpt-image-1"));
+}
+
+#[test]
+fn image_model_command_sets_model_and_turns_off() {
+    let mut config = test_config();
+    let mut session = Session::new("test");
+
+    // Unsupported routes are refused without changing session override.
+    set_image_model(&mut session, &mut config, "chatgpt/gpt-image-1");
+    assert_eq!(session.image_model(), None);
+    set_image_model(&mut session, &mut config, "anthropic/claude-image");
+    assert_eq!(session.image_model(), None);
+
+    // Supported OpenAI-style API-key model is accepted and updates config.image_model.
+    set_image_model(&mut session, &mut config, "openai/custom-artist");
+    assert_eq!(session.image_model(), Some("openai/custom-artist"));
+    assert_eq!(config.image_model(), Some("openai/custom-artist"));
+    assert_eq!(
+        session.image_model_in_force(&config),
+        Some("openai/custom-artist")
+    );
+
+    // `/image-model off` disables image_generate for this session and reports the newly persisted
+    // model in config.image_model.
+    set_image_model(&mut session, &mut config, IMAGE_MODEL_OFF);
+    assert_eq!(session.image_model(), Some(""));
+    assert_eq!(session.image_model_in_force(&config), None);
+    let last_note = session
+        .transcript
+        .iter()
+        .rev()
+        .find(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.as_str())
+        .expect("off note");
+    assert!(
+        last_note.contains("openai/custom-artist"),
+        "expected /image-model off note to name the updated model, got: {last_note}"
+    );
+    let task = with_session_image_model(Task::new("draw a cat"), &session);
+    assert_eq!(task.image_model.as_deref(), Some(""));
+}

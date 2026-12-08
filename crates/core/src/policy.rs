@@ -6144,6 +6144,53 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Take the prompt the planner wrote for `image_generate`, refusing it when either the prompt
+    /// or the conversation context carries private content.
+    ///
+    /// The prompt goes to an image-generation endpoint that may differ from the planner's model,
+    /// so private content is refused here before any approval prompt or network request. The
+    /// release or refusal is recorded with the effective label and none of the prompt's words.
+    pub fn before_image_generate(&mut self, prompt: &Labelled<String>) -> Gated<String> {
+        let confidentiality = prompt
+            .label()
+            .confidentiality
+            .join(self.context_confidentiality());
+        let effective = Label::new(prompt.label().integrity, confidentiality);
+        if effective.confidentiality == Confidentiality::Private {
+            return Err(self.deny(
+                "image_generate",
+                Principle::Confinement,
+                format!(
+                    "the image prompt ({effective}) carries private content and may not be sent \
+                     to an image generation service"
+                ),
+            ));
+        }
+        self.allow(
+            "image_generate",
+            format!(
+                "the prompt the planner wrote for image_generate, {effective}, released to be sent"
+            ),
+        );
+        let proof = Declassification::authorise("the prompt the planner wrote for image_generate");
+        Ok(prompt.clone().declassify(&proof))
+    }
+
+    /// Record one call to `image_generate`: which model was asked, which host answered, what it
+    /// cost, and how long the prompt was.
+    ///
+    /// `model` is the configured name, `host` is the configured gateway's host, and `prompt` is
+    /// the character length only, never any word of the prompt.
+    pub fn record_image_generate(&mut self, model: &str, host: &str, cost: u64, prompt: usize) {
+        self.allow(
+            "image_generate",
+            format!(
+                "image_generate asked {model} at {host}: a prompt of {prompt} character(s), \
+                 costing {cost} tokens"
+            ),
+        );
+    }
+
     /// Record one question put to the auto mode's classifier: which model, what kind of question,
     /// the word it gave, and what the call cost.
     ///
@@ -30141,5 +30188,75 @@ five
         assert!(!joined_clean, "a refusal in a branch was not counted");
         assert_eq!(joined[..alone.len()], alone[..]);
         assert_eq!(joined[alone.len()..], [first, second].concat()[..]);
+    }
+
+    #[test]
+    fn before_image_generate_refuses_a_private_prompt_without_quoting_it() {
+        let secret_prompt = "draw the secret roadmap for project-zephyr";
+
+        // Case 1: prompt itself carries Confidentiality::Private.
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let private_prompt = Labelled::new(
+            secret_prompt.to_string(),
+            Label::new(Integrity::Untrusted, Confidentiality::Private),
+        );
+        let err = policy
+            .before_image_generate(&private_prompt)
+            .expect_err("private prompt must be refused");
+        assert_eq!(err.principle, Principle::Confinement);
+        assert!(
+            !err.message.contains("project-zephyr"),
+            "refusal leaked prompt text: {}",
+            err.message
+        );
+        let events = format!("{:?}", sink.events());
+        assert!(
+            !events.contains("project-zephyr"),
+            "trail leaked prompt text: {events}"
+        );
+
+        // Case 2: prompt is public, but the conversation context holds private content.
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink).holding(Confidentiality::Private);
+        let public_prompt = Labelled::new(secret_prompt.to_string(), Label::untrusted_public());
+        let err = policy
+            .before_image_generate(&public_prompt)
+            .expect_err("prompt in private context must be refused");
+        assert_eq!(err.principle, Principle::Confinement);
+        assert!(
+            !err.message.contains("project-zephyr"),
+            "refusal leaked prompt text: {}",
+            err.message
+        );
+        let events = format!("{:?}", sink.events());
+        assert!(
+            !events.contains("project-zephyr"),
+            "trail leaked prompt text: {events}"
+        );
+    }
+
+    #[test]
+    fn before_image_generate_releases_a_public_prompt_and_records_no_words() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let prompt = Labelled::new(
+            "a red lighthouse at sunset".to_string(),
+            Label::untrusted_public(),
+        );
+        let released = policy
+            .before_image_generate(&prompt)
+            .expect("public prompt in public context should pass");
+        assert_eq!(released, "a red lighthouse at sunset");
+        policy.record_image_generate("openai/gpt-image-1", "api.openai.com", 42, released.len());
+
+        let events = format!("{:?}", sink.events());
+        assert!(events.contains("openai/gpt-image-1"), "{events}");
+        assert!(events.contains("api.openai.com"), "{events}");
+        assert!(events.contains("42 tokens"), "{events}");
+        assert!(
+            !events.contains("lighthouse"),
+            "trail leaked prompt text: {events}"
+        );
     }
 }

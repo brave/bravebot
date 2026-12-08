@@ -129,6 +129,41 @@ pub struct Model {
     pub advertised: Advertised,
 }
 
+impl Model {
+    /// Whether this model generates images, either because the service advertised `"image"` among
+    /// its output modalities or because its model slug matches a known image-generation family.
+    pub fn supports_image_generation(&self) -> bool {
+        if self
+            .advertised
+            .output_modalities
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case("image"))
+        {
+            return true;
+        }
+        let slug = self
+            .key
+            .rsplit('/')
+            .next()
+            .unwrap_or(&self.key)
+            .to_ascii_lowercase();
+        slug.starts_with("gpt-image")
+            || slug.starts_with("chatgpt-image")
+            || slug.starts_with("dall-e")
+            || slug.starts_with("imagen")
+            || slug == "flux"
+            || slug.starts_with("flux-")
+            || slug.starts_with("flux.")
+            || slug.starts_with("grok-imagine")
+            || (slug.starts_with("grok-") && slug.contains("-image"))
+            || slug.starts_with("recraft-")
+            || slug.starts_with("ideogram-")
+            || slug.starts_with("stable-diffusion")
+            || slug.starts_with("sdxl")
+            || slug.starts_with("sd3")
+    }
+}
+
 /// One entry as the server reports it.
 ///
 /// Only the fields that matter to a choice, and the limit a budget is worked out from. The endpoint
@@ -2704,5 +2739,59 @@ mod tests {
         ];
         assert!(bounds.iter().all(|bound| *bound <= ceiling), "{bounds:?}");
         assert!(LISTING_TIMEOUTS.reply < Timeouts::default().reply);
+    }
+
+    #[test]
+    fn supports_image_generation_checks_output_modalities_and_known_ids() {
+        let model_with = |key: &str, inputs: &[&str], outputs: &[&str]| Model {
+            key: key.to_string(),
+            display_name: key.to_string(),
+            premium: false,
+            provider: Some("openai".to_string()),
+            conversation_tokens: None,
+            reads_effort: false,
+            advertised: Advertised {
+                input_modalities: inputs.iter().map(|s| (*s).to_string()).collect(),
+                output_modalities: outputs.iter().map(|s| (*s).to_string()).collect(),
+                ..Advertised::default()
+            },
+        };
+
+        // Advertised image output modality matches any model ID.
+        assert!(
+            model_with("gateway/custom-artist", &["text"], &["text", "image"])
+                .supports_image_generation()
+        );
+        assert!(
+            model_with("gateway/custom-artist", &["text"], &["IMAGE"]).supports_image_generation()
+        );
+
+        // Vision input modality alone does not mean image generation.
+        assert!(
+            !model_with("openai/gpt-4o", &["text", "image"], &["text"]).supports_image_generation()
+        );
+        assert!(
+            !model_with("anthropic/claude-sonnet-4-5", &["text", "image"], &["text"])
+                .supports_image_generation()
+        );
+        assert!(!Model::automatic().supports_image_generation());
+        assert!(!model_with("xai/grok-3", &[], &[]).supports_image_generation());
+
+        // Known image-generation model IDs match even when output_modalities is absent.
+        for key in [
+            "openai/gpt-image-1",
+            "openai/gpt-image-1.5",
+            "openai/chatgpt-image-latest",
+            "openai/dall-e-3",
+            "xai/grok-2-image-1212",
+            "xai/grok-imagine-image",
+            "openrouter/google/imagen-3",
+            "openrouter/black-forest-labs/flux-1.1-pro",
+        ] {
+            assert!(
+                model_with(key, &[], &[]).supports_image_generation(),
+                "expected {key} to be recognized as an image model"
+            );
+        }
     }
 }
