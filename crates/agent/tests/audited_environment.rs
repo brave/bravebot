@@ -140,7 +140,7 @@ fn a_withheld_name_does_not_reach_a_run() {
     let mut turned = a_scripted_turn(
         &work,
         vec![
-            tool_request("run", &serde_json::json!({ "command": "env" }).to_string()),
+            tool_request("run", &serde_json::json!({ "command": REPORT }).to_string()),
             reply_with("done"),
         ],
         RunDecision::approve(),
@@ -149,20 +149,32 @@ fn a_withheld_name_does_not_reach_a_run() {
     let said = turned.bodies.get(1).cloned().expect("the run's result");
     assert!(
         !turned.work.last_command_failed,
-        "env failed, so what it printed says nothing: {said}"
+        "the line that reports the two names failed, so what it printed says nothing"
     );
+    // The line prints one word for each name and no value of anything, so the assertions below
+    // show nothing of the environment the child inherited from the runner.
     let printed = printed_behind(&said, &mut turned);
     assert!(
-        printed.lines().any(|line| line.starts_with("HOME=")),
-        "env printed no HOME, so the stage was started with no environment to look in: {printed}"
+        printed.contains("HOME=present"),
+        "no HOME reached the stage, so the stage was started with no environment to look in: \
+         {printed:?}"
     );
     assert!(
-        !printed
-            .lines()
-            .any(|line| line.starts_with("BRAVEBOT_UNRELATED_SETTING=")),
-        "a name the settings withhold reached a stage of an ordinary run: {printed}"
+        printed.contains("BRAVEBOT_UNRELATED_SETTING=absent"),
+        "a name the settings withhold reached a stage of an ordinary run: {printed:?}"
     );
 }
+
+/// A `run` line that says, for `HOME` and for `BRAVEBOT_UNRELATED_SETTING`, whether its stage was
+/// started with it, and prints no value: `HOME=present` or `HOME=absent`, and the same for the other.
+const REPORT: &str = concat!(
+    "sh -c '",
+    r#"if [ "${HOME+set}" = set ]; then echo HOME=present; else echo HOME=absent; fi; "#,
+    r#"if [ "${BRAVEBOT_UNRELATED_SETTING+set}" = set ]; "#,
+    r#"then echo BRAVEBOT_UNRELATED_SETTING=present; "#,
+    r#"else echo BRAVEBOT_UNRELATED_SETTING=absent; fi"#,
+    "'",
+);
 
 /// The case, run in a child started with `GREP_OPTIONS` set: the line is asked about, refused it
 /// shows the planner nothing, approved its output reaches the planner as a reference, and the turn
