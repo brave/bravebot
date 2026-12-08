@@ -99,6 +99,9 @@ let app, page
 try {
   const launched = await launchWorld({ profile: world.profile, env: world.env, viewport: { width: 1350, height: 900 } })
   app = launched.app; page = launched.page
+  // The transcript follows its end with a smooth scroll unless reduced motion is asked for, and on
+  // a slow host (CI's virtual display) that animation had not finished 10 s after the chat opened.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const list = page.locator('.session-list').first()
   const rowOf = (title) => list.locator('.session-row').filter({ hasText: title })
   const show = async (title) => {

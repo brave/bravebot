@@ -256,7 +256,11 @@ surface this workspace does not compile, so no Rust test can observe them and `m
 did. Run this for a change under `ui/`. On macOS it needs a logged-in
 desktop session. On Linux it needs `xvfb-run` and Electron's runtime libraries; CI
 installs `xvfb`, `libgtk-3-0`, `libnss3` and `libasound2t64`. CI uses the same build
-and walkthrough targets, with a separate timeout for the walkthrough.
+and walkthrough targets, with a separate timeout for the walkthrough. After the walkthrough the
+Front end job runs `make check-ui-linux-drivers`, which drives `ui/scripts/drive-project-actions.mjs`
+and `ui/scripts/drive-open-loops.mjs` under `xvfb-run`. Both use a disposable home and a model
+service of their own, so they need no credentials. `make check-ui` does not run them, because the
+open-loops driver does not pass on a macOS desktop.
 The check build leaves out backend credentials, even when your development build has
 them, so the walkthrough can test the unconfigured app without using your account.
 Run `pnpm --dir ui run build` afterwards to restore a configured development build.

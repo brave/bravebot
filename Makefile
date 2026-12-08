@@ -946,6 +946,16 @@ check-ui-walkthrough:
 		node scripts/drive-reports.mjs; \
 	fi
 
+# The two drivers that take turns through the built bridge before the window opens, and so share
+# drive-world.mjs's `bridge`. Both use a disposable HOME and a model service the script serves, so
+# they need no credentials. They run after check-ui-build, which builds the bridge and the app they
+# launch. Linux only: they run under `xvfb-run`, and drive-open-loops.mjs fails on a macOS desktop
+# (its chat does not reach its end within 10 s), which is why check-ui does not run this target.
+.PHONY: check-ui-linux-drivers
+check-ui-linux-drivers:
+	cd ui && xvfb-run -a node scripts/drive-project-actions.mjs && \
+		xvfb-run -a node scripts/drive-open-loops.mjs
+
 # What each catalog has of the reference, and what it is missing. The build says so too, in a
 # warning, but a warning is only printed when the build script actually runs, so a translator
 # working through a file learns nothing from a cached build. This always answers, and no gap it

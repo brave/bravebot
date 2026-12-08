@@ -259,6 +259,18 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
+    def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
+        """The two bridge-seeding drivers run on a virtual display, and a failed project-actions
+        driver stops the open-loops driver."""
+        commands = ["xvfb-run -a node scripts/drive-project-actions.mjs",
+                    "xvfb-run -a node scripts/drive-open-loops.mjs"]
+        for failing in ("", *commands):
+            with self.subTest(failing=failing):
+                result = self.run_make("check-ui-linux-drivers", FAIL_COMMAND=failing)
+                self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                expected = commands[:commands.index(failing) + 1] if failing else commands
+                self.assertEqual(self.log.read_text().splitlines(), expected)
+
     def test_the_installer_test_precedes_the_lockfile_checks_and_each_failure_stops_the_gate(self):
         """Every project's lockfile gets the same gate, and the installer test and the lint's own
         cases must run before a lockfile is read."""
