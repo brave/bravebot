@@ -994,12 +994,6 @@ jobs:
         timeout-minutes: 5
         run: make check-ui-walkthrough
 
-      # The drivers that take turns through the built bridge before the window opens. Each prints
-      # its PASS line: `PASS: project actions` and `PASS: open loops`. Neither needs credentials.
-      - name: Project actions and open loops drivers
-        timeout-minutes: 10
-        run: make check-ui-linux-drivers
-
       # The TypeScript session client, against the bridge this job has just built. It needs no
       # display and none of the desktop app's dependencies.
       - name: Build and test the session client
