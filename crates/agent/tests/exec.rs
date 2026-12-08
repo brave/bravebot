@@ -613,6 +613,7 @@ fn with_a_gateway_token(scratch: &Scratch) -> EnvGuard {
 
 /// [`with_a_gateway_token`], with `more` variables set under the same lock, since a second
 /// [`with_env`] would wait on the lock the first still holds.
+#[cfg(unix)]
 fn with_a_gateway_token_and(scratch: &Scratch, more: &[(&str, Option<&str>)]) -> EnvGuard {
     let home = scratch.path.join("home");
     std::fs::create_dir_all(home.join(".bravebot")).expect("create the home");
