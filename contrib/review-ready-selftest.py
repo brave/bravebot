@@ -448,7 +448,7 @@ class ReviewReady(unittest.TestCase):
         thread. One approval, or one unresolved thread among resolved ones, is not enough. The listing on
         stdout does not change, and the threads of a pull request with one approval are never read."""
         self.serve([
-            pr(1, also_approved_by=["a"], approved="2026-10-01T00:00:00Z"),
+            pr(1, by=(REVIEWER,), also_approved_by=["a"], approved="2026-10-01T00:00:00Z"),
             pr(2, by=(REVIEWER,)),
             pr(3, also_approved_by=["a"], approved="2026-10-03T00:00:00Z"),
             pr(4, also_approved_by=["a"], approved="2026-10-04T00:00:00Z"),
@@ -570,6 +570,11 @@ class ReviewReady(unittest.TestCase):
         self.assertEqual(result.out, line(1) + "\n")
         self.assertEqual(result.calls[0][:6], ["pr", "list", "--repo", "o/r", "--limit", "7"])
         self.assertEqual(len(result.calls), 1)
+        self.log.unlink()
+        self.serve([pr(1, by=("x",)), pr(2, by=("y",)), pr(3, by=("x", "y"))])
+        both = self.run_command(["make", "--no-print-directory", "review-ready", "REVIEWER=x y", "WAIT=0"], tree)
+        self.assertEqual(both.code, 0, both.err)
+        self.assertEqual(both.out, line(3) + "\n")
         shown = self.run_command(["make", "--no-print-directory", "-n", "review-ready"], tree)
         self.assertIn("--repo 'brave/bravebot' --reviewer 'netzenbot-reviewer' --reviewer 'netzenbot-reviewer-2'",
                       shown.out)
