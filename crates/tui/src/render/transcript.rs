@@ -1333,6 +1333,23 @@ fn draw_scrollbar(frame: &mut Frame, bar: &Bar) {
 /// the edge of the pane and not in the middle of the column.
 pub(super) const SCROLLBAR_THUMB: &str = "\u{2590}";
 
+/// The row each logical line of the transcript begins at, the lines kept first and then the tail,
+/// with the row after the last, so a row's line is found by a binary search.
+fn line_starts_of(starts: &[usize], tail: &[(Line<'static>, usize)]) -> Vec<u16> {
+    let mut line_starts = Vec::with_capacity(starts.len() + tail.len());
+    line_starts.extend(
+        starts
+            .iter()
+            .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
+    );
+    let mut tail_at = *starts.last().unwrap_or(&0);
+    for (_, rows) in tail {
+        tail_at += rows;
+        line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
+    }
+    line_starts
+}
+
 /// The lines [`measure_kept`] measured, drawn in `area`, with the row of the transcript the area
 /// starts at.
 fn draw_measured(
@@ -1405,22 +1422,17 @@ fn draw_measured(
             .zip(starts.windows(2).map(|pair| pair[1] - pair[0]))
             .chain(tail.iter().map(|(line, rows)| (line, *rows))),
     );
-    // Only a selection that scrolls with the transcript reads these (MOUSE-6), so a frame with none
-    // copies nothing and a keystroke costs no more as the transcript grows (INPUT-45).
-    let mut line_starts = Vec::new();
-    if session.selection.is_some_and(|held| held.scrolls()) {
-        line_starts.reserve(starts.len() + tail.len());
-        line_starts.extend(
-            starts
-                .iter()
-                .map(|&row| u16::try_from(row).unwrap_or(u16::MAX)),
-        );
-        let mut tail_at = *starts.last().unwrap_or(&0);
-        for (_, rows) in &tail {
-            tail_at += rows;
-            line_starts.push(u16::try_from(tail_at).unwrap_or(u16::MAX));
-        }
-    }
+    // Only a selection of whole lines that scrolls with the transcript reads these (MOUSE-6), so a
+    // frame with none, or with a selection of cells, copies nothing and a redraw costs no more as
+    // the transcript grows (INPUT-45).
+    let line_starts = if session
+        .selection
+        .is_some_and(|held| held.scrolls() && held.by_whole_lines())
+    {
+        line_starts_of(starts, &tail)
+    } else {
+        Vec::new()
+    };
     let mut laid = Laid {
         width,
         height: area.height,

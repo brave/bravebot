@@ -2152,6 +2152,36 @@ mod scroller {
         );
     }
 
+    /// INPUT-45. A redraw that keeps a selection of cells, as an Up key that only scrolls does,
+    /// records no line starts either: only a selection of whole lines reads them. Rejects building
+    /// them for every selection held, which copies one offset per line of the transcript.
+    #[test]
+    fn a_redraw_holding_a_selection_of_cells_records_no_line_starts() {
+        let mut session = a_long_session();
+        let (_, laid) = frame_of(&session, 90, 24);
+        session.note_layout(laid);
+        session.begin_selection(5, 3);
+        assert!(
+            session.selection.is_some_and(|held| held.scrolls()),
+            "the press did not begin a selection of the transcript"
+        );
+
+        let (_, laid) = frame_of(&session, 90, 24);
+        assert!(
+            laid.line_starts.is_empty(),
+            "a selection of cells recorded {} line starts",
+            laid.line_starts.len()
+        );
+
+        session.begin_selection_by(5, 3, crate::select::Unit::Line);
+        let (_, laid) = frame_of(&session, 90, 24);
+        assert!(
+            laid.line_starts.len() > 1000,
+            "a selection of whole lines recorded {} line starts, so the guard observes nothing",
+            laid.line_starts.len()
+        );
+    }
+
     /// A click on a task of the plan goes to the row its turn drew the task on, which is worked
     /// out from where the lines kept for the last frame say the entry that holds the plan begins
     /// and the lines of that entry above the task. Rejects: laying every entry above the plan out
