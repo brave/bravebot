@@ -4909,7 +4909,8 @@ file. A new spawn that looks a name up through
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
   An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
   does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
-  stage may write inside. That case is not closed by this start. The shim is a file in the root's
+  stage may write inside. That case is not closed by this start; it is left unfixed and tracked in
+  [#5028](https://github.com/brave/bravebot/issues/5028). The shim is a file in the root's
   `shims` directory, and the lookup that found it leaves out a file or `PATH` entry that lies
   within a directory a stage may write, and not one that only holds such a directory below it
   (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
