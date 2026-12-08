@@ -1092,6 +1092,18 @@ app-bundle:
 # ui/scripts/linux-package.mjs holds.
 APP_ARCHES = arm64:arm64 amd64:x64
 
+# `make app-tars APP_DOWNLOADS=<dir>` builds the Mac app without network, from what
+# contrib/download-mac-app-dependencies.sh downloaded into <dir>. That script also writes
+# <dir>/env.mk, which tells corepack, pnpm and Electron's downloader where in <dir> it put their
+# files. The variables below keep the tools offline, so that anything missing is an error rather
+# than a download.
+ifdef APP_DOWNLOADS
+include $(APP_DOWNLOADS)/env.mk
+app-bundles: export COREPACK_ENABLE_NETWORK = 0
+app-bundles: export pnpm_config_offline = true
+app-bundles: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
+endif
+
 .PHONY: app-release
 app-release: app-bundles
 	$(MAKE) app-dmg
