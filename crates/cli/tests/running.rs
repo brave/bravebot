@@ -23192,7 +23192,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         first["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 6, "written_tokens": 2}}),
+                           "cache": {"read_tokens": 6, "written_tokens": 2},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 4}}),
         "{first}"
     );
 
@@ -23204,7 +23208,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         second["split"],
         serde_json::json!({"read": 20, "written": 2,
-                           "cache": {"read_tokens": 12, "written_tokens": 4}}),
+                           "cache": {"read_tokens": 12, "written_tokens": 4},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 2,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 8}}),
         "{second}"
     );
 
@@ -23253,7 +23261,11 @@ fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
     assert_eq!(
         record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 8, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 8, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 2}}),
         "{record}"
     );
     assert_eq!(
@@ -31281,7 +31293,11 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     assert_eq!(point["tokens"], 51, "{point}");
     assert_eq!(
         point["split"],
-        serde_json::json!({"read": 42, "written": 9}),
+        serde_json::json!({"read": 42, "written": 9,
+                           "cache_misses": {"unstated": 3, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "the point lost the split of the tokens before the turn: {point}"
     );
 }
@@ -31444,13 +31460,21 @@ fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart
     assert_eq!(
         missed_record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 0, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 0, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 1,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 10,
+                                            "cause_not_determined_uncached": 0}}),
         "{missed_record}"
     );
     let unstated_record = the_record(&scratch, &unstated);
     assert_eq!(
         unstated_record["split"],
-        serde_json::json!({"read": 10, "written": 1}),
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache_misses": {"unstated": 1, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "{unstated_record}"
     );
     assert_eq!(unstated_record["service"], "gateway", "{unstated_record}");

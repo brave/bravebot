@@ -1836,7 +1836,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
                 // counted is added to what this run's budget counts (DELEGATE-29).
-                account.add_unbudgeted(delegated.usage);
+                account.add_unbudgeted_counted(delegated.usage, delegated.cache_misses);
                 account.budgeted_tokens = account
                     .budgeted_tokens
                     .saturating_add(delegated.budgeted_tokens);
@@ -4141,6 +4141,7 @@ where
         output_tokens: state.account.output_tokens,
         context_tokens: state.account.context_tokens,
         cached: state.account.cached,
+        cache_misses: state.account.cache_misses,
         // Whether a credential was actually presented, which is what `route` decides from. A
         // subscription that was found is one that will be spent on every round of this turn.
         premium: state.subscription.is_some(),
@@ -6544,6 +6545,7 @@ mod tests {
                         report,
                         kind: "one-round".to_string(),
                         usage: Default::default(),
+                        cache_misses: Default::default(),
                         budgeted_tokens: 0,
                         requests: 0,
                     }),
@@ -6974,6 +6976,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage: Default::default(),
+                            cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
                         }),
@@ -7073,6 +7076,7 @@ mod tests {
                                 completion_tokens: 200,
                                 cached: Default::default(),
                             },
+                            cache_misses: Default::default(),
                             budgeted_tokens: 1100,
                             requests: 1,
                         }),
@@ -7175,6 +7179,7 @@ mod tests {
                                     report,
                                     kind: "one-round".to_string(),
                                     usage: Default::default(),
+                                    cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
                                 }),
@@ -7296,6 +7301,7 @@ mod tests {
                                         report,
                                         kind: "one-round".to_string(),
                                         usage: Default::default(),
+                                        cache_misses: Default::default(),
                                         budgeted_tokens: 0,
                                         requests: 0,
                                     }),
@@ -7459,6 +7465,7 @@ mod tests {
                                 report,
                                 kind: "one-round".to_string(),
                                 usage: Default::default(),
+                                cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
                             }),
@@ -7628,6 +7635,7 @@ mod tests {
                                     completion_tokens: 100,
                                     ..Default::default()
                                 },
+                                cache_misses: Default::default(),
                                 budgeted_tokens: 500,
                                 requests: 1,
                             }),
@@ -7780,6 +7788,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage,
+                            cache_misses: Default::default(),
                             budgeted_tokens,
                             requests,
                         }),

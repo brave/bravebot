@@ -205,6 +205,17 @@ test('spend asked mid-turn says the running turn is counted', () => {
   assert.match(notice.body, /Turn 1 +40 tokens +100%/)
 })
 
+test('spend lists the cache-miss sentence the bridge sent, and no row when it sent none', () => {
+  const sentence = 'Cause not determined for 1 of 2 misses (50.0%), 600 of 1600 uncached prompt tokens (37.5%).'
+  const base = { total: 2000, turns: 1, rows: [{ turn: 1, tokens: 2000, share: 100 }], unattributed: 0, running: 0 }
+  const with_ = costNotice({ ...base, cacheMisses: sentence }).body.split('\n')
+  assert.match(with_[with_.length - 1], /^Cache misses +Cause not determined for 1 of 2 misses \(50\.0%\)/)
+  for (const absent of [null, undefined]) {
+    const lines = costNotice({ ...base, cacheMisses: absent }).body.split('\n')
+    assert.equal(lines.some((line) => line.startsWith('Cache misses')), false)
+  }
+})
+
 test('a measured context is broken down by section and called approximate', () => {
   const notice = contextNotice({
     state: 'measured',

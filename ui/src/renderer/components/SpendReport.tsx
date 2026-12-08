@@ -46,6 +46,7 @@ export function SpendReport({ directory, onClose }: {
   const rows = report ? statsRows(byModel ? report : { ...report, models: [] }) : []
   const unreadable = report?.unreadable ?? 0
   const withoutCache = report?.withoutCache.note ?? null
+  const unexplained = report?.cacheMisses?.note ?? null
 
   return (
     <Modal title="Token spend across chats" subtitle={statsScope(days, report?.directory ?? directory)}
@@ -114,6 +115,9 @@ export function SpendReport({ directory, onClose }: {
             )}
             {withoutCache !== null && (
               <p className="spend-report-note" data-test="spend-report-without-cache">{withoutCache}</p>
+            )}
+            {unexplained !== null && (
+              <p className="spend-report-note" data-test="spend-report-unexplained">{unexplained}</p>
             )}
           </>
         )}

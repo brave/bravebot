@@ -492,7 +492,13 @@ fn a_turn_records_its_split_and_a_resumed_one_adds_to_it() {
     );
     let once = record(&scratch.home());
     assert_eq!(once["tokens"], 11, "{once}");
-    assert_eq!(once["split"], json!({"read": 10, "written": 1}), "{once}");
+    assert_eq!(
+        once["split"],
+        json!({"read": 10, "written": 1,
+               "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
+        "{once}"
+    );
 
     take_turn(
         &scratch.home(),
@@ -503,7 +509,13 @@ fn a_turn_records_its_split_and_a_resumed_one_adds_to_it() {
     );
     let twice = record(&scratch.home());
     assert_eq!(twice["tokens"], 22, "{twice}");
-    assert_eq!(twice["split"], json!({"read": 20, "written": 2}), "{twice}");
+    assert_eq!(
+        twice["split"],
+        json!({"read": 20, "written": 2,
+               "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
+        "{twice}"
+    );
 }
 
 /// A turn taken in the desktop records how much of its prompt the service answered out of its own
@@ -529,7 +541,9 @@ fn a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_t
     assert_eq!(
         once["split"],
         json!({"read": 10, "written": 1,
-               "cache": {"read_tokens": 6, "written_tokens": 2}}),
+               "cache": {"read_tokens": 6, "written_tokens": 2},
+               "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 1,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 4}}),
         "{once}"
     );
 
@@ -544,7 +558,9 @@ fn a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_t
     assert_eq!(
         twice["split"],
         json!({"read": 20, "written": 2,
-               "cache": {"read_tokens": 12, "written_tokens": 4}}),
+               "cache": {"read_tokens": 12, "written_tokens": 4},
+               "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 2,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 8}}),
         "{twice}"
     );
 
@@ -617,7 +633,9 @@ fn undoing_a_desktop_turn_takes_its_split_back_with_its_tokens() {
     assert_eq!(
         saved["split"],
         json!({"read": 10, "written": 1,
-               "cache": {"read_tokens": 6, "written_tokens": 2}}),
+               "cache": {"read_tokens": 6, "written_tokens": 2},
+               "cache_misses": {"unstated": 0, "stated_zero": 0, "cause_not_determined": 1,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 4}}),
         "{saved}"
     );
     // The undone turn's counts go with it, and the turn before keeps its own.
@@ -1049,7 +1067,9 @@ fn a_failed_turn_keeps_its_spend_and_its_task_list() {
     assert_eq!(saved["spend"], json!({"1": 107}), "{saved}");
     assert_eq!(
         saved["split"],
-        json!({"read": 100, "written": 7}),
+        json!({"read": 100, "written": 7,
+               "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the failed turn's tokens were not divided as the service counted them: {saved}"
     );
     assert_eq!(
@@ -1085,7 +1105,9 @@ fn a_stopped_turn_keeps_its_spend_its_wall_time_and_its_task_list() {
     assert_eq!(saved["spend"], json!({"1": 107}), "{saved}");
     assert_eq!(
         saved["split"],
-        json!({"read": 100, "written": 7}),
+        json!({"read": 100, "written": 7,
+               "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
+                                "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the stopped turn's tokens were not divided as the service counted them: {saved}"
     );
     let wall = saved["timing"]["1"]["wall_ms"].as_u64().unwrap_or(0);

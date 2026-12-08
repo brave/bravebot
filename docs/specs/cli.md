@@ -2768,7 +2768,9 @@ entry is a `.json` file that does not parse as a record, or a directory or an en
 listed. It is counted and never named, and adds to no figure. A directory that does not exist is not
 such an entry. A third says how many sessions carry no cache figures and are left out of the hit
 rate, when any do, how many of those name a service, which states no cache figure, and how many
-name no service: such a record may have been written before the cache figures were kept.
+name no service: such a record may have been written before the cache figures were kept. When the
+total has misses, stderr also carries the unexplained-share sentence
+([SESSION-41](sessions.md#SESSION-41)). Stdout stays the table. The columns do not change.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last

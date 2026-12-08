@@ -479,6 +479,15 @@ impl Session {
             );
         }
 
+        // The cache misses whose cause no driver-owned fact explains, when the session has any
+        // misses (SESSION-41). Counted per request, so a running turn's requests join it once the
+        // turn is charged, like the rows above.
+        if let Some(sentence) =
+            bravebot_session::stats::unexplained_sentence(self.split.cache_misses)
+        {
+            lines.push(crate::status::Line::new(t!(cost_cache_misses), sentence));
+        }
+
         self.report(crate::status::Report { lines });
     }
 

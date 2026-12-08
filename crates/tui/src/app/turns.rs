@@ -1988,6 +1988,10 @@ pub(super) fn refusal_note(
 ///
 /// Split out from `fold_outcome` so a test can call it: that function takes a whole
 /// [`turn::Outcome`], which nothing outside the agent crate can build.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments are the pieces of a finished turn's outcome, each its own type, that the session records"
+)]
 pub(super) fn complete_turn(
     session: &mut Session,
     reply: String,
@@ -1995,12 +1999,15 @@ pub(super) fn complete_turn(
     tokens: u64,
     output_tokens: u64,
     cached: bravebot_aichat::protocol::Cached,
+    cache_misses: bravebot_aichat::protocol::CacheMissCounts,
     answered_as: Option<String>,
 ) {
     session.complete_as(reply, trail, tokens, answered_as);
-    session.charged_split(
-        bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached),
-    );
+    // The counts were taken for each request as it completed, so they are carried and not
+    // classified again from the turn's summed cache figures (SESSION-41).
+    let mut split = bravebot_session::sessions::Split::of(tokens, output_tokens).with_cache(cached);
+    split.cache_misses = cache_misses;
+    session.charged_split(split);
 }
 
 /// Fold a finished turn into the session.
@@ -2030,6 +2037,7 @@ pub(super) fn fold_outcome(
                 outcome.tokens,
                 outcome.output_tokens,
                 outcome.cached,
+                outcome.cache_misses,
                 outcome
                     .addressed
                     .as_ref()

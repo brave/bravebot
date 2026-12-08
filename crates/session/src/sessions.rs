@@ -45,7 +45,7 @@
 use bravebot_agent::conversation::Snapshot;
 use bravebot_agent::links::{LinkKind, Reference};
 use bravebot_agent::workspace::Workspace;
-use bravebot_aichat::protocol::{Cached, Effort};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Effort};
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
@@ -147,6 +147,12 @@ pub struct Split {
         deserialize_with = "cache_figures_kept"
     )]
     pub cache: Cached,
+    /// Cache-miss categories already counted for the requests in this split.
+    ///
+    /// Left out of a record whose counts are all zero, including one written before the counts
+    /// were kept.
+    #[serde(default, skip_serializing_if = "CacheMissCounts::is_empty")]
+    pub cache_misses: CacheMissCounts,
 }
 
 fn no_cache_figure(cache: &Cached) -> bool {
@@ -173,6 +179,7 @@ impl Split {
             read: tokens.saturating_sub(written),
             written,
             cache: Cached::default(),
+            cache_misses: CacheMissCounts::default(),
         }
         .within(tokens)
     }
@@ -184,17 +191,23 @@ impl Split {
 
     /// The split of what `spent` came to: its total, what the model wrote and what the cache served.
     pub fn of_spent(spent: bravebot_agent::Spent) -> Self {
-        Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached)
+        let mut split = Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached);
+        split.cache_misses = spent.cache_misses;
+        split
     }
 
     /// The split of a finished turn's `outcome`.
     pub fn of_outcome(outcome: &bravebot_agent::Outcome) -> Self {
-        Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached)
+        let mut split = Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached);
+        split.cache_misses = outcome.cache_misses;
+        split
     }
 
     /// The split of one request's `usage`, for the requests made beside the work.
     pub fn of_usage(usage: bravebot_aichat::protocol::Usage) -> Self {
-        Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached)
+        let mut split = Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached);
+        split.cache_misses.record(&usage);
+        split
     }
 
     /// This split cut to fit inside `tokens`, so that the tokens it leaves out never wrap past zero.
@@ -206,6 +219,7 @@ impl Split {
             read: self.read.min(tokens - written),
             written,
             cache: self.cache,
+            cache_misses: self.cache_misses,
         }
     }
 
@@ -215,6 +229,7 @@ impl Split {
         self.read = self.read.saturating_add(other.read);
         self.written = self.written.saturating_add(other.written);
         self.cache.add(other.cache);
+        self.cache_misses.add(other.cache_misses);
     }
 }
 
@@ -1974,6 +1989,7 @@ pub fn manifest_usage(
             output_tokens: done.output_tokens,
             context_tokens: done.context_tokens,
             cached: done.cached,
+            cache_misses: done.cache_misses,
             requests: done.timing.activity.requests,
             timing: done.timing,
         })
@@ -4815,6 +4831,7 @@ mod tests {
                     written_tokens: 10,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             },
             "the failed turn's split was not charged with its total and its cache figures"
         );
@@ -7840,6 +7857,7 @@ mod tests {
                     written_tokens: 10,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
 
@@ -7863,6 +7881,7 @@ mod tests {
                     written_tokens: 15,
                     stated: true
                 },
+                cache_misses: Default::default(),
             },
             "the second turn's split did not add to the first's"
         );
@@ -7883,6 +7902,7 @@ mod tests {
                 written_tokens: 5,
                 stated: true,
             },
+            cache_misses: Default::default(),
         };
         let mut record = a_record();
         record.rewind = vec![stored];
@@ -7901,6 +7921,7 @@ mod tests {
                     written_tokens: 5,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
         assert_eq!(
@@ -7975,6 +7996,7 @@ mod tests {
                     written_tokens: 8,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
     }
@@ -8082,6 +8104,7 @@ mod tests {
                 written_tokens: 40,
                 stated: true,
             },
+            cache_misses: Default::default(),
         };
         let mut written = serde_json::to_value(record).expect("serialises");
         let split = written["split"].as_object_mut().expect("an object");
@@ -8166,6 +8189,7 @@ mod tests {
                 written_tokens: 1,
                 stated: true,
             },
+            cache_misses: Default::default(),
         }
         .within(100);
 
@@ -11905,5 +11929,40 @@ mod tests {
         let record: Record = serde_json::from_value(written).expect("an older record reads");
 
         assert!(record.injected_facts.is_empty());
+    }
+
+    #[test]
+    fn an_old_split_without_cache_miss_counts_reads_as_zeros() {
+        let split = serde_json::from_str::<Split>(
+            r#"{"read":10,"written":2,"cache":{"read_tokens":0,"written_tokens":0}}"#,
+        );
+        assert!(split.is_ok(), "{split:?}");
+        let split = split.unwrap_or_default();
+        assert!(split.cache_misses.is_empty());
+        assert_eq!(split.cache_misses.misses(), 0);
+        assert_eq!(split.read, 10, "the split was defaulted, not read");
+    }
+
+    #[test]
+    fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
+        let partial = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 400,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let from_usage = Split::of_usage(partial);
+        assert_eq!(from_usage.cache_misses.cause_not_determined, 1);
+        assert_eq!(from_usage.cache_misses.cause_not_determined_uncached, 600);
+        let mut spent = bravebot_agent::Spent::default();
+        spent.add_request(partial);
+        let from_spent = Split::of_spent(spent);
+        assert_eq!(from_spent.cache_misses, spent.cache_misses);
+        assert_eq!(from_spent.cache_misses.cause_not_determined, 1);
+        let cut = from_spent.within(10);
+        assert_eq!(cut.cache_misses.cause_not_determined, 1);
     }
 }

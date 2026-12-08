@@ -1513,6 +1513,9 @@ reported too and is not given a turn's number, since no turn did it. A record th
 and no breakdown says the breakdown is missing, which is not the answer a session that has spent
 nothing gives. A turn is charged when it ends, so asked while one runs
 ([commands.md](commands.md#CMD-8)), the answer adds what that turn has spent so far under its number.
+When the session's requests include cache misses, one more line follows the rows with the
+unexplained-share sentence of [SESSION-41](sessions.md#SESSION-41), and a session with no misses
+has no such line. The counts are of the turns that have ended, as the rows' totals are.
 
 The figures are tokens. Nothing here states a price: no model listing carries one, and a prompt a
 service answered out of its own cache is billed at a fraction of a fresh one while the breakdown
@@ -1530,6 +1533,8 @@ what makes the second one visible without the reader dividing each row by the to
 `verified-by: bravebot_tui::state::tests::a_session_that_has_spent_nothing_says_so`
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_cost_command_reports_rather_than_prompting`
 `verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
+`verified-by: bravebot_tui::state::tests::cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses`
+`verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_cache_miss_sentence_or_null`
 
 <a id="SESSION-28"></a>
 ### SESSION-28: a second front end reads and writes the same store, and adds only the question of which projects exist
@@ -2347,3 +2352,40 @@ share that is low for one turn is a different fault from one that is low for the
 `verified-by: bravebot_cli::running::a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them`
 `verified-by: bravebot_ui_bridge::history::a_turn_records_its_cache_figures_inside_the_split_and_a_resumed_one_adds_to_them`
 `verified-by: bravebot_ui_bridge::history::undoing_a_desktop_turn_takes_its_split_back_with_its_tokens`
+
+<a id="SESSION-41"></a>
+### SESSION-41: the record says why a cache miss has no local cause
+
+The record keeps, under the split's `cache_misses`, how many requests fell into each fixed category
+and the uncached prompt tokens of the misses. A request is classified from its own `Usage` by
+`cache_miss_category`, at the point that usage is added, and not from a summed cache total. A sum
+of a full hit and a stated zero looks like a partial miss, so a delegate's already-counted totals
+are added and not classified again.
+
+An unstated figure is its own category and is not a miss. [BACKEND-31](backends.md#BACKEND-31)
+still calls a missing figure silence, and this clause does not change that presentation. A stated
+read of zero is a miss with a local cause. A stated read above zero that leaves uncached prompt
+tokens is a miss whose cause is not determined. A stated read that covers the prompt is not a miss.
+
+The miss denominator is stated-zero misses plus cause-not-determined misses. The token denominator
+is the uncached prompt tokens of those misses, prompt minus cache read, saturating. The unexplained
+share is the cause-not-determined category over each denominator, truncated the way the hit rate is,
+to a tenth of a percent. A zero denominator is not divided. `bravebot stats` and `session.stats`
+show the sentence when the miss count is above zero and omit it otherwise
+([CLI-37](cli.md#CLI-37)). The status panel does not read these counts.
+
+A record written before the field was kept reads as zeros, and a record whose counts are all zero
+leaves the field out. The counts are undone, cleared, and carried by a resume with the split.
+
+`verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
+`verified-by: bravebot_aichat::protocol::mixed_misses_exclude_unstated_requests_from_both_shares`
+`verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
+`verified-by: bravebot_agent::outcome::one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss`
+`verified-by: bravebot_agent::outcome::a_delegates_summed_usage_is_added_with_its_own_counts_and_not_classified_again`
+`verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
+`verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`
+`verified-by: bravebot_session::stats::merging_spent_rows_adds_cache_miss_counts`
+`verified-by: bravebot_session::stats::an_unexplained_note_is_absent_when_there_are_no_misses`
+`verified-by: bravebot_session::stats::an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens`
+`verified-by: bravebot_session::stats::an_unexplained_note_truncates_the_miss_share`
+`verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_cache_miss_counts_and_their_sentence`

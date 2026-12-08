@@ -17,6 +17,8 @@ export interface CostReport {
   rows: { turn: number; tokens: number; share: number }[]
   unattributed: number
   running: number
+  /** The terminal's sentence on cache misses with no determined cause, null where the session has no misses (SESSION-41). Optional so an older answer still types. */
+  cacheMisses?: string | null
 }
 
 /** What `session.report.context` answers. */
@@ -107,6 +109,9 @@ export function costNotice(report: CostReport): ReportNotice {
   }
   if (report.unattributed > 0) {
     rows.push(['Not recorded against any turn', tokens(report.unattributed)])
+  }
+  if (report.cacheMisses) {
+    rows.push(['Cache misses', report.cacheMisses])
   }
   return {
     title,
@@ -318,6 +323,17 @@ export interface StatsReport {
   unreadable: number
   /** The sessions the hit rate leaves out: those on a service that states none, and those naming no service. */
   withoutCache: { sessions: number; silent: number; older: number; note: string | null }
+  /** Cache misses by category and the terminal's sentence on those with no determined cause, null where there are no misses (SESSION-41). Optional so an older answer still types. */
+  cacheMisses?: {
+    unstated: number
+    statedZero: number
+    causeNotDetermined: number
+    misses: number
+    uncachedTokens: number
+    unexplainedMisses: number
+    unexplainedUncachedTokens: number
+    note: string | null
+  }
 }
 
 /** A row of the spend table: a label, the service word (empty on Total), its figures, and whether it is the Total row. */

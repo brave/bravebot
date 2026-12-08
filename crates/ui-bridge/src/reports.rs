@@ -60,6 +60,8 @@ pub struct Held {
     pub spend: BTreeMap<usize, u64>,
     /// What the running turn has spent so far. Zero between turns.
     pub running: u64,
+    /// The cache-miss counts of the turns that have ended, from the session's split (SESSION-41).
+    pub cache_misses: bravebot_aichat::protocol::CacheMissCounts,
     /// The budget the running turn compacts at, for a count it measures.
     budget: u64,
     /// The session's id, once it has one, and the title its record is written under, as they
@@ -95,6 +97,7 @@ impl Held {
             total: state.tokens,
             spend: state.spend.clone(),
             running: 0,
+            cache_misses: state.split.cache_misses,
             budget,
             id: state
                 .handle
@@ -145,6 +148,7 @@ impl Held {
         self.turns = state.turns;
         self.total = state.tokens;
         self.spend = state.spend.clone();
+        self.cache_misses = state.split.cache_misses;
         self.running = 0;
         self.occupancy = Occupancy::of(
             state.conversation.last_request_tokens(),
@@ -194,6 +198,9 @@ impl Held {
             "rows": rows,
             "unattributed": unattributed,
             "running": self.running,
+            // The sentence `/cost` adds when the session has cache misses, null when it has none
+            // (SESSION-41). Words from the terminal's catalog, so both clients say the same.
+            "cacheMisses": bravebot_session::stats::unexplained_sentence(self.cache_misses),
         })
     }
 
