@@ -1318,6 +1318,19 @@ def closure_params_around(text, start, at):
     return False
 
 
+def field_slot_start(part):
+    """The index in a struct pattern's field slot where the field begins, past the whitespace and
+    the outer attributes before it (`#[cfg(test)] name`)."""
+    attribute = re.compile(r"#\s*\[")
+    at = len(part) - len(part.lstrip())
+    while (opener := attribute.match(part, at)) is not None:
+        end = closing_bracket(part, opener.end() - 1)
+        if end is None:
+            break
+        at = len(part) - len(part[end:].lstrip())
+    return at
+
+
 def has_rest_pattern(body):
     """Whether a struct pattern's body has `..` as a whole field slot, between the commas outside
     any bracket. A literal's `hop: 0..` and `..base` fill part of a slot and are not one."""
@@ -1379,9 +1392,10 @@ def field_bindings(text, qualifier, bare):
         ):
             continue
         for offset, part in depth_zero_parts(body):
-            named = field.match(part.lstrip())
+            start = field_slot_start(part)
+            named = field.match(part, start)
             if named and named.group(1) == bare:
-                line = text.count("\n", 0, opened.end() + offset + len(part) - len(part.lstrip())) + 1
+                line = text.count("\n", 0, opened.end() + offset + start) + 1
                 found[line] = found.get(line, 0) + 1
     return found
 

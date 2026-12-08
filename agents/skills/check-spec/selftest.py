@@ -2930,6 +2930,10 @@ def field_binding_checks():
         ("a pattern followed by an alternative and a guard", "match held {\n    Holder { hop: None } | Other if ready => 1,\n}\n", {2: 1}),
         ("a pattern in matches! after a turbofish with a braced const comparison", "let ok = matches!(make::<u8, { A > B }>(x), Holder { hop: None });\n", {1: 1}),
         ("a pattern in matches! after a turbofish with a braced const comparison and a following generic argument", "let ok = matches!(make::<{ A > B }, u8>(x), Holder { hop: None });\n", {1: 1}),
+        ("a field with an outer attribute", "let Holder { #[cfg(test)] hop, .. } = held;\n", {1: 1}),
+        ("a field with two outer attributes and a pattern", "let Holder { #[cfg(test)] #[allow(unused)] hop: Some(_), .. } = held;\n", {1: 1}),
+        ("a ref mut field with an outer attribute holding brackets", "let Holder { #[cfg(all(test, feature = \"x\"))] ref mut hop, .. } = held;\n", {1: 1}),
+        ("a field whose outer attribute is on the line before it", "let Holder {\n    #[cfg(test)]\n    hop,\n    ..\n} = held;\n", {3: 1}),
     ]
     skipped = [
         ("a struct literal in the value of matches! after a string holding a closing parenthesis", "let ok = matches!(parse(\")\", Holder { hop: 1 }), _);\n"),
