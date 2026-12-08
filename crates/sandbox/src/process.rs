@@ -889,8 +889,12 @@ mod tests {
     /// confirmed exit status, `Ok(Some(_))`, reports the process gone.
     ///
     /// The regression this rejects is a `try_wait` that removes the file on any result, which
-    /// nothing before this test exercised: the one other removal test goes through `wait`.
-    /// Bounded rather than polled forever, for the reason given above `wait`'s own test.
+    /// nothing before this test exercised: the one other removal test goes through `wait`. The
+    /// process waits for EOF on its own piped stdin rather than sleeping, so the first `try_wait`
+    /// is asserted against a process this test thread, not the scheduler, keeps running: closing
+    /// the pipe is this test's own doing, held open through the `Ok(None)` and file assertions.
+    /// Bounded rather than polled forever once the pipe is closed, for the reason given above
+    /// `wait`'s own test.
     #[test]
     fn try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited() {
         use std::time::{Duration, Instant};
@@ -902,21 +906,28 @@ mod tests {
         std::fs::write(&path, b"placeholder").expect("should write the fixture");
 
         let mut child = start(
-            shell("sleep 2"),
-            nothing_attached(),
+            shell("cat > /dev/null"),
+            Streams {
+                stdin: Stream::Piped,
+                stdout: Stream::Null,
+                stderr: Stream::Null,
+            },
             &Environment::Inherited,
         )
         .expect("/bin/sh runs");
         child.remove_file_once_the_process_is_gone(path.clone());
+        let stdin = child.take_stdin().expect("stdin was asked for a pipe");
 
         assert!(
             matches!(child.try_wait(), Ok(None)),
-            "the process should still be running"
+            "the process should still be running while it waits for EOF on the pipe this still holds open"
         );
         assert!(
             path.exists(),
             "the file should not be removed while try_wait reports the process still running"
         );
+
+        drop(stdin);
 
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {

@@ -8244,10 +8244,15 @@ abandonment, so a confirmation this crate can act on, not a wider age alone, is 
 apart.
 
 `verified-by: bravebot_sandbox::macos::the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument`
-`verified-by: bravebot_sandbox::macos::a_non_utf8_profile_path_and_its_lossy_lookalike_stay_distinct_through_the_f_argument`
+`verified-by: bravebot_sandbox::macos::wrapping_refuses_its_own_directory_after_a_grant_that_would_otherwise_cover_it`
+`verified-by: bravebot_sandbox::macos::a_profile_directory_that_is_not_text_is_refused_before_anything_is_written`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_reads_the_f_argument_of_a_command_wrapping_built`
+`verified-by: bravebot_sandbox::macos::confirm_spawned_from_does_not_confuse_a_non_utf8_profile_with_its_lossy_lookalike`
 `verified-by: bravebot_sandbox::macos::a_spawned_processs_profile_file_is_removed_once_it_is_waited_for`
 `verified-by: bravebot_sandbox::macos::a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not`
 `verified-by: bravebot_sandbox::macos::a_pending_profile_outlives_the_ordinary_window_but_not_the_pending_one`
+`verified-by: bravebot_sandbox::macos::a_marker_left_by_a_different_process_still_protects_its_profile_here`
+`verified-by: bravebot_sandbox::macos::sweeping_a_profile_takes_its_marker_with_it_and_an_orphaned_marker_alone`
 `verified-by: bravebot_sandbox::process::try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited`
 
 ## Programs a person asked for
