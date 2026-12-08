@@ -220,7 +220,7 @@ test('a valid event or a second result after the result rejects the run, the res
   }
 })
 
-test('a stream gives nothing written after the result, rejects, and stops the process', async () => {
+test('a stream whose output has a line after the result gives no result, rejects, and stops the process', async () => {
   for (const scenario of ['event-after-result', 'second-result']) {
     await withFake(scenario, async (stand) => {
       const seen: string[] = []
@@ -234,7 +234,7 @@ test('a stream gives nothing written after the result, rejects, and stops the pr
         ProtocolError,
         scenario,
       )
-      assert.deepEqual(seen, ['result'], 'only the first result was given, and nothing after it')
+      assert.deepEqual(seen, [], 'the result was not given, since the output did not end as a whole stream')
       const pid = stand.pid()
       assert.ok(pid !== undefined, 'the stand-in recorded its process id')
       await processGone(pid, 'the process to end')

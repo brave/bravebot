@@ -31,7 +31,7 @@ pnpm add /path/to/bravebot/packages/sdk
 `run` resolves with the events a run wrote and the result object that ended it. A run that ended
 badly still resolves: `result.status`, `result.reason` and `result.refusals[].principle` say how,
 and are fixed names a program can branch on. It rejects only when there is no result, such as when
-the command cannot be started, the run is aborted, or a callback you gave throws. `stream` gives each line as it is written.
+the command cannot be started, the run is aborted, or a callback you gave throws. `stream` gives each event as it is written, and then the result once the process has ended with nothing written after it.
 
 ## A conversation
 

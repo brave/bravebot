@@ -51,24 +51,30 @@ export function run(prompt: string, options: RunOptions = {}): Promise<Turn> {
 }
 
 /**
- * Like `run`, but gives each line as it is written: every event, then the result object.
- * Breaking out of the loop stops the process.
+ * Like `run`, but gives each event as it is written and then the result object, which it gives only
+ * once the process has ended with nothing written after it (SDK-7). Breaking out of the loop stops
+ * the process.
  */
 export function stream(prompt: string, options: RunOptions = {}): AsyncIterable<Message> {
   const args = runArguments(prompt, options)
   const mailbox = new Mailbox<Message>()
-  let sawResult = false
+  let held: Message | undefined
   const running = start(args, options, {
     message(message) {
-      if (sawResult) throw new ProtocolError('bravebot wrote a line after the result object')
-      if (message.type === 'result') sawResult = true
-      else options.onEvent?.(message.event)
+      if (held) throw new ProtocolError('bravebot wrote a line after the result object')
+      if (message.type === 'result') {
+        held = message
+        return
+      }
+      options.onEvent?.(message.event)
       mailbox.push(message)
     },
     failed: (error) => mailbox.fail(error),
     ended(info) {
-      if (sawResult) mailbox.end()
-      else mailbox.fail(new ProcessError('bravebot ended without writing a result object', info))
+      if (held) {
+        mailbox.push(held)
+        mailbox.end()
+      } else mailbox.fail(new ProcessError('bravebot ended without writing a result object', info))
     },
   })
   running.endInput()
