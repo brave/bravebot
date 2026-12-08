@@ -1888,7 +1888,9 @@ mod argument_tests {
         std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
         let _in_scratch = profile_file::testing_in(scratch.clone());
 
-        let unrelated = scratch.join("x");
+        // `.sb`, directly inside the overridden profile directory: a path `names_a_profile`
+        // would read as naming a profile, so the program check alone is what this test pins.
+        let unrelated = scratch.join("x.sb");
         let marker = profile_file::marker_for(&unrelated);
         std::fs::write(&marker, b"").expect("should write the marker");
 
