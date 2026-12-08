@@ -716,10 +716,33 @@ fn line_before_by<S: Read + Waits>(
     now: &impl Fn() -> Instant,
     pause: &impl Fn(Duration),
 ) -> std::io::Result<Heard> {
-    from.get_ref().set_polling(true)?;
-    let heard = read_line_without_waiting(from, deadline, now, pause);
+    let heard = line_before_without_restoring(from, deadline, now, pause);
     from.get_ref().set_polling(false)?;
     heard
+}
+
+/// [`line_before`] for a caller that closes the stream when it has the line and never reads it
+/// again, so the stream is not put back to waiting and a failure to do that cannot turn a line
+/// that was read into an error. Everything else is as [`line_before`]: a stream that cannot be
+/// made to return at once is an error and nothing is read.
+#[cfg(unix)]
+pub(crate) fn last_line_before<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+) -> std::io::Result<Heard> {
+    line_before_without_restoring(from, deadline, &Instant::now, &std::thread::sleep)
+}
+
+/// The part of [`line_before_by`] before the stream is put back to waiting.
+#[cfg(unix)]
+fn line_before_without_restoring<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+    now: &impl Fn() -> Instant,
+    pause: &impl Fn(Duration),
+) -> std::io::Result<Heard> {
+    from.get_ref().set_polling(true)?;
+    read_line_without_waiting(from, deadline, now, pause)
 }
 
 /// The reads of [`line_before`], made on a stream that returns at once.
@@ -825,8 +848,9 @@ mod socket {
     use std::path::Path;
     use std::process::ExitCode;
 
-    /// How long a client may take to say what it wants, and how long the session waits to write to
-    /// a terminal that has stopped reading.
+    /// How long a client may take to say what it wants, how long the session waits to write to a
+    /// terminal that has stopped reading, and the deadline a sender ([`offer_message`]) allows for
+    /// the answer to a delivery and the limit on its write.
     const PATIENCE: Duration = Duration::from_secs(5);
 
     /// Connect to the process for `socket`.
@@ -847,14 +871,54 @@ mod socket {
         label: &str,
         text: &str,
     ) -> Delivery {
+        offer_message_within(roster, from, to, label, text, PATIENCE)
+    }
+
+    /// [`offer_message`], where the process has `answer_within` to answer.
+    ///
+    /// The write waits at most [`PATIENCE`]. A socket that cannot be given that limit is not
+    /// written to, because a write to a process that has stopped reading would wait with no bound.
+    pub(super) fn offer_message_within(
+        roster: &Roster,
+        from: &str,
+        to: &str,
+        label: &str,
+        text: &str,
+        answer_within: Duration,
+    ) -> Delivery {
         let (Some(socket), Some(token)) = (roster.socket_of(to), roster.attach_token(to)) else {
             return Delivery::Unreached;
         };
-        let Ok(mut stream) = reach(&socket) else {
+        let Ok(stream) = reach(&socket) else {
             return Delivery::Unreached;
         };
-        let _ = stream.set_read_timeout(Some(PATIENCE));
-        let _ = stream.set_write_timeout(Some(PATIENCE));
+        if stream.set_write_timeout(Some(PATIENCE)).is_err() {
+            return Delivery::Unreached;
+        }
+        offer_over(stream, &token, from, label, text, answer_within)
+    }
+
+    /// Offer the message over `stream` and say what the process answered.
+    ///
+    /// The answer's first line has to be whole by `answer_within` of before the secret is sent,
+    /// however its bytes arrive (MSG-5), so a process that says nothing and one that sends a byte at
+    /// a time and no newline both end as [`Delivery::Unreached`] at that time. A stream that cannot
+    /// be made to return at once is [`Delivery::Unreached`] and nothing is read, so no read is made
+    /// with no bound. A process that closes with no whole line is [`Delivery::Unreached`] at once.
+    /// The stream is not put back to waiting after the line, because it is closed next, so a
+    /// socket that refuses that never turns a message that was queued into a failure.
+    pub(super) fn offer_over<S: std::io::Read + Write + Waits>(
+        mut stream: S,
+        token: &str,
+        from: &str,
+        label: &str,
+        text: &str,
+        answer_within: Duration,
+    ) -> Delivery {
+        // The deadline is counted from here, before the secret is sent. A deadline too far off to
+        // represent is no time at all.
+        let now = Instant::now();
+        let deadline = now.checked_add(answer_within).unwrap_or(now);
         let sent = writeln!(
             stream,
             "{token}\nmessage\n{from}\n{label}\n{}",
@@ -863,13 +927,16 @@ mod socket {
         if sent.is_err() {
             return Delivery::Unreached;
         }
-        match bounded_line(&mut BufReader::new(stream)).as_deref() {
-            Some("ok") => Delivery::Queued,
-            Some("full") => Delivery::Full,
-            Some("too-long") => Delivery::TooLong,
-            Some("stopping") => Delivery::Stopping,
-            Some("unknown") => Delivery::Unknown,
-            _ => Delivery::Unreached,
+        match last_line_before(&mut BufReader::new(stream), deadline) {
+            Ok(Heard::Line(line)) => match line.as_str() {
+                "ok" => Delivery::Queued,
+                "full" => Delivery::Full,
+                "too-long" => Delivery::TooLong,
+                "stopping" => Delivery::Stopping,
+                "unknown" => Delivery::Unknown,
+                _ => Delivery::Unreached,
+            },
+            Ok(Heard::Closed | Heard::TimedOut) | Err(_) => Delivery::Unreached,
         }
     }
 
@@ -2875,5 +2942,172 @@ mod tests {
             "a message to a session with no process made something"
         );
         let _ = std::fs::remove_dir_all(roster_root(&roster));
+    }
+
+    /// What a process that accepts a message does with the connection after that.
+    #[cfg(unix)]
+    #[derive(Clone, Copy)]
+    enum Peer {
+        /// Says nothing and holds the connection open.
+        Silent,
+        /// Sends a byte every 20ms, never a newline, and stops after [`HELD`].
+        Trickling,
+    }
+
+    #[cfg(unix)]
+    const HELD: Duration = Duration::from_millis(1500);
+
+    /// A process behind `id` in `roster`: a lock, a secret and a socket, which takes one connection
+    /// and then behaves as `how`, as a process that has hung or a hostile one does.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_process_that_takes_one_connection_and(roster: &Roster, id: &str, how: Peer) {
+        use std::io::Write as _;
+
+        const INTERVAL: Duration = Duration::from_millis(20);
+        let job = named(id, "build");
+        roster.publish(&job).expect("published");
+        let lease = roster.claim(id).expect("claimed").expect("not held");
+        std::mem::forget(lease);
+        roster.issue_attach_token(id).expect("a secret");
+        let socket = roster.socket_of(id).expect("a socket path");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bound");
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let started = Instant::now();
+            match how {
+                Peer::Silent => std::thread::sleep(HELD),
+                Peer::Trickling => {
+                    while started.elapsed() < HELD {
+                        if stream.write_all(b"x").is_err() {
+                            return;
+                        }
+                        std::thread::sleep(INTERVAL);
+                    }
+                }
+            }
+        });
+    }
+
+    /// MSG-5: a process that accepts the message and says nothing is not reached once the time to
+    /// answer has passed, and not before it.
+    ///
+    /// It rejects a read that has no bound, which holds the delivery for as long as the process
+    /// holds the connection, and one that gives up before the time it was given.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_accepts_a_message_and_says_nothing_is_not_reached_at_the_deadline() {
+        let roster = a_short_roster();
+        a_process_that_takes_one_connection_and(&roster, OTHER, Peer::Silent);
+        let answer_within = Duration::from_millis(300);
+        let started = Instant::now();
+        let delivery =
+            socket::offer_message_within(&roster, SENDER, OTHER, "(T,pub)", "hi", answer_within);
+        let taken = started.elapsed();
+        assert_eq!(delivery, Delivery::Unreached);
+        assert!(
+            taken >= answer_within && taken < HELD,
+            "the delivery ended after {taken:?}, for an answer time of {answer_within:?}"
+        );
+        let _ = std::fs::remove_dir_all(roster_root(&roster));
+    }
+
+    /// MSG-5: a process that sends a byte every 20ms and never a newline is not reached once the
+    /// one time to answer has passed, as one that says nothing is, though every byte arrives well
+    /// inside a wait of that length. Left alone it stops sending after 1.5s, so a read that each
+    /// byte gives more time to ends then and not at the deadline.
+    ///
+    /// It rejects a read bounded by a wait on each read, which a byte restarts.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_sends_a_byte_at_a_time_is_not_reached_at_the_same_deadline() {
+        let roster = a_short_roster();
+        a_process_that_takes_one_connection_and(&roster, OTHER, Peer::Trickling);
+        let answer_within = Duration::from_millis(300);
+        let started = Instant::now();
+        let delivery =
+            socket::offer_message_within(&roster, SENDER, OTHER, "(T,pub)", "hi", answer_within);
+        let taken = started.elapsed();
+        assert_eq!(delivery, Delivery::Unreached);
+        assert!(
+            taken >= answer_within && taken < HELD,
+            "the delivery ended after {taken:?}, for an answer time of {answer_within:?}"
+        );
+        let _ = std::fs::remove_dir_all(roster_root(&roster));
+    }
+
+    /// A stream that answers `ok` and can be made to return at once only where `polling_allowed`,
+    /// and counts the reads made of it.
+    #[cfg(unix)]
+    struct Answering {
+        polling_allowed: bool,
+        reads: std::rc::Rc<std::cell::Cell<usize>>,
+        answer: std::io::Cursor<&'static [u8]>,
+    }
+
+    #[cfg(unix)]
+    impl std::io::Read for Answering {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            self.reads.set(self.reads.get() + 1);
+            self.answer.read(into)
+        }
+    }
+
+    #[cfg(unix)]
+    impl std::io::Write for Answering {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(unix)]
+    impl Waits for Answering {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, _: bool) -> std::io::Result<()> {
+            if self.polling_allowed {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::InvalidInput.into())
+            }
+        }
+    }
+
+    /// MSG-5: a stream that cannot be made to return at once is not read, and the delivery is not
+    /// reached, though the process had its `ok` ready. The same stream, with the mode allowed, is
+    /// read and the message is queued.
+    ///
+    /// It rejects ignoring the refusal, which reads the stream with no bound.
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_that_cannot_be_made_to_return_at_once_is_not_read_and_is_not_reached() {
+        for (polling_allowed, reads, delivery) in
+            [(false, 0, Delivery::Unreached), (true, 1, Delivery::Queued)]
+        {
+            let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+            let stream = Answering {
+                polling_allowed,
+                reads: std::rc::Rc::clone(&seen),
+                answer: std::io::Cursor::new(b"ok\n"),
+            };
+            let offered = socket::offer_over(
+                stream,
+                "a secret",
+                SENDER,
+                "(T,pub)",
+                "hi",
+                Duration::from_secs(20),
+            );
+            assert_eq!(offered, delivery, "polling allowed: {polling_allowed}");
+            assert_eq!(seen.get(), reads, "polling allowed: {polling_allowed}");
+        }
     }
 }

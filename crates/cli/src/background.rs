@@ -660,33 +660,91 @@ pub(crate) fn reply(args: &[String]) -> ExitCode {
     send(&roster, &seen, text.trim())
 }
 
+/// How long a session has to answer a reply, from before the secret is sent until a whole first
+/// line has come back (BG-10). It is the wait `attach` allows for its answer.
+#[cfg(unix)]
+const REPLY_ANSWER_WITHIN: std::time::Duration = ATTACH_ANSWER_WITHIN;
+
 #[cfg(unix)]
 fn send(roster: &Roster, seen: &Seen, text: &str) -> ExitCode {
-    use std::io::BufReader;
+    send_within(roster, seen, text, REPLY_ANSWER_WITHIN)
+}
 
+/// [`send`], where the session has `answer_within` to answer the reply.
+#[cfg(unix)]
+fn send_within(
+    roster: &Roster,
+    seen: &Seen,
+    text: &str,
+    answer_within: std::time::Duration,
+) -> ExitCode {
     let name = shown(&seen.job.name);
-    let Some(mut stream) = roster
+    let Some(stream) = roster
         .socket_of(&seen.job.id)
         .and_then(|socket| crate::host::reach(&socket).ok())
     else {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
     let Some(token) = roster.attach_token(&seen.job.id) else {
         return fail(Ending::Failed, t!(attach_not_running, name = name));
     };
-    // One line, as the socket reads it: a break in the text would end the reply early.
-    let text = one_line(text);
-    if writeln!(stream, "{token}\nreply\n{text}").is_err() {
-        return fail(Ending::Failed, t!(reply_not_sent, name = name));
-    }
-    let answer = crate::host::bounded_line(&mut BufReader::new(stream));
-    match reply_answered(answer.as_deref(), &name, &short_id(&seen.job.id)) {
+    match reply_over(
+        stream,
+        &token,
+        text,
+        &name,
+        &short_id(&seen.job.id),
+        answer_within,
+    ) {
         Ok(said) => {
             println!("{said}");
             ExitCode::SUCCESS
         }
         Err(told) => fail(Ending::Failed, told),
+    }
+}
+
+/// Send `text` as a reply over `stream`, and say what the session answered: the sentence to print
+/// where it took the prompt, and the failure to give where it did not.
+///
+/// The answer's first line has to be whole by `answer_within` of before the secret is sent, however
+/// its bytes arrive (BG-10). It bounds the read and not the write, as it does for an attach. A stream
+/// that cannot be made to return at once fails the reply as unreachable and nothing is read, so no
+/// read is made with no bound. A session that does not answer in time fails it as not having
+/// answered, and one that closes without a whole line is told as `reply_not_sent`. The stream is not
+/// put back to waiting after the line, because it is closed next, so a socket that refuses that
+/// (macOS, for a session that answered `ok` and closed) never turns a prompt that was taken into a
+/// failure.
+#[cfg(unix)]
+fn reply_over<S: std::io::Read + Write + crate::host::Waits>(
+    mut stream: S,
+    token: &str,
+    text: &str,
+    name: &str,
+    id: &str,
+    answer_within: std::time::Duration,
+) -> Result<String, String> {
+    use crate::host::{Heard, last_line_before};
+    // The deadline is counted from here, before the secret is sent. A deadline too far off to
+    // represent is no time at all.
+    let now = std::time::Instant::now();
+    let deadline = now.checked_add(answer_within).unwrap_or(now);
+    // One line, as the socket reads it: a break in the text would end the reply early.
+    let text = one_line(text);
+    if writeln!(stream, "{token}\nreply\n{text}").is_err() {
+        return Err(t!(reply_not_sent, name = name.to_string()).to_string());
+    }
+    let mut from = std::io::BufReader::new(stream);
+    match last_line_before(&mut from, deadline) {
+        Err(problem) => Err(t!(
+            reply_unreachable,
+            name = name.to_string(),
+            problem = problem
+        )
+        .to_string()),
+        Ok(Heard::Line(line)) => reply_answered(Some(&line), name, id),
+        Ok(Heard::Closed) => reply_answered(None, name, id),
+        Ok(Heard::TimedOut) => Err(t!(reply_not_answered, name = name.to_string()).to_string()),
     }
 }
 
@@ -1655,5 +1713,293 @@ mod the_attach_answer {
                 "{written:?}"
             );
         }
+    }
+}
+
+/// BG-10: the first line a session answers a reply with has to be whole by one deadline.
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod the_reply_answer {
+    use super::*;
+    use crate::host::Waits;
+    use std::cell::RefCell;
+    use std::io::{Cursor, ErrorKind, Read};
+    use std::os::unix::net::UnixStream;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    /// What was done to an [`Answering`] stream, which the test reads after the call.
+    #[derive(Default)]
+    struct Traffic {
+        /// How many reads were made.
+        reads: usize,
+        /// Everything written to the stream.
+        written: Vec<u8>,
+        polling: bool,
+        /// A read had nothing to return and was not polling, which on a socket may never return.
+        read_that_could_wait_for_ever: bool,
+    }
+
+    /// A stream with its answer written, open or ended after it. It never blocks: a read with
+    /// nothing to return and no polling mode fails at once and is recorded.
+    struct Answering {
+        unread: Cursor<Vec<u8>>,
+        open: bool,
+        /// Whether the move into reading without waiting is refused.
+        refuses_polling: bool,
+        /// Whether the move back to waiting is refused, as macOS does for a peer that closed.
+        refuses_waiting: bool,
+        traffic: Rc<RefCell<Traffic>>,
+    }
+
+    fn answering(
+        written: &str,
+        open: bool,
+        refuses_polling: bool,
+    ) -> (Answering, Rc<RefCell<Traffic>>) {
+        let traffic = Rc::new(RefCell::new(Traffic::default()));
+        let stream = Answering {
+            unread: Cursor::new(written.as_bytes().to_vec()),
+            open,
+            refuses_polling,
+            refuses_waiting: false,
+            traffic: Rc::clone(&traffic),
+        };
+        (stream, traffic)
+    }
+
+    impl Read for Answering {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            let mut traffic = self.traffic.borrow_mut();
+            traffic.reads += 1;
+            let read = self.unread.read(into)?;
+            if read > 0 || !self.open {
+                return Ok(read);
+            }
+            if traffic.polling {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            traffic.read_that_could_wait_for_ever = true;
+            Err(ErrorKind::TimedOut.into())
+        }
+    }
+
+    impl Write for Answering {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.traffic.borrow_mut().written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Waits for Answering {
+        fn limit_wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn set_polling(&self, polling: bool) -> std::io::Result<()> {
+            if (polling && self.refuses_polling) || (!polling && self.refuses_waiting) {
+                return Err(std::io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "the mode was refused",
+                ));
+            }
+            self.traffic.borrow_mut().polling = polling;
+            Ok(())
+        }
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// How long a test waits for the reply to end before it fails. A reply that is never bounded
+    /// fails the test here and does not hang it.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    fn reply_over_answering(stream: Answering) -> Result<String, String> {
+        reply_over(stream, "secret", "hello", "build", "3f2a9c1e", LONG)
+    }
+
+    /// Runs the reply on a thread of its own and says when it ended, `None` where it did not end by
+    /// `WATCHDOG`.
+    fn replied_on_a_thread(
+        stream: UnixStream,
+        answer_within: Duration,
+    ) -> Option<(Result<String, String>, Instant)> {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let told = reply_over(
+                stream,
+                "secret",
+                "hello",
+                "build",
+                "3f2a9c1e",
+                answer_within,
+            );
+            done.send((told, Instant::now())).ok();
+        });
+        ended.recv_timeout(WATCHDOG).ok()
+    }
+
+    fn not_answered() -> String {
+        t!(reply_not_answered, name = "build".to_string()).to_string()
+    }
+
+    fn not_sent() -> String {
+        t!(reply_not_sent, name = "build".to_string()).to_string()
+    }
+
+    fn sent() -> String {
+        t!(reply_sent, name = "build".to_string()).to_string()
+    }
+
+    /// BG-10: a session that takes the reply and never answers fails it at the deadline with the
+    /// sentence that names the session and says it did not answer, and not with `reply_not_sent`.
+    ///
+    /// It rejects a read with no bound (the test would not end), a read that gives up before the
+    /// deadline, and reporting the silence as `reply_not_sent`.
+    #[test]
+    fn a_session_that_takes_the_reply_and_stays_silent_fails_at_the_deadline_and_says_so() {
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let started = Instant::now();
+        let heard = replied_on_a_thread(client, Duration::from_millis(300));
+        let mut asked = [0u8; 64];
+        let read = session.read(&mut asked).expect("the request");
+        let (told, ended) = heard.expect("the reply ended with no answer from the peer");
+        drop(session);
+        let told = told.expect_err("no answer is a failed reply");
+        let took = ended.duration_since(started);
+        assert_eq!(&asked[..read], b"secret\nreply\nhello\n");
+        assert_eq!(told, not_answered());
+        assert!(told.contains("build"), "{told}");
+        assert_ne!(told, not_sent());
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// BG-10: a session that sends a byte at a time and never a newline fails the reply at the same
+    /// deadline as one that sends nothing, so the deadline is of the whole line and not of each read.
+    ///
+    /// It rejects a timeout that restarts with every byte, which the writer outruns until its own
+    /// end, long after the deadline.
+    #[test]
+    fn a_session_that_trickles_bytes_without_a_newline_fails_the_reply_at_the_same_deadline() {
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let stop = Arc::new(AtomicBool::new(false));
+        let trickle = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                for _ in 0..100 {
+                    if stop.load(Ordering::Relaxed) || session.write_all(b"o").is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                session
+            })
+        };
+        let started = Instant::now();
+        let heard = replied_on_a_thread(client, Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+        let session = trickle.join().expect("the writer ended");
+        drop(session);
+        let (told, ended) = heard.expect("the reply ended while bytes kept arriving");
+        let took = ended.duration_since(started);
+        assert_eq!(told, Err(not_answered()));
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(
+            took < Duration::from_millis(1500),
+            "the deadline restarted with the bytes: {took:?}"
+        );
+    }
+
+    /// BG-10: a stream that cannot be made to return at once fails the reply as unreachable, naming
+    /// the problem, and no read is made that a silent session could hold for ever.
+    ///
+    /// It rejects ignoring the failure of the change of mode, which reads with whatever mode the
+    /// socket had, and reporting it as `reply_not_sent` or as no answer.
+    #[test]
+    fn a_stream_that_cannot_be_read_without_waiting_fails_the_reply_and_makes_no_read() {
+        let (stream, traffic) = answering("", true, true);
+        let told = reply_over_answering(stream);
+        let problem = std::io::Error::new(ErrorKind::PermissionDenied, "the mode was refused");
+        assert_eq!(
+            told,
+            Err(t!(
+                reply_unreachable,
+                name = "build".to_string(),
+                problem = problem
+            )
+            .to_string())
+        );
+        let told = told.expect_err("a mode that cannot be changed is a failed reply");
+        assert_ne!(told, not_sent());
+        assert_ne!(told, not_answered());
+        let traffic = traffic.borrow();
+        assert_eq!(traffic.reads, 0, "a read was made");
+        assert!(!traffic.read_that_could_wait_for_ever);
+
+        // With the mode allowed, the same stream is read and its answer heard.
+        let (stream, traffic) = answering("ok\n", true, false);
+        assert_eq!(reply_over_answering(stream), Ok(sent()));
+        assert_eq!(traffic.borrow().reads, 1);
+    }
+
+    /// BG-10: a session that closes without a whole line is `reply_not_sent` at once, and not the
+    /// failure for a session that did not answer in time.
+    ///
+    /// It rejects reporting the end of the stream as the deadline passing.
+    #[test]
+    fn a_session_that_closes_without_a_whole_answer_is_told_as_not_sent_and_not_as_silent() {
+        for written in ["", "ok"] {
+            let (stream, traffic) = answering(written, false, false);
+            assert_eq!(reply_over_answering(stream), Err(not_sent()), "{written:?}");
+            assert!(!traffic.borrow().read_that_could_wait_for_ever);
+        }
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        // The peer reads the request and closes with no answer.
+        let host = std::thread::spawn(move || {
+            let mut asked = [0u8; 19];
+            session.read_exact(&mut asked).expect("the request");
+        });
+        let started = Instant::now();
+        let told = reply_over(client, "secret", "hello", "build", "3f2a9c1e", LONG);
+        host.join().expect("the host ended");
+        assert_eq!(told, Err(not_sent()));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// BG-10: a session that answers `ok` and closes at once, as the host does, is heard as having
+    /// taken the prompt, including where the stream cannot then be put back to waiting.
+    ///
+    /// It rejects failing the reply because of what the socket does after the answer is read.
+    #[test]
+    fn a_session_that_answers_ok_and_closes_has_taken_the_reply() {
+        let (mut stream, traffic) = answering("ok\n", false, false);
+        stream.refuses_waiting = true;
+        assert_eq!(reply_over_answering(stream), Ok(sent()));
+        assert_eq!(traffic.borrow().written, b"secret\nreply\nhello\n");
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        // As the host does: read the request, write the word and drop the stream.
+        let host = std::thread::spawn(move || {
+            let mut asked = [0u8; 64];
+            let read = session.read(&mut asked).expect("the request");
+            std::io::Write::write_all(&mut session, b"ok\n").expect("the answer");
+            asked[..read].to_vec()
+        });
+        let told = reply_over(client, "secret", "hello", "build", "3f2a9c1e", LONG);
+        assert_eq!(
+            host.join().expect("the host ended"),
+            b"secret\nreply\nhello\n"
+        );
+        assert_eq!(told, Ok(sent()));
     }
 }
