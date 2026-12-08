@@ -1803,6 +1803,20 @@ impl Rows {
         }
     }
 
+    /// The first and last row of the logical line holding transcript row `row`, from the line
+    /// starts this already holds, so no row is drawn to find them (MOUSE-6). `None` past the end.
+    pub(crate) fn paragraph_bounds(&self, row: u16) -> Option<(u16, u16)> {
+        let row = usize::from(row);
+        let total = self.starts.last().copied().unwrap_or(0);
+        if row >= total {
+            return None;
+        }
+        let index = self.starts.partition_point(|&start| start <= row) - 1;
+        let first = u16::try_from(self.starts[index]).ok()?;
+        let last = u16::try_from(self.starts[index + 1] - 1).unwrap_or(u16::MAX);
+        Some((first, last))
+    }
+
     /// The rows from `first` to `last`, drawn in the columns they have on the screen. Rows past the
     /// end of the transcript are blank.
     pub(crate) fn window(&self, first: u16, last: u16) -> crate::select::Rendered {
@@ -3386,6 +3400,57 @@ mod tests {
             let rows = Rows::new(&session, window).window(0, 23);
             assert_eq!(rows.buffer.area.width, width);
         }
+    }
+
+    /// MOUSE-6. A triple click on a one-row paragraph that follows a very long wrapped reply copies
+    /// the one paragraph and asks `Rows` to draw only its own row, so no row of the reply above it
+    /// is drawn to find where the clicked paragraph begins. Rejects walking up through the
+    /// preceding reply in windows of rows.
+    #[test]
+    #[expect(clippy::expect_used, reason = "test fixture setup")]
+    fn a_triple_click_after_a_long_reply_draws_only_its_own_paragraph() {
+        let _held = crate::theme::exclusive();
+        let width = 40u16;
+        let long = "word ".repeat(2000);
+        let mut session = Session::new("kernel-enforced");
+        session.transcript.push(Entry::assistant(&long, Vec::new()));
+        session
+            .transcript
+            .push(Entry::assistant("short one", Vec::new()));
+        session.laid.width = width;
+        session.laid.height = 24;
+        let window = Window {
+            area: Rect::new(0, 0, width, 24),
+            top: 0,
+            view: View::of(&session),
+        };
+        let rows = Rows::new(&session, window);
+        let index = rows
+            .lines
+            .iter()
+            .position(|line| line.to_string().contains("short one"))
+            .expect("the short reply is a line of the transcript");
+        let (first, last) = rows
+            .paragraph_bounds(u16::try_from(rows.starts[index]).unwrap_or(0))
+            .expect("the line has bounds");
+        assert!(first > 200, "the reply above is not long: {first}");
+        let mut drawn: Vec<(u16, u16)> = Vec::new();
+        let selection =
+            crate::select::Selection::in_transcript(first, 0, window).by(crate::select::Unit::Line);
+        let copied = crate::select::text_of_transcript(
+            &selection,
+            |from, to| {
+                drawn.push((from, to));
+                rows.window(from, to)
+            },
+            |row| rows.paragraph_bounds(row),
+        );
+        assert!(copied.contains("short one"), "copied {copied:?}");
+        assert!(!copied.contains("word"), "the reply above was copied");
+        assert!(
+            drawn.iter().all(|&(from, _)| from >= first),
+            "rows above the clicked paragraph were drawn: {drawn:?} (it begins at {first}, ends at {last})"
+        );
     }
 
     /// The rows a line is drawn over at `width`, as the widget that draws the transcript draws them,

@@ -1265,6 +1265,34 @@ fn the_panel_task_command_leaves_the_panel_closed_on_a_narrow_terminal() {
         !narrow.panel_open(),
         "/panel task opened the panel on a terminal too narrow for it"
     );
+    // The gate is the command's own: a valid command on a narrow terminal leaves no note about the
+    // panel being too narrow, which `toggle_panel` would add if it were asked.
+    assert!(
+        !narrow.transcript.iter().any(|entry| entry
+            .text
+            .contains(&t!(panel_too_narrow, columns = crate::panel::NARROWEST))),
+        "/panel task asked the panel to open on a terminal too narrow for it"
+    );
+}
+
+/// MOUSE-32. Tab pressed three times after `/panel task ` goes through the real key handler and
+/// steps through the finished tasks, 1 then 3 then 1 again, skipping the unfinished task 2 and
+/// leaving the caret at the end ready for the next press.
+#[test]
+fn tab_after_panel_task_steps_through_the_finished_tasks_and_wraps() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = Session::new("none");
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+        Item::new("Third finished task", Status::Done),
+    ])));
+    type_line(&mut session, "/panel task ");
+    for expected in ["/panel task 1", "/panel task 3", "/panel task 1"] {
+        handle_key(&mut session, key(KeyCode::Tab));
+        assert_eq!(session.input(), expected);
+    }
 }
 
 /// MOUSE-32. With the Plan section turned off in `/sidebar` the command leaves the task closed,

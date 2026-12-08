@@ -228,6 +228,7 @@ single press.
 `verified-by: bravebot_tui::select::a_drag_after_a_triple_click_grows_by_wrapped_paragraphs`
 `verified-by: bravebot_tui::select::a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows`
 `verified-by: bravebot_tui::select::a_long_wrapped_paragraph_expands_in_chunked_render_windows`
+`verified-by: bravebot_tui::render::transcript::a_triple_click_after_a_long_reply_draws_only_its_own_paragraph`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_triple_click_keeps_visible_continuation_rows_highlighted_after_clicked_row_scrolls_out`
 `verified-by: bravebot_tui::select::a_word_never_leaves_its_pane`
 `verified-by: bravebot_tui::select::a_press_counts_as_part_of_a_run_only_on_the_same_cell_in_time`
@@ -1033,6 +1034,7 @@ the keys that move the view and the scroller's search reach ([SCROLL-3](scroller
 `verified-by: bravebot_tui::app::tests::panel::the_panel_task_command_says_so_when_the_plan_section_is_turned_off`
 `verified-by: bravebot_tui::command_table::tab_completes_the_numbers_of_finished_tasks_after_panel_task`
 `verified-by: bravebot_tui::state::tests::tab_after_panel_task_completes_the_number_of_the_one_finished_task`
+`verified-by: bravebot_tui::app::tests::panel::tab_after_panel_task_steps_through_the_finished_tasks_and_wraps`
 
 <a id="MOUSE-33"></a>
 ### MOUSE-33: no click puts what a tool returned in the panel

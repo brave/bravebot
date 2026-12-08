@@ -1062,6 +1062,11 @@ fn complete_exact_word(command: &str, after: &str, words: &[&str]) -> Option<Str
 /// the first of them. Pressed on a number that is itself finished, Tab gives the next finished
 /// number and wraps after the last, so a person steps through the choices without counting rows.
 /// The numbers come from the plan's statuses and no task's words are read.
+///
+/// Property a contract would state (VER-001; `bravebot-tui` is not set up for Verus): a position
+/// found in `finished` implies `finished` is not empty, so `(at + 1) % finished.len()` does not
+/// divide by zero, it is below `finished.len()` so the index is in bounds, and from the last
+/// position it is 0, so the successor wraps from the last finished task to the first.
 pub(crate) fn complete_panel_task(line: &str, finished: &[usize]) -> Option<String> {
     let after = line
         .trim_start()

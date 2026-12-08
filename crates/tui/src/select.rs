@@ -1058,81 +1058,30 @@ pub struct Rendered {
     pub chrome: Vec<Rect>,
 }
 
-/// Walk outward from `start.0` and `end.0` in chunks of [`ROWS_AT_ONCE`] until both ends reach
-/// the boundaries of their wrapped paragraphs, so a transcript triple-click selection covers the
-/// whole wrapped paragraph even when rows have scrolled off screen.
-fn expand_transcript_line_bounds(
-    start: &mut (u16, u16),
-    end: &mut (u16, u16),
-    render: &mut impl FnMut(u16, u16) -> Rendered,
-) {
-    while start.0 > 0 {
-        let chunk_first = start.0.saturating_sub(ROWS_AT_ONCE - 1);
-        let rendered = render(chunk_first, start.0);
-        let mut is_continued = [false; ROWS_AT_ONCE as usize];
-        for &(row, _) in &rendered.continued {
-            if let Some(slot) = is_continued.get_mut(usize::from(row)) {
-                *slot = true;
-            }
-        }
-        let mut crossed_chunk = false;
-        while start.0 > 0 {
-            let at = usize::from(start.0 - chunk_first);
-            if !is_continued.get(at).copied().unwrap_or(false) {
-                break;
-            }
-            start.0 -= 1;
-            if start.0 < chunk_first {
-                crossed_chunk = true;
-                break;
-            }
-        }
-        if !crossed_chunk {
-            break;
-        }
-    }
-    while end.0 < u16::MAX {
-        let chunk_first = end.0 + 1;
-        let chunk_last = chunk_first.saturating_add(ROWS_AT_ONCE - 1);
-        let rendered = render(chunk_first, chunk_last);
-        let mut is_continued = [false; ROWS_AT_ONCE as usize];
-        for &(row, _) in &rendered.continued {
-            if let Some(slot) = is_continued.get_mut(usize::from(row)) {
-                *slot = true;
-            }
-        }
-        let mut reached_chunk_end = false;
-        while let Some(next) = end.0.checked_add(1) {
-            let at = usize::from(next - chunk_first);
-            if !is_continued.get(at).copied().unwrap_or(false) {
-                break;
-            }
-            end.0 = next;
-            if end.0 == chunk_last {
-                reached_chunk_end = true;
-                break;
-            }
-        }
-        if !reached_chunk_end {
-            break;
-        }
-    }
-}
-
 /// The text of a selection of the transcript, rows that are not on the screen included.
 ///
 /// `render` draws the rows from the first to the last it is given, which are rows of the
 /// transcript, as the frame draws them, so a row is read here exactly as it is read off the screen
 /// while it is in view and the two give the same text. They are asked for a screenful or so at a
 /// time, so the cost of a long selection is its length and not a copy of the whole transcript.
+///
+/// `paragraph` gives the first and last row of the logical line holding a row, from the line starts
+/// the transcript already indexes, or `None` where it has none. A selection of whole lines takes
+/// its ends from it, so no row outside the selection is drawn to find where a paragraph begins.
 pub fn text_of_transcript(
     selection: &Selection,
     mut render: impl FnMut(u16, u16) -> Rendered,
+    paragraph: impl Fn(u16) -> Option<(u16, u16)>,
 ) -> String {
     let bounds = selection.bounds;
     let (mut start, mut end) = selection.ends();
     if selection.unit == Unit::Line {
-        expand_transcript_line_bounds(&mut start, &mut end, &mut render);
+        if let Some((first, _)) = paragraph(start.0) {
+            start.0 = first;
+        }
+        if let Some((_, last)) = paragraph(end.0) {
+            end.0 = last;
+        }
     }
     if selection.unit != Unit::Cell {
         // Whole words and rows are found where the ends are, which is on a row of their own each.
@@ -1512,10 +1461,14 @@ mod tests {
             let mut selection = Selection::in_transcript(0, 0, window);
             selection.extend_to(length - 1, 19);
             let mut asked = Vec::new();
-            let copied = text_of_transcript(&selection, |first, last| {
-                asked.push((first, last));
-                drawn_rows(first, last, |row| format!("row {row}"), &[])
-            });
+            let copied = text_of_transcript(
+                &selection,
+                |first, last| {
+                    asked.push((first, last));
+                    drawn_rows(first, last, |row| format!("row {row}"), &[])
+                },
+                |_| None,
+            );
             let expected: Vec<String> = (100..100 + length)
                 .map(|row| format!("row {row}"))
                 .collect();
@@ -1562,9 +1515,11 @@ mod tests {
             let from = in_view(Rect::new(0, 0, 20, 2000), boundary - 3);
             let mut selection = Selection::in_transcript(0, 0, from);
             selection.extend_to(8, 19);
-            let copied = text_of_transcript(&selection, |first, last| {
-                drawn_rows(first, last, text, &continuing)
-            });
+            let copied = text_of_transcript(
+                &selection,
+                |first, last| drawn_rows(first, last, text, &continuing),
+                |_| None,
+            );
             assert_eq!(
                 copied,
                 format!("start\n\nfirst half{joiner}second half\ncut in a word end\n\n\nlast"),
@@ -1582,21 +1537,33 @@ mod tests {
         let mut cells = Selection::in_transcript(2, 6, window);
         cells.extend_to(4, 10);
         assert_eq!(
-            text_of_transcript(&cells, |first, last| drawn_rows(first, last, text, &[])),
+            text_of_transcript(
+                &cells,
+                |first, last| drawn_rows(first, last, text, &[]),
+                |_| None
+            ),
             "beta gamma 12\nalpha beta gamma 13\nalpha beta"
         );
 
         let mut words = Selection::in_transcript(2, 7, window).by(Unit::Word);
         words.extend_to(4, 12);
         assert_eq!(
-            text_of_transcript(&words, |first, last| drawn_rows(first, last, text, &[])),
+            text_of_transcript(
+                &words,
+                |first, last| drawn_rows(first, last, text, &[]),
+                |_| None
+            ),
             "beta gamma 12\nalpha beta gamma 13\nalpha beta gamma"
         );
 
         let mut rows = Selection::in_transcript(2, 7, window).by(Unit::Line);
         rows.extend_to(3, 2);
         assert_eq!(
-            text_of_transcript(&rows, |first, last| drawn_rows(first, last, text, &[])),
+            text_of_transcript(
+                &rows,
+                |first, last| drawn_rows(first, last, text, &[]),
+                |_| None
+            ),
             "alpha beta gamma 12\nalpha beta gamma 13"
         );
     }
@@ -1624,12 +1591,11 @@ mod tests {
         selection.extend_to(1, 20);
         let text_of = |row: u16| format!("{row} \u{4f60}\u{597d}\u{55ce} cd");
         assert_eq!(
-            text_of_transcript(&selection, |first, last| drawn_rows(
-                first,
-                last,
-                text_of,
-                &[]
-            )),
+            text_of_transcript(
+                &selection,
+                |first, last| drawn_rows(first, last, text_of, &[]),
+                |_| None
+            ),
             "10 \u{4f60}\u{597d}\u{55ce} cd\n11 \u{4f60}\u{597d}\u{55ce} cd"
         );
     }
@@ -2382,8 +2348,8 @@ mod tests {
         );
     }
 
-    /// MOUSE-6. Off-screen wrapped paragraph expansion in `text_of_transcript` walks up and down
-    /// across continuation rows and copies the full wrapped paragraph as one line.
+    /// MOUSE-6. Off-screen wrapped paragraph expansion in `text_of_transcript` takes the ends of the
+    /// paragraph from the line starts and copies the full wrapped paragraph as one line.
     #[test]
     fn a_triple_click_in_a_transcript_expands_off_screen_wrapped_rows() {
         let rows = ["before", "part one", "part two", "part three", "after"];
@@ -2392,57 +2358,76 @@ mod tests {
         // Row 2 is the middle row of the wrapped paragraph (rows 1..=3); row 1 is above the window
         // and row 3 is below it.
         let selection = Selection::in_transcript(0, 2, window).by(Unit::Line);
-        let copied = text_of_transcript(&selection, |first, last| {
-            drawn_rows(
-                first,
-                last,
-                |row| {
-                    rows.get(usize::from(row))
-                        .copied()
-                        .unwrap_or("")
-                        .to_string()
-                },
-                &wrapped,
-            )
-        });
+        let copied = text_of_transcript(
+            &selection,
+            |first, last| {
+                drawn_rows(
+                    first,
+                    last,
+                    |row| {
+                        rows.get(usize::from(row))
+                            .copied()
+                            .unwrap_or("")
+                            .to_string()
+                    },
+                    &wrapped,
+                )
+            },
+            |row| match row {
+                1..=3 => Some((1, 3)),
+                _ => None,
+            },
+        );
         assert_eq!(copied, "part one part two part three");
     }
 
-    /// MOUSE-6. Expanding a multi-row wrapped paragraph in `text_of_transcript` queries `render`
-    /// in chunked windows rather than one row at a time.
+    /// MOUSE-6. Expanding a multi-row wrapped paragraph in `text_of_transcript` takes its ends from
+    /// the line starts and draws only the rows it copies, in windows, and none of the rows before
+    /// it. Rejects drawing the rows above the paragraph to find where it begins.
     #[test]
     fn a_long_wrapped_paragraph_expands_in_chunked_render_windows() {
         const TOTAL_WRAPPED_ROWS: u16 = 600;
         let wrapped: Vec<(u16, bool)> = (2..=TOTAL_WRAPPED_ROWS).map(|row| (row, true)).collect();
         let window = in_view(Rect::new(0, 0, 20, 5), 300);
         let selection = Selection::in_transcript(0, 2, window).by(Unit::Line);
-        let mut calls = 0usize;
-        let copied = text_of_transcript(&selection, |first, last| {
-            calls += 1;
-            drawn_rows(
-                first,
-                last,
-                |row| {
-                    if row == 0 {
-                        "before".to_string()
-                    } else if row <= TOTAL_WRAPPED_ROWS {
-                        format!("r{row}")
-                    } else {
-                        "after".to_string()
-                    }
-                },
-                &wrapped,
-            )
-        });
+        let mut drawn: Vec<(u16, u16)> = Vec::new();
+        let copied = text_of_transcript(
+            &selection,
+            |first, last| {
+                drawn.push((first, last));
+                drawn_rows(
+                    first,
+                    last,
+                    |row| {
+                        if row == 0 {
+                            "before".to_string()
+                        } else if row <= TOTAL_WRAPPED_ROWS {
+                            format!("r{row}")
+                        } else {
+                            "after".to_string()
+                        }
+                    },
+                    &wrapped,
+                )
+            },
+            |row| match row {
+                1..=TOTAL_WRAPPED_ROWS => Some((1, TOTAL_WRAPPED_ROWS)),
+                _ => None,
+            },
+        );
         let expected: String = (1..=TOTAL_WRAPPED_ROWS)
             .map(|row| format!("r{row}"))
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(copied, expected);
-        // 2 backward chunks + 2 forward chunks + 2 endpoint edge lookups + 3 copy chunks = 9.
+        // Two edge lookups of one row each, then the copy in three windows of at most 256 rows.
         assert!(
-            calls <= 12,
-            "expected chunked render calls for {TOTAL_WRAPPED_ROWS} wrapped rows, got {calls}"
+            drawn.len() <= 5,
+            "expected chunked render calls for {TOTAL_WRAPPED_ROWS} wrapped rows, got {drawn:?}"
+        );
+        assert!(
+            drawn.iter().all(|&(first, _)| first >= 1),
+            "a row above the paragraph was drawn: {drawn:?}"
         );
     }
 }
