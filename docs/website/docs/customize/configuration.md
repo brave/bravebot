@@ -1156,21 +1156,25 @@ documents show:
   no other, so where it is used, assume the wheel and a click arrive, and that a drag, the target
   under the pointer and a column past 223 may not.
 
-Run with tmux 3.8 and GNU screen 4.00.03 (FAU) on macOS, a single pane filling the whole window, no
-splits: the wheel scrolled the transcript, and a right click opened the session's own menu, through
-both, byte-identical to running outside either. A drag that selected text and a release that followed
-copied the selection to the system clipboard through tmux, by the platform's own clipboard command
-rather than by OSC 52 (the session is local, not reached over `ssh`, so OSC 52 is not the path either
-takes here). tmux forwarded the wheel and the click whether its own `mouse` option was on or off, for
-this one pane filling the window: the option is what tmux needs to tell a click on its own status
-line or a pane's border from a click meant for the pane, and there is neither here. Screen forwarded
-both with no multiplexer setting of its own, asked or not: an SGR report matches none of the escape
-sequences screen reads for itself, so it passes through a window the way a byte sequence screen does
-not recognize at all does.
+Verified with tmux 3.8 and GNU screen 4.00.03 (FAU) on macOS in a 260 by 40 PTY:
 
-Not run: a drag held past the bottom edge, and the scrollbar, the footer naming what the pointer is
-over, copying through GNU screen specifically (only tmux's copy was checked against the clipboard),
-a column past 223 behind either multiplexer, and more than one pane or window open at once in either.
+- **tmux 3.8** (with `mouse` both off and on): a single wide pane forwards SGR reports at column 250
+  (`ESC[<0;250;10M`, release, wheel and right click) verbatim. With two horizontal panes
+  (`split-window -h`) and the right pane focused, tmux translates outer column 250 to pane-local SGR
+  column 119 (`ESC[<0;119;10M`, release, wheel and right click) for both `mouse` off and on. With
+  two windows (`new-window -d`), tmux forwards SGR reports at column 250 verbatim to the active
+  window. A drag's copy reaches the system clipboard through the local platform clipboard command
+  (`pbcopy`) rather than OSC 52 (the session is local, not over `ssh`).
+- **GNU screen 4.00.03 (FAU)**: screen requests only mode 1000 (`?1000h`) from the outer terminal
+  and never asks for SGR mode 1006 (`?1006h`), so an outer terminal following screen's request sends
+  plain X10/1000 reports capped at column and row 223. When SGR reports past column 223
+  (`ESC[<0;250;10M`, release, wheel and right click) arrive from the outer terminal, screen passes
+  those unrecognized bytes verbatim to the active window in a single window, with two windows open,
+  and with two split regions (without translating a split region's origin). Clipboard copy inside
+  screen succeeds through the local platform clipboard command (`pbcopy`) and writes to the system
+  clipboard, while raw OSC 52 (`ESC]52;c;...BEL`) is swallowed by screen and does not reach the
+  outer terminal.
+
 Where the wheel and a drag do nothing, check what the multiplexer forwards first. Hold the modifier
 above to select with the terminal in the meantime, or set `tui.mouse` to `false`, which stops the
 session asking for the mouse at all.
@@ -1201,7 +1205,8 @@ How many rows of the transcript one mouse wheel notch scrolls, in the session vi
 [the scroller](../using/transcript.md) alike, and how many rows of the list and of the edits it
 scrolls in [the files view](../using/sessions.md#the-files-the-session-wrote). It is also how many
 rows or items a notch moves the cursor in a picker, in the search over earlier prompts, in the lists of
-sessions, in the list offered under the box and in the right-click menu. Without this key it is 3,
+sessions, in the list offered under the box and in the right-click menu, and how many rows a notch
+scrolls an approval or other question whose body scrolls. Without this key it is 3,
 which is what a terminal's own scrollback moves.
 
 Terminals disagree about how many events a notch sends, and a trackpad swipe sends a stream of them,

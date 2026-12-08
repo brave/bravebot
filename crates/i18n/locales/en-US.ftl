@@ -3929,6 +3929,21 @@ panel-hint = { $chord } info
 panel-hide = { $chord } hide panel
 # Left in the transcript when the info panel's key is pressed on a terminal too narrow for it.
 panel-too-narrow = The info panel needs a terminal at least { $columns } columns wide.
+# Usage note left in the transcript when /panel is given an argument it does not recognize.
+panel-command-takes = /panel takes no arguments to toggle, `width <columns>`, `width reset`, or `task <number>`.
+# Left in the transcript when /panel task <n> is run with no plan in the session.
+panel-task-no-plan = There is no plan in this session.
+# Left in the transcript when /panel task <n> names a task number outside the current plan.
+panel-task-out-of-range = { $count ->
+    [one] Task { $number } is out of range (the plan has 1 task).
+   *[other] Task { $number } is out of range (the plan has { $count } tasks).
+    }
+# Left in the transcript when /panel task <n> names a task that is not finished.
+panel-task-not-done = Task { $number } is not finished, so it has no folded detail to open.
+# Left in the transcript when /panel task <n> is run while the Plan section is turned off in /sidebar.
+panel-task-plan-hidden = The Plan section is turned off in /sidebar, so there is nothing to open.
+# Left in the transcript when /panel task <n> names a finished task that the info panel has no room to draw, because the tasks still to do fill the Plan section.
+panel-task-no-room = The info panel has no room to draw task { $number }, because the tasks still to do fill the Plan section. Make the terminal taller to open it.
 # Left in the transcript by the first /caffeinate, which turns nothing on.
 caffeinate-explained =
     /caffeinate keeps the computer from going to sleep while a turn runs or a loop waits for its
@@ -6677,6 +6692,7 @@ hover-panel-edit-previous = click to go to the previous edit
 hover-panel-edit-next = click to go to the next edit
 hover-panel-name = click to rename this session
 hover-panel-task = click to go to the turn that wrote this task
+hover-panel-task-delegate = click to go to the turn that wrote this task, ctrl-click to open its delegate's view
 hover-panel-detail = click to open or close the words of this task
 hover-panel-link = click to open this address in the browser
 hover-footer-mode = click to change the permission mode

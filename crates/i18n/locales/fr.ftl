@@ -5076,6 +5076,7 @@ hover-panel-edit-previous = cliquer pour aller à la modification précédente
 hover-panel-edit-next = cliquer pour aller à la modification suivante
 hover-panel-name = cliquer pour renommer cette session
 hover-panel-task = cliquer pour aller au tour qui a écrit cette tâche
+hover-panel-task-delegate = cliquer pour aller au tour qui a écrit cette tâche, ctrl-clic pour ouvrir la vue de son délégué
 hover-panel-detail = cliquer pour ouvrir ou fermer le texte de cette tâche
 hover-panel-link = cliquer pour ouvrir cette adresse dans le navigateur
 hover-footer-mode = cliquer pour changer le mode de permission

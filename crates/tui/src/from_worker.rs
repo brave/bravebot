@@ -124,6 +124,7 @@ mod tests {
             as_the_planner_had_it: "write the test".to_string(),
             marker: "-",
             status: Status::Active,
+            delegate: None,
         }]
     }
 

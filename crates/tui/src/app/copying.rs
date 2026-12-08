@@ -96,7 +96,11 @@ pub(super) fn selected_text(
             return String::new();
         };
         let rows = render::Rows::new(session, window);
-        return select::text_of_transcript(selection, |first, last| rows.window(first, last));
+        return select::text_of_transcript(
+            selection,
+            |first, last| rows.window(first, last),
+            |row| rows.paragraph_bounds(row),
+        );
     }
     let joined = session
         .laid

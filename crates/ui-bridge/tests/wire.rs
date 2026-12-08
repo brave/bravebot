@@ -785,6 +785,7 @@ fn a_todo_row_sends_its_status_not_its_glyph() {
         as_the_planner_had_it: "fix the parser".into(),
         marker: "[x]",
         status: Status::Done,
+        delegate: None,
     });
     assert_eq!(
         value,
@@ -803,6 +804,7 @@ fn a_cancelled_task_crosses_as_cancelled() {
             as_the_planner_had_it: "rewrite the parser".into(),
             marker: "✗",
             status: Status::Cancelled,
+            delegate: None,
         }),
         json!({ "content": "rewrite the parser", "status": "cancelled" })
     );
@@ -819,6 +821,7 @@ fn a_waiting_task_crosses_as_waiting() {
             as_the_planner_had_it: "rerun CI".into(),
             marker: "◇",
             status: Status::Waiting,
+            delegate: None,
         }),
         json!({ "content": "rerun CI", "status": "waiting" })
     );

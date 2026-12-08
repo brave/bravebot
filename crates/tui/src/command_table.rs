@@ -731,7 +731,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: PANEL_COMMAND,
-            argument: "",
+            argument: "[width|task]",
             description: t!(command_panel),
             mid_turn: MidTurn::Runs,
         },
@@ -1053,6 +1053,47 @@ fn complete_effort_among(after: &str, levels: &[&str]) -> Option<String> {
 /// with its case.
 fn complete_exact_word(command: &str, after: &str, words: &[&str]) -> Option<String> {
     complete(command, after, words, str::to_string)
+}
+
+/// The line `/panel task ` plus the start of a task number becomes, with `finished` the one-based
+/// numbers of the finished tasks of the plan (the only ones the command opens), or `None` where
+/// Tab has nothing to add. With nothing typed, Tab gives the first finished number. A start that
+/// fits several numbers is carried as far as they agree, or, where they agree on nothing more, to
+/// the first of them. Pressed on a number that is itself finished, Tab gives the next finished
+/// number and wraps after the last, so a person steps through the choices without counting rows.
+/// The numbers come from the plan's statuses and no task's words are read.
+///
+/// Property a contract would state (VER-001; `bravebot-tui` is not set up for Verus): a position
+/// found in `finished` implies `finished` is not empty, so `(at + 1) % finished.len()` does not
+/// divide by zero, it is below `finished.len()` so the index is in bounds, and from the last
+/// position it is 0, so the successor wraps from the last finished task to the first.
+pub(crate) fn complete_panel_task(line: &str, finished: &[usize]) -> Option<String> {
+    let after = line
+        .trim_start()
+        .strip_prefix(PANEL_COMMAND)?
+        .strip_prefix(" task")?;
+    let typed = after.strip_prefix(' ')?;
+    if typed.contains(char::is_whitespace) {
+        return None;
+    }
+    let command = format!("{PANEL_COMMAND} task");
+    if let Some(at) = typed
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| finished.iter().position(|&held| held == number))
+        .filter(|_| !typed.starts_with('0'))
+    {
+        let next = finished[(at + 1) % finished.len()];
+        return (finished.len() > 1).then(|| format!("{command} {next}"));
+    }
+    let numbers: Vec<String> = finished.iter().map(ToString::to_string).collect();
+    let words: Vec<&str> = numbers.iter().map(String::as_str).collect();
+    complete_exact_word(&command, after, &words).or_else(|| {
+        words
+            .iter()
+            .find(|word| word.starts_with(typed))
+            .map(|word| format!("{command} {word}"))
+    })
 }
 
 fn complete(
@@ -1996,6 +2037,52 @@ mod tests {
         );
         assert_eq!(complete_argument("/schedule remove 1", &[]), None);
         assert_eq!(complete_argument("/schedule add --cron", &[]), None);
+    }
+
+    /// Tab after `/panel task ` offers only the numbers of finished tasks, the ones the command
+    /// opens, and steps through them where several are finished. Rejects offering an unfinished
+    /// task's number, completing a number the plan lacks, and doing nothing where more than one
+    /// finished task fits.
+    #[test]
+    fn tab_completes_the_numbers_of_finished_tasks_after_panel_task() {
+        assert_eq!(
+            complete_panel_task("/panel task ", &[2]),
+            Some("/panel task 2".to_string()),
+            "one finished task is completed from nothing"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task ", &[1, 3]),
+            Some("/panel task 1".to_string()),
+            "several start at the first"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[1, 3]),
+            Some("/panel task 3".to_string()),
+            "Tab on a finished number gives the next"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 3", &[1, 3]),
+            Some("/panel task 1".to_string()),
+            "and wraps after the last"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 2", &[2]),
+            None,
+            "the only finished number is already there"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[10, 11]),
+            Some("/panel task 10".to_string()),
+            "10 and 11 agree on `1`, which is typed, so the first is given"
+        );
+        assert_eq!(
+            complete_panel_task("/panel task 1", &[10]),
+            Some("/panel task 10".to_string())
+        );
+        assert_eq!(complete_panel_task("/panel task 4", &[1, 2]), None);
+        assert_eq!(complete_panel_task("/panel task 01", &[1]), None);
+        assert_eq!(complete_panel_task("/panel width 4", &[4]), None);
+        assert_eq!(complete_panel_task("/panel task ", &[]), None);
     }
 
     /// Every command that can wait is placed against what a waiting line could change in the commands

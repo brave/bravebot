@@ -96,13 +96,21 @@ pub(super) fn manifest_answer_for(key: KeyEvent, drawn: &Drawn) -> Option<Respon
 }
 
 /// Ask whether to fetch a URL, blocking until answered, offering `s` where the question allows it.
-pub fn ask_fetch<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> FetchAnswer {
-    ask_fetch_reading(terminal, request, true, super::next_press)
+pub fn ask_fetch<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &FetchRequest,
+) -> FetchAnswer {
+    ask_fetch_reading(terminal, request, true, || super::next_press(wheel_rows))
 }
 
 /// Ask about a host with a yes and a no and nothing kept, for a caller outside a turn.
-pub fn ask_fetch_once<B: Backend>(terminal: &mut Terminal<B>, request: &FetchRequest) -> Answer {
-    match ask_fetch_reading(terminal, request, false, super::next_press) {
+pub fn ask_fetch_once<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &FetchRequest,
+) -> Answer {
+    match ask_fetch_reading(terminal, request, false, || super::next_press(wheel_rows)) {
         FetchAnswer::Plain(answer) => answer,
         FetchAnswer::ForTheSession => Answer::Reject,
     }
@@ -258,9 +266,14 @@ pub(super) fn draw_fetch_keeping(
 }
 
 /// Ask whether programs may reach one more path for the session, blocking until answered.
-pub fn ask_path<B: Backend>(terminal: &mut Terminal<B>, request: &PathRequest) -> Answer {
+pub fn ask_path<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &PathRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_path(frame, request, scroll, seen),
         answer_for,
     )
@@ -306,9 +319,14 @@ pub(super) fn draw_path(
 
 /// Ask whether programs may reach hosts the allowed-hosts list does not cover, for the session,
 /// blocking until answered.
-pub fn ask_host<B: Backend>(terminal: &mut Terminal<B>, request: &HostRequest) -> Answer {
+pub fn ask_host<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &HostRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_host(frame, request, scroll, seen),
         answer_for,
     )
@@ -356,10 +374,12 @@ pub(super) fn draw_host(
 /// Asked with no turn running, so ctrl-c keeps the checkout like a no, and nothing is stopped.
 pub fn ask_remove_checkout<B: Backend>(
     terminal: &mut Terminal<B>,
+    wheel_rows: u16,
     checkout: &bravebot_agent::workspace::SessionCheckout,
 ) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_remove_checkout(frame, checkout, scroll, seen),
         answer_for,
     )
@@ -442,12 +462,17 @@ pub(super) fn draw_remove_checkout(
 /// The one prompt here that is not about an effect. Nothing is written, nothing runs and nothing
 /// leaves the machine; what a yes agrees to is that the file's text goes into a model's context,
 /// and so to whoever performs inference. CRED-15 is where that is settled.
-pub fn ask_exposure<B: Backend>(terminal: &mut Terminal<B>, request: &ExposureRequest) -> Answer {
+pub fn ask_exposure<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ExposureRequest,
+) -> Answer {
     // `ask_plain` refuses a terminal that cannot be drawn to. That one cannot show what was found,
     // and sending a credential to a model nobody warned anybody about is the one thing this
     // question cannot mean.
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_exposure(frame, request, scroll, seen),
         answer_for,
     )
@@ -522,11 +547,16 @@ pub(super) fn draw_exposure(
 /// the only input in existence, so there is no later moment at which any of this could be asked
 /// again and nothing a step reads can add to it: what is on the screen is the whole of what will
 /// happen. MANIFEST-10 is where that is settled.
-pub fn ask_manifest<B: Backend>(terminal: &mut Terminal<B>, request: &ManifestRequest) -> Answer {
+pub fn ask_manifest<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ManifestRequest,
+) -> Answer {
     // `ask_plain` refuses a terminal that cannot be drawn to. That one cannot show the plan, and
     // running a program nobody was shown is the one thing this question cannot mean.
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_manifest(frame, request, scroll, seen),
         // Scrolls as well as answers: a plan longer than the box is the one most worth reading
         // before answering, since approving it approves the steps below the fold as well.
@@ -537,9 +567,14 @@ pub fn ask_manifest<B: Backend>(terminal: &mut Terminal<B>, request: &ManifestRe
 /// Ask about the calls a plan's apply step resolved to, as one list, blocking until answered.
 ///
 /// A yes makes every call drawn; anything else makes none. Escape stops the run, as at the plan.
-pub fn ask_apply<B: Backend>(terminal: &mut Terminal<B>, request: &ApplyRequest) -> Answer {
+pub fn ask_apply<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &ApplyRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_apply(frame, request, scroll, seen),
         manifest_answer_for,
     )
