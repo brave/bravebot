@@ -6304,16 +6304,18 @@ cancel kills it rather than asking it to stop.
 
   The inertness is a finding about the aichat server read at that commit. This spec does not hold it
   for the premium host ([PREM-11](premium-credentials.md#PREM-11)), whose replies state a cache read
-  and a cache write, which the aichat server's do not. On that route later requests read 14,535 to
-  14,771 tokens, through the answer the previous turn ended in, so the premium gateway reads a mark on
+  and a cache write, which the aichat server's do not. On that route the last three of the
+  benchmark's five turns read 14,535 to 14,771 tokens, through the answer the previous turn ended in,
+  so the premium gateway reads a mark on
   an assistant part. Both statements can hold, as they are about different services. The retry without
   breakpoints is what protects a service that refuses them.
 
 - **A request in the OpenAI-compatible format costs a little more than a native one on a multi-turn
   conversation, and the tool-call turn still pays for its own call and result at the fresh rate.**
-  On the `multi_turn` scenario with Sonnet 5.5 and `--safe`, later turns on Brave's premium gateway
-  and OpenRouter read 14,535 to 14,775 tokens and write 292 to 296, against 14,535 read and 299 to 537
-  written on the native wire. The median cost is 4% higher on OpenRouter and 5% higher on Brave's
+  On the `multi_turn` scenario with Sonnet 5.5 and `--safe`, the last three of its five turns (turns
+  2 to 4, counting from zero) on Brave's premium gateway and OpenRouter read 14,535 to 14,775 tokens
+  and write 292 to 296, against 14,535 read and 299 to 537 written on the native wire in the same
+  turns. The median cost is 4% higher on OpenRouter and 5% higher on Brave's
   premium gateway than on the Anthropic API.
 
   The turn that makes the tool call carries about 1,640 fresh tokens on both routes against about 6 on
