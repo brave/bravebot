@@ -564,10 +564,21 @@ impl Session {
         true
     }
 
-    /// What Tab would make of a level started after `/effort `, with the caret at the end of it.
+    /// What Tab would make of a level started after `/effort `, or of a task number started after
+    /// `/panel task `, with the caret at the end of it.
     pub fn argument_completion(&self) -> Option<String> {
         if self.shell || self.caret() != self.input.len() {
             return None;
+        }
+        let finished: Vec<usize> = self
+            .plan()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.status == bravebot_core::todo::Status::Done)
+            .map(|(index, _)| index + 1)
+            .collect();
+        if let Some(line) = crate::command_table::complete_panel_task(&self.input, &finished) {
+            return Some(line);
         }
         let skills: Vec<&str> = self
             .held_skills()

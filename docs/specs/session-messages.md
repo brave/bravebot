@@ -182,12 +182,28 @@ roster gains no field for a message and nothing about one.
 The call answers that the message was queued in the receiver's process. It does not say the receiver
 has read it.
 
+The answer to a delivery is read under one deadline of five seconds, counted from just
+before the message is written, and the deadline covers the whole first line of the answer. A process
+that sends bytes and never ends the line is cut off at the same time as one that sends nothing. The
+read is the one `bravebot attach` and `bravebot reply` make ([BG-9](background-sessions.md#BG-9),
+[BG-10](background-sessions.md#BG-10)), and the socket is not put back to waiting afterwards, so a
+refusal of that change by a process that answered and closed cannot turn a queued message into one
+that was not reached. A process that stays silent, one that trickles bytes without ending the line,
+one that closes with no whole line, and a socket that cannot be made to read without waiting or to
+write within the five seconds are each `not reached`. A socket that cannot
+be made to read without waiting is not read, and one whose write wait cannot be set is not written
+to. The sender is told the process did not answer and that it is not known whether the message was
+queued.
+
 **Why.** Starting a session is a thing only a person does. A message that could start one would give a
 planner the power the roster reserves to a typed line. A roster that held a message would hold the
 planner's words in a place the list is drawn from.
 
 `verified-by: bravebot_agent::tools::tests::session_messages::what_became_of_a_message_is_told_and_recorded_without_the_text`
 `verified-by: bravebot_cli::host::a_courier_offers_a_message_to_the_process_and_says_what_it_answered`
+`verified-by: bravebot_cli::host::a_process_that_accepts_a_message_and_says_nothing_is_not_reached_at_the_deadline`
+`verified-by: bravebot_cli::host::a_process_that_sends_a_byte_at_a_time_is_not_reached_at_the_same_deadline`
+`verified-by: bravebot_cli::host::a_stream_that_cannot_be_made_to_return_at_once_is_not_read_and_is_not_reached`
 `verified-by: bravebot_cli::host::a_name_finds_one_live_session_other_than_the_sender_and_says_why_it_found_none`
 `verified-by: bravebot_agent::turn::an_approved_message_is_delivered_queued_and_drawn_and_the_planner_is_not_told_it_was_read`
 

@@ -1240,7 +1240,7 @@ fn push_segment(key: &mut Vec<char>, segment: &[char], wrote: bool) {
     ensures
         r@ == s@,
 ))]
-fn chars_of(s: &str) -> Vec<char> {
+pub(crate) fn chars_of(s: &str) -> Vec<char> {
     s.chars().collect()
 }
 

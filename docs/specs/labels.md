@@ -65,11 +65,12 @@ guards:
       - crates/agent/src/turn.rs: 6
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
+      - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 75
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 79
+      - crates/core/src/policy.rs: 82
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
@@ -110,7 +111,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 73
+      - crates/core/src/policy.rs: 76
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -299,7 +300,7 @@ guards:
   - symbol: Policy::before_vetting
     sites:
       - crates/agent/src/tools.rs: 4
-      - crates/core/src/policy.rs: 10
+      - crates/core/src/policy.rs: 13
   - symbol: ProcessorSpec::instruction
     sites:
       - crates/agent/src/permission_mode.rs: 4
@@ -354,6 +355,25 @@ guards:
     sites:
       - crates/core/src/policy.rs: 4
       - crates/mcp/src/protocol.rs: 1
+  - symbol: Policy::fetch_hop
+    field: yes
+    sites:
+      - crates/core/src/policy.rs: 4
+  - symbol: Policy::server_hop
+    field: yes
+    sites:
+      - crates/core/src/policy.rs: 4
+  - symbol: Policy::take_fetch_hop
+    sites:
+      - crates/agent/src/tools.rs: 1
+      - crates/core/src/policy.rs: 7
+  - symbol: Policy::take_server_hop
+    sites:
+      - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/servers.rs: 1
+      - crates/core/src/policy.rs: 10
+      - crates/mcp/tests/http.rs: 1
+      - crates/net/tests/egress.rs: 2
 documented-by: docs/website/docs/how-it-works.md
 ---
 
@@ -432,7 +452,9 @@ request for that content. An origin a server wrote is untrusted content in the p
 wearing the driver's attribution, which is the thing this clause exists to stop. The origin of what
 a `run` printed names the directory in the words the planner named it with, and not the directory a
 symbolic link in the tree led to, because whoever wrote a tree nobody vouched for chose that name
-([CMDLINE-12](tools/command-line.md#CMDLINE-12)).
+([CMDLINE-12](tools/command-line.md#CMDLINE-12)). A refusal of an `lsp` call for a file no server
+is configured for names the path as the planner typed it for the same reason, and the error for a
+file that could not be read to send to the server carries no path ([LSP-4](tools/lsp.md#LSP-4)).
 
 `verified-by: bravebot_core::policy::untrusted_content_is_presented_as_a_reference`
 `verified-by: bravebot_core::policy::trusted_content_is_presented_visibly`
@@ -441,6 +463,7 @@ symbolic link in the tree led to, because whoever wrote a tree nobody vouched fo
 `verified-by: bravebot_core::reference::a_description_names_the_shape_and_not_the_content`
 `verified-by: bravebot_core::reference::a_description_says_how_to_refer_to_the_content`
 `verified-by: bravebot_core::reference::a_choice_reference_states_its_limit_and_no_count`
+`verified-by: bravebot_agent::turn::a_refusal_for_a_linked_file_no_server_serves_names_the_typed_path_and_not_the_landing`
 `verified-by: bravebot_agent::turn::a_fetched_page_names_the_host_that_was_asked_for_and_not_where_a_redirect_went`
 `verified-by: bravebot_agent::tools::tests::editing::an_edit_by_reference_that_cannot_be_read_does_not_name_the_file`
 `verified-by: bravebot_agent::turn::a_run_result_names_the_directory_as_typed_and_not_where_a_link_led`
@@ -745,15 +768,14 @@ list come from OpenAI's web search guide, read on 2026-11-13, and the claim that
 request has not been exercised against the service. A model that retrieves and is not on the list is
 not detected: see [Known costs](#known-costs).
 
-A request's options are the other way to reach retrieval, and the chat-completions client closes it the
-way it closes a tool list: `web_search_options` and the entries of `plugins` that name the web plugin are
-not merged from a model's `options` or from a chosen variant ([BACKEND-15](backends.md#BACKEND-15)),
-so no setting of a model supplies either of them to a request. The list of those names is a
-developer's, written from configuration key names, and no byte of a
-reply or a page enters it. The two names were not checked against any provider's documentation, so no
-date of a reading is recorded for them. A switch under another name, a model that retrieves and is not
-on the list, and either key in a model's options on the Responses route, are not detected: see
-[Known costs](#known-costs).
+A request's options are the other way to reach retrieval, and the chat-completions and Responses
+clients close it the way they close a tool list: `web_search_options` and the entries of `plugins`
+that name the web plugin are not merged from a model's `options` or from a chosen variant
+([BACKEND-15](backends.md#BACKEND-15)), so no setting of a model supplies either of them to a
+request. The list of those names is a developer's, written from configuration key names, and no
+byte of a reply or a page enters it. The two names were not checked against any provider's
+documentation, so no date of a reading is recorded for them. A switch under another name and a
+model that retrieves and is not on the list are not detected: see [Known costs](#known-costs).
 
 A reply arrives from a backend wrapped in the label the *network* gave it, because a JSON string
 carries no provenance and a transport can know nothing else. Taking it out of that envelope and
@@ -840,6 +862,8 @@ is told that it answered and given a reference to the reply, and the reply is in
 `verified-by: bravebot_config::lib::a_model_that_searches_the_web_is_refused_over_chat_completions_only`
 `verified-by: bravebot_aichat::models::a_listing_is_not_offered_a_model_that_searches_the_web_over_chat_completions`
 `verified-by: bravebot_aichat::lib::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::responses::options_and_a_variant_cannot_switch_on_the_services_web_retrieval`
+`verified-by: bravebot_aichat::client::options_and_a_variant_cannot_switch_on_retrieval_in_the_responses_body`
 `verified-by: bravebot_agent::turn::the_planners_and_the_summarisers_requests_through_a_gateway_carry_no_retrieval_switch`
 
 <a id="LABEL-9"></a>
@@ -1035,7 +1059,7 @@ arrives at all.
     `unsafe` word lasts for the rest of the turn for that slot, since the driver remembers the slot
     and not the reason, so the later `read_output` or `vet_content` on it uses the word and makes no
     second check ([CHECK-12](vetting.md#CHECK-12)).
-  - **Put their words in the reason.** It reaches a person's screen and stops there. It is drawn
+  - **Put their words in `Stated.reason`.** It reaches a person's screen and stops there. It is drawn
     inside a margin it cannot forge, no model is given it, and it is kept out of the audit trail.
     It can still *lie*, since nothing holds a reason against the content it describes and nothing
     could. The residue is that a plausible sentence might persuade somebody to skim, which is the
@@ -1625,13 +1649,12 @@ arrives at all.
   ([LABEL-8](#LABEL-8)). A search model released since, an id under a proxy's own name, and a model
   that a gateway routes to a search backend are requested and labelled from the context this program
   built, which is the label the pages did not earn. A request can state that the service is to
-  search: a model's `options` and its variants can carry the switch, and the chat-completions client holds
-  back `web_search_options` and the `web` entries of `plugins` ([BACKEND-15](backends.md#BACKEND-15)).
-  Those two names were not checked against any provider's documentation. The Responses client holds
-  back neither: the keys it holds back are the request's own fields ([BACKEND-61](backends.md#BACKEND-61)),
-  so either key set in a model's `options` on the Responses route reaches the body as written, and the
-  reply is labelled from the context this program built. A switch a gateway reads under another name, a model id
-  that carries the switch in its own spelling (a suffix a gateway reads from the model name), and a
+  search: a model's `options` and its variants can carry the switch, and the clients of both routes
+  hold back `web_search_options` and the `web` entries of `plugins`
+  ([BACKEND-15](backends.md#BACKEND-15)).
+  Those two names were not checked against any provider's documentation. A switch a gateway reads
+  under another name, a model id that carries the switch in its own spelling (a suffix a gateway
+  reads from the model name), and a
   gateway that routes a model to a search backend with no switch in the request are not held, and are
   sent and labelled from the context this program built. Both lists are compared with the name a
   request carries and with the keys of the person's own configuration, and with nothing a reply
@@ -1660,6 +1683,84 @@ arrives at all.
   names match a pattern it chose. The count is a number and the bound is fixed, so the comparison
   with 100 is the only decision the driver takes from it. Quoting the pattern passes it to the
   program unmatched and is not refused.
+
+- **Whether a `run` line is refused by a `deny` command rule, or requires approval by an `ask` one,
+  can depend on names in a directory nobody vouched for.** A rule is matched against each stage's
+  program word and complete expanded argv after the compile has expanded the line's patterns
+  ([PERM-1](permissions.md#PERM-1), [PERM-5](permissions.md#PERM-5),
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4)), and a `deny` or `ask` rule is also matched against
+  what is left of that argv after each leading wrapper ([PERM-20](permissions.md#PERM-20)), so a rule that constrains an argument, such as
+  `Bash(cat *.pem)`, is compared with the stage's argv holding the names `incoming/a*` matched. The
+  result of that stage match decides, and the presence of one filename is only one way to make it.
+  The refusal is made at compile time, before any prompt, by `Policy::before_command_rules`, and
+  `Policy::before_plan_rules` gives the same answer for the compiled plan. A planner that writes
+  `cat incoming/a*` is told ``a deny rule in the settings file covers a `cat` command line`` when
+  the stage's complete expanded argv, or what is left of it under a wrapper, matches the rule, as it
+  does when `incoming/` holds one name
+  and that name begins with `a` and ends in `.pem`, and gets a plan that goes on to the run prompt
+  when the argv does not match. It learns this
+  about the directory with no prompt and no person shown the probe, and finds more by repeating the
+  call with other prefixes. The compile takes the stages of a line in order and checks the command
+  rules after each stage's operands are expanded, so the first stage the compiler checks that a deny
+  rule covers stops the compile, and the refusal names that stage's program. The compiler checks a
+  stage before it compiles the substitutions of that stage's assignments, so where both are covered
+  the refusal names the enclosing stage, although the compiled plan lists a substitution's steps
+  before the stage that uses it. On a line of several stages, names in the
+  directory therefore decide which of the line's programs the refusal names, as well as whether
+  there is a refusal: with `Bash(cat *.pem)` and `Bash(wc *)`, `cat incoming/a* | wc -l` is refused
+  as a `cat` command line when the `cat` stage's argv matches and as a `wc` command line when it does
+  not. The information per call is bounded by the number of stages on the line plus the outcome with
+  no refusal. The planner wrote every program word and the number of stages, so nothing the refusal
+  spells is new to it, and no operand, name or count is spelled. A single-stage line gives one bit.
+  Both are bounded by the calls the planner makes. A refusal that names no program for the whole
+  line would remove the choice among stages. It is not done, because
+  [CMDLINE-4](tools/command-line.md#CMDLINE-4) has the refusal name the program.
+
+  An ordinary `ask` match does not refuse the line at compile time. A stage whose expanded argv, or what is
+  left of it under a wrapper, the rule covers makes the line require approval, so the names decide whether the rule requires
+  approval. The run then goes to the permission mode and the confirmer. The 8.3 short-name check is
+  a separate guard that [PERM-5](permissions.md#PERM-5) describes: while a `deny` or `ask` command
+  rule is in force it can refuse a line at compile time, before the permission mode or the
+  confirmer runs. This entry does not widen it. Where the mode answers the run without asking, as
+  bypassing does for a run that does not ask for `unconfined` and auto and accepting runs do for the
+  lines they answer
+  ([permission-modes.md](permission-modes.md)), no question is put and the line is approved. Where
+  the mode has not answered, a person is shown the expanded plan and the sentence the planner is told
+  follows their answer and not a name. A person can decline the run, and their optional note
+  ([PROMPT-12](prompting.md#PROMPT-12)) changes how the refusal ends: with a note the sentence ends
+  with a period, and without one it ends with a follow-up question. That sentence follows the
+  person's answer and carries no name. Where the request needs an interactive answer and nobody can
+  be asked ([PROMPT-9](prompting.md#PROMPT-9)), the line is declined automatically, with no note,
+  and the planner is told `refused: the user did not approve running this. Do not retry the same
+  line; ask what they would prefer.`, while a line that no rule and no other reason asks about
+  runs. The automatic decline is made only when no mode has answered, so what the planner can
+  observe from the names depends on the permission mode, and where it is observable it is one bit
+  per call. That sentence is the same for every automatic decline and carries no name, no count and
+  no program.
+
+  A configured `allow` rule is matched against the same expanded argv as written, with no wrapper
+  looked through, so the names also decide
+  whether an `allow` rule supplies approval. A line is granted only when every stage is granted
+  ([PERM-6](permissions.md#PERM-6)) and no `deny` or `ask` rule covers a stage. Private input, a
+  requested scope, a write, a line that runs outside the workspace root without every stage vouched
+  for, and an assignment come before an `allow` rule in the choice of the approval reason, so they
+  prevent an `allow` rule from answering the approval question, and a `deny` rule is applied at compile
+  time, before any approval question ([MODE-6](permission-modes.md#MODE-6)). A line that runs at the
+  workspace root reaches the rule. Where an `allow` rule does grant the line, no question is put, so
+  the names decide whether the question is put. Where an `allow` rule takes precedence over
+  directory-trust approval, both run the line unasked, but only directory-trust approval applies the
+  per-line closed network profile to an otherwise open session ([RUN-5](tools/run.md#RUN-5)), and a
+  line granted by a rule keeps the network the session had. The names that decide whether a rule
+  matches therefore also decide which network profile the line runs with. The limits are the same:
+  what the planner observes depends on the permission mode, and nothing is spelled.
+
+  The rules are matched against the expanded words because the words as written would let
+  `cat incoming/*` pass `Bash(cat *.pem)`, which weakens a `deny` rule. A change that spells an
+  operand, a name or a count in a refusal or a decline, or chooses the sentence from one of them, is
+  a violation of shape 1 or 3 and is not covered here.
+
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
+  `verified-by: bravebot_agent::turn::a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_it_cover`
 
 - **The goal gate has a second consumer, the rubric judge of `skill eval`.** `turn::goal` is
   called by the goal judge of a session and by `judge_rubrics` in `crates/cli/src/skill_eval.rs`

@@ -20,6 +20,7 @@ use crate::state::{Servers, Session};
 /// The terminal's side of the questions a start puts: drawn over the screen, answered by key.
 pub struct TerminalAsker<'t, B: Backend> {
     pub terminal: &'t mut Terminal<B>,
+    pub wheel_rows: u16,
 }
 
 impl<B: Backend> Asker for TerminalAsker<'_, B> {
@@ -28,11 +29,11 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
     }
 
     fn ask_to_start(&mut self, question: &servers::Question<'_>) -> servers::Answer {
-        crate::confirm::ask_to_start(self.terminal, question)
+        crate::confirm::ask_to_start(self.terminal, self.wheel_rows, question)
     }
 
     fn ask_to_move(&mut self, request: &bravebot_agent::confirm::MoveRequest) -> bool {
-        crate::confirm::ask_move(self.terminal, request).decision()
+        crate::confirm::ask_move(self.terminal, self.wheel_rows, request).decision()
             == bravebot_agent::confirm::Decision::Approve
     }
 }

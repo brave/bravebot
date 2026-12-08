@@ -972,6 +972,15 @@ pub enum Serving {
         /// is and by the same rule.
         xai: crate::chatgpt::AccountFile,
     },
+    /// The Bedrock switch is on and no tier names a model, so the model in force would reach
+    /// Brave's endpoint and nothing else is configured to answer
+    /// ([BACKEND-39](../../../docs/specs/backends.md#BACKEND-39)).
+    ///
+    /// Apart from [`Serving::NothingConfigured`] because the remedy is narrower than setting a
+    /// service up: the account is half configured, and what is missing is a model in one of the tier
+    /// variables. Decided from the person's own settings, the switch, the region and the tiers, and
+    /// nothing a service sent.
+    BedrockWithoutAModel,
     /// The machine-level layer does not let this machine request the model (BACKEND-48).
     ///
     /// Separate from [`Serving::NothingConfigured`] because the remedy is not a configuration: the
@@ -1050,14 +1059,42 @@ fn serving_with(
 
     // An endpoint that is not Brave's is somebody's own deployment: a local model server, a
     // private host, a proxy in front of either. Nobody is handed a configuration pointing at one,
-    // so it is a service that was chosen rather than the one a build arrives pointed at.
-    if !crate::subscription::is_a_brave_endpoint(&config.endpoint) {
+    // so it is a service that was chosen rather than the one a build arrives pointed at. A blank
+    // endpoint names no host at all, which is what a build with nothing baked in has beside a
+    // Bedrock account, so it is not one of these.
+    let no_endpoint = config.endpoint.trim().is_empty();
+    if !no_endpoint && !crate::subscription::is_a_brave_endpoint(&config.endpoint) {
         return Serving::Configured;
     }
 
     // A build with no premium host holds no key to present: sending one to an endpoint that did not
     // issue it would send it where it does not belong.
     if crate::PremiumKey::held(config).is_some() {
+        return Serving::Configured;
+    }
+
+    // A Bedrock account that holds no model and has no gateway beside it is the half-configured
+    // case: the person turned the switch on and set a valid region, and the sentence for it names
+    // the missing model alone. `Bedrock::from_lookup` returns no account for a missing or invalid
+    // region, so the region is not what is left to set here.
+    //
+    // A gateway is a `provider` block that is not an AWS account, as [`Config::provider_for`] takes
+    // it: a named Bedrock account beside the empty tier account is no service for a Brave model.
+    if config
+        .bedrock
+        .as_ref()
+        .is_some_and(|bedrock| bedrock.models().is_empty())
+        && config
+            .providers
+            .iter()
+            .all(|provider| provider.bedrock.is_some())
+    {
+        return Serving::BedrockWithoutAModel;
+    }
+
+    // A blank endpoint is asked only the Bedrock check above, and otherwise returns `Configured`:
+    // a service is configured and nothing reaches Brave's endpoint.
+    if no_endpoint {
         return Serving::Configured;
     }
 
@@ -1217,9 +1254,10 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
     // Worded before the answer is spent, which is the only place the file that refused is in hand.
     let refused = match &answered {
         Serving::Refused { file, why } => Some(refusal_reason(file.as_deref(), *why)),
-        Serving::Configured | Serving::NothingConfigured { .. } | Serving::Unconfigured { .. } => {
-            None
-        }
+        Serving::Configured
+        | Serving::NothingConfigured { .. }
+        | Serving::BedrockWithoutAModel
+        | Serving::Unconfigured { .. } => None,
     };
     match sets_aside(answered, || serving(config, &egress, &config.default_model)) {
         // A refused pick with a refused model under it is not set aside, so this is reached only
@@ -1241,7 +1279,10 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
 fn sets_aside(pick: Serving, default: impl FnOnce() -> Serving) -> bool {
     let gives_way = matches!(
         pick,
-        Serving::NothingConfigured { .. } | Serving::Refused { .. } | Serving::Unconfigured { .. }
+        Serving::NothingConfigured { .. }
+            | Serving::BedrockWithoutAModel
+            | Serving::Refused { .. }
+            | Serving::Unconfigured { .. }
     );
     gives_way && default() == Serving::Configured
 }
@@ -2658,6 +2699,197 @@ mod tests {
                 xai: AccountFile::NotStored,
             }
         );
+    }
+
+    /// BACKEND-39: the Bedrock switch on with a region and no tier model is answered as the account
+    /// that holds no model, without reading either sign-in file, and a gateway block beside it keeps
+    /// the line that names the `model` key. Rejects an answer that leaves this at `NothingConfigured`,
+    /// whose text names neither Bedrock nor the tier variables, and one that drops the gateway guard
+    /// and tells a person whose gateway is configured to set the AWS tiers.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn bedrock_switched_on_with_no_tier_model_is_the_account_that_holds_none() {
+        let egress = Egress::new();
+        let without_a_tier = || {
+            Config::from_lookup(|key| {
+                match key {
+                    env_var::SIGNING_KEY => Some("test-signing-key"),
+                    env_var::KEY_ID => Some("test-key-id"),
+                    env_var::ENDPOINT => Some("https://ai-chat.bsg.brave.com"),
+                    env_var::USE_BEDROCK => Some("1"),
+                    env_var::AWS_REGION => Some("us-west-2"),
+                    env_var::AWS_PROFILE => Some("a-profile-no-machine-has"),
+                    _ => None,
+                }
+                .map(str::to_string)
+            })
+            .expect("configured")
+        };
+        let alone = without_a_tier();
+        assert!(alone.bedrock.is_some(), "the account was not configured");
+        // The control: a tier model is a service that answers, so it is not this case.
+        let mut with_a_tier = without_a_tier();
+        with_a_tier.bedrock = both_backends().bedrock;
+        assert!(
+            !matches!(
+                serving_with(
+                    &with_a_tier,
+                    &egress,
+                    DEFAULT_MODEL,
+                    || AccountFile::NotStored,
+                    || AccountFile::NotStored
+                ),
+                Serving::BedrockWithoutAModel
+            ),
+            "an account with a tier model was told it holds none"
+        );
+        assert_eq!(
+            serving_with(
+                &alone,
+                &egress,
+                DEFAULT_MODEL,
+                || panic!("the ChatGPT sign-in file was read"),
+                || panic!("the xAI sign-in file was read")
+            ),
+            Serving::BedrockWithoutAModel
+        );
+
+        let mut beside_a_gateway = braves_endpoint_with_a_gateway();
+        beside_a_gateway.bedrock = without_a_tier().bedrock;
+        assert_eq!(
+            serving_with(
+                &beside_a_gateway,
+                &egress,
+                DEFAULT_MODEL,
+                || AccountFile::NotStored,
+                || AccountFile::NotStored
+            ),
+            Serving::NothingConfigured {
+                a_service_is_configured: true,
+                chatgpt: AccountFile::NotStored,
+                xai: AccountFile::NotStored,
+            }
+        );
+    }
+
+    /// BACKEND-39: a named AWS account beside the tier account that holds no model is not a gateway,
+    /// so a model that still falls through to Brave is answered as the account that holds none, and
+    /// the name of a model the named account lists is served by it. And an endpoint left blank, which
+    /// a build with nothing baked in has beside a Bedrock account, reaches the same answer as Brave's
+    /// own, while a blank endpoint with a tier model set is not given that answer.
+    ///
+    /// Rejects a gateway test that counts any `provider` block, which leaves a named AWS account
+    /// suppressing the diagnosis, and a custom-endpoint bypass that reads a blank endpoint as
+    /// somebody's own deployment, which skips it for an unconfigured build.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn bedrock_with_no_tier_model_is_told_beside_a_named_aws_account_and_with_no_endpoint() {
+        let egress = Egress::new();
+        let without_a_tier = |endpoint: Option<&str>, tier: Option<&str>| {
+            Config::from_lookup(|key| {
+                match key {
+                    env_var::SIGNING_KEY => endpoint.map(|_| "test-signing-key"),
+                    env_var::KEY_ID => endpoint.map(|_| "test-key-id"),
+                    env_var::ENDPOINT => endpoint,
+                    env_var::USE_BEDROCK => Some("1"),
+                    env_var::AWS_REGION => Some("us-west-2"),
+                    env_var::AWS_PROFILE => Some("a-profile-no-machine-has"),
+                    env_var::BEDROCK_OPUS_MODEL => tier,
+                    _ => None,
+                }
+                .map(str::to_string)
+            })
+            .expect("configured")
+        };
+        let answer = |config: &Config| {
+            serving_with(
+                config,
+                &egress,
+                DEFAULT_MODEL,
+                || panic!("the ChatGPT sign-in file was read"),
+                || panic!("the xAI sign-in file was read"),
+            )
+        };
+
+        let mut beside_a_named_account =
+            without_a_tier(Some("https://ai-chat.bsg.brave.com"), None);
+        let serde_json::Value::Object(root) = serde_json::from_str(
+            r#"{"provider": {"amazon-bedrock": {
+                "options": {"region": "us-west-2", "profile": "a-profile-no-machine-has"},
+                "models": {"openai.gpt-5.6-sol": {}}
+            }}}"#,
+        )
+        .expect("json") else {
+            panic!("not an object");
+        };
+        beside_a_named_account.providers = bravebot_config::provider::Provider::all(&root);
+        assert!(
+            beside_a_named_account
+                .providers
+                .iter()
+                .all(|provider| provider.bedrock.is_some())
+                && !beside_a_named_account.providers.is_empty(),
+            "this test needs a named AWS account and no gateway"
+        );
+        assert_eq!(
+            answer(&beside_a_named_account),
+            Serving::BedrockWithoutAModel
+        );
+        assert_eq!(
+            serving_with(
+                &beside_a_named_account,
+                &egress,
+                "openai.gpt-5.6-sol",
+                || AccountFile::NotStored,
+                || AccountFile::NotStored
+            ),
+            Serving::Configured,
+            "the named account's own model was told it holds none"
+        );
+
+        let blank = without_a_tier(None, None);
+        assert!(blank.endpoint.trim().is_empty(), "the endpoint was set");
+        assert!(blank.bedrock.is_some(), "the account was not configured");
+        assert_eq!(answer(&blank), Serving::BedrockWithoutAModel);
+
+        let blank_with_a_tier = without_a_tier(None, Some("opus-arn"));
+        assert!(blank_with_a_tier.endpoint.trim().is_empty());
+        assert_eq!(
+            serving_with(
+                &blank_with_a_tier,
+                &egress,
+                DEFAULT_MODEL,
+                || AccountFile::NotStored,
+                || AccountFile::NotStored
+            ),
+            Serving::Configured,
+            "a blank endpoint with a tier model was refused"
+        );
+
+        let own_deployment = without_a_tier(Some("http://127.0.0.1:8080"), None);
+        assert_eq!(
+            answer(&own_deployment),
+            Serving::Configured,
+            "a real custom endpoint lost its bypass"
+        );
+    }
+
+    /// BACKEND-39, BACKEND-47: a recorded pick that [`serving`] answers with the Bedrock account
+    /// holding no model is set aside for a default that is served, as one nothing serves is, and
+    /// is left in force where the default is not served either.
+    ///
+    /// Rejects leaving `BedrockWithoutAModel` out of the answers that give way, which keeps a pick
+    /// that no request can be sent for.
+    #[test]
+    fn a_pick_refused_for_a_bedrock_account_with_no_model_gives_way_to_a_served_default() {
+        assert!(sets_aside(Serving::BedrockWithoutAModel, || {
+            Serving::Configured
+        }));
+        assert!(!sets_aside(Serving::BedrockWithoutAModel, || {
+            Serving::BedrockWithoutAModel
+        }));
     }
 
     /// BACKEND-47: a pick is set aside only where it would be refused and the default would be

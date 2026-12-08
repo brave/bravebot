@@ -2482,6 +2482,67 @@ fn a_background_line_that_could_not_be_confined_is_told_as_the_foreground_one_is
     );
 }
 
+/// SANDBOX-29, #4018: a background line whose program could not be confined inside a `$(...)`
+/// it read is told what one whose program is the whole of the line is, through the background
+/// arm's own `Err` branch, and earns the same request. The regression it rejects is the line
+/// told only `did not start: {error}`, with no route named and no request earned.
+#[cfg(unix)]
+#[test]
+fn a_background_lines_substitution_that_could_not_be_confined_earns_the_request_too() {
+    use bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    let scratch = Scratch::new("run-unconfinable-background-substitution");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let mut trust = bravebot_core::trust::TrustStore::new("/work");
+    trust.trust(".");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "run a command");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::ShellExec]),
+        &mut sink,
+    )
+    .unwrap()
+    .with_trust(trust);
+
+    let _held = crate::tools::scripted_unconfinable::hold("echo");
+    let (text, earned) = with_tools(&workspace, |tools| {
+        // The computed assignment value is accepted at compile time only in bypass mode
+        // (CMDLINE-5); confinement still runs underneath it.
+        tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+        tools.confine_runs = true;
+        tools.sandbox = WorkspaceWrite;
+        tools.asks_about_unconfined = true;
+        tools.profile = Some(std::path::Path::new("/profile"));
+        let produced = run(
+            &mut policy,
+            tools,
+            &mut crate::confirm::ApproveRuns,
+            &mut crate::report::IgnoreReports,
+            &json!({"command": "A=\"$(echo hi)\" echo done", "background": true}),
+        );
+        (produced.text, tools.confined_failures.has_one())
+    });
+    let text = told(&mut policy, &text);
+    assert!(
+        text.contains("could not be confined"),
+        "the line was not refused for want of confinement: {text}"
+    );
+    assert!(!text.contains("did not start:"), "{text}");
+    assert!(text.contains("was not run"), "{text}");
+    assert!(
+        text.contains("Running the same line again is refused the same way until"),
+        "{text}"
+    );
+    assert!(text.contains("'unconfined': true"), "{text}");
+    assert!(
+        earned,
+        "a background program refused for want of confinement inside a substitution earned no \
+         request: {text}"
+    );
+}
+
 /// SANDBOX-17, SANDBOX-19, SANDBOX-29: a line refused because its one program could not be
 /// confined, run through `run`, is told that nothing of it started, is not sent to check
 /// what it did, carries no account of a profile it never ran under, and names
