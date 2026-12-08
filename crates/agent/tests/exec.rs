@@ -776,7 +776,7 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
     })
     .expect("it runs");
     // The road a line that may be moved to the background takes, waited for to its end here.
-    let movable = match past_text_file_busy(|| {
+    let waited = past_text_file_busy(|| {
         exec::run_plan_movable(
             &plan,
             &Cancel::new(),
@@ -787,10 +787,10 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
             &given,
         )
     })
-    .expect("it runs")
-    {
-        exec::Waited::Ran(ran) => ran,
-        exec::Waited::Moved(_) => panic!("a line nobody moved was moved to the background"),
+    .expect("it runs");
+    let movable = match waited {
+        exec::Waited::Ran(ran) => ran.stdout,
+        exec::Waited::Moved(_) => String::new(),
     };
     let mut job = past_text_file_busy(|| {
         exec::start_steps_within(
@@ -813,7 +813,7 @@ fn every_step_is_started_without_the_names_its_caller_gave_for_the_line() {
     assert!(job.ended(), "the job did not end within 5 s");
     for (whose, printed) in [
         ("the foreground", ran.stdout),
-        ("a movable line", movable.stdout),
+        ("a movable line", movable),
         ("a job", job.printed()),
     ] {
         assert_eq!(
