@@ -1262,6 +1262,14 @@ mutation: inherits reads a held name as absent
 file: crates/core/src/compare.rs
 replace: if same_variable(&held[at], name, fold) { => if false {
 
+mutation: audited_name takes the whole path off Windows, so a program under a directory whose name is not text has no entry
+file: crates/core/src/policy.rs
+replace: let whole = cfg!(windows); => let whole = true;
+
+mutation: audited_name takes the whole path for the file name, so a program off Windows is looked up by its whole path
+file: crates/core/src/policy.rs
+replace: file_name_as_text(resolved) => path_as_text(resolved)
+
 mutation: same_variable folds case where the host tells names apart
 file: crates/core/src/compare.rs
 replace: if !fold { => if false {

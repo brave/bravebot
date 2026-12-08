@@ -11542,12 +11542,50 @@ fn names_a_path(program: &str) -> bool {
 /// cost a program its entry, and a file name that is not text has none rather than the entry its
 /// rendering might spell. Off Unix it is the whole path, which the table refuses because it
 /// matches the name after the last `/` (CMDLINE-8).
-fn audited_name(resolved: &std::path::Path) -> Option<&str> {
-    if cfg!(windows) {
-        resolved.to_str()
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some,
+        r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
+))]
+fn audited_name(resolved: &std::path::PathBuf) -> Option<&str> {
+    // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+    let whole = cfg!(windows);
+    if whole {
+        path_as_text(resolved)
     } else {
-        resolved.file_name()?.to_str()
+        file_name_as_text(resolved)
     }
+}
+
+/// The whole of `path` as text, or `None` where it is not text.
+#[expect(
+    clippy::ptr_arg,
+    reason = "Verus has a model of a `PathBuf` and none of a `Path`, and the contract reads it"
+)]
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::path_text(*path) is Some,
+        r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,
+))]
+fn path_as_text(path: &std::path::PathBuf) -> Option<&str> {
+    path.to_str()
+}
+
+/// The name after the last separator of `path` as text, or `None` where it has none or it is not
+/// text.
+#[expect(
+    clippy::ptr_arg,
+    reason = "Verus has a model of a `PathBuf` and none of a `Path`, and the contract reads it"
+)]
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is Some <==> crate::spec::file_name_text(*path) is Some,
+        r is Some ==> r->Some_0@ == crate::spec::file_name_text(*path)->Some_0,
+))]
+fn file_name_as_text(path: &std::path::PathBuf) -> Option<&str> {
+    path.file_name()?.to_str()
 }
 
 /// Every name the trust map may hold a rule about an operand under.
@@ -15582,14 +15620,14 @@ five
             "wc under a directory whose name is not text lost its entry"
         );
         assert_eq!(
-            audited_name(std::path::Path::new(std::ffi::OsStr::from_bytes(
+            audited_name(&std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
                 b"/usr/bin/wc\xff"
             ))),
             None,
             "a file name that is not text was given a name to look up"
         );
         assert_eq!(
-            audited_name(std::path::Path::new("/usr/bin/wc\u{FFFD}")),
+            audited_name(&std::path::PathBuf::from("/usr/bin/wc\u{FFFD}")),
             Some("wc\u{FFFD}"),
             "the name a lossy rendering of wc\\xff spells was not looked up as written"
         );

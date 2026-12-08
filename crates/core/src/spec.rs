@@ -133,6 +133,23 @@ pub struct ExPathBuf(PathBuf);
 
 pub uninterp spec fn null_device(path: PathBuf) -> bool;
 
+/// The whole of a path as text, and the name after its last separator as text, each `None` where
+/// it is not text. Verus has no model of a path, so both are uninterpreted, and
+/// `policy::path_as_text` and `policy::file_name_as_text` are assumed to answer them.
+pub uninterp spec fn path_text(path: PathBuf) -> Option<Seq<char>>;
+pub uninterp spec fn file_name_text(path: PathBuf) -> Option<Seq<char>>;
+
+/// The name the audited table is asked about for a program resolved to `path`: off Windows the name
+/// after the last separator, and on Windows the whole path, which the table refuses since it
+/// matches the name after the last `/`. None where that is not text (CMDLINE-8).
+pub open spec fn audited_name(path: PathBuf, windows: bool) -> Option<Seq<char>> {
+    if windows {
+        path_text(path)
+    } else {
+        file_name_text(path)
+    }
+}
+
 /// A route an entry need not hold, because it opens no file: standard error joined to standard
 /// output, or a stream sent to the null device.
 pub open spec fn opens_no_file(route: Route) -> bool {

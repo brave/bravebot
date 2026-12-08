@@ -171,6 +171,9 @@ crates/core/src/policy.rs::declassify: r => ensures r is Ok <==> spec_precommitt
 crates/core/src/policy.rs::read_planner_argument: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(value), spec_context(*old(self)), ),
 crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(proposed), spec_context(*old(self)), ), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
+crates/core/src/policy.rs::audited_name: r => ensures r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some, r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
+crates/core/src/policy.rs::path_as_text: r => ensures r is Some <==> crate::spec::path_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,
+crates/core/src/policy.rs::file_name_as_text: r => ensures r is Some <==> crate::spec::file_name_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::file_name_text(*path)->Some_0,
 crates/core/src/policy.rs::weakest_name: r => ensures r == Integrity::Trusted <==> (answers@.len() > 0 && forall|i: int| 0 <= i < answers@.len() ==> #[trigger] answers@[i] == Some(Integrity::Trusted)),
 crates/core/src/policy.rs::weakest_name/loop: invariant at <= answers.len(), forall|i: int| 0 <= i < at ==> #[trigger] answers@[i] == Some(Integrity::Trusted), decreases answers.len() - at,
 crates/core/src/private_values.rs::any_hit: r => ensures r == exists|i: int| 0 <= i < hits@.len() && #[trigger] hits@[i],
@@ -260,11 +263,11 @@ crates/core/src/trust.rs::segments_in: r => ensures r == crate::spec::nonempty_s
 crates/core/src/trust.rs::segments_in/loop: invariant at <= prefix@.len(), count <= at, crate::spec::split_segments(prefix@.take(at as int)).len() > 0, count == crate::spec::nonempty_segments( crate::spec::split_segments(prefix@.take(at as int)), ), in_segment == (crate::spec::split_segments(prefix@.take(at as int)).last().len() > 0), decreases prefix@.len() - at,
 crates/core/src/trust.rs::covers_bytes: r => ensures r == crate::spec::covers_key(prefix@, path@),
 crates/core/src/trust.rs::covers_bytes/loop: invariant at <= prefix.len(), prefix.len() <= path.len(), prefix.len() > 0, prefix@ != seq![b'/'], forall|before: int| 0 <= before < at ==> path@[before] == prefix@[before], decreases prefix.len() - at,
+crates/core/src/url.rs::is_http_bytes: r => ensures r == (crate::spec::begins_with(url@, crate::spec::https_scheme()) || crate::spec::begins_with(url@, crate::spec::http_scheme())),
 crates/core/src/url.rs::split_at_port: r => ensures r == crate::spec::authority_split(authority@),
 crates/core/src/url.rs::split_at_port/loop: invariant len == authority.len(), host_end <= len, bracketed == (len > 0 && authority@[0] == b'['), ends == if bracketed { b']' } else { b':' }, bracketed ==> host_end >= 1, bracketed ==> forall|i: int| 1 <= i < host_end ==> authority@[i] != b']', !bracketed ==> forall|i: int| 0 <= i < host_end ==> authority@[i] != b':', decreases len - host_end,
 crates/core/src/url.rs::port_from: r => requires from <= text.len(), ensures r == crate::spec::port_of(text@.subrange(from as int, text.len() as int)),
 crates/core/src/url.rs::port_from/loop: invariant from <= at <= text.len(), digits == text@.subrange(from as int, text.len() as int), crate::spec::all_digits(digits.take(at - from)), value as int == crate::spec::decimal(digits.take(at - from)), value <= 65535, decreases text.len() - at,
-crates/core/src/url.rs::is_http_bytes: r => ensures r == (crate::spec::begins_with(url@, crate::spec::https_scheme()) || crate::spec::begins_with(url@, crate::spec::http_scheme())),
 crates/core/src/value.rs::new: r => ensures spec_value_of(&r) == value, spec_label_of(&r) == label,
 crates/core/src/value.rs::trusted: r => ensures spec_value_of(&r) == value, spec_label_of(&r) == crate::spec::trusted_public(),
 crates/core/src/value.rs::label: r => ensures r == spec_label_of(&self),
@@ -400,6 +403,8 @@ crates/core/src/policy.rs::record_into_workspace: assumes external_body
 crates/core/src/policy.rs::allow_note: assumes external_body
 crates/core/src/policy.rs::keep_note: assumes external_body
 crates/core/src/policy.rs::consume_grant: assumes external_body
+crates/core/src/policy.rs::path_as_text: assumes external_body
+crates/core/src/policy.rs::file_name_as_text: assumes external_body
 crates/core/src/programs.rs::TrustedPrograms: assumes external_body
 crates/core/src/programs.rs::clone: assumes external
 crates/core/src/programs.rs::default: assumes external
