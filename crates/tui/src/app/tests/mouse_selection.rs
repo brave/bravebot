@@ -179,9 +179,8 @@ fn a_triple_click_drag_between_two_wrapped_paragraphs_highlights_and_copies_both
     }
 
     let handed = let_go(&mut session, (40, 24), second_middle, 2);
-    let [copied] = handed.as_slice() else {
-        panic!("the clipboard was handed {handed:?}");
-    };
+    assert_eq!(handed.len(), 1, "the clipboard was handed {handed:?}");
+    let copied = &handed[0];
     assert!(copied.contains(FIRST), "{copied:?}");
     assert!(copied.contains(SECOND), "{copied:?}");
 }
