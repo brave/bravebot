@@ -660,6 +660,7 @@ variable is not set is named the same way a model named any other way would be.
 `verified-by: bravebot_cli::running::an_approved_import_opens_the_session_on_the_file_it_wrote`
 `verified-by: bravebot_cli::running::an_unset_variable_after_an_import_is_named_before_the_session_opens`
 `verified-by: bravebot_cli::running::an_unset_variable_for_another_entry_is_said_and_the_session_opens`
+`verified-by: bravebot_cli::running::a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it`
 `verified-by: bravebot_cli::running::an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case`
 `verified-by: bravebot_cli::running::an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
 `verified-by: bravebot_cli::running::a_pick_after_an_approved_import_opens_the_session_on_it`

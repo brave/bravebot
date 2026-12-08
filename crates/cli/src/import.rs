@@ -250,46 +250,28 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
 
     // Where this write put a service in force that nothing serves, the start asks which of its
     // models to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block
-    // already configured, records the pick as `/model` does, and opens on it (IMPORT-9). A pick
-    // the store does not read back as the one just recorded, such as one trailing whitespace is
-    // trimmed from, declines the same way an empty answer does, and the start refuses here rather
-    // than reading whatever the store ended up holding for the check below. The unset-variable
-    // check below reads the model an answer in force leaves there, so a pick served by an entry
-    // whose variable is not set still ends the start naming it, and a service whose roster cannot
-    // be listed, because its key is not exported, offers nothing to choose from and falls through
-    // to the same check and the refusal after it.
+    // already configured, records the pick as `/model` does, and opens on it (IMPORT-9). The
+    // unset-variable check below reads the model whatever this leaves in force, so a pick served
+    // by an entry whose variable is not set still ends the start naming it, and a service whose
+    // roster cannot be listed, because its key is not exported, offers nothing to choose from and
+    // falls through to the same check and the refusal after it.
+    //
+    // The record still lands where the picker's own read-back fails, such as a model string the
+    // store trims on write, so the checks below would otherwise read the service as configured on
+    // whatever that left in force. `pick_not_confirmed` keeps the final match from opening on a
+    // pick the picker itself declined, without skipping the unset-variable check and its warnings,
+    // which a decline that wrote nothing still needs.
     let serving_before_a_pick = bravebot_agent::backend::serving(
         &config,
         &bravebot_net::Egress::new(),
         &crate::model::model_for_this_run(named, &config),
     );
-    if crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
-        && !matches!(
-            crate::model::ask_which_of_the_configured_models(&config),
-            crate::model::Asked::InForce
-        )
-    {
-        let bravebot_agent::backend::Serving::NothingConfigured {
-            a_service_is_configured,
-            chatgpt,
-            xai,
-        } = serving_before_a_pick
-        else {
-            unreachable!(
-                "asks_which_of_the_configured_models only answers true for NothingConfigured"
+    let pick_not_confirmed =
+        crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
+            && !matches!(
+                crate::model::ask_which_of_the_configured_models(&config),
+                crate::model::Asked::InForce
             );
-        };
-        return Start::Ended(fail(
-            Ending::Configuration,
-            crate::model::how_to_configure_a_model(
-                a_service_is_configured,
-                chatgpt,
-                xai,
-                &Looked::default(),
-                None,
-            ),
-        ));
-    }
 
     // Only the session's own model has to answer before it opens. Another entry's key can be
     // exported later, and ending here over it would refuse a service that works.
@@ -334,6 +316,19 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
         bravebot_agent::backend::Serving::Unconfigured { id } => Start::Ended(fail(
             Ending::Configuration,
             crate::model::unconfigured_service(&model, &id),
+        )),
+        // The picker's own read-back said the pick did not land, so a provider that still routes
+        // the trimmed or otherwise mismatched id it left in the store, such as `openrouter`
+        // matching on the model string's prefix alone, is not a model to open on (IMPORT-9).
+        bravebot_agent::backend::Serving::Configured if pick_not_confirmed => Start::Ended(fail(
+            Ending::Configuration,
+            crate::model::how_to_configure_a_model(
+                true,
+                bravebot_agent::chatgpt::AccountFile::NotStored,
+                bravebot_agent::chatgpt::AccountFile::NotStored,
+                &Looked::default(),
+                None,
+            ),
         )),
         bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
     }

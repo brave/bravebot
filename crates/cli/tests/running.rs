@@ -10189,6 +10189,35 @@ fn an_unset_variable_for_another_entry_is_said_and_the_session_opens() {
     );
 }
 
+/// IMPORT-9: a pick served by an entry whose variable is not set in this environment ends the
+/// start the same way an entry named any other way would, naming the variable rather than opening
+/// a session whose every request would fail.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it() {
+    let scratch = Scratch::new("cli-running-import-pick-unset").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here")
+        .unwrap_or_else(|| panic!("the unset variable was not said: {transcript}"));
+    assert!(offered < unset, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
 /// IMPORT-9: two cases still end an approved import in the refusal that names the `model` key,
 /// after the line saying what was written: the written service lists no model to choose from, so
 /// nothing is asked about it, and the written service lists one but the question about it is
