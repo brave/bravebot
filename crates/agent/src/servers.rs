@@ -3735,7 +3735,7 @@ fn start_offering(
 ///
 /// `session` is the network setting and host list the session settled, which each local server is
 /// held to as a stage is (SANDBOX-20, SANDBOX-24).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn start_under(
     granting: Option<Capabilities>,
     session: (bravebot_sandbox::network::Network, Option<&Hosts>),
