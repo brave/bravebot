@@ -11,7 +11,7 @@ import { readProjectText } from './project-files'
 import { type Bot, type BotServers, botFolders, botOf, isSlug, parseBotServers, withBot } from '../shared/bots'
 import { newAvatarSeed } from '../shared/avatar'
 import { chosenDirectories } from './opened'
-import { type BotRow, type BridgeWrite, bridgeRequest, oneAtATime, readBots, updateBots, writeThroughBridge } from './bot-store'
+import { type BotRow, type BridgeWrite, bridgeRequest, oneAtATime, readBots, updateBots, usableBots, writeThroughBridge } from './bot-store'
 
 /** Where a bot's files live inside the checkout it works in, relative to that checkout. */
 const HOME = '.bravebot-ui'
@@ -134,6 +134,17 @@ export async function noteBotSession(slug: string, id: string, directory: string
   await writeThroughBridge(() => ({ method: 'bot.record_conversation', params: { slug, id, directory, prompt: numbered } }))
 }
 
+export async function recordCompletedTurn(
+  message: { event: 'turn.done' | 'turn.error'; data: { id?: string | null; prompt?: number | null } },
+  slug: string,
+  directory: string,
+): Promise<void> {
+  const id = message.data.id
+  if (!id) return
+  const prompt = message.event === 'turn.done' ? message.data.prompt : undefined
+  await noteBotSession(slug, id, directory, typeof prompt === 'number' ? prompt : undefined)
+}
+
 /** Note how much compaction has taken out of a bot's session. The module raises the stored length only when the new figure is greater. */
 export async function noteBotArchived(slug: string, archived: number): Promise<void> {
   await writeThroughBridge(() => ({ method: 'bot.record_archived', params: { slug, archived } }))
@@ -177,11 +188,21 @@ export async function retireBot(slug: unknown, retired: unknown): Promise<Bot | 
   if (typeof retired !== 'boolean' || !isSlug(slug)) return null
   const method = retired ? 'bot.archive' : 'bot.restore'
   const answer = (await writeThroughBridge(async () => {
-    const held = await bot(slug)
+    const held = await heldForRetire(slug, retired)
     if (!held) return null
     return { method, params: { slug: held.slug } }
   })) as { bot: BotRow } | null
   return answer === null ? null : answer.bot
+}
+
+async function heldForRetire(slug: string, retiring: boolean): Promise<Bot | null> {
+  try {
+    return botOf(await usableBots(), slug)
+  } catch (error) {
+    const action = retiring ? 'archive' : 'restore'
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`Could not ${action} this bot because its list could not be read (${reason}), so try again once the bots file can be read.`)
+  }
 }
 
 export async function removeBot(slug: unknown, turnInProgress: boolean | (() => boolean)): Promise<string | null> {

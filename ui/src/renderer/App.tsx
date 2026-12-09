@@ -71,6 +71,7 @@ import { type HandingOff, useHandoff } from './use-handoff'
 import { useStartupNotice } from './use-startup-notice'
 import { armed, sourceOf } from './handoff'
 import { settleBotModelWrite } from './bot-model-write'
+import { settleBotRetire } from './bot-retire'
 import { useAppearance } from './use-appearance'
 import { conversationKey } from '../shared/experience'
 import { useExperience, conversationPreferences, setConversation, setExperience, dropConversation, experienceError } from './experience'
@@ -747,10 +748,9 @@ export function App(): React.JSX.Element {
     async (slug: string, retired: boolean) => {
       if (retired && live?.bot?.slug === slug) await closeSession()
       if (retired) setBotView((open) => (open === slug ? null : open))
-      await window.bravebot.retireBot(slug, retired).catch(() => null)
-      await readBots()
+      await settleBotRetire(window.bravebot.retireBot(slug, retired), setProblem, readBots)
     },
-    [closeSession, live?.bot?.slug, readBots],
+    [closeSession, live?.bot?.slug, readBots, setProblem],
   )
 
   /**

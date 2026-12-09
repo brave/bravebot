@@ -266,10 +266,18 @@ pub(super) fn change_directory(
     // Asked, since the person who typed the path is here to answer, unless the mode in force answers
     // every question. Never resumed: no record holds an answer for a directory the session was not in.
     let whence = Whence::after_a_move(session.permission_mode());
-    if rules.read_for(session, &moved.root, whence, id, ask) {
-        Changed::Moved
-    } else {
+    let mut declined = false;
+    let continued = rules.read_for(session, &moved.root, whence, id, |asking, carried| {
+        let answer = ask(asking, carried);
+        declined = answer == Some(false);
+        answer
+    });
+    if !continued {
         Changed::Left
+    } else if declined {
+        Changed::Declined
+    } else {
+        Changed::Moved
     }
 }
 
@@ -280,6 +288,8 @@ pub(super) enum Changed {
     Stayed,
     /// Moved, under the new directory's rules.
     Moved,
+    /// Moved. The person declined the proposed rules, and the session continues in the folder.
+    Declined,
     /// Moved, and the person asked to leave at the new directory's rules question.
     Left,
 }

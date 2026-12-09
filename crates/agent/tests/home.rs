@@ -352,6 +352,11 @@ fn a_machine_that_names_no_state_directory_refuses_to_make_edit_or_ensure_a_bot(
             bravebot_agent::bots::set_model(data_folder, "dev", None).map(|_| ()),
             bravebot_agent::bots::ensure_home(data_folder, "dev").map(|_| ()),
             bravebot_agent::bots::migrate(data_folder, "dev").map(|_| ()),
+            bravebot_agent::bots::record_conversation(data_folder, "dev", "s", "/work", None)
+                .map(|_| ()),
+            bravebot_agent::bots::record_archived(data_folder, "dev", 1.0).map(|_| ()),
+            bravebot_agent::bots::release_session(data_folder, "dev").map(|_| ()),
+            bravebot_agent::bots::forget_conversation(data_folder, "s", "/work").map(|_| ()),
         ]
     });
 

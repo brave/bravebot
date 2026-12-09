@@ -356,12 +356,16 @@ mod tests {
         );
     }
 
-    fn request(method: &str, params: Value) -> Request {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn request(method: &str, params: &Value) -> Request {
         Request::parse(&json!({"id": 1, "method": method, "params": params}).to_string())
             .expect("a request")
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test fails by panicking")]
     fn a_wrongly_typed_or_missing_field_is_a_bad_request_before_anything_is_written() {
         let folder = "/gui";
         let cases = [
@@ -516,7 +520,7 @@ mod tests {
             ),
         ];
         for (method, params) in cases {
-            let call = request(method, params.clone());
+            let call = request(method, &params);
             let refused = match method {
                 "bot.make" => make(&call),
                 "bot.edit" => edit(&call),
@@ -540,11 +544,12 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_non_number_archive_length_is_a_success() {
         for archived in [json!("no"), json!(null), json!(true)] {
             let call = request(
                 "bot.record_archived",
-                json!({"dataFolder": "/gui", "slug": "a", "archived": archived}),
+                &json!({"dataFolder": "/gui", "slug": "a", "archived": archived}),
             );
             let answered = record_archived(&call).expect("success");
             assert_eq!(answered, json!({"bot": null, "wrote": false}), "{archived}");
@@ -552,6 +557,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_null_name_purpose_or_avatar_is_a_bad_request_and_a_null_model_is_none() {
         let folder = "/gui";
         let cases = [
@@ -581,7 +587,7 @@ mod tests {
             ),
         ];
         for (method, params) in cases {
-            let call = request(method, params.clone());
+            let call = request(method, &params);
             let refused = match method {
                 "bot.make" => make(&call),
                 _ => edit(&call),
@@ -595,9 +601,9 @@ mod tests {
             );
         }
 
-        let model = request("bot.edit", json!({"slug": "a", "model": null}));
+        let model = request("bot.edit", &json!({"slug": "a", "model": null}));
         assert_eq!(optional_text(&model, "model").unwrap(), None);
-        let absent = request("bot.edit", json!({"slug": "a"}));
+        let absent = request("bot.edit", &json!({"slug": "a"}));
         assert_eq!(text_unless_null(&absent, "name").unwrap(), None);
     }
 
