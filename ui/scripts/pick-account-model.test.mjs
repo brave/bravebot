@@ -213,3 +213,29 @@ test('only the Providers page of Settings moves the accounts revision, and a run
   const bumps = app.match(/setAccountsRevision\(/g) ?? []
   assert.equal(bumps.length, 2, 'something other than a sign-in and the Providers page moves the revision')
 })
+
+// Where no account offered a model the toast says why once; the model picker keeps saying it, with
+// its way to sign in, after the toast has gone, and does not say a reason its own listing gives.
+test('the model picker adds why no account offered a model to its own warnings, each once', () => {
+  const { withUnserved, setAccountModelUnserved, accountModelState } = load('src/renderer/account-model-offer.ts')
+  const unserved = { warnings: ['The account offered no model.', 'Sign in again.'], commands: [null, '/login'] }
+  assert.deepEqual(withUnserved(['Sign in again.'], ['/login'], unserved), {
+    warnings: ['Sign in again.', 'The account offered no model.'],
+    commands: ['/login', null],
+  })
+  assert.deepEqual(withUnserved([], undefined, unserved), { warnings: unserved.warnings, commands: unserved.commands })
+  assert.deepEqual(withUnserved(['A listing failed.'], undefined, null), { warnings: ['A listing failed.'], commands: [null] })
+  setAccountModelUnserved(unserved)
+  assert.equal(accountModelState().unserved, unserved)
+  setAccountModelUnserved(null)
+  assert.equal(accountModelState().unserved, null)
+})
+
+// What the picker keeps is set from the bridge's answer that asks nothing, cleared by one that asks,
+// and cleared when the accounts change.
+test('the window keeps why no account offered a model only under the accounts it was said for', () => {
+  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /setAccountModelAsk\(null\); setAccountModelUnserved\(null\) \}, \[accountsRevision\]\)/)
+  assert.match(app, /setAccountModelUnserved\(warnings\.length > 0/)
+  assert.equal((app.match(/setAccountModelUnserved\(/g) ?? []).length, 3)
+})

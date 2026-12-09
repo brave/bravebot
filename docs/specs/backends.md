@@ -3583,7 +3583,8 @@ order and under the same heading, in a dialog with no row chosen. An account tha
 window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
 back to the compiled names is said as one that could not be read. Where no account offered a row, nothing
 is asked: the window says those sentences once after the accounts change, in a notice that needs no
-answer, and its model picker says them with its way to sign in again. It asks when such a
+answer, and its model picker goes on saying them, with its way to sign in again, until the accounts
+change, beside what its own listing says and without repeating a sentence that says. It asks when such a
 conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
 a bot's conversation, whose model the bot names, or while a turn runs. Use applies the chosen row to that
 conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick

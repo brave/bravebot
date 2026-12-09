@@ -7,6 +7,7 @@ import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
 import { knownModelName } from '../models'
+import { useAccountModelState, withUnserved } from '../account-model-offer'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
 import { ModelOptionBody } from './ModelOptionBody'
@@ -81,6 +82,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const [open, setOpen] = useState(false)
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
+  // Why no account offered a model, kept here after the toast that said it once has gone.
+  const { unserved } = useAccountModelState()
   const [loading, setLoading] = useState(false)
   const showLoading = useDelayedFlag(loading)
   const [problem, setProblem] = useState<string | null>(null)
@@ -374,7 +377,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
         <Hr />
         <div className="model-notices">
           {problem && <Alert type="error" size="small" className="model-status" role="alert">{problem}</Alert>}
-          {catalogue && <ModelWarnings warnings={catalogue.warnings} commands={catalogue.warningCommands} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
+          {catalogue && <ModelWarnings {...withUnserved(catalogue.warnings, catalogue.warningCommands, unserved)} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
         </div>
         <div className="model-columns">
           <div className="model-rail" role="toolbar" aria-orientation="vertical" aria-label="Model services" data-test="model-rail">

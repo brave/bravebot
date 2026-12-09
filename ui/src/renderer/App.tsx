@@ -32,6 +32,7 @@ import { FolderPrompt, RulesPrompt } from './components/ProjectQuestions'
 import { Unconfigured } from './components/Unconfigured'
 import { PickAccountModel } from './components/PickAccountModel'
 import { Declined, parseStartOn, shouldAsk } from './account-model-ask'
+import { setAccountModelUnserved } from './account-model-offer'
 import { t as words } from './i18n'
 import { visibleFormatting } from './visible-text'
 import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Notice'
@@ -578,7 +579,8 @@ export function App(): React.JSX.Element {
     }
   }), [checkBackend])
   // A question asked under accounts that have since changed may list a model no longer offered.
-  useEffect(() => { setAccountModelAsk(null) }, [accountsRevision])
+  // Nor is a reason no account offered a model known to hold under them.
+  useEffect(() => { setAccountModelAsk(null); setAccountModelUnserved(null) }, [accountsRevision])
   // Asked when a conversation opens with no model picked and after Settings change, never on a
   // poll: `models.startOn` lists the accounts, which can renew or remove a sign-in.
   useEffect(() => {
@@ -598,13 +600,17 @@ export function App(): React.JSX.Element {
         setAccountModelAsk((old) => old?.handle === current.handle ? null : old)
         // Where no account offered a row there is nothing to choose, so nothing waits on the person:
         // why is said in a toast, once for these accounts and not for each conversation, and the
-        // model picker says it again with the way to sign in.
+        // model picker says it again with the way to sign in for as long as these accounts stand.
+        setAccountModelUnserved(warnings.length > 0
+          ? { warnings, commands: answer.warningCommands ?? warnings.map(() => null) }
+          : null)
         if (warnings.length > 0 && toldNoAccountModel.current !== revision && now?.handle === current.handle) {
           toldNoAccountModel.current = revision
           showToast(words.uiPickAccountModelNoneTitle(), warnings.join(' '), 'note')
         }
         return
       }
+      setAccountModelUnserved(null)
       if (!now || now.handle !== current.handle) return
       const asked = askedAs(now)
       if (!shouldAsk(asked, declinedAccountModel.current.at(revision))) return
