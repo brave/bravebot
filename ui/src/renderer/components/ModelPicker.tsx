@@ -43,6 +43,14 @@ const RAIL_KEY = 'bravebot.model-picker-rail'
 const lastRail = (): string => { try { return localStorage.getItem(RAIL_KEY) || ALL } catch { return ALL } }
 const keepRail = (key: string) => { try { localStorage.setItem(RAIL_KEY, key) } catch { /* the next open starts on All */ } }
 
+/**
+ * The open chats whose "Use for new chats" switch the person turned off, by the handle the bridge
+ * minted when the chat was opened. Outside the component because the composer keys the picker by
+ * session, so moving to another chat and back mounts a new picker; a chat opened again gets a new
+ * handle and so starts with the switch on (BACKEND-11).
+ */
+const chatOnly = new Set<string>()
+
 /** Where the keyboard is: the service rail, the model list, or the Reasoning column. */
 type Zone = 'rail' | 'models' | 'effort'
 
@@ -87,9 +95,15 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const [open, setOpen] = useState(false)
   /**
    * Whether a pick here is also recorded for new chats. Kept where the person left it while this
-   * chat is open, and on for any other chat, since the composer keys the picker by session.
+   * chat is open, across moving to another chat and back ([`chatOnly`]), and on for any other chat.
    */
-  const [forNewChats, setForNewChats] = useState(true)
+  const [forNewChats, setForNewChatsState] = useState(() => !(session && chatOnly.has(session)))
+  const setForNewChats = (on: boolean) => {
+    setForNewChatsState(on)
+    if (!session) return
+    if (on) chatOnly.delete(session)
+    else chatOnly.add(session)
+  }
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
   const [loading, setLoading] = useState(false)
@@ -468,7 +482,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
         <div className="model-foot">
           {scope === 'conversation' && <div className="model-new-chats" data-test="model-new-chats">
             <div className="model-new-chats-row">
-              <span aria-hidden="true" onClick={() => setForNewChats((on) => !on)}>Use for new chats</span>
+              <span aria-hidden="true" onClick={() => setForNewChats(!forNewChats)}>Use for new chats</span>
               <Toggle size="small" checked={forNewChats} aria-label="Use for new chats" data-test="model-new-chats-toggle"
                 onChange={({ checked }) => setForNewChats(checked)} />
             </div>

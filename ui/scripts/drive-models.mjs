@@ -547,7 +547,39 @@ try {
   assert.equal(await newChats.evaluate((element) => element.checked), true, 'another chat opens the picker with Use for new chats on')
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
-  console.log('PASS: with Use for new chats off, no model.set is sent, the switch stays off in that chat, and a New chat opens on the configured default with it on')
+  // Moving to another open chat and back mounts a new picker, and the switch is still where it was
+  // left, so the next pick there is still for that chat only.
+  const openChat = async (name) => {
+    await page.locator('.session').filter({ hasText: name }).click()
+    await page.locator('.composer .model-trigger').waitFor()
+  }
+  const chatA = /Conversation A|Use this conversation/
+  await openChat(chatA)
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true)
+  await page.locator('.model-new-chats-row > span').click()
+  await page.waitForFunction(() => document.querySelector('[data-test="model-new-chats-toggle"]')?.checked === false)
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  await openChat('Conversation B')
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), true, 'the other open chat keeps its switch on')
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  await openChat(chatA)
+  await trigger.click()
+  await page.getByRole('option', { name: /Claude Haiku/ }).waitFor()
+  assert.equal(await newChats.evaluate((element) => element.checked), false, 'returning to an open chat keeps Use for new chats off')
+  await page.getByRole('option', { name: /Claude Haiku/ }).click()
+  await triggerSays(/haiku/)
+  await search.press('Escape')
+  await page.locator('.model-popover').waitFor({ state: 'hidden' })
+  assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a chat-only pick after moving away and back records nothing')
+  await startNewChat()
+  await triggerSays(/haiku/)
+  console.log('PASS: with Use for new chats off, no model.set is sent, the switch stays off in that chat, also after moving to another chat and back, and a New chat opens on the configured default with it on')
 
   // A pick the bridge could not save is shown as a problem; the open chat still sends on the new
   // pick, and a new chat opens on the pick recorded before it.
