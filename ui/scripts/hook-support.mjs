@@ -24,6 +24,7 @@ const hooked = {
         export default actual.default ?? actual
         const hooks = () => globalThis.__hookedReact
         export const useState = (initial) => hooks().useState(initial)
+        export const useId = () => hooks().useId()
         export const useRef = (initial) => hooks().useRef(initial)
         export const useMemo = (make, deps) => hooks().useMemo(make, deps)
         export const useCallback = (fn, deps) => hooks().useCallback(fn, deps)
@@ -35,7 +36,7 @@ const hooked = {
 /** Window components from one entry file or from `stdin` source, with their hooks kept by `mount`. */
 export async function loadHooked(entry, plugins = []) {
   const built = await build({
-    ...(typeof entry === 'string' ? { entryPoints: [entry] } : { stdin: { ...entry, resolveDir: process.cwd(), loader: 'ts' } }),
+    ...(typeof entry === 'string' ? { entryPoints: [entry] } : { stdin: { loader: 'tsx', ...entry, resolveDir: process.cwd() } }),
     bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
     external: ['react-dom', 'react/jsx-runtime'],
     plugins: [hooked, ...plugins],
@@ -58,6 +59,7 @@ export function mount(render, expand) {
   let drawing = false
   let drawAgain = false
   let effects = []
+  let touched = new Set()
 
   function hooksOf(fiber) {
     const slot = () => (fiber.slots[fiber.at++] ??= {})
@@ -73,6 +75,7 @@ export function mount(render, expand) {
         }
         return [mine.value, mine.set]
       },
+      useId() { return `:hooked${fiber.at++}:` },
       useRef(initial) {
         const mine = slot()
         if (!('value' in mine)) mine.value = { current: initial }
@@ -103,6 +106,7 @@ export function mount(render, expand) {
   function call(path, type, props) {
     let fiber = fibers.get(path)
     if (!fiber) fibers.set(path, fiber = { slots: [], at: 0 })
+    touched.add(path)
     fiber.at = 0
     globalThis.__hookedReact = hooksOf(fiber)
     try { return type(props) } finally { globalThis.__hookedReact = null }
@@ -116,7 +120,7 @@ export function mount(render, expand) {
       return expandNode(call(here, node.type, node.props), here)
     }
     if (node.props.children === undefined) return node
-    return { ...node, props: { ...node.props, children: expandNode(node.props.children, `${path}/${String(node.type)}`) } }
+    return { ...node, props: { ...node.props, children: expandNode(node.props.children, `${path}/${typeof node.type === 'string' ? node.type : node.type?.name ?? 'node'}`) } }
   }
 
   function draw() {
@@ -125,7 +129,14 @@ export function mount(render, expand) {
     try {
       do {
         drawAgain = false
+        touched = new Set()
         tree = expandNode(render(), '')
+        // A component the tree no longer draws is gone, with its state, as it is in React.
+        for (const [path, fiber] of fibers) {
+          if (touched.has(path)) continue
+          for (const slot of fiber.slots) slot.cleanup?.()
+          fibers.delete(path)
+        }
         const run = effects
         effects = []
         for (const effect of run) effect()

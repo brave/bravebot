@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { loadComponents } from './render-support.mjs'
-import { loadHooked, mount } from './hook-support.mjs'
+import { loadHooked, mount, settle } from './hook-support.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -137,25 +137,115 @@ test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hid
   assert.equal(saved.unsaved, false)
 })
 
-test('welcome turn-off uses turnOffTip and General Settings switch syncs the welcome card', () => {
-  const app = readFileSync('src/renderer/App.tsx', 'utf8')
-  const general = readFileSync('src/renderer/components/GeneralSettings.tsx', 'utf8')
-  const settingsView = readFileSync('src/renderer/components/SettingsView.tsx', 'utf8')
+const EXPANDED = ['Harness', 'SettingsView', 'GeneralSettings', 'PrivacyGroup', 'LanguageGroup', 'PrivacySwitch', 'SettingsGroup', 'TipOfTheDay']
+
+/**
+ * The window as App wires it: the welcome card from `useTipOfTheDay`, the real Settings page
+ * reporting a saved switch through `onTipOfTheDayChanged`, and the failure line App shows.
+ */
+const HARNESS = `
+import { useState } from 'react'
+import { useTipOfTheDay } from './src/renderer/use-tip-of-the-day'
+import { SettingsView } from './src/renderer/components/SettingsView'
+export function Harness() {
+  const [problem, setProblem] = useState<string | null>(null)
+  const [settings, setSettings] = useState(false)
+  const { tipOfTheDayCard, onTipOfTheDayChanged } = useTipOfTheDay(setProblem)
+  return (
+    <div>
+      <button data-test="open-settings" onClick={() => setSettings(true)} />
+      {settings
+        ? <SettingsView page="general" onPage={() => {}} onBack={() => setSettings(false)} chosen="system" running={false}
+            onAppearance={() => {}} onTipOfTheDayChanged={onTipOfTheDayChanged} onChanged={() => {}} />
+        : <main data-test="welcome">{tipOfTheDayCard}</main>}
+      {problem !== null && <p data-test="problem">{problem}</p>}
+    </div>
+  )
+}
+`
+
+/** A bridge that keeps `tipOfTheDay` in `store` as the real one keeps it in settings.json, and the calls made of it. */
+function bridge({ saves = () => true, request = null } = {}) {
+  const store = { enabled: true }
+  const calls = []
+  const answer = (method, params) => {
+    calls.push([method, params])
+    if (request) {
+      const given = request(method, params)
+      if (given !== undefined) return given
+    }
+    if (method === 'tip_of_the_day.get') return { ok: { ...reportAt(1, store.enabled) } }
+    if (method === 'tip_of_the_day.set') {
+      const saved = saves()
+      if (saved) store.enabled = params.enabled
+      return { ok: { enabled: saved ? params.enabled : store.enabled, changeable: true, reason: null, saved } }
+    }
+    return { error: { code: 'bad_request', message: `unexpected ${method}` } }
+  }
+  globalThis.window = { bravebot: { request: async (method, params) => answer(method, params) }, confirm: () => true }
+  globalThis.document = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [] }
+  return { store, calls }
+}
+
+async function openWindow(options) {
+  const world = bridge(options)
+  const { Harness } = await loadHooked({ contents: HARNESS }, [])
+  const view = mount(() => React.createElement(Harness), (type) => EXPANDED.includes(type.name))
+  await settle()
+  return { ...world, view }
+}
+
+const closeWindow = () => { delete globalThis.window; delete globalThis.document }
+
+test('General Settings off and on show and hide the welcome card in the same window, each save kept', async (context) => {
+  context.after(closeWindow)
+  const { view, store, calls } = await openWindow()
+  assert.ok(view.find('tip-of-the-day'), 'the card shows while the tip is on')
+
+  // Off in Settings: the switch saved, so the card is gone once the page is left.
+  view.find('open-settings').props.onClick()
+  await settle()
+  assert.equal(view.find('tip-of-the-day-control').props.checked, true)
+  view.find('tip-of-the-day-control').props.onChange({ checked: false })
+  await settle()
+  assert.deepEqual(calls.filter(([method]) => method === 'tip_of_the_day.set'), [['tip_of_the_day.set', { enabled: false }]])
+  assert.equal(store.enabled, false, 'the bridge was asked to keep it off')
+  assert.equal(view.find('tip-of-the-day-control').props.checked, false)
+  view.find('settings-back').props.onClick()
+  await settle()
+  assert.ok(view.find('welcome'), 'back on the welcome screen')
+  assert.equal(view.find('tip-of-the-day'), undefined, 'the card is hidden without a relaunch')
+
+  // On again: the card comes back with the catalog read afresh from the bridge.
+  view.find('open-settings').props.onClick()
+  await settle()
+  assert.equal(view.find('tip-of-the-day-control').props.checked, false)
+  view.find('tip-of-the-day-control').props.onChange({ checked: true })
+  await settle()
+  assert.equal(store.enabled, true)
+  view.find('settings-back').props.onClick()
+  await settle()
+  assert.equal(view.text('.tip-title'), 'Second tip', 'the card is restored with the bridge tip')
+  assert.equal(view.find('problem'), undefined)
+})
+
+test('a General Settings save that was not kept leaves the welcome card showing and says so on the switch', async (context) => {
+  context.after(closeWindow)
+  const { view, store } = await openWindow({ saves: () => false })
+  view.find('open-settings').props.onClick()
+  await settle()
+  view.find('tip-of-the-day-control').props.onChange({ checked: false })
+  await settle()
+  assert.equal(store.enabled, true)
+  assert.equal(view.find('tip-of-the-day-control').props.checked, true, 'the switch shows what was kept')
+  assert.match(view.text('tip-of-the-day-error'), /Couldn't save the tip of the day setting/)
+  view.find('settings-back').props.onClick()
+  await settle()
+  assert.ok(view.find('tip-of-the-day'), 'a change nothing kept does not hide the card')
+})
+
+test('Tip of the Day methods are allowlisted in the main process', () => {
   const main = readFileSync('src/main/index.ts', 'utf8')
-
-  const turnOffBlock = app.slice(app.indexOf('const turnOffTipOfTheDay'), app.indexOf('const handleTipOfTheDayChanged'))
-  assert.match(turnOffBlock, /turnOffTip\(/, 'turn-off reuses turnOffTip / changeUsagePing')
-  assert.match(turnOffBlock, /'tip_of_the_day\.set'/, 'turn-off sends tip_of_the_day.set')
-  assert.match(turnOffBlock, /if \(unsaved\) setProblem\(i18n\.uiSettingsTipOfTheDayUnsaved\(\)\)/, 'turn-off surfaces save failure')
-
-  // General Settings toggle forwards `onSaved` -> `SettingsView` -> `App.handleTipOfTheDayChanged`.
-  assert.match(general, /id="tip-of-the-day"\s+method="tip_of_the_day"[\s\S]*?onSaved=\{onTipOfTheDayChanged\}/)
-  assert.match(general, /if \(!next\.unsaved && next\.report\) onSaved\?\.\(next\.report\.enabled\)/)
-  assert.match(settingsView, /onTipOfTheDayChanged=\{onTipOfTheDayChanged\}/)
-  assert.match(app, /onTipOfTheDayChanged=\{handleTipOfTheDayChanged\}/)
-  assert.match(app, /tipReport\?\.enabled\s*\?\s*<TipOfTheDay/)
-
-  // Both methods are allowlisted in the main process.
   for (const method of ['tip_of_the_day.get', 'tip_of_the_day.set']) {
     assert.ok(main.includes(`'${method}'`), `${method} is not allowed from the window`)
   }
