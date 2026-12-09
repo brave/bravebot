@@ -3772,10 +3772,15 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         },
         // The same refusal for the same reason, and a write on top of it.
         "download_url" if !tools.delegated => download_url(policy, tools, confirmer, &arguments),
-        // Offered only when an image model is configured and never to a delegate.
-        "image_generate" if !tools.delegated && tools.image_model.is_some() => {
-            image_generate(policy, tools, confirmer, &arguments)
-        }
+        // Offered only when an image model is configured and never to a delegate; the earlier arm
+        // already refused calls where `tools.image_model.is_none() || tools.delegated`.
+        "image_generate" => image_generate(
+            policy,
+            tools,
+            confirmer,
+            tools.image_model.unwrap_or_default(),
+            &arguments,
+        ),
         // Offered only where a variable or a key file offered a key when the turn started, and never
         // to a delegate: a call to it from anywhere else is answered as an unknown name is. Refused
         // here as well as absent from the list. The list the turn settled decides it, and the

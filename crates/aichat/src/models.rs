@@ -154,7 +154,7 @@ impl Model {
             || slug == "flux"
             || slug.starts_with("flux-")
             || slug.starts_with("flux.")
-            || slug.starts_with("grok-imagine")
+            || slug.starts_with("grok-imagine-image")
             || (slug.starts_with("grok-") && slug.contains("-image"))
             || slug.starts_with("recraft-")
             || slug.starts_with("ideogram-")
@@ -2776,6 +2776,8 @@ mod tests {
         );
         assert!(!Model::automatic().supports_image_generation());
         assert!(!model_with("xai/grok-3", &[], &[]).supports_image_generation());
+        assert!(!model_with("xai/grok-imagine-video", &[], &[]).supports_image_generation());
+        assert!(!model_with("xai/grok-imagine-video-pro", &[], &[]).supports_image_generation());
 
         // Known image-generation model IDs match even when output_modalities is absent.
         for key in [

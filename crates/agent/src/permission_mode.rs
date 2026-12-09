@@ -710,6 +710,16 @@ impl Unasked {
         }
     }
 
+    /// Construct a view for a single mode snapshot so callers whose confirmer did not report
+    /// [`crate::confirm::WhoAnswered`] reuse this policy instead of matching modes again.
+    pub(crate) fn for_mode(mode: PermissionMode) -> Self {
+        Self {
+            mode: LiveMode::new(mode),
+            auto_vetting: false,
+            sandbox: crate::LiveSandbox::new(bravebot_sandbox::SandboxMode::default()),
+        }
+    }
+
     /// The answer to a write that requires personal per-call approval (`IMAGEGEN-6`), or `None`
     /// where a person is to be asked. Only `Plan` (refuses) and `Bypass` (approves, `MODE-4`)
     /// answer unasked; `Ask`, `AcceptEdits`, `Auto`, and `AcceptRuns` all ask the person.

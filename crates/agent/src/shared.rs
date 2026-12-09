@@ -1390,6 +1390,200 @@ mod tests {
         );
     }
 
+    /// IMAGEGEN-6: `Borrowed::confirm_personal_write_noting_the_mode` uses the personal-write
+    /// mode shortcut rather than the general write shortcut, so Accept Edits, Auto, and Accept
+    /// Runs still ask the inner confirmer through `.turn()` and `.delegate(..)`, while Plan
+    /// refuses and Bypass approves unasked.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test checks five permission modes across turn and delegate with a local counting confirmer"
+    )]
+    fn borrowed_personal_write_asks_inner_confirmer_except_plan_and_bypass() {
+        use crate::confirm::{Confirmer, Intent, WhoAnswered, WriteDecision, WriteRequest};
+        use crate::diff::Diff;
+
+        struct CountingWrites {
+            asked: usize,
+        }
+        impl Confirmer for CountingWrites {
+            fn confirm_write(&mut self, _request: &WriteRequest) -> WriteDecision {
+                self.asked += 1;
+                WriteDecision::approve()
+            }
+            fn confirm_run(
+                &mut self,
+                request: &crate::confirm::RunRequest,
+            ) -> crate::confirm::RunDecision {
+                crate::confirm::Unattended.confirm_run(request)
+            }
+            fn confirm_read_output(
+                &mut self,
+                request: &crate::confirm::OutputRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_read_output(request)
+            }
+            fn confirm_host(
+                &mut self,
+                request: &crate::confirm::HostRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_host(request)
+            }
+            fn confirm_fetch(
+                &mut self,
+                request: &crate::confirm::FetchRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_fetch(request)
+            }
+            fn confirm_vetted_read(
+                &mut self,
+                request: &crate::confirm::VetRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_vetted_read(request)
+            }
+            fn confirm_exposing_read(
+                &mut self,
+                request: &crate::confirm::ExposureRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_exposing_read(request)
+            }
+            fn confirm_manifest(
+                &mut self,
+                request: &crate::confirm::ManifestRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_manifest(request)
+            }
+            fn confirm_vouch(
+                &mut self,
+                request: &crate::confirm::VouchRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_vouch(request)
+            }
+            fn confirm_path(
+                &mut self,
+                request: &crate::confirm::PathRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_path(request)
+            }
+            fn confirm_server(
+                &mut self,
+                request: &crate::confirm::ServerRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_server(request)
+            }
+            fn confirm_tool_list(
+                &mut self,
+                request: &crate::confirm::ToolListRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_tool_list(request)
+            }
+            fn confirm_mcp_call(
+                &mut self,
+                request: &crate::confirm::McpCallRequest,
+            ) -> crate::confirm::CallDecision {
+                crate::confirm::Unattended.confirm_mcp_call(request)
+            }
+            fn confirm_move(
+                &mut self,
+                request: &crate::confirm::MoveRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_move(request)
+            }
+            fn confirm_message(
+                &mut self,
+                request: &crate::confirm::MessageRequest,
+            ) -> crate::confirm::MessageDecision {
+                crate::confirm::Unattended.confirm_message(request)
+            }
+            fn ask_user(
+                &mut self,
+                asking: &bravebot_core::ask::Asking,
+            ) -> Vec<bravebot_core::ask::Answer> {
+                crate::confirm::Unattended.ask_user(asking)
+            }
+            fn interjection(&mut self) -> Option<String> {
+                crate::confirm::Unattended.interjection()
+            }
+        }
+
+        let request = WriteRequest {
+            written_since_checkout: false,
+            intent: Intent::Create,
+            existing: None,
+            path: "openai/gpt-image-1 @ api.openai.com -> out.png".to_string(),
+            contents: String::new(),
+            diff: Diff::compute("", ""),
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+        };
+
+        for mode in [
+            PermissionMode::AcceptEdits,
+            PermissionMode::Auto,
+            PermissionMode::AcceptRuns,
+        ] {
+            let mut inner = CountingWrites { asked: 0 };
+            {
+                let mut confining = crate::permission_mode::Confining::new(&mut inner, mode, false);
+                let lent = Lent::confirming(&mut confining);
+
+                let (turn_ans, turn_who) =
+                    lent.turn().confirm_personal_write_noting_the_mode(&request);
+                assert!(turn_ans.approved(), "{mode:?} turn");
+                assert_eq!(turn_who, Some(WhoAnswered::Person), "{mode:?} turn");
+
+                let (del_ans, del_who) = lent
+                    .delegate(DelegateId::nth(1))
+                    .confirm_personal_write_noting_the_mode(&request);
+                assert!(del_ans.approved(), "{mode:?} delegate");
+                assert_eq!(del_who, Some(WhoAnswered::Person), "{mode:?} delegate");
+            }
+            assert_eq!(
+                inner.asked, 2,
+                "{mode:?} must forward both turn and delegate personal writes to inner confirmer"
+            );
+        }
+
+        for (mode, expected_approved, expected_name) in [
+            (PermissionMode::Plan, false, "plan"),
+            (PermissionMode::Bypass, true, "bypass"),
+        ] {
+            let mut inner = CountingWrites { asked: 0 };
+            {
+                let mut confining = crate::permission_mode::Confining::new(&mut inner, mode, false);
+                let lent = Lent::confirming(&mut confining);
+
+                let (turn_ans, turn_who) =
+                    lent.turn().confirm_personal_write_noting_the_mode(&request);
+                assert_eq!(turn_ans.approved(), expected_approved, "{mode:?} turn");
+                assert_eq!(
+                    turn_who,
+                    Some(WhoAnswered::Mode(expected_name)),
+                    "{mode:?} turn"
+                );
+
+                let (del_ans, del_who) = lent
+                    .delegate(DelegateId::nth(1))
+                    .confirm_personal_write_noting_the_mode(&request);
+                assert_eq!(del_ans.approved(), expected_approved, "{mode:?} delegate");
+                assert_eq!(
+                    del_who,
+                    Some(WhoAnswered::Mode(expected_name)),
+                    "{mode:?} delegate"
+                );
+            }
+            assert_eq!(
+                inner.asked, 0,
+                "{mode:?} must answer unasked without reaching inner confirmer"
+            );
+        }
+    }
+
     /// A reporter and a sink that count the calls open at once. A call opens when the handle says
     /// whose it is and closes when the line or the record arrives, and each arrival keeps the run
     /// it was attributed to.

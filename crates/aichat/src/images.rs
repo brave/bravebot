@@ -7,6 +7,7 @@
 //! bytes.
 
 use crate::protocol::Usage;
+use base64::Engine as _;
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
@@ -33,19 +34,55 @@ pub struct GeneratedImage {
 #[derive(Debug)]
 pub enum ImageError {
     Egress(EgressError),
-    Cancelled,
-    TooLarge,
-    Malformed,
+    Cancelled { usage: Option<Usage> },
+    TooLarge { usage: Option<Usage> },
+    Malformed { usage: Option<Usage> },
     Failed,
 }
 
+impl ImageError {
+    /// Any token usage reported by the endpoint before the failure occurred.
+    pub fn completed_usage(&self) -> Option<Usage> {
+        match self {
+            Self::Cancelled { usage } | Self::TooLarge { usage } | Self::Malformed { usage } => {
+                *usage
+            }
+            Self::Egress(_) | Self::Failed => None,
+        }
+    }
+}
+
 /// Maximum raw JSON response bytes accepted for a given decoded image byte cap.
+///
+/// Clamped at `usize::MAX - 1` so [`bravebot_net::Streamed::next_chunk`]'s one-byte lookahead
+/// cannot overflow.
 pub fn json_response_cap(image_cap: usize) -> usize {
     image_cap
         .saturating_div(3)
         .saturating_add(1)
         .saturating_mul(4)
         .saturating_add(JSON_ENVELOPE_OVERHEAD)
+        .min(usize::MAX - 1)
+}
+
+enum StreamEvent {
+    Piece(Labelled<Vec<u8>>),
+    Ended { truncated: bool },
+    Failed,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static AFTER_DECODE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_after_decode_hook() {
+    let hook = AFTER_DECODE_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 /// Send an `/images/generations` request through `egress` and decode the JSON + base64 response
@@ -57,34 +94,69 @@ pub fn generate<S: Sink>(
     image_cap: usize,
     cancel: Option<&Cancel>,
 ) -> Result<GeneratedImage, ImageError> {
-    let mut stream = egress
+    let stream = egress
         .fetch_streaming(policy, request, Label::untrusted_public(), cancel)
         .map_err(ImageError::Egress)?
         .capped_at(json_response_cap(image_cap));
     let label = stream.label();
     let decoding = policy.decode_transport("images", label);
 
-    let mut raw = Vec::new();
-    loop {
-        if cancel.is_some_and(Cancel::is_cancelled) {
-            return Err(ImageError::Cancelled);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<StreamEvent>(16);
+    std::thread::spawn(move || {
+        let mut stream = stream;
+        loop {
+            match stream.next_chunk() {
+                Ok(Some(piece)) => {
+                    if tx.send(StreamEvent::Piece(piece)).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    drop(tx.send(StreamEvent::Ended {
+                        truncated: stream.truncated(),
+                    }));
+                    return;
+                }
+                Err(_) => {
+                    drop(tx.send(StreamEvent::Failed));
+                    return;
+                }
+            }
         }
-        match stream.next_chunk() {
-            Ok(Some(piece)) => {
+    });
+
+    let mut raw = Vec::new();
+    let truncated = loop {
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            return Err(ImageError::Cancelled { usage: None });
+        }
+        match rx.recv_timeout(crate::WAKE) {
+            Ok(StreamEvent::Piece(piece)) => {
+                if cancel.is_some_and(Cancel::is_cancelled) {
+                    return Err(ImageError::Cancelled { usage: None });
+                }
                 let (bytes, _) = decoding.decode(piece);
                 raw.extend_from_slice(&bytes);
             }
-            Ok(None) => break,
-            Err(_) => return Err(ImageError::Failed),
+            Ok(StreamEvent::Ended { truncated }) => break truncated,
+            Ok(StreamEvent::Failed) => return Err(ImageError::Failed),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(ImageError::Failed);
+            }
         }
-    }
-    if stream.truncated() {
-        return Err(ImageError::TooLarge);
+    };
+    if truncated {
+        return Err(ImageError::TooLarge { usage: None });
     }
 
     let (decoded, usage) = decode_image_response(&raw, image_cap)?;
+    #[cfg(test)]
+    run_after_decode_hook();
     if cancel.is_some_and(Cancel::is_cancelled) {
-        return Err(ImageError::Cancelled);
+        return Err(ImageError::Cancelled {
+            usage: (usage.total() > 0).then_some(usage),
+        });
     }
     let byte_count = decoded.len();
     Ok(GeneratedImage {
@@ -103,21 +175,18 @@ fn extract_usage(root: &Value) -> Usage {
     let input = usage
         .get("input_tokens")
         .or_else(|| usage.get("prompt_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+        .and_then(Value::as_u64);
     let output = usage
         .get("output_tokens")
         .or_else(|| usage.get("completion_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let total = usage
-        .get("total_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| input.saturating_add(output));
-    let (prompt_tokens, completion_tokens) = if input == 0 && output == 0 && total > 0 {
-        (0, total)
-    } else {
-        (input, output)
+        .and_then(Value::as_u64);
+    let total = usage.get("total_tokens").and_then(Value::as_u64);
+    let (prompt_tokens, completion_tokens) = match (input, output, total) {
+        (Some(i), Some(o), _) => (i, o),
+        (Some(i), None, Some(t)) => (i, t.saturating_sub(i)),
+        (None, Some(o), Some(t)) => (t.saturating_sub(o), o),
+        (None, None, Some(t)) => (0, t),
+        (i, o, None) => (i.unwrap_or(0), o.unwrap_or(0)),
     };
     Usage {
         prompt_tokens,
@@ -126,86 +195,56 @@ fn extract_usage(root: &Value) -> Usage {
     }
 }
 
-/// Decode standard RFC 4648 base64, ignoring ASCII whitespace and rejecting invalid characters,
-/// mis-sized inputs, bad padding, or non-zero trailing bits.
+/// Decode standard RFC 4648 base64, ignoring ASCII whitespace and rejecting empty or invalid
+/// inputs.
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let cleaned: Vec<u8> = input
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
-    if cleaned.is_empty() || !cleaned.len().is_multiple_of(4) {
+    if cleaned.is_empty() {
         return None;
     }
-
-    let value_of = |byte: u8| -> Option<u8> {
-        match byte {
-            b'A'..=b'Z' => Some(byte - b'A'),
-            b'a'..=b'z' => Some(byte - b'a' + 26),
-            b'0'..=b'9' => Some(byte - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-
-    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    let total_chunks = cleaned.len() / 4;
-    for (index, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
-        let is_last = index + 1 == total_chunks;
-        let a = value_of(chunk[0])?;
-        let b = value_of(chunk[1])?;
-        match (chunk[2], chunk[3]) {
-            (b'=', b'=') if is_last => {
-                if (b & 0x0f) != 0 {
-                    return None;
-                }
-                out.push((a << 2) | (b >> 4));
-            }
-            (c, b'=') if is_last => {
-                let c = value_of(c)?;
-                if (c & 0x03) != 0 {
-                    return None;
-                }
-                out.push((a << 2) | (b >> 4));
-                out.push((b << 4) | (c >> 2));
-            }
-            (c, d) => {
-                let c = value_of(c)?;
-                let d = value_of(d)?;
-                out.push((a << 2) | (b >> 4));
-                out.push((b << 4) | (c >> 2));
-                out.push((c << 6) | d);
-            }
-        }
-    }
-    Some(out)
+    base64::engine::general_purpose::STANDARD
+        .decode(cleaned)
+        .ok()
 }
 
 /// Decode the first base64 image payload and optional usage from an `/images/generations` JSON
 /// response body. Never reads `revised_prompt` or any error prose.
 fn decode_image_response(body: &[u8], image_cap: usize) -> Result<(Vec<u8>, Usage), ImageError> {
-    let root: Value = serde_json::from_slice(body).map_err(|_| ImageError::Malformed)?;
+    let root: Value =
+        serde_json::from_slice(body).map_err(|_| ImageError::Malformed { usage: None })?;
+    let usage = extract_usage(&root);
+    let reported = (usage.total() > 0).then_some(usage);
     let b64 = root
         .get("data")
         .and_then(Value::as_array)
         .and_then(|items| items.first())
         .and_then(|item| item.get("b64_json"))
         .and_then(Value::as_str)
-        .ok_or(ImageError::Malformed)?;
-    let decoded = decode_base64(b64).ok_or(ImageError::Malformed)?;
+        .ok_or(ImageError::Malformed { usage: reported })?;
+    let decoded = decode_base64(b64).ok_or(ImageError::Malformed { usage: reported })?;
     if decoded.is_empty() {
-        return Err(ImageError::Malformed);
+        return Err(ImageError::Malformed { usage: reported });
     }
     if decoded.len() > image_cap {
-        return Err(ImageError::TooLarge);
+        return Err(ImageError::TooLarge { usage: reported });
     }
-    let usage = extract_usage(&root);
     Ok((decoded, usage))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::policy::{ReleasePlan, Routing};
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     #[test]
     fn decode_base64_handles_padding_whitespace_and_rejects_invalid() {
@@ -222,6 +261,68 @@ mod tests {
         assert_eq!(decode_base64("Zg==Zm9v"), None);
         // Non-zero trailing bits in padded block are rejected.
         assert_eq!(decode_base64("Zh=="), None);
+    }
+
+    #[test]
+    fn json_response_cap_leaves_room_for_stream_lookahead() {
+        assert_eq!(json_response_cap(usize::MAX), usize::MAX - 1);
+    }
+
+    #[test]
+    fn extract_usage_reconciles_partial_components_with_total() {
+        let cases = [
+            (
+                serde_json::json!({ "usage": { "input_tokens": 10, "output_tokens": 20, "total_tokens": 30 } }),
+                10,
+                20,
+            ),
+            (
+                serde_json::json!({ "usage": { "input_tokens": 10, "total_tokens": 110 } }),
+                10,
+                100,
+            ),
+            (
+                serde_json::json!({ "usage": { "output_tokens": 40, "total_tokens": 110 } }),
+                70,
+                40,
+            ),
+            (
+                serde_json::json!({ "usage": { "prompt_tokens": 15, "total_tokens": 55 } }),
+                15,
+                40,
+            ),
+            (
+                serde_json::json!({ "usage": { "completion_tokens": 25, "total_tokens": 55 } }),
+                30,
+                25,
+            ),
+            (
+                serde_json::json!({ "usage": { "total_tokens": 50 } }),
+                0,
+                50,
+            ),
+            (
+                serde_json::json!({ "usage": { "input_tokens": 12 } }),
+                12,
+                0,
+            ),
+            (
+                serde_json::json!({ "usage": { "output_tokens": 18 } }),
+                0,
+                18,
+            ),
+            (
+                serde_json::json!({ "usage": { "input_tokens": 50, "total_tokens": 30 } }),
+                50,
+                0,
+            ),
+            (serde_json::json!({}), 0, 0),
+        ];
+        for (value, expected_prompt, expected_completion) in cases {
+            let usage = extract_usage(&value);
+            assert_eq!(usage.prompt_tokens, expected_prompt, "{value}");
+            assert_eq!(usage.completion_tokens, expected_completion, "{value}");
+        }
     }
 
     #[test]
@@ -246,13 +347,180 @@ mod tests {
         assert_eq!(usage.completion_tokens, 34);
         assert_eq!(usage.total(), 46);
 
+        let err = decode_image_response(body.as_bytes(), 4).expect_err("too large");
+        assert!(matches!(err, ImageError::TooLarge { usage: Some(_) }));
+        assert_eq!(err.completed_usage().map(|u| u.total()), Some(46));
+
+        let malformed = decode_image_response(
+            br#"{"data":[{"url":"https://example.invalid/a.png"}],"usage":{"total_tokens":19}}"#,
+            64,
+        )
+        .expect_err("malformed");
         assert!(matches!(
-            decode_image_response(body.as_bytes(), 4),
-            Err(ImageError::TooLarge)
+            malformed,
+            ImageError::Malformed { usage: Some(_) }
         ));
-        assert!(matches!(
-            decode_image_response(br#"{"data":[{"url":"https://example.invalid/a.png"}]}"#, 64),
-            Err(ImageError::Malformed)
-        ));
+        assert_eq!(malformed.completed_usage().map(|u| u.total()), Some(19));
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn open_policy<'a>(sink: &'a mut RecordingSink) -> Policy<'a, RecordingSink> {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "test images");
+        Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            sink,
+        )
+        .expect("policy")
+    }
+
+    fn accept_with_stop(listener: &TcpListener, stop: &AtomicBool) -> Option<std::net::TcpStream> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    drop(stream.set_nonblocking(false));
+                    drop(stream.set_read_timeout(Some(Duration::from_secs(2))));
+                    drop(stream.set_write_timeout(Some(Duration::from_secs(2))));
+                    return Some(stream);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn generate_cancels_promptly_when_body_stalls() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let headers_sent = Arc::new(AtomicBool::new(false));
+        let headers_sent_bg = Arc::clone(&headers_sent);
+
+        let server = std::thread::spawn(move || {
+            let Some(mut stream) = accept_with_stop(&listener, &stop_bg) else {
+                return;
+            };
+            let mut req = [0u8; 1024];
+            drop(stream.read(&mut req));
+            drop(stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1024\r\n\r\n",
+            ));
+            drop(stream.flush());
+            headers_sent_bg.store(true, Ordering::SeqCst);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !stop_bg.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let cancel = Cancel::new();
+        let cancel_bg = cancel.clone();
+        let headers_for_canceller = Arc::clone(&headers_sent);
+        let canceller = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !headers_for_canceller.load(Ordering::SeqCst)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            cancel_bg.cancel();
+        });
+
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let req = Request::post(
+            format!("http://{addr}/v1/images/generations"),
+            b"{}".to_vec(),
+        )
+        .refusing_redirects()
+        .stream_within(Duration::from_secs(30));
+
+        let started = std::time::Instant::now();
+        let err = generate(&mut policy, &egress, req, 1024, Some(&cancel))
+            .expect_err("stalled body should cancel");
+        let elapsed = started.elapsed();
+
+        stop.store(true, Ordering::SeqCst);
+        drop(canceller.join());
+        drop(server.join());
+
+        assert!(
+            matches!(err, ImageError::Cancelled { usage: None }),
+            "expected Cancelled, got {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "cancellation waited too long: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn generate_preserves_usage_when_cancelled_after_decode() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let body = serde_json::json!({
+            "data": [{ "b64_json": "iVBORw0KGgo=" }],
+            "usage": { "input_tokens": 11, "output_tokens": 29 }
+        })
+        .to_string();
+
+        let server = std::thread::spawn(move || {
+            let Some(mut stream) = accept_with_stop(&listener, &stop_bg) else {
+                return;
+            };
+            let mut req = [0u8; 1024];
+            drop(stream.read(&mut req));
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                 {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            drop(stream.write_all(reply.as_bytes()));
+        });
+
+        let cancel = Cancel::new();
+        let cancel_after_decode = cancel.clone();
+        AFTER_DECODE_HOOK.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                cancel_after_decode.cancel();
+            }));
+        });
+
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let req = Request::post(
+            format!("http://{addr}/v1/images/generations"),
+            b"{}".to_vec(),
+        )
+        .refusing_redirects()
+        .stream_within(Duration::from_secs(10));
+
+        let err = generate(&mut policy, &egress, req, 1024, Some(&cancel))
+            .expect_err("post-decode cancel should fail");
+        stop.store(true, Ordering::SeqCst);
+        drop(server.join());
+
+        assert!(
+            matches!(err, ImageError::Cancelled { usage: Some(_) }),
+            "expected Cancelled with usage, got {err:?}"
+        );
+        assert_eq!(err.completed_usage().map(|u| u.total()), Some(40));
     }
 }
