@@ -253,15 +253,19 @@ both ([PASTE-12](#PASTE-12)).
 
 A picture is read in the first of the flavours the clipboard holds, tried in this order, and the
 flavour decides the media type, which is one of the reader's own literals ([PASTE-3](#PASTE-3)):
-PNG as `image/png`, then JPEG as `image/jpeg`, then on macOS TIFF. The system offers TIFF for a
-picture it holds in any form, so it is how a GIF or a HEIC is reached, and nothing here decodes it:
-AppKit writes it as PNG and it is sent as `image/png`. AppKit draws it only within the decode limits
-that [PASTE-6](#PASTE-6) holds a picture over the cap to, read from the header before anything is
-decoded, and a TIFF declaring more reads as no picture. A flavour the clipboard does not hold, or one
-that reads as empty, is the next one's turn, and the flavours after the first that answers are
-never read. Windows asks the system for whatever picture the clipboard holds and gets PNG. A JPEG
-over the cap is scaled down and sent as PNG, as a PNG is ([PASTE-6](#PASTE-6)), and the hint that
-Ctrl-V would paste a picture appears for any of the flavours.
+PNG as `image/png`, then JPEG as `image/jpeg`, then on macOS TIFF, and on Linux TIFF, GIF and WebP
+in that order. The system offers TIFF for a picture it holds in any form, so on macOS it is how a
+GIF or a HEIC is reached, and nothing here decodes it: AppKit writes it as PNG and it is sent as
+`image/png`. Linux offers no such conversion, so a GIF or a WebP is reached only on its own
+flavour, and all three, TIFF included, are decoded by this crate's own `image` dependency and
+re-encoded as PNG, sent as `image/png` the same way. Both AppKit's draw and this crate's decode
+stay within the limits that [PASTE-6](#PASTE-6) holds a picture over the cap to, checked against
+the header before a pixel is allocated, and a picture declaring a canvas past them reads as no
+picture. A flavour the clipboard does not hold, or one that reads as empty, is the next one's turn,
+and the flavours after the first that answers are never read. Windows asks the system for whatever
+picture the clipboard holds and gets PNG. A JPEG over the cap is scaled down and sent as PNG, as a
+PNG is ([PASTE-6](#PASTE-6)), and the hint that Ctrl-V would paste a picture appears for any of the
+flavours.
 
 On macOS this reads the pasteboard through `osascript`. On Linux it needs `wl-paste` or `xclip`.
 
@@ -288,6 +292,13 @@ On macOS this reads the pasteboard through `osascript`. On Linux it needs `wl-pa
 `verified-by: bravebot_tui::clipboard::a_jpeg_only_clipboard_yields_a_picture_through_xclip`
 `verified-by: bravebot_tui::clipboard::a_png_is_asked_for_before_a_jpeg_through_the_tools`
 `verified-by: bravebot_tui::clipboard::a_clipboard_offering_a_jpeg_is_said_to_hold_an_image`
+`verified-by: bravebot_tui::clipboard::a_tiff_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture`
+`verified-by: bravebot_tui::clipboard::a_gif_only_clipboard_through_xclip_is_read_as_a_png_of_the_same_picture`
+`verified-by: bravebot_tui::clipboard::a_webp_only_clipboard_through_wl_paste_is_read_as_a_png_of_the_same_picture`
+`verified-by: bravebot_tui::clipboard::a_png_is_still_asked_for_before_the_newly_added_flavours`
+`verified-by: bravebot_tui::clipboard::a_tiff_declaring_a_canvas_past_the_limit_is_not_drawn_on_linux_either`
+`verified-by: bravebot_agent::picture::a_gif_a_webp_and_a_tiff_are_recoded_as_a_png_of_the_same_picture`
+`verified-by: bravebot_agent::picture::bytes_that_will_not_decode_are_not_recoded`
 `verified-by: bravebot_tui::clipboard::a_picture_over_the_cap_that_will_not_decode_is_refused_rather_than_swapped_for_the_text`
 `verified-by: bravebot_tui::clipboard::text_alone_is_the_paste`
 `verified-by: bravebot_tui::clipboard::an_empty_clipboard_reads_as_nothing_rather_than_as_empty_text`
@@ -664,8 +675,10 @@ opened. It sends nothing to a model and adds nothing to the transcript.
 - **A read of the clipboard starts a process for each thing it looks for.** Ctrl-V asks for files,
   then for each picture flavour, then for text, by starting the platform's tool each time, and
   stops at the first answer. On macOS a clipboard holding only text starts five, `osascript` for the
-  files, the PNG, the JPEG and the TIFF and then `pbpaste`, at about 70 ms each. On Windows each
-  read is a PowerShell that loads the clipboard assembly.
+  files, the PNG, the JPEG and the TIFF and then `pbpaste`, at about 70 ms each. On Linux each
+  flavour and each file type is asked of up to two tools, `wl-paste` then `xclip`, so a clipboard
+  holding only text starts up to seventeen now that TIFF, GIF and WebP are tried as well as PNG and
+  JPEG, up from eleven. On Windows each read is a PowerShell that loads the clipboard assembly.
 
 - **A TIFF can paste a picture where the text beside it was meant.** On macOS the system offers a
   TIFF for any picture it holds, and the TIFF is the last picture flavour tried, so an application

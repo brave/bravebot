@@ -30,8 +30,8 @@ fn reader(bytes: &[u8]) -> Option<image::ImageReader<Cursor<&[u8]>>> {
 }
 
 /// The longer side, in pixels, of the canvas `bytes` declares, or `None` where they are not a
-/// picture this build can decode (GIF and WebP have no codec here, and a damaged header names no
-/// canvas). Only the header is read, so no pixel is allocated.
+/// picture this build can decode, or a damaged header names no canvas. Only the header is read, so
+/// no pixel is allocated.
 pub fn longest_side(bytes: &[u8]) -> Option<u32> {
     let (width, height) = reader(bytes)?.into_dimensions().ok()?;
     Some(width.max(height))
@@ -55,6 +55,23 @@ pub fn downscaled(bytes: &[u8]) -> Option<Vec<u8>> {
     };
     let mut out = Vec::new();
     scaled
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
+/// A picture decoded and re-encoded as PNG at its own size, never resized, or `None` where it will
+/// not decode within the limits [`reader`] holds a decode to.
+///
+/// This is the Linux clipboard reader's way of doing what AppKit does for a TIFF on macOS
+/// ([PASTE-7](../../../docs/specs/pasting.md#PASTE-7)): a flavour nothing here sends as itself is
+/// read this way and sent as `image/png`, and the oversize path a paste in any flavour goes
+/// through, [`pasted_within_cap`], is what scales the result down if the picture itself is large
+/// rather than merely a different container for it.
+pub fn recoded_as_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = reader(bytes)?.decode().ok()?;
+    let mut out = Vec::new();
+    decoded
         .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
         .ok()?;
     Some(out)
@@ -148,5 +165,53 @@ mod tests {
             "the scaled fixture must still be over the cap"
         );
         assert_eq!(pasted_within_cap(&noisy), None);
+    }
+
+    /// A picture in a container `recoded_as_png` converts, encoded at `side` pixels square so the
+    /// fixture is the same across the three formats this is tested against.
+    fn as_format(format: image::ImageFormat, side: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::RgbImage::from_pixel(side, side, image::Rgb([10, 200, 90]))
+            .write_to(&mut Cursor::new(&mut out), format)
+            .expect("the fixture encodes");
+        out
+    }
+
+    /// A GIF, a WebP and a TIFF each decode and come back as a PNG of the same picture, at the size
+    /// they were, not merely under a PNG label.
+    #[test]
+    fn a_gif_a_webp_and_a_tiff_are_recoded_as_a_png_of_the_same_picture() {
+        for format in [
+            image::ImageFormat::Gif,
+            image::ImageFormat::WebP,
+            image::ImageFormat::Tiff,
+        ] {
+            let source = as_format(format, 6);
+
+            let png =
+                recoded_as_png(&source).unwrap_or_else(|| panic!("{format:?} did not decode"));
+
+            assert!(
+                png.starts_with(b"\x89PNG\r\n\x1a\n"),
+                "{format:?}: not PNG bytes"
+            );
+            let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                .unwrap_or_else(|_| panic!("{format:?}: the result is not a PNG that decodes"));
+            assert_eq!(
+                (decoded.width(), decoded.height()),
+                (6, 6),
+                "{format:?}: resized rather than recoded at its own size"
+            );
+            assert_eq!(
+                decoded.to_rgb8().get_pixel(0, 0).0,
+                [10, 200, 90],
+                "{format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bytes_that_will_not_decode_are_not_recoded() {
+        assert_eq!(recoded_as_png(b"not a picture"), None);
     }
 }
