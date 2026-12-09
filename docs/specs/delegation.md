@@ -1531,8 +1531,9 @@ to ask, so it does not run there.
 
 A delegate answered by a model other than the one its definition named says so, naming the
 definition and the model it asked for. It is compared the way a session's own model is: against the
-name that was sent, and not where the name is a handle the reply resolves, as a Bedrock profile or
-the automatic name is. The name that answered is left out, since a notice is the driver's own words,
+name that was sent, and not where the name is a handle the reply resolves, as a Bedrock profile is.
+The retired automatic names are rewritten to the default before they are sent, so a definition
+naming one is compared as the default is: answered by a different model, it is reported. The name that answered is left out, since a notice is the driver's own words,
 and what the comparison decides is whether a sentence is shown, which reaches no planner.
 
 **Why `inherit` names none.** It is how other agents' definitions say so, and one ported from them

@@ -4892,20 +4892,23 @@ file. A new spawn that looks a name up through
   compared without regard to case). The shim is recognised by the path the lookup returned, and
   nothing is read from the file. For such a program `HOME` is removed unless it is an existing
   absolute directory outside every directory a stage may write, neither `.asdf` nor `.pyenv`
-  under it leads into one, and no directory a stage may write lies inside `.asdf` or `.pyenv`
-  under it, at any depth, or inside the directory `ASDF_DATA_DIR` or `PYENV_ROOT` names when the
-  checked start keeps that variable. When a directory a stage may write lies inside the root a
-  kept `ASDF_DATA_DIR` or `PYENV_ROOT` names, that variable is removed as well as `HOME`, because
-  asdf reads `installs/` and the plug-ins' `exec-env` from `$ASDF_DATA_DIR`, and pyenv reads
-  `versions/` and `pyenv.d/` from `$PYENV_ROOT`, and neither reads them from `HOME`. A row lies
-  inside a directory when it is the directory or lies below it, compared as written and as
-  resolved and by the directory each reaches, and the rows held where the account can write count
-  as well. A `.asdf` or `.pyenv` that does not exist is judged by the nearest existing
-  directory above it below `HOME`, as the browser opener judges its own paths. A kept start is not
-  judged. The cost is that a shim whose `HOME` is a directory a stage may write, or holds a
-  directory a stage may write below its `.asdf` or `.pyenv` or below the root a kept variable
-  names, runs with no `HOME`, and with no such variable in the second case, so the program it
-  stands for finds no configuration there. A shim found outside those directories, or one
+  under it leads into one or holds one, and no directory a stage may write lies inside `.asdf` or
+  `.pyenv` under it, at any depth, or inside the directory `ASDF_DATA_DIR` or `PYENV_ROOT` names
+  when the checked start keeps that variable. A `.asdf` or `.pyenv` that does not exist is judged
+  by the nearest existing directory above it below `HOME`, as the browser opener judges its own
+  paths. `HOME` itself may hold a directory a stage may write, since a session is opened under the
+  account's directory as a matter of course (`Names::Home`, which the `HOME`, `APPDATA`,
+  `LOCALAPPDATA` and `USERPROFILE` entries of the program lists use). When a directory a stage may
+  write lies inside the root a kept `ASDF_DATA_DIR` or `PYENV_ROOT` names, that variable is removed
+  as well as `HOME`, because asdf reads `installs/` and the plug-ins' `exec-env` from
+  `$ASDF_DATA_DIR`, and pyenv reads `versions/` and `pyenv.d/` from `$PYENV_ROOT`, and neither
+  reads them from `HOME`. A row lies inside a directory when it is the directory or lies below it,
+  compared as written and as resolved and by the directory each reaches, and the rows held where
+  the account can write count as well. A kept start is not judged. The cost is that a shim whose
+  `HOME` is a directory a stage may write, or holds a directory a stage may write below its
+  `.asdf` or `.pyenv` or below the root a kept variable names, runs with no `HOME`, and with no
+  such variable in the second case, so the program it stands for finds no configuration there. A
+  shim found outside those directories, or one
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
   An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
   does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
@@ -4915,6 +4918,19 @@ file. A new spawn that looks a name up through
   within a directory a stage may write, and not one that only holds such a directory below it
   (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
   `<root>/shims` or a directory above it.
+
+  A directory variable (`Names::Directory`, and each entry of a list, `Names::Directories`) is
+  kept only when it lies outside every directory a stage may write and holds none, links
+  followed, because a program started with it reads what a stage wrote below it: the standard
+  library under `PYTHONHOME`, a package directory under a `PYTHONPATH` entry, the helpers under
+  `GIT_EXEC_PATH`. A row held where the account can write counts only where the account can write
+  the row or something inside it, as it does for a path inside one: the row is walked, since the
+  account may own a part of a directory it cannot write as a whole, and a row that cannot be listed
+  or holds more than 10,000 entries counts. The system temporary directory is a row, so a base that
+  holds it, such as `/`, is removed. The check is one judgment in `crates/sandbox/src/programs.rs`
+  (`Judge::holds_no_row`), which `may_be_run`, the paths under `HOME` for a shim, the Python user
+  site and the browser opener's reads under `HOME` use. A file, a program and a socket cannot hold
+  a row, so they are asked only whether they lie inside one.
 
   A value is kept when `may_be_run` accepts it for what the variable names, as the last bullet of
   this list states. A list of commands, which `BROWSER` is (`Names::Commands`), is accepted when it
@@ -5456,7 +5472,7 @@ file. A new spawn that looks a name up through
   `gcloud`, import `usercustomize.py` and the `.pth` files in the user site, which is
   `~/.local/lib/python*/site-packages` (`~/Library/Python` on a macOS framework build,
   `%APPDATA%\Python` on Windows). The start sets `PYTHONNOUSERSITE=1` when the user base, judged as
-  `HOME` is for a shim, is or lies inside a directory a stage may write, or cannot be judged because
+  `HOME` is for a shim, is, lies inside or holds a directory a stage may write, or cannot be judged because
   the environment holds no absolute account directory. A `PYTHONUSERBASE` the checked start keeps
   is the user base instead. The start does not set it otherwise, because the variable also hides
   packages installed with `pip install --user`. `PYTHONNOUSERSITE` is set after the checked start
@@ -7986,6 +8002,17 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names`
 `verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
+`verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
+`verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
+`verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
+`verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_only_where_it_can`
+`verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_when_an_entry_inside_it_is_writable`
+`verified-by: bravebot_agent::plugin_git::the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write`
+`verified-by: bravebot_sandbox::programs::the_user_site_is_writable_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
+`verified-by: bravebot_tui::opener::a_home_is_removed_when_a_stage_directory_is_inside_what_the_opener_reads_under_it`
 `verified-by: bravebot_bedrock::credentials::a_pager_the_cli_runs_for_its_help_is_kept_only_when_it_is_an_installed_program`
 `verified-by: bravebot_bedrock::credentials::a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_configuration_from`
 `verified-by: bravebot_bedrock::credentials::a_python_warning_filter_or_botocore_plugin_is_removed_whatever_it_holds`

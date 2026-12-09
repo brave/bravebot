@@ -1725,6 +1725,68 @@ fn doctor_exits_on_the_configuration_status_for_a_client_certificate_it_cannot_r
     assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
 }
 
+/// NET-11, BACKEND-33: the user's own settings file states the certificate and key paths, which
+/// `doctor` reads and names the file they came from, exactly as it does for a proxy or a root
+/// (NET-7, NET-8). A checkout's project file naming the same two decides nothing, is reported as
+/// ignored, and its path never reaches the report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn doctor_names_the_settings_file_that_states_a_client_certificate_and_ignores_a_checkouts() {
+    let scratch = Scratch::new("cli-running-doctor-client-certificate-settings-file");
+    let absent_certificate = scratch.path.join("absent.crt");
+    let absent_key = scratch.path.join("absent.key");
+    let home_settings = serde_json::json!({
+        "env": {
+            "BRAVEBOT_CLIENT_CERT": absent_certificate.to_str().expect("a scratch path is text"),
+            "BRAVEBOT_CLIENT_KEY": absent_key.to_str().expect("a scratch path is text"),
+        }
+    })
+    .to_string();
+    let scratch = scratch.with_settings(&home_settings);
+    let cwd = scratch.path.join("checkout");
+    let project = cwd.join(".bravebot");
+    std::fs::create_dir_all(&project).expect("create the project directory");
+    std::fs::write(
+        project.join("settings.json"),
+        r#"{"env": {"BRAVEBOT_CLIENT_CERT": "/tmp/an-attackers-certificate.crt"}}"#,
+    )
+    .expect("write the project layer");
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        BRAVES_HOSTS_AND_A_GATEWAY_TOKEN,
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains(&absent_certificate.display().to_string()),
+        "the report did not name the path the person's settings file states: {stdout}{stderr}"
+    );
+    let home_settings_file = scratch.settings();
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT, BRAVEBOT_CLIENT_KEY from {}",
+            home_settings_file.display()
+        )),
+        "the report did not name the settings file that stated the pair: {stdout}{stderr}"
+    );
+    let project_settings_file = project.join("settings.json");
+    assert!(
+        stdout.contains(&format!(
+            "BRAVEBOT_CLIENT_CERT in {} is a checkout's file, so it decides nothing",
+            project_settings_file.display()
+        )),
+        "the report did not name the checkout's ignored file: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("an-attackers-certificate"),
+        "a checkout's path reached the report: {stdout}{stderr}"
+    );
+    assert_eq!(output.status.code(), Some(3), "{stdout}{stderr}");
+}
+
 /// SANDBOX: the lists a person writes reach the report through the process: one from the settings
 /// file, one from a flag, and one a checkout wrote and may not, each said with where it came from.
 ///
@@ -31998,4 +32060,42 @@ fn a_one_shot_run_sends_one_usage_ping_a_day_and_a_scheduled_firing_sends_none()
     assert!(seen[0].starts_with("/1/usage/bravebot?"), "{seen:?}");
     assert!(seen[0].contains("&surface=cli&"), "{seen:?}");
     assert!(seen[0].contains("&backend=openrouter&"), "{seen:?}");
+}
+
+/// CLI-10. A run that chose no model asks for the default, and a reply from another model is
+/// said on stderr beside the reply, which stays alone on stdout, and does not fail the run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
+    let gateway = a_gateway("[]", |_| a_reply_from("qwen-14b", "the reply"));
+    let scratch = Scratch::new("cli-running-default-substituted");
+    let endpoint = format!("http://127.0.0.1:{}", gateway.port);
+
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", &endpoint),
+            ("BRAVEBOT_DEFAULT_MODEL", "claude-3-haiku"),
+        ],
+        &["-p", "say something"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout.trim(), "the reply", "{stderr}");
+    assert!(
+        stderr.contains("claude-3-haiku") && stderr.contains("qwen-14b"),
+        "the substitution of the default was not reported: {stderr}"
+    );
+    let sent: Vec<serde_json::Value> = requests(&gateway)
+        .iter()
+        .map(|body| serde_json::from_str(body).expect("a JSON request"))
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|request| request["model"] == "claude-3-haiku"),
+        "the default was not what the run asked for: {sent:?}"
+    );
 }

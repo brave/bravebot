@@ -738,7 +738,8 @@ options to reject fails open, because an option nobody thought of reads as harml
 makes a walk follow symlinks out of the tree it was pointed at. Spellings are matched whole, so an
 abbreviation of a long option is not that option: deciding what `--recursi` abbreviates is the
 parsing this road exists to avoid. An option that takes a value says so, and its value is skipped
-whether it is attached or is the next word, so it is never counted as an operand. An option is
+whether it is attached or is the next word, so it is never counted as an operand. A call that ends
+where the value should be proves nothing. An option is
 listed only where the GNU and the BSD implementation both give it a value or both do not: where one
 makes the value optional, a separate word after it is the value to one and an operand to the other.
 Such an option may be listed with the fixed words it takes, read only attached with `=`: `grep`'s
@@ -770,7 +771,16 @@ it reads and takes no option. `comm` and `cmp` compare two paths and admit no th
 fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
 differently, are refused. `readlink` reads a link's own metadata and never `-f`, `-e` or `-m`, which
 follow every link on the way to a file the read set does not name. `comm`, `cmp` and `readlink` must
-name a path.
+name a path. `od` dumps the bytes it reads, and either implementation may read an operand as an
+offset into the input. The audit does not parse an operand to decide whether it is one: a call
+with any operand that begins with `+`, or any operand after the first that begins with an ASCII
+digit, proves nothing. `xxd` admits one operand,
+because the second is the file it writes, and never `-r`, which writes bytes back, `-i` or `-n`. Its
+options are read only as the whole words its entry lists, since its own parser reads `-pu` as `-p`
+and ignores the rest, and the value of one that takes a value is read only as the next word: an
+attached value, as in `-l4`, proves nothing. `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`,
+`sha384sum` and `sha512sum` share one entry and never take `-c`, which opens every file a list of
+digests names.
 
 A stage whose program resolves to a file inside the workspace, or inside any directory that is not
 the system's, is not read-proven, and neither is one whose line named a path rather than a program, one carrying an environment assignment, or one opening
@@ -891,7 +901,12 @@ decide routing, and that is the thing that is never allowed. History is read wit
 the trust map vouches for all of it.
 
 `sed` and `awk` never enter the table, for the reason they are excluded today: they are
-interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
+interpreters, and `awk`'s `system()` reaches the shell this repository excludes. `jq` is an
+interpreter as well, and `env` reads every variable it inherits, so what it prints can hold a
+credential. `rg` never enters either: it reads `.gitignore`, `.ignore` and `.rgignore` in each
+directory it walks, so which files it searches is decided by files the line does not name, and
+`--pre` runs a program on each file. The `search` tool is the road for a regular expression over a
+tree.
 
 `verified-by: bravebot_core::pure::a_named_file_is_the_answer_rather_than_a_refusal`
 `verified-by: bravebot_core::pure::a_recursive_search_answers_with_the_trees_it_walks`
@@ -909,6 +924,9 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::an_option_after_an_operand_proves_nothing`
 `verified-by: bravebot_core::pure::an_option_bundled_with_others_is_still_looked_up`
 `verified-by: bravebot_core::pure::an_excluded_option_is_refused`
+`verified-by: bravebot_core::pure::a_listed_option_in_the_refused_shape_is_accepted`
+`verified-by: bravebot_core::pure::an_option_missing_its_value_is_refused`
+`verified-by: bravebot_core::policy::a_line_missing_an_option_value_is_asked_about`
 `verified-by: bravebot_core::pure::no_option_is_both_listed_and_excluded`
 `verified-by: bravebot_core::pure::a_flag_that_supplies_the_pattern_makes_every_operand_a_path`
 `verified-by: bravebot_core::pure::a_colour_option_is_read_only_with_a_listed_word_attached`
@@ -918,6 +936,7 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::a_lone_dash_is_a_path_where_bsd_opens_a_file_by_that_name`
 `verified-by: bravebot_core::pure::an_operand_a_program_has_no_reading_for_proves_nothing`
 `verified-by: bravebot_core::pure::interpreters_never_qualify_however_harmless_they_look`
+`verified-by: bravebot_core::pure::jq_and_rg_never_qualify`
 `verified-by: bravebot_core::pure::a_sort_or_uniq_call_that_names_an_output_file_proves_nothing`
 `verified-by: bravebot_core::pure::sort_and_uniq_reading_one_input_answer_with_it`
 `verified-by: bravebot_core::pure::diff_compares_two_paths_and_never_walks_a_tree`
@@ -926,6 +945,8 @@ interpreters, and `awk`'s `system()` reaches the shell this repository excludes.
 `verified-by: bravebot_core::pure::cat_answers_with_the_files_it_reads`
 `verified-by: bravebot_core::pure::the_comparing_and_reversing_programs_answer_with_the_paths_they_read`
 `verified-by: bravebot_core::policy::the_comparing_and_reversing_programs_are_judged_by_what_they_read`
+`verified-by: bravebot_core::pure::the_dumping_and_digest_programs_answer_with_the_paths_they_read`
+`verified-by: bravebot_core::policy::the_dumping_and_digest_programs_are_judged_by_what_they_read`
 `verified-by: bravebot_core::pure::a_program_spelled_with_a_folded_letter_is_not_in_the_table`
 `verified-by: bravebot_core::pure::a_windows_path_is_not_in_the_table`
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`

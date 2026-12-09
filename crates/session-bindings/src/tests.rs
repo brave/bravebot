@@ -24,12 +24,15 @@ use serde_json::{Value, json};
 
 use crate::bridge::QueueTimer;
 use crate::ffi::{
-    Backoff, BindingError, ClientSettings, KeptSend, LinkState, NotAccepted, Outcome,
-    PairingDetails, PairingRecord, PinCheck, PlatformError, RowKind, Status, ViewState,
+    Backoff, BindingError, CardBody, ChatScreen, ClientSettings, ComposerControl, ComposerNote,
+    KeptSend, LinkState, ListStatus, NotAccepted, Outcome, PairingDetails, PairingRecord, PinCheck,
+    PlatformError, Problem, PromptAnswer, RowChange, RowKind, SessionState, SessionsScreen, Status,
+    ViewState, chat_fixtures,
 };
 use crate::objects::{
-    Attempt, Connection, Connector, Link, LinkEvent, LinkListener, PairingFlow, QueuedTask,
-    ReadQueue, Signer, Storage, Transport, check_pin, phone_certificate, read_invitation,
+    Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
+    PairingFlow, QueuedTask, ReadQueue, SessionsListener, SessionsPresenter, Signer, Storage,
+    Transport, check_pin, phone_certificate, read_invitation,
 };
 
 /// Poll a future the client settles as it reads, and say whether it is done.
@@ -122,6 +125,18 @@ struct Wire {
     /// What the storage held as each `turn.send` was written.
     kept_at_send: Mutex<Vec<usize>>,
     closed: AtomicBool,
+    /// While set, the host answers nothing, so a request waits.
+    silent: AtomicBool,
+    /// The kind and the payload of the question the session waits on when it is joined.
+    waiting: Mutex<(String, Value)>,
+    /// What the host answers a cancel with: whether it stopped the turn.
+    cancelled: AtomicBool,
+    /// Whether the host says it can name the turn a cancel is for.
+    names_targets: AtomicBool,
+    /// The code the host refuses a send and a reply with, while set.
+    refusing: Mutex<Option<String>>,
+    /// While set, the host answers requests of this method with nothing and the rest as usual.
+    holding: Mutex<Option<String>>,
 }
 
 impl Wire {
@@ -132,6 +147,12 @@ impl Wire {
             written: Mutex::new(Vec::new()),
             kept_at_send: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
+            waiting: Mutex::new(("ask".into(), asked())),
+            cancelled: AtomicBool::new(true),
+            names_targets: AtomicBool::new(false),
+            refusing: Mutex::new(None),
+            holding: Mutex::new(None),
         })
     }
 
@@ -156,6 +177,12 @@ impl Wire {
     fn answer(&self, request: &Value) -> Vec<Value> {
         let id = request["id"].clone();
         let ok = |value: Value| json!({"id": id, "ok": value});
+        let method = request["method"].as_str().unwrap_or("");
+        if matches!(method, "turn.send" | "ask.reply" | "confirm.reply")
+            && let Some(code) = self.refusing.lock().expect("the refusal").clone()
+        {
+            return vec![json!({"id": id, "error": {"code": code, "message": "refused"}})];
+        }
         match request["method"].as_str().unwrap_or("") {
             "agent.info" => {
                 let text = std::fs::read_to_string(
@@ -164,9 +191,11 @@ impl Wire {
                 )
                 .expect("the wire contract");
                 let contract: Value = serde_json::from_str(&text).expect("JSON");
-                vec![ok(
-                    json!({"capabilities": {"sessionView": contract["capability"]}}),
-                )]
+                let mut capabilities = json!({"sessionView": contract["capability"]});
+                if self.names_targets.load(Ordering::SeqCst) {
+                    capabilities["actionTargets"] = contract["actionTargets"].clone();
+                }
+                vec![ok(json!({ "capabilities": capabilities }))]
             }
             "instance.info" => vec![ok(json!({
                 "instance": "run-1",
@@ -174,9 +203,11 @@ impl Wire {
                 "answers": ["confirm", "run", "fetch", "ask", "trust"],
             }))],
             "session.attach" => {
+                let (waiting_kind, waiting_data) =
+                    self.waiting.lock().expect("the question").clone();
                 let row = json!({"id": 1, "turn": 1, "kind": "narration", "event": null, "data": {"text": "a \"quoted\" é"}, "resolved": false});
                 let snapshot = json!({"sequence": 3, "turn": 1, "target": 1, "status": "waiting", "rows": [row], "omitted": 0,
-                    "pending": {"row": 1, "request": 7, "kind": "ask", "supported": true, "data": {"questions": [{"question": "which?"}]}}});
+                    "pending": {"row": 1, "request": 7, "kind": waiting_kind, "supported": true, "data": waiting_data}});
                 vec![
                     json!({"event": "session.view.snapshot", "session": request["params"]["session"], "data": snapshot}),
                     ok(json!({"version": 1, "sequence": 3, "omitted": 0})),
@@ -189,6 +220,10 @@ impl Wire {
                     .push(self.storage.sends.lock().expect("the sends").len());
                 vec![ok(json!({"turn": 2, "target": 2}))]
             }
+            "ask.reply" | "confirm.reply" => vec![ok(Value::Null)],
+            "turn.cancel" => vec![ok(
+                json!({"cancelled": self.cancelled.load(Ordering::SeqCst)}),
+            )],
             "pair.begin" => Vec::new(),
             _ => vec![json!({"id": id, "error": {"code": "unknown_method", "message": "no"}})],
         }
@@ -205,6 +240,12 @@ impl Transport for Wire {
             .lock()
             .expect("the lines")
             .push(request.clone());
+        if self.holding.lock().expect("the held method").as_deref() == request["method"].as_str() {
+            return Ok(());
+        }
+        if self.silent.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let answers = self.answer(&request);
         self.deliver(&answers);
         Ok(())
@@ -372,6 +413,14 @@ fn the_platform_connects_through_the_link_and_is_told_its_states() {
     );
 }
 
+/// The agent's question the fake host has waiting, as the bridge sends one.
+fn asked() -> Value {
+    json!({"request": 7, "prompts": [{
+        "header": "Branch", "question": "which?", "multiple": false, "key": "b",
+        "place": null, "last": true, "rows": [{"index": 0, "label": "main", "detail": null}],
+    }]})
+}
+
 /// A session joined through the exported interface shows its view with each payload as the JSON
 /// value the host sent, whole, and a send through the link is kept through the platform's storage
 /// before its line is written and dropped once answered.
@@ -390,7 +439,7 @@ fn a_view_carries_its_payloads_whole_and_a_send_is_kept_before_it_is_written() {
     assert_eq!(payload, json!({"text": "a \"quoted\" é"}));
     let pending = view.pending.expect("a question");
     let question: Value = serde_json::from_str(&pending.data_json).expect("JSON");
-    assert_eq!(question, json!({"questions": [{"question": "which?"}]}));
+    assert_eq!(question, asked());
 
     let sent = now(phone.link.send(session.clone(), "hello".into()))
         .expect("answered")
@@ -871,4 +920,1618 @@ fn a_close_or_a_signature_that_throws_ends_as_one_that_failed() {
         phone_certificate(point, Arc::new(Key(None))),
         Err(BindingError::Unsupported { .. })
     ));
+}
+
+/// The platform's listener of the chat screen, which keeps each screen it is told.
+#[derive(Default)]
+struct Screens(Mutex<Vec<(ChatScreen, Vec<RowChange>)>>);
+
+impl ChatListener for Screens {
+    fn on_chat(&self, screen: ChatScreen, changes: Vec<RowChange>) {
+        self.0.lock().expect("the screens").push((screen, changes));
+    }
+}
+
+impl Screens {
+    fn last(&self) -> Option<ChatScreen> {
+        self.0
+            .lock()
+            .expect("the screens")
+            .last()
+            .map(|(screen, _)| screen.clone())
+    }
+}
+
+/// A presenter of the fake host's session, with the connection it is served on, which the fake
+/// wire holds only weakly and so must outlive the test.
+struct Presented {
+    wire: Arc<Wire>,
+    presenter: Arc<ChatPresenter>,
+    screens: Arc<Screens>,
+    connection: Arc<Connection>,
+}
+
+fn presented(phone: &Phone, answers: &[&str]) -> Presented {
+    presented_with(phone, answers, |_| {})
+}
+
+/// [`presented`], with `setup` given the fake host before the session is joined.
+fn presented_with(phone: &Phone, answers: &[&str], setup: impl FnOnce(&Wire)) -> Presented {
+    let (wire, connection) = served(phone);
+    setup(&wire);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let screens = Arc::new(Screens::default());
+    let presenter = ChatPresenter::new(
+        phone.link.clone(),
+        session,
+        answers.iter().map(|kind| (*kind).to_owned()).collect(),
+        Some("storefront".into()),
+        None,
+        true,
+        screens.clone(),
+    );
+    Presented {
+        wire,
+        presenter,
+        screens,
+        connection,
+    }
+}
+
+/// The presenter tells the platform the chat screen at once, with its rows as insertions, and a
+/// send through it is accepted and kept before its line is written.
+#[test]
+fn the_presenter_tells_the_screen_with_its_rows_as_changes_and_sends_through_the_link() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    let told = screens.0.lock().expect("the screens").clone();
+    let (first, changes) = &told[0];
+    assert!(matches!(changes.as_slice(), [RowChange::Inserted { at: 0, row }] if row.id == 1));
+    assert_eq!(first.composer.control, ComposerControl::Cancel);
+    assert!(
+        matches!(&first.card, Some(card) if card.request == Some(7) && card.answers.enabled
+        && matches!(card.body, CardBody::Ask { .. }))
+    );
+    assert_eq!(presenter.rows().len(), 1);
+    assert!(now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(*wire.kept_at_send.lock().expect("the sends"), [1]);
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| screen.composer.note.is_none())
+    );
+}
+
+/// An answer goes to the request the card showed, and none goes while the app is in the
+/// background, however the platform asks for it.
+#[test]
+fn an_answer_goes_to_the_request_the_card_showed_and_none_works_in_the_background() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    presenter.set_foreground(false);
+    assert!(screens.last().is_some_and(
+        |screen| matches!(&screen.card, Some(card) if card.answers.offered && !card.answers.enabled)
+    ));
+    now(presenter.decline(7)).expect("answered");
+    assert!(
+        !wire.methods().iter().any(|method| method == "ask.reply"),
+        "an answer went from the background"
+    );
+    presenter.set_foreground(true);
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| matches!(&screen.card, Some(card) if card.answers.enabled))
+    );
+    now(presenter.decline(7)).expect("answered");
+    let replies: Vec<Value> = wire
+        .written
+        .lock()
+        .expect("the lines")
+        .iter()
+        .filter(|line| line["method"] == "ask.reply")
+        .cloned()
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["params"]["request"], 7);
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| screen.composer.note.is_none())
+    );
+}
+
+/// An answer the client will not send, such as a yes to the agent's questions, which are not an
+/// approval, says why on the composer's line and sends nothing.
+#[test]
+fn an_answer_the_client_will_not_send_says_why_and_sends_nothing() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    now(presenter.decide(7, true)).expect("answered");
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::NotSent { .. }
+        })
+    )));
+    assert!(
+        !wire
+            .methods()
+            .iter()
+            .any(|method| method.ends_with(".reply"))
+    );
+}
+
+/// The fixtures the apps' screenshot tests draw are exported whole.
+#[test]
+fn the_fixtures_are_exported_whole() {
+    let fixtures = chat_fixtures();
+    assert_eq!(
+        fixtures.len(),
+        bravebot_session_presenter::fixtures::fixtures().len()
+    );
+    assert!(
+        fixtures
+            .iter()
+            .any(|fixture| fixture.name == "card-write" && !fixture.rows.is_empty())
+    );
+}
+
+/// A choice the platform reports is what the presenter sends, to the request the card showed, and
+/// nothing is sent while no question has an answer.
+#[test]
+fn the_answers_sent_are_the_ones_the_card_shows() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    now(presenter.send_answers(7)).expect("answered");
+    assert!(!wire.methods().iter().any(|method| method == "ask.reply"));
+    presenter.choose(7, 0, 0);
+    assert!(screens.last().is_some_and(|screen| matches!(&screen.card,
+        Some(card) if matches!(&card.body, CardBody::Ask { prompts, answered: true }
+            if prompts[0].answer == PromptAnswer::Chosen { indices: vec![0] }))));
+    now(presenter.send_answers(7)).expect("answered");
+    let reply = wire
+        .written
+        .lock()
+        .expect("the lines")
+        .iter()
+        .find(|line| line["method"] == "ask.reply")
+        .cloned();
+    assert!(
+        matches!(&reply, Some(reply) if reply["params"]["request"] == 7
+        && reply["params"]["answers"] == json!([{"chosen": [0]}])),
+        "{reply:?}"
+    );
+}
+
+/// The platform's listener of the sessions drawer, which keeps each drawer it is told.
+#[derive(Default)]
+struct Drawers(Mutex<Vec<SessionsScreen>>);
+
+impl SessionsListener for Drawers {
+    fn on_sessions(&self, screen: SessionsScreen) {
+        self.0.lock().expect("the drawers").push(screen);
+    }
+}
+
+impl Drawers {
+    fn last(&self) -> Option<SessionsScreen> {
+        self.0.lock().expect("the drawers").last().cloned()
+    }
+}
+
+/// The drawer lists the host's sessions, and a pick opens one and puts it on screen, after which
+/// its row follows its live view. Picking the session on screen opens nothing, and a session the
+/// host will not make is said in the drawer until the drawer is opened again.
+#[test]
+fn the_drawer_lists_opens_and_says_what_failed() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection.clone(),
+        vec!["storefront".into()],
+        vec!["confirm".into(), "ask".into()],
+        None,
+        drawers.clone(),
+    );
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.status == ListStatus::Asking)
+    );
+    now(drawer.refresh()).expect("answered");
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.status == ListStatus::Listed
+                && screen.rows.len() == 1
+                && screen.rows[0].state == SessionState::Ready)
+    );
+    let opened = now(drawer.clone().pick("s1".into())).expect("answered");
+    assert!(opened.is_some_and(|session| session.id() == "s1"));
+    assert!(drawers.last().is_some_and(|screen| screen.rows[0].selected
+        && screen.rows[0].state == SessionState::NeedsYourAnswer
+        && screen.rows[0].answer));
+    let attaches = |wire: &Wire| {
+        wire.methods()
+            .iter()
+            .filter(|method| *method == "session.attach")
+            .count()
+    };
+    let before = attaches(&wire);
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    assert_eq!(attaches(&wire), before);
+    assert!(
+        now(drawer.clone().new_session("storefront".into(), false))
+            .expect("answered")
+            .is_none()
+    );
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_some() && screen.rows[0].selected)
+    );
+    drawer.opened();
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none())
+    );
+}
+
+/// A listener that calls back into the presenter from inside its call is told the screen that
+/// makes after the one it is in, and nothing waits on the presenter's own lock.
+#[test]
+fn a_listener_may_call_back_into_the_presenter() {
+    struct Reentering {
+        presenter: std::sync::OnceLock<Weak<ChatPresenter>>,
+        armed: AtomicBool,
+        told: Mutex<Vec<bool>>,
+    }
+    impl ChatListener for Reentering {
+        fn on_chat(&self, screen: ChatScreen, _changes: Vec<RowChange>) {
+            let enabled = screen
+                .card
+                .as_ref()
+                .is_some_and(|card| card.answers.enabled);
+            self.told.lock().expect("the screens").push(enabled);
+            if self.armed.swap(false, Ordering::SeqCst)
+                && let Some(presenter) = self.presenter.get().and_then(Weak::upgrade)
+            {
+                presenter.set_foreground(true);
+            }
+        }
+    }
+    let phone = phone();
+    let (_wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let listener = Arc::new(Reentering {
+        presenter: std::sync::OnceLock::new(),
+        armed: AtomicBool::new(false),
+        told: Mutex::new(Vec::new()),
+    });
+    let presenter = ChatPresenter::new(
+        phone.link.clone(),
+        session,
+        vec!["ask".into()],
+        None,
+        None,
+        true,
+        listener.clone(),
+    );
+    assert!(listener.presenter.set(Arc::downgrade(&presenter)).is_ok());
+    listener.armed.store(true, Ordering::SeqCst);
+    let (done, finished) = std::sync::mpsc::channel();
+    let calling = presenter.clone();
+    std::thread::spawn(move || {
+        calling.set_foreground(false);
+        // The test may have stopped waiting, in which case nobody receives this.
+        done.send(()).ok();
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the presenter waited on itself"
+    );
+    let told = listener.told.lock().expect("the screens").clone();
+    assert_eq!(told[told.len() - 2..], [false, true]);
+}
+
+/// A command the host's session waits on, as the bridge sends one.
+fn waiting_run(private_value: bool) -> Value {
+    json!({
+        "request": 7,
+        "stages": [{
+            "program": "npm", "resolved": "/usr/local/bin/npm", "binary": "/usr/local/bin/node",
+            "shownBinary": "/usr/local/bin/node", "startedAs": "/usr/local/bin/npm",
+            "args": ["test"], "display": "npm test",
+        }],
+        "directory": "/work/storefront", "shownDirectory": "/work/storefront",
+        "line": "npm test", "plan": "npm test", "writes": [], "shownWrites": [],
+        "protected": false, "stdin": null, "releasesPrivate": false,
+        "privateValue": private_value, "requestedScopes": [], "canBeRemembered": true,
+        "ambient": [], "vouches": [],
+        "confinement": {
+            "heading": "Limited to", "directories": ["/work/storefront"],
+            "shownDirectories": ["/work/storefront"], "sentences": ["Cannot reach the network."],
+        },
+        "notSandboxed": null, "unconfined": false, "unconfinedNote": null,
+        "notRememberedNote": null, "summary": "Run the project's tests",
+    })
+}
+
+/// An address the host's session waits on, as the bridge sends one.
+fn waiting_fetch(private_value: bool) -> Value {
+    json!({
+        "request": 7, "url": "https://releases.example.net/2.4", "host": "releases.example.net",
+        "redirectedFrom": null, "maySession": true, "privateValue": private_value,
+        "ambient": [], "summary": "Fetch the release notes",
+    })
+}
+
+/// A command or an address that carries a value the person registered as private says so on the
+/// card the platform is given, and one that does not says it does not.
+#[test]
+fn a_run_or_fetch_card_says_whether_it_carries_a_private_value() {
+    for private_value in [true, false] {
+        for kind in ["run", "fetch"] {
+            let data = if kind == "run" {
+                waiting_run(private_value)
+            } else {
+                waiting_fetch(private_value)
+            };
+            let phone = phone();
+            let Presented {
+                screens,
+                presenter: _presenter,
+                connection: _connection,
+                ..
+            } = presented_with(&phone, &["run", "fetch"], |wire| {
+                *wire.waiting.lock().expect("the question") = (kind.into(), data);
+            });
+            let carried = screens.last().and_then(|screen| match screen.card?.body {
+                CardBody::Run { card } => Some(card.private_value),
+                CardBody::Fetch { card } => Some(card.private_value),
+                _ => None,
+            });
+            assert_eq!(
+                carried,
+                Some(private_value),
+                "a {kind} card with privateValue {private_value}"
+            );
+        }
+    }
+}
+
+/// A write the host's session waits on, as the bridge sends one.
+fn waiting_write() -> Value {
+    json!({
+        "request": 7, "path": "notes.md", "shownPath": "notes.md", "intent": "edit",
+        "untrusted": false, "remark": null, "credentials": [], "writtenSinceCheckout": false,
+        "lineEndings": null, "hidden": 0, "hiddenNote": null, "existing": true, "added": 1,
+        "removed": 0, "exact": true, "changes": [{"kind": "added", "text": "x"}],
+    })
+}
+
+fn replies(wire: &Wire, method: &str) -> usize {
+    wire.methods()
+        .iter()
+        .filter(|written| *written == method)
+        .count()
+}
+
+/// The host's answer to a join of `session` that the fake host held back: its snapshot, with a
+/// question waiting, and then its reply.
+fn answer_join(wire: &Wire, session: &str) {
+    let id = wire
+        .written
+        .lock()
+        .expect("the lines")
+        .iter()
+        .rev()
+        .find(|line| line["method"] == "session.attach" && line["params"]["session"] == session)
+        .map(|line| line["id"].clone())
+        .expect("a join was sent");
+    let row = json!({"id": 1, "turn": 1, "kind": "narration", "event": null, "data": {"text": "hi"}, "resolved": false});
+    let snapshot = json!({"sequence": 3, "turn": 1, "target": 1, "status": "waiting", "rows": [row], "omitted": 0,
+        "pending": {"row": 1, "request": 7, "kind": "ask", "supported": true, "data": asked()}});
+    wire.deliver(&[
+        json!({"event": "session.view.snapshot", "session": session, "data": snapshot}),
+        json!({"id": id, "ok": {"version": 1, "sequence": 3, "omitted": 0}}),
+    ]);
+}
+
+fn poll_once<F: Future>(future: &mut std::pin::Pin<Box<F>>) -> Poll<F::Output> {
+    future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+}
+
+/// A second pick of a session whose join has not had its first snapshot is answered by that join,
+/// which the client would refuse to repeat, and the answer goes to the newest pick.
+#[test]
+fn a_second_pick_of_a_session_still_being_joined_is_answered_by_that_join() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        drawers.clone(),
+    );
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    let mut first = Box::pin(drawer.clone().pick("s1".into()));
+    assert!(poll_once(&mut first).is_pending());
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none())
+    );
+    *wire.holding.lock().expect("the held method") = None;
+    answer_join(&wire, "s1");
+    let Poll::Ready(opened) = poll_once(&mut first) else {
+        unreachable!("the join was answered");
+    };
+    assert!(opened.is_some_and(|session| session.id() == "s1"));
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none())
+    );
+}
+
+/// A join the host refuses, with a later pick of the same session waiting on it, says it failed to
+/// that pick, and no session goes on screen.
+#[test]
+fn a_join_that_fails_says_so_to_the_pick_that_waited_on_it() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        drawers.clone(),
+    );
+    // The list holds the session, so a row stands for it.
+    now(drawer.refresh()).expect("answered");
+    assert_eq!(drawers.last().map(|screen| screen.rows.len()), Some(1));
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    let mut first = Box::pin(drawer.clone().pick("s1".into()));
+    assert!(poll_once(&mut first).is_pending());
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    // The second pick made no join of its own, which the client would have refused.
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none()),
+        "the second pick said a problem before the host answered"
+    );
+    let id = wire
+        .written
+        .lock()
+        .expect("the lines")
+        .iter()
+        .rev()
+        .find(|line| line["method"] == "session.attach")
+        .map(|line| line["id"].clone())
+        .expect("a join was sent");
+    *wire.holding.lock().expect("the held method") = None;
+    wire.deliver(&[json!({"id": id, "error": {"code": "not_accepted", "message": "no"}})]);
+    let Poll::Ready(opened) = poll_once(&mut first) else {
+        unreachable!("the join was refused");
+    };
+    assert!(opened.is_none());
+    let screen = drawers.last().expect("a drawer");
+    assert_eq!(
+        screen.problem,
+        Some(Problem::Refused {
+            code: plain("not_accepted")
+        }),
+        "the host's refusal was not what the pick said"
+    );
+    assert!(!screen.rows[0].selected);
+}
+
+/// A join the platform gives up leaves a later pick of the same session, which waited on it, with
+/// a problem said and not with nothing, so the person may pick again.
+#[test]
+fn a_join_given_up_says_so_to_the_pick_that_waited_on_it() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        drawers.clone(),
+    );
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    let mut first = Box::pin(drawer.clone().pick("s1".into()));
+    assert!(poll_once(&mut first).is_pending());
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none())
+    );
+    drop(first);
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_some()),
+        "a pick left waiting on a join that was given up said nothing"
+    );
+}
+
+/// A session opened for a pick that a later pick replaced is not put on screen, but its row in
+/// the drawer follows it, so a question that waits in it is shown.
+#[test]
+fn a_session_opened_for_a_replaced_pick_is_followed() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    let mut first = Box::pin(drawer.clone().pick("s1".into()));
+    assert!(poll_once(&mut first).is_pending());
+    *wire.holding.lock().expect("the held method") = None;
+    let second = now(drawer.clone().pick("s2".into()))
+        .expect("answered")
+        .expect("opened");
+    assert_eq!(second.id(), "s2");
+    answer_join(&wire, "s1");
+    let Poll::Ready(late) = poll_once(&mut first) else {
+        unreachable!("the join was answered");
+    };
+    assert!(late.is_none(), "a replaced pick was put on screen");
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.rows[0].id == "s1"
+                && screen.rows[0].answer
+                && !screen.rows[0].selected),
+        "a question waiting in the session the replaced pick opened was not shown"
+    );
+}
+
+/// A pick the platform's listener makes while the drawer is told of an earlier arrival replaces
+/// it, so the earlier call returns nothing and the later one returns its session.
+#[test]
+fn a_pick_made_while_an_arrival_is_told_replaces_it() {
+    struct Reentering {
+        drawer: std::sync::OnceLock<Weak<SessionsPresenter>>,
+        armed: AtomicBool,
+        inner: Mutex<Option<Option<String>>>,
+    }
+    impl SessionsListener for Reentering {
+        fn on_sessions(&self, screen: SessionsScreen) {
+            let Some(drawer) = self.drawer.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            if screen.rows.first().is_some_and(|row| row.selected)
+                && self.armed.swap(false, Ordering::SeqCst)
+            {
+                let picked = now(drawer.pick("s2".into())).expect("answered");
+                *self.inner.lock().expect("the pick") = Some(picked.map(|s| s.id()));
+            }
+        }
+    }
+    let phone = phone();
+    let (_wire, connection) = served(&phone);
+    let listener = Arc::new(Reentering {
+        drawer: std::sync::OnceLock::new(),
+        armed: AtomicBool::new(false),
+        inner: Mutex::new(None),
+    });
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        listener.clone(),
+    );
+    assert!(listener.drawer.set(Arc::downgrade(&drawer)).is_ok());
+    now(drawer.refresh()).expect("answered");
+    // Both are held, so a pick of either completes at once.
+    let second = now(drawer.clone().pick("s2".into()))
+        .expect("answered")
+        .expect("opened");
+    assert_eq!(second.id(), "s2");
+    listener.armed.store(true, Ordering::SeqCst);
+    let first = now(drawer.clone().pick("s1".into())).expect("answered");
+    assert_eq!(
+        listener.inner.lock().expect("the pick").clone(),
+        Some(Some("s2".to_owned())),
+        "the pick the listener made was not returned its session"
+    );
+    assert!(
+        first.is_none(),
+        "the replaced arrival still returned its session"
+    );
+}
+
+/// A session the person left is opened again by a later pick, from the handle the client still
+/// holds, with no second join: the client refuses to join a session it holds.
+#[test]
+fn a_session_the_person_left_is_opened_again_by_picking_it() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        vec!["storefront".into()],
+        vec!["confirm".into()],
+        None,
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    let attaches = |wire: &Wire| {
+        wire.methods()
+            .iter()
+            .filter(|method| *method == "session.attach")
+            .count()
+    };
+    for id in ["s1", "s2"] {
+        let opened = now(drawer.clone().pick(id.into())).expect("answered");
+        assert!(opened.is_some_and(|session| session.id() == id));
+    }
+    let joined = attaches(&wire);
+    let again = now(drawer.clone().pick("s1".into())).expect("answered");
+    assert!(again.is_some_and(|session| session.id() == "s1"));
+    assert_eq!(attaches(&wire), joined, "a held session was joined again");
+    assert!(
+        drawers
+            .last()
+            .is_some_and(|screen| screen.problem.is_none())
+    );
+}
+
+/// The platform's listener of the chat screen, which throws on the first screen it is told, as
+/// the platform's does, which UniFFI makes a panic.
+#[derive(Default)]
+struct Throwing {
+    thrown: std::sync::atomic::AtomicBool,
+    told: Mutex<Vec<Vec<RowChange>>>,
+}
+
+impl ChatListener for Throwing {
+    fn on_chat(&self, _screen: ChatScreen, changes: Vec<RowChange>) {
+        assert!(
+            self.thrown.swap(true, Ordering::SeqCst),
+            "the platform's listener threw"
+        );
+        self.told.lock().expect("the told").push(changes);
+    }
+}
+
+/// A screen the platform's listener throws on is lost, and the next is told as changes to the rows
+/// it would have held, so the presenter is not left waiting on a screen it never finished telling.
+#[test]
+fn a_screen_the_listener_throws_on_is_lost_and_the_next_is_told() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let listener = Arc::new(Throwing::default());
+    let presenter = ChatPresenter::new(
+        phone.link.clone(),
+        session,
+        vec!["confirm".into()],
+        Some("storefront".into()),
+        None,
+        true,
+        listener.clone(),
+    );
+    assert!(listener.told.lock().expect("the told").is_empty());
+    assert_eq!(presenter.rows().len(), 1, "the lost screen's rows");
+    let row = json!({"id": 2, "turn": 1, "kind": "narration", "event": "narration", "data": {"text": "more"}, "resolved": false});
+    wire.deliver(&[json!({"event": "session.view.update", "session": "s1", "data": {
+        "sequence": 4, "turn": 1, "target": 1, "status": "waiting", "rows": [row], "omitted": 0,
+        "pending": {"row": 1, "request": 7, "kind": "confirm", "supported": true, "data": waiting_write()}}})]);
+    let told = listener.told.lock().expect("the told").clone();
+    assert!(
+        matches!(told.as_slice(), [changes] if matches!(changes.as_slice(), [RowChange::Inserted { at: 1, row }] if row.id == 2)),
+        "the next screen was not told as changes to the rows the lost one held"
+    );
+}
+
+/// `text` as one run drawn as it is.
+fn plain(text: &str) -> Vec<crate::Segment> {
+    vec![crate::Segment {
+        text: text.into(),
+        escaped: false,
+    }]
+}
+
+/// The title is the first prompt the person said, which stays once the view no longer keeps its
+/// row, so a later prompt does not rename the session and the title is not lost.
+#[test]
+fn the_title_stays_the_first_prompt_after_the_view_drops_its_row() {
+    let phone = phone();
+    let Presented {
+        wire,
+        screens,
+        presenter: _presenter,
+        connection: _connection,
+    } = presented(&phone, &["ask"]);
+    let prompt = |id: u64, text: &str| {
+        json!({"id": id, "turn": 1, "kind": "prompt", "event": "turn.started",
+            "data": {"kind": "user", "text": text}, "resolved": true})
+    };
+    let update = |sequence: u64, rows: Vec<Value>, omitted: u64| {
+        json!({"event": "session.view.update", "session": "s1", "data": {
+            "sequence": sequence, "turn": 1, "target": 1, "status": "running", "rows": rows,
+            "omitted": omitted, "pending": null}})
+    };
+    let title = || {
+        screens
+            .last()
+            .and_then(|screen| screen.title)
+            .map(|runs| runs.into_iter().map(|run| run.text).collect::<String>())
+    };
+    wire.deliver(&[update(4, vec![prompt(2, "first")], 0)]);
+    assert_eq!(title().as_deref(), Some("first"));
+    // The view keeps rows after the second only, so the first prompt's row goes.
+    wire.deliver(&[update(5, vec![prompt(3, "second")], 2)]);
+    assert_eq!(title().as_deref(), Some("first"));
+}
+
+/// A send or a reply the host refuses says why in the composer's line and leaves its control
+/// working: a turn already running, a refusal with the host's code, and a failure on the host's
+/// side that may have taken effect, which the host reports as `internal`.
+#[test]
+fn a_send_or_reply_the_host_refuses_says_why_and_its_control_works_again() {
+    let writing = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented_with(&writing, &["confirm"], |wire| {
+        *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+    });
+    let note = || screens.last().and_then(|screen| screen.composer.note);
+    let refuse = |code: Option<&str>| {
+        *wire.refusing.lock().expect("the refusal") = code.map(str::to_owned);
+    };
+    refuse(Some("turn_in_flight"));
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert!(matches!(
+        note(),
+        Some(ComposerNote::Problem {
+            problem: Problem::TurnRunning
+        })
+    ));
+    presenter.read_to_end(7);
+    for (code, expected) in [
+        (
+            "forbidden",
+            Problem::Refused {
+                code: plain("forbidden"),
+            },
+        ),
+        (
+            "internal",
+            Problem::Refused {
+                code: plain("internal"),
+            },
+        ),
+    ] {
+        refuse(Some(code));
+        now(presenter.decide(7, true)).expect("answered");
+        assert!(
+            matches!(note(), Some(ComposerNote::Problem { problem }) if problem == expected),
+            "the note for {code}"
+        );
+    }
+    // A code with a character that could reorder what is drawn crosses with a mark for it.
+    refuse(Some("for\u{202e}bidden"));
+    now(presenter.decide(7, true)).expect("answered");
+    assert!(
+        matches!(note(), Some(ComposerNote::Problem { problem: Problem::Refused { code } })
+            if code.iter().any(|run| run.escaped) && code.iter().all(|run| run.text != "\u{202e}")),
+        "a code the host sent was not marked"
+    );
+    refuse(None);
+    let before = replies(&wire, "confirm.reply");
+    now(presenter.decide(7, true)).expect("answered");
+    assert_eq!(
+        replies(&wire, "confirm.reply"),
+        before + 1,
+        "the card's answers did not work again after a refusal"
+    );
+    assert!(now(presenter.send("again".into())).expect("answered"));
+}
+
+/// The answers to the agent's questions are worked out as the reply starts, under the hold that
+/// starts it: where none of the questions has an answer then, nothing starts, and where one has,
+/// what starts carries the draft as it is at that point.
+#[test]
+fn the_answers_are_worked_out_as_the_reply_starts() {
+    let phone = phone();
+    let Presented {
+        presenter,
+        connection: _connection,
+        ..
+    } = presented(&phone, &["ask"]);
+    let make = |view: &bravebot_session_presenter::screens::View<'_>,
+                local: &bravebot_session_presenter::local::Local| {
+        bravebot_session_presenter::screens::answers_to_send(view, local, 7)
+    };
+    assert!(
+        presenter
+            .begin_with(Some(7), true, Some(1), None, make)
+            .is_none()
+    );
+    presenter.choose(7, 0, 0);
+    let answers = presenter.begin_with(Some(7), true, Some(1), None, make);
+    assert_eq!(answers, Some(vec![json!({"chosen": [0]})]));
+    assert!(
+        presenter
+            .begin_with(Some(7), true, Some(1), None, make)
+            .is_none(),
+        "a second reply began while the first was in flight"
+    );
+}
+
+/// An answer begun for a request that is not the card's, as when the card goes between the
+/// platform's check and the start, is not sent and says the question is no longer waiting.
+#[test]
+fn an_answer_begun_for_a_card_that_went_says_so() {
+    let writing = phone();
+    let Presented {
+        presenter,
+        screens,
+        connection: _connection,
+        ..
+    } = presented_with(&writing, &["confirm"], |wire| {
+        *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+    });
+    assert!(!presenter.begin_answer(Some(9), false, None, None));
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::NotWaiting
+        })
+    )));
+}
+
+/// Each answer is checked against the card on screen when the platform asks for it: a yes on a
+/// write that was not read to its end, an answer from the background, the trust question where it
+/// is not on screen, and the answers of the agent's questions from the background are not sent. A
+/// tap for a request that is not the card's says the question is no longer waiting.
+#[test]
+fn each_answer_is_checked_against_the_card_when_the_platform_asks_for_it() {
+    let writing = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented_with(
+        &writing,
+        &["confirm", "run", "fetch", "ask", "trust"],
+        |wire| {
+            *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+        },
+    );
+    now(presenter.decide(7, true)).expect("answered");
+    assert_eq!(
+        replies(&wire, "confirm.reply"),
+        0,
+        "a yes on a card not read to its end"
+    );
+    presenter.set_foreground(false);
+    now(presenter.decide(7, false)).expect("answered");
+    assert_eq!(
+        replies(&wire, "confirm.reply"),
+        0,
+        "a no from the background"
+    );
+    presenter.set_foreground(true);
+    now(presenter.trust(true)).expect("answered");
+    assert!(!wire.methods().iter().any(|method| method == "trust.reply"));
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::NotWaiting
+        })
+    )));
+    now(presenter.decide(9, false)).expect("answered");
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::NotWaiting
+        })
+    )));
+    presenter.read_to_end(7);
+    now(presenter.decide(7, true)).expect("answered");
+    assert_eq!(replies(&wire, "confirm.reply"), 1);
+
+    let asking = phone();
+    let Presented {
+        wire,
+        presenter,
+        connection: _connection,
+        ..
+    } = presented(&asking, &["ask"]);
+    presenter.choose(7, 0, 0);
+    presenter.set_foreground(false);
+    now(presenter.send_answers(7)).expect("answered");
+    assert_eq!(
+        replies(&wire, "ask.reply"),
+        0,
+        "answers from the background"
+    );
+}
+
+/// A send or an answer whose call the platform gives up before it returns ends as one of unknown
+/// outcome, so Send works again. While the client still holds the given-up answer, the card's
+/// answers are pending and a tap on it waits quietly, rather than being refused as not waiting, and
+/// they work again, with the screen told, once the client lets it go.
+#[test]
+fn an_action_given_up_before_it_returns_leaves_its_control_working() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    wire.silent.store(true, Ordering::SeqCst);
+    {
+        let sending = presenter.send("hello".into());
+        assert!(now(sending).is_none(), "the send did not wait");
+    }
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::Failed
+        })
+    )));
+    presenter.choose(7, 0, 0);
+    {
+        let answering = presenter.send_answers(7);
+        assert!(now(answering).is_none(), "the answer did not wait");
+    }
+    // The card's answers are pending while the client still holds the given-up answer.
+    assert!(
+        screens.last().is_some_and(
+            |screen| matches!(&screen.card, Some(card) if card.answers.offered && !card.answers.enabled)
+        ),
+        "the card offered an answer the client would refuse"
+    );
+    let before = replies(&wire, "ask.reply");
+    now(presenter.send_answers(7)).expect("answered");
+    assert_eq!(
+        replies(&wire, "ask.reply"),
+        before,
+        "a second answer the client would refuse was sent"
+    );
+    assert!(
+        !screens.last().is_some_and(|screen| matches!(
+            &screen.composer.note,
+            Some(ComposerNote::Problem {
+                problem: Problem::NotWaiting
+            })
+        )),
+        "a question still on screen was said to be no longer waiting"
+    );
+    wire.silent.store(false, Ordering::SeqCst);
+    // The host now answers the reply it held, so the client lets the given-up answer go and the
+    // next answer to the question is sent.
+    let held = wire
+        .written
+        .lock()
+        .expect("the lines")
+        .iter()
+        .find(|line| line["method"] == "ask.reply")
+        .map(|line| line["id"].clone());
+    let Some(id) = held else {
+        unreachable!("no held reply");
+    };
+    wire.deliver(&[json!({"id": id, "error": {"code": "not_accepted", "message": "no"}})]);
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| matches!(&screen.card, Some(card) if card.answers.enabled)),
+        "the card's answers stayed pending after the client let the answer go"
+    );
+    now(presenter.send_answers(7)).expect("answered");
+    assert_eq!(
+        replies(&wire, "ask.reply"),
+        before + 1,
+        "the answer was not sent once the client let go"
+    );
+    assert!(now(presenter.send("again".into())).expect("answered"));
+}
+
+/// An approval the platform gives up after the view already showed its question resolved reads as
+/// an answer of unknown outcome does, as what the person tapped, and not as one that never came
+/// back.
+#[test]
+fn an_approval_given_up_after_its_question_resolved_reads_as_approved() {
+    let writing = phone();
+    let Presented {
+        wire,
+        presenter,
+        connection: _connection,
+        ..
+    } = presented_with(&writing, &["confirm"], |wire| {
+        *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+    });
+    presenter.read_to_end(7);
+    wire.silent.store(true, Ordering::SeqCst);
+    {
+        let mut approving = pin!(presenter.decide(7, true));
+        assert!(
+            approving
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        // The host took the approval and the view shows the question resolved, before the
+        // platform gives the call up.
+        let row = json!({"id": 1, "turn": 1, "kind": "approval", "event": "confirm.request", "data": waiting_write(), "resolved": true});
+        wire.deliver(&[
+            json!({"event": "session.view.update", "session": "s1", "data": {
+            "sequence": 4, "turn": 1, "target": 1, "status": "running", "rows": [row], "omitted": 0,
+            "pending": null}}),
+        ]);
+    }
+    assert!(presenter.rows().iter().any(|row| matches!(
+        row.body,
+        crate::ScreenRowBody::Approval {
+            state: crate::ApprovalState::Approved,
+            ..
+        }
+    )));
+}
+
+/// The rows the presenter gives a platform that draws again are those of the last screen it was
+/// told, never of one still queued, so a row the queued screen inserts is not drawn twice.
+#[test]
+fn the_rows_drawn_again_are_those_of_the_last_screen_told() {
+    struct Redrawing {
+        presenter: std::sync::OnceLock<Weak<ChatPresenter>>,
+        wire: std::sync::OnceLock<Arc<Wire>>,
+        armed: AtomicBool,
+        seen: Mutex<Vec<(usize, usize)>>,
+    }
+    impl ChatListener for Redrawing {
+        fn on_chat(&self, _screen: ChatScreen, changes: Vec<RowChange>) {
+            let Some(presenter) = self.presenter.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            if self.armed.swap(false, Ordering::SeqCst)
+                && let Some(wire) = self.wire.get()
+            {
+                let row = json!({"id": 2, "turn": 1, "kind": "narration", "event": "narration", "data": {"text": "more"}, "resolved": false});
+                wire.deliver(&[json!({"event": "session.view.update", "session": "s1", "data": {
+                    "sequence": 4, "turn": 1, "target": 1, "status": "waiting", "rows": [row], "omitted": 0,
+                    "pending": {"row": 1, "request": 7, "kind": "ask", "supported": true, "data": asked()}}})]);
+            }
+            self.seen
+                .lock()
+                .expect("the redraws")
+                .push((presenter.rows().len(), changes.len()));
+        }
+    }
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let listener = Arc::new(Redrawing {
+        presenter: std::sync::OnceLock::new(),
+        wire: std::sync::OnceLock::new(),
+        armed: AtomicBool::new(false),
+        seen: Mutex::new(Vec::new()),
+    });
+    let presenter = ChatPresenter::new(
+        phone.link.clone(),
+        session,
+        vec!["ask".into()],
+        None,
+        None,
+        true,
+        listener.clone(),
+    );
+    assert!(listener.presenter.set(Arc::downgrade(&presenter)).is_ok());
+    assert!(listener.wire.set(wire).is_ok());
+    listener.armed.store(true, Ordering::SeqCst);
+    let (done, finished) = std::sync::mpsc::channel();
+    let calling = presenter.clone();
+    std::thread::spawn(move || {
+        calling.set_foreground(true);
+        // The test may have stopped waiting, in which case nobody receives this.
+        done.send(()).ok();
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the redraw did not finish"
+    );
+    let seen = listener.seen.lock().expect("the redraws").clone();
+    assert_eq!(
+        seen,
+        [(1, 0), (2, 1)],
+        "a redraw held a row its screen had not been told"
+    );
+}
+
+/// A cancel names no target of its own, so the client names the turn on screen where the host can
+/// name one and none where it cannot, and one the host stopped says nothing while one that found
+/// the turn ended says nothing was stopped.
+#[test]
+fn a_cancel_goes_as_the_client_names_it_and_says_what_it_did() {
+    let cancels = |wire: &Wire| -> Vec<Value> {
+        wire.written
+            .lock()
+            .expect("the lines")
+            .iter()
+            .filter(|line| line["method"] == "turn.cancel")
+            .cloned()
+            .collect()
+    };
+    let unnamed = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&unnamed, &["confirm", "run", "fetch", "ask"]);
+    now(presenter.cancel()).expect("answered");
+    let sent = cancels(&wire);
+    // The fake host cannot name a turn, so the client names none; a target of the presenter's own
+    // would have had the client refuse the cancel without sending it.
+    assert_eq!(sent.len(), 1, "the cancel was not sent");
+    assert!(sent[0]["params"]["target"].is_null());
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| screen.composer.note.is_none())
+    );
+
+    let named = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented_with(&named, &["confirm", "run", "fetch", "ask"], |wire| {
+        wire.names_targets.store(true, Ordering::SeqCst);
+    });
+    now(presenter.cancel()).expect("answered");
+    assert_eq!(
+        cancels(&wire)[0]["params"]["target"],
+        1,
+        "the client named the turn on screen"
+    );
+    assert!(
+        screens
+            .last()
+            .is_some_and(|screen| screen.composer.note.is_none())
+    );
+    wire.cancelled.store(false, Ordering::SeqCst);
+    now(presenter.cancel()).expect("answered");
+    assert!(screens.last().is_some_and(|screen| matches!(
+        &screen.composer.note,
+        Some(ComposerNote::Problem {
+            problem: Problem::NothingStopped
+        })
+    )));
+}
+
+/// Once the app has left the session, the presenter tells the platform nothing more for a call the
+/// app makes after it left, though the call is still made.
+#[test]
+fn a_presenter_left_tells_nothing_more() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    let told = screens.0.lock().expect("the screens").len();
+    presenter.stop();
+    presenter.set_foreground(false);
+    assert!(now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(screens.0.lock().expect("the screens").len(), told);
+    assert_eq!(replies(&wire, "turn.send"), 1);
+}
+
+/// A listener that holds still inside its first call until it is let go, so a test can queue
+/// screens behind the one being told.
+struct Blocking {
+    told: std::sync::atomic::AtomicUsize,
+    block: AtomicBool,
+    entered: Mutex<std::sync::mpsc::Sender<()>>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl ChatListener for Blocking {
+    fn on_chat(&self, _screen: ChatScreen, _changes: Vec<RowChange>) {
+        self.told.fetch_add(1, Ordering::SeqCst);
+        if self.block.swap(false, Ordering::SeqCst) {
+            self.entered.lock().expect("the sender").send(()).ok();
+            self.go
+                .lock()
+                .expect("the receiver")
+                .recv_timeout(Duration::from_secs(10))
+                .ok();
+        }
+    }
+}
+
+/// A call still in flight when the app leaves the session ends without telling the platform, and a
+/// screen queued behind the one being told when the app leaves is dropped, not told.
+#[test]
+fn a_presenter_left_mid_call_or_mid_telling_tells_nothing_more() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    wire.silent.store(true, Ordering::SeqCst);
+    let mut sending = Box::pin(presenter.send("hello".into()));
+    assert!(
+        sending
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    let told = screens.0.lock().expect("the screens").len();
+    presenter.stop();
+    drop(sending);
+    assert_eq!(
+        screens.0.lock().expect("the screens").len(),
+        told,
+        "the end of a call in flight was told after the app left"
+    );
+
+    let other = self::phone();
+    let (_wire, connection) = served(&other);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let (entered, entering) = std::sync::mpsc::channel();
+    let (release, go) = std::sync::mpsc::channel();
+    let listener = Arc::new(Blocking {
+        told: std::sync::atomic::AtomicUsize::new(0),
+        block: AtomicBool::new(false),
+        entered: Mutex::new(entered),
+        go: Mutex::new(go),
+    });
+    let presenter = ChatPresenter::new(
+        other.link.clone(),
+        session,
+        vec!["ask".into()],
+        None,
+        None,
+        true,
+        listener.clone(),
+    );
+    assert_eq!(listener.told.load(Ordering::SeqCst), 1);
+    listener.block.store(true, Ordering::SeqCst);
+    let telling = presenter.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        telling.set_foreground(false);
+        done.send(()).ok();
+    });
+    assert!(entering.recv_timeout(Duration::from_secs(10)).is_ok());
+    presenter.set_foreground(true);
+    presenter.stop();
+    release.send(()).ok();
+    assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok());
+    assert_eq!(
+        listener.told.load(Ordering::SeqCst),
+        2,
+        "a screen queued behind the one being told was told after the app left"
+    );
+}
+
+/// The session on screen when the drawer is made is listed as its live view says, before any
+/// pick, as each session the drawer opens is.
+#[test]
+fn the_drawer_follows_the_session_on_screen_from_the_start() {
+    let phone = phone();
+    let (_wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection.clone(),
+        Vec::new(),
+        vec!["ask".into()],
+        Some(session),
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    assert!(drawers.last().is_some_and(|screen| screen.rows[0].selected
+        && screen.rows[0].state == SessionState::NeedsYourAnswer
+        && screen.rows[0].answer));
+}
+
+/// A session in the drawer keeps the first prompt seen in its view after the view drops the row
+/// that held it, so a later prompt does not rename it.
+#[test]
+fn a_drawer_row_keeps_the_first_prompt_after_the_view_drops_its_row() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection.clone(),
+        Vec::new(),
+        vec!["ask".into()],
+        Some(session),
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    let prompt = |id: u64, text: &str| {
+        json!({"id": id, "turn": 1, "kind": "prompt", "event": "turn.started",
+            "data": {"kind": "user", "text": text}, "resolved": true})
+    };
+    let update = |sequence: u64, rows: Vec<Value>, omitted: u64| {
+        json!({"event": "session.view.update", "session": "s1", "data": {
+            "sequence": sequence, "turn": 1, "target": 1, "status": "running", "rows": rows,
+            "omitted": omitted, "pending": null}})
+    };
+    let title = || {
+        drawers
+            .last()
+            .and_then(|screen| screen.rows[0].title.clone())
+            .map(|runs| runs.into_iter().map(|run| run.text).collect::<String>())
+    };
+    wire.deliver(&[update(4, vec![prompt(2, "first")], 0)]);
+    assert_eq!(title().as_deref(), Some("first"));
+    wire.deliver(&[update(5, vec![prompt(3, "second")], 2)]);
+    // The list is worked out again where it is asked for again.
+    now(drawer.refresh()).expect("answered");
+    assert_eq!(title().as_deref(), Some("first"));
+}
+
+/// The first prompt is kept from the first view the drawer watches, before the host's list holds
+/// the session, so a later prompt does not become the title once the first row is evicted.
+#[test]
+fn a_prompt_seen_before_the_session_is_listed_is_kept() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let session = now(connection.attach("s1".into()))
+        .expect("answered")
+        .expect("joined");
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection.clone(),
+        Vec::new(),
+        vec!["ask".into()],
+        Some(session),
+        drawers.clone(),
+    );
+    let prompt = |id: u64, text: &str| {
+        json!({"id": id, "turn": 1, "kind": "prompt", "event": "turn.started",
+            "data": {"kind": "user", "text": text}, "resolved": true})
+    };
+    let update = |sequence: u64, rows: Vec<Value>, omitted: u64| {
+        json!({"event": "session.view.update", "session": "s1", "data": {
+            "sequence": sequence, "turn": 1, "target": 1, "status": "running", "rows": rows,
+            "omitted": omitted, "pending": null}})
+    };
+    wire.deliver(&[update(4, vec![prompt(2, "first")], 0)]);
+    wire.deliver(&[update(5, vec![prompt(3, "second")], 2)]);
+    // The list is asked for only now.
+    now(drawer.refresh()).expect("answered");
+    let title = drawers
+        .last()
+        .and_then(|screen| screen.rows[0].title.clone())
+        .map(|runs| runs.into_iter().map(|run| run.text).collect::<String>());
+    assert_eq!(title.as_deref(), Some("first"));
+}
+
+/// A newer pick that owns the join, with an older pick that reached it later waiting behind, gets
+/// the join's answer: the older pick's number does not replace the owner's.
+#[test]
+fn a_newer_pick_that_owns_the_join_keeps_it_over_an_older_waiter() {
+    type Pick = std::pin::Pin<Box<dyn Future<Output = Option<Arc<crate::SessionHandle>>> + Send>>;
+    struct Reentering {
+        drawer: std::sync::OnceLock<Weak<SessionsPresenter>>,
+        armed: AtomicBool,
+        newer: Mutex<Option<Pick>>,
+    }
+    impl SessionsListener for Reentering {
+        fn on_sessions(&self, _screen: SessionsScreen) {
+            let Some(drawer) = self.drawer.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            if self.armed.swap(false, Ordering::SeqCst) {
+                // A newer pick of the session, made while the older one is being told, starts the
+                // join, and is kept going after this call returns.
+                let mut newer: Pick = Box::pin(drawer.pick("s1".into()));
+                assert!(
+                    newer
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+                *self.newer.lock().expect("the pick") = Some(newer);
+            }
+        }
+    }
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let listener = Arc::new(Reentering {
+        drawer: std::sync::OnceLock::new(),
+        armed: AtomicBool::new(false),
+        newer: Mutex::new(None),
+    });
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        listener.clone(),
+    );
+    assert!(listener.drawer.set(Arc::downgrade(&drawer)).is_ok());
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    listener.armed.store(true, Ordering::SeqCst);
+    // The older pick is told to the drawer's listener, which makes the newer pick that owns the
+    // join, and the older pick then waits behind it.
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    *wire.holding.lock().expect("the held method") = None;
+    answer_join(&wire, "s1");
+    let mut newer = listener
+        .newer
+        .lock()
+        .expect("the pick")
+        .take()
+        .expect("the newer pick");
+    let Poll::Ready(opened) = newer.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+        unreachable!("the join was answered");
+    };
+    assert!(
+        opened.is_some_and(|session| session.id() == "s1"),
+        "the newer pick that owned the join lost its answer to an older waiter"
+    );
+}
+
+/// Picks take their numbers before they reach the join they share, so one that arrives later with
+/// an older number does not replace a newer pick's, and the join's answer goes to the newest.
+#[test]
+fn a_pick_that_registers_late_with_an_older_number_does_not_replace_a_newer_one() {
+    struct Reentering {
+        drawer: std::sync::OnceLock<Weak<SessionsPresenter>>,
+        armed: AtomicBool,
+    }
+    impl SessionsListener for Reentering {
+        fn on_sessions(&self, _screen: SessionsScreen) {
+            let Some(drawer) = self.drawer.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            if self.armed.swap(false, Ordering::SeqCst) {
+                // A newer pick of the same session, made while an older one is being told.
+                assert!(now(drawer.pick("s1".into())).expect("answered").is_none());
+            }
+        }
+    }
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let listener = Arc::new(Reentering {
+        drawer: std::sync::OnceLock::new(),
+        armed: AtomicBool::new(false),
+    });
+    let drawer = SessionsPresenter::new(
+        connection,
+        Vec::new(),
+        vec!["ask".into()],
+        None,
+        listener.clone(),
+    );
+    assert!(listener.drawer.set(Arc::downgrade(&drawer)).is_ok());
+    *wire.holding.lock().expect("the held method") = Some("session.attach".into());
+    let mut first = Box::pin(drawer.clone().pick("s1".into()));
+    assert!(poll_once(&mut first).is_pending());
+    listener.armed.store(true, Ordering::SeqCst);
+    // The second pick takes its number, tells the drawer, and the listener makes the third, which
+    // joins the wait first. The second then reaches the wait with the older number.
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    *wire.holding.lock().expect("the held method") = None;
+    answer_join(&wire, "s1");
+    let Poll::Ready(opened) = poll_once(&mut first) else {
+        unreachable!("the join was answered");
+    };
+    assert!(
+        opened.is_some_and(|session| session.id() == "s1"),
+        "the join's answer was dropped for an older pick"
+    );
+}
+
+/// Starting an answer makes the card's check itself, under the hold that starts the reply, so an
+/// answer whose early check passed cannot start after the app left the foreground or while
+/// another is in flight.
+#[test]
+fn starting_an_answer_makes_the_cards_check_itself() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        connection: _connection,
+        ..
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    presenter.set_foreground(false);
+    assert!(!presenter.begin_answer(Some(7), false, Some(1), None));
+    presenter.set_foreground(true);
+    assert!(presenter.begin_answer(Some(7), false, Some(1), None));
+    assert!(
+        !presenter.begin_answer(Some(7), false, Some(1), None),
+        "a second answer began while the first was in flight"
+    );
+    assert_eq!(replies(&wire, "ask.reply"), 0);
 }

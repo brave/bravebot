@@ -111,6 +111,27 @@ uses, as opencode does, and is reached as any other gateway is:
 }
 ```
 
+## A proxy kept under a name of its own
+
+A block naming `@ai-sdk/anthropic` is reached in Anthropic's Messages protocol under any id but
+`amazon-bedrock` and `google-vertex`, not only `anthropic`, with its key in `x-api-key`. Unlike the
+`anthropic` id, such a block needs its own `baseURL`: there is no address compiled in for an id of
+your choosing. `amazon-bedrock` is always a signed Bedrock service and `google-vertex` keeps its own
+protocols, whatever SDK either names; see [Amazon Bedrock](bedrock.md) and
+[Google Vertex AI](google-vertex.md).
+
+```json
+{
+  "provider": {
+    "claude-proxy": {
+      "npm": "@ai-sdk/anthropic",
+      "options": { "baseURL": "https://proxy.example.invalid/v1" },
+      "env": ["PROXY_KEY"]
+    }
+  }
+}
+```
+
 ## What is not supported
 
 - Signing in with a Claude Pro or Max account instead of a key.
@@ -123,7 +144,9 @@ uses, as opencode does, and is reached as any other gateway is:
 
 `bravebot import` offers an opencode `anthropic` entry that names no SDK or names `@ai-sdk/anthropic`,
 an opencode `auth.json` key for the id, and the `ANTHROPIC_API_KEY` in Claude Code's settings file,
-as a block like the first one above. An entry for another id that names `@ai-sdk/anthropic`, an
-`anthropic` entry that names `@ai-sdk/openai-compatible`, a Claude Code `ANTHROPIC_AUTH_TOKEN`, and a
-Claude Code `ANTHROPIC_BASE_URL` with the key that was stated for it are left: add the block by hand
-and name the variable.
+as a block like the first one above. It offers an entry for another id that names
+`@ai-sdk/anthropic` and states a `baseURL`, as a block like the one above with its own name, keeping
+the `npm` field so the entry is read back the same way. An `anthropic` entry that names
+`@ai-sdk/openai-compatible`, a Claude Code `ANTHROPIC_AUTH_TOKEN`, and a Claude Code
+`ANTHROPIC_BASE_URL` with the key that was stated for it are left: add the block by hand and name the
+variable.

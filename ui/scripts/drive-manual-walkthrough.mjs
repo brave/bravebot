@@ -50,7 +50,7 @@ function writeFixtureSettings(model) {
 }
 writeFixtureSettings('local/test')
 // The usage ping off, so its notice does not take the composer height the narrow approval steps are measured at.
-const env = Object.assign(inheritedEnv(), { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), NO_PROXY: '127.0.0.1,localhost', BRAVEBOT_USAGE_PING: '0' })
+const env = Object.assign(inheritedEnv(), { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), NO_PROXY: '127.0.0.1,localhost', BRAVEBOT_USAGE_PING: '0', BRAVEBOT_DEFAULT_MODEL: 'claude-3-haiku' })
 async function until(predicate, label) {
   const deadline = Date.now() + 20000
   while (!await predicate()) { assert(Date.now() < deadline, `${label} timed out; fixture errors: ${failures}`); await delay(50) }
@@ -198,7 +198,7 @@ try {
   console.log('PASS: real diagnostics, override selection/validation/clearing, stacked sections and focus')
 
   // Simulate a gateway settings file without a model selection: it retains the Brave default.
-  writeFixtureSettings('automatic-bravebot')
+  writeFixtureSettings(undefined)
   await app.evaluate((_, path) => { globalThis.walkthroughPicker.path = path }, project)
   await page.getByRole('button', { name: 'Open project', exact: true }).click()
   await page.getByRole('button', { name: "Don't trust", exact: true }).click()
