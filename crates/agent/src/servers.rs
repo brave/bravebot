@@ -9858,18 +9858,20 @@ done
     /// answers `initialize` at once and never answers `tools/list` is left out at the startup
     /// bound, with the request named.
     ///
-    /// A wrong implementation switches to the call bound, 120 seconds here, after `initialize`.
-    /// The handshake is then given up on at three times the startup bound and five seconds, 14
-    /// seconds for the 3 seconds given here, and the note says only that the handshake was too
-    /// slow. The startup bound leaves `initialize` a wide margin under load, and the elapsed
-    /// ceiling of 10 seconds is between the 3 seconds `tools/list` is held to and the 14 seconds
-    /// of that give-up.
+    /// A wrong implementation switches to the call bound, 120 seconds here, after `initialize`,
+    /// and keeps the server when `tools/list` answers at 30 seconds, or gives up on the handshake
+    /// as a whole at three times the startup bound and five seconds, 35 seconds for the 10 given
+    /// here, with a note that says only that the handshake was too slow. `initialize` is held to
+    /// the same startup bound, and on a loaded machine starting the sandboxed shell and answering
+    /// takes seconds, so the bound leaves it a wide margin. The elapsed ceiling of 25 seconds is
+    /// above the 10 seconds `tools/list` is held to, with 15 seconds of delay to spare, and below
+    /// the 30 seconds at which a wrong implementation reads its answer.
     #[cfg(unix)]
     #[test]
     fn a_server_not_answering_tools_list_within_its_startup_bound_is_left_out_at_that_bound() {
         let root = scratch("cli-servers-startup-bound-tools-list");
         let mut notes = Vec::new();
-        let timeouts = Timeouts::new(Some(3), None).expect("timeouts");
+        let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
         let started = std::time::Instant::now();
         let Some(reached) =
@@ -9880,7 +9882,7 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(25),
             "tools/list was waited on past the startup bound: {:?}",
             started.elapsed()
         );
@@ -9892,7 +9894,7 @@ done
             panic!("notes were {notes:?}");
         };
         assert!(
-            note.contains("weather") && note.contains("tools/list timed out after 3 seconds"),
+            note.contains("weather") && note.contains("tools/list timed out after 10 seconds"),
             "{note}"
         );
     }
@@ -9901,15 +9903,18 @@ done
     /// answers `initialize` and `tools/list` and never answers `prompts/list` is left out at the
     /// startup bound, with the request named.
     ///
-    /// A wrong implementation switches to the call bound once the tools are listed. The startup
-    /// bound is 3 seconds, which leaves `initialize` a wide margin under load, and the elapsed
-    /// ceiling of 10 seconds is below the 14 seconds at which the handshake is given up on.
+    /// A wrong implementation switches to the call bound once the tools are listed, so a server
+    /// that never answers `prompts/list` is kept until it answers at 30 seconds, or the handshake
+    /// is given up on at 35. The startup bound is 10 seconds, which leaves `initialize` and
+    /// `tools/list` a wide margin under load, and the elapsed ceiling of 25 seconds is above the
+    /// 10 seconds `prompts/list` is held to, with 15 seconds of delay to spare, and below the 30
+    /// seconds at which a wrong implementation reads its answer.
     #[cfg(unix)]
     #[test]
     fn a_server_not_answering_prompts_list_within_its_startup_bound_is_left_out_at_that_bound() {
         let root = scratch("cli-servers-startup-bound-prompts-list");
         let mut notes = Vec::new();
-        let timeouts = Timeouts::new(Some(3), None).expect("timeouts");
+        let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
         let started = std::time::Instant::now();
         let Some(reached) =
@@ -9920,7 +9925,7 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(25),
             "prompts/list was waited on past the startup bound: {:?}",
             started.elapsed()
         );
@@ -9932,7 +9937,7 @@ done
             panic!("notes were {notes:?}");
         };
         assert!(
-            note.contains("weather") && note.contains("prompts/list timed out after 3 seconds"),
+            note.contains("weather") && note.contains("prompts/list timed out after 10 seconds"),
             "{note}"
         );
     }
