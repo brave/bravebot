@@ -354,7 +354,7 @@ face from. A bot the terminal makes takes its slug as the seed, so both programs
 `verified-by: bravebot_agent::bots::operations::a_lock_a_stopped_program_left_behind_is_not_held`
 `verified-by: bravebot_agent::bots::operations::a_lock_held_past_the_wait_refuses_every_write_naming_the_lock_and_writes_nothing`
 `verified-by: bravebot_agent::bots::operations::a_lock_held_past_the_wait_leaves_a_definition_as_it_was_for_an_edit_and_a_model_change`
-`verified-by: bravebot_agent::bots::operations::a_data_folder_that_cannot_be_text_refuses_an_edit_a_model_change_and_an_ensure_before_any_row_is_dropped`
+`verified-by: bravebot_agent::bots::operations::a_data_folder_that_is_not_text_refuses_every_operation_before_a_row_is_dropped`
 `verified-by: bravebot_agent::bots::operations::an_edit_makes_a_home_that_was_removed_by_hand`
 `verified-by: bravebot_agent::bots::operations::setting_the_model_does_not_make_a_home_that_is_missing`
 `verified-by: bravebot_agent::bots::operations::an_archive_and_a_restore_do_not_make_a_home_that_is_missing`
