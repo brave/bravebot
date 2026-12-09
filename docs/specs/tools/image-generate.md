@@ -93,6 +93,7 @@ and before any request is sent.
 `verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_unconfigured_and_non_api_key_models`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_retrieving_image_model_before_prompting_or_sending`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_provider_variable_that_is_not_text_and_omits_an_unset_one`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_keeps_a_credential_variable_that_holds_the_replacement_character`
 
 <a id="IMAGEGEN-6"></a>
 ### IMAGEGEN-6: reach check and per-call approval showing model, host, and destination path

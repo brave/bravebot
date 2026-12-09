@@ -2352,6 +2352,58 @@ mod tests {
         );
     }
 
+    /// PATH-003: a credential variable that holds the replacement character as valid text keeps it
+    /// in the authorization header the resolver builds, and the same bytes that are not text are
+    /// refused. An implementation that rewrites the replacement character, or that refuses valid
+    /// text because it looks like the lossy rendering of bytes, fails here.
+    #[cfg(unix)]
+    #[test]
+    fn image_generate_keeps_a_credential_variable_that_holds_the_replacement_character() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let raw = serde_json::json!({
+            "imageModel": "openai/gpt-image-1",
+            "provider": {
+                "openai": {
+                    "env": ["GW_KEY"],
+                    "options": { "baseURL": "http://127.0.0.1:9/v1" },
+                    "models": { "gpt-image-1": {} }
+                }
+            }
+        })
+        .to_string();
+        let mut config = config_with_openai_stub("http://127.0.0.1:9/v1", None);
+        config.providers = Settings::parse(&raw).providers().to_vec();
+
+        let valid = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
+            if name == "GW_KEY" {
+                Ok("f\u{fffd}o".to_string())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        })
+        .ok()
+        .expect("a credential that is valid text is not refused as one that is not text");
+        assert_eq!(
+            valid.auth_header,
+            Some(("authorization", "Bearer f\u{fffd}o".to_string())),
+            "the replacement character in the variable's text was not carried as it is"
+        );
+
+        let invalid = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
+            if name == "GW_KEY" {
+                Err(std::env::VarError::NotUnicode(
+                    std::ffi::OsString::from_vec(vec![0x66, 0xff, 0x6f]),
+                ))
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        });
+        assert!(
+            invalid.is_err(),
+            "a credential that is not text was treated as the lookalike text"
+        );
+    }
+
     #[test]
     fn image_generate_local_write_failure_still_records_trail_and_usage() {
         let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nOK");
