@@ -1636,6 +1636,12 @@ fn a_suggestions_cost_is_charged_to_the_session() {
                 written_tokens: 0,
                 stated: true,
             },
+            // One request that read 60 of 90 prompt tokens: a miss with no local cause.
+            cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                cause_not_determined: 1,
+                cause_not_determined_uncached: 30,
+                ..Default::default()
+            },
         },
         "a suggestion's request was charged without how it divided"
     );

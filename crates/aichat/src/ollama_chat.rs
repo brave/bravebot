@@ -132,6 +132,11 @@ impl<'a> OllamaChatClient<'a> {
         self.call.completed_usage()
     }
 
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> crate::protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
+    }
+
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
     pub fn last_request_tokens(&self) -> Option<u64> {
         self.call.last_request_tokens()

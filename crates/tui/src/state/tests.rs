@@ -8613,6 +8613,39 @@ fn a_session_that_has_spent_nothing_says_so() {
     );
 }
 
+/// SESSION-27: a session with cache misses gets one more line with the unexplained share, and a
+/// session without any gets none. A stated zero and a partial miss are two misses and one has no
+/// local cause. Drawing the line for a session with no misses would put a share of nothing on
+/// screen, and leaving it out for one with misses would hide how many of them have no cause the
+/// program can name.
+#[test]
+fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
+    use bravebot_aichat::protocol::{Cached, Usage};
+    let miss = |read| Usage {
+        prompt_tokens: 1000,
+        completion_tokens: 0,
+        cached: Cached {
+            read_tokens: read,
+            written_tokens: 0,
+            stated: true,
+        },
+    };
+    let mut s = session();
+    s.restore_spend(2_000, std::collections::BTreeMap::from([(1, 2_000)]));
+    let lines = spending(&mut s);
+    assert!(
+        !lines.iter().any(|line| line.contains("Cache misses")),
+        "a session with no misses drew the line: {lines:?}"
+    );
+
+    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(0)));
+    s.charged_split(bravebot_session::sessions::Split::of_usage(miss(400)));
+    let lines = spending(&mut s);
+    let line = row(&lines, "Cache misses");
+    assert!(line.contains("1 of 2"), "{lines:?}");
+    assert!(line.contains("50.0%"), "{lines:?}");
+}
+
 #[test]
 fn a_session_starts_with_no_model_chosen() {
     assert_eq!(session().model(), None);
@@ -11995,6 +12028,12 @@ mod replay {
                     written_tokens: 30,
                     stated: true,
                 },
+                // One request that read 120 of 200 prompt tokens: a miss with no local cause.
+                cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                    cause_not_determined: 1,
+                    cause_not_determined_uncached: 80,
+                    ..Default::default()
+                },
             }
         );
     }
@@ -12057,6 +12096,12 @@ mod replay {
                     read_tokens: 120,
                     written_tokens: 30,
                     stated: true,
+                },
+                // One request that read 120 of 200 prompt tokens: a miss with no local cause.
+                cache_misses: bravebot_aichat::protocol::CacheMissCounts {
+                    cause_not_determined: 1,
+                    cause_not_determined_uncached: 80,
+                    ..Default::default()
                 },
             }
         );
@@ -12129,6 +12174,7 @@ mod replay {
                 written_tokens: 40,
                 stated: true,
             },
+            cache_misses: Default::default(),
         });
 
         s.type_char('a');
@@ -12152,6 +12198,7 @@ mod replay {
                     written_tokens: 45,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             }
         );
     }

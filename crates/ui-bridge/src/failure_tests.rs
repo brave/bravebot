@@ -130,6 +130,7 @@ fn a_failure_of_the_account_is_sent_as_its_own_name_beside_its_category() {
     let counted = failed_with(BackendError::Attempted {
         attempts: 2,
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,
@@ -317,6 +318,7 @@ fn a_transport_failure_is_stored_with_the_terminals_line_naming_its_cause() {
         TurnError::from(BackendError::Attempted {
             attempts: 2,
             usage: None,
+            cache_misses: Default::default(),
             context_tokens: None,
             conceded: Default::default(),
             backend: None,
@@ -394,6 +396,7 @@ fn the_window_is_sent_the_agents_line_for_a_transport_failure() {
         failed_with(BackendError::Attempted {
             attempts: 3,
             usage: None,
+            cache_misses: Default::default(),
             context_tokens: None,
             conceded: Default::default(),
             backend: None,
@@ -486,6 +489,7 @@ fn the_window_is_sent_the_agents_line_for_a_reply_that_went_quiet_past_the_gap()
         failed_with(BackendError::Attempted {
             attempts: 3,
             usage: None,
+            cache_misses: Default::default(),
             context_tokens: None,
             conceded: Default::default(),
             backend: None,
@@ -680,6 +684,7 @@ fn a_refused_failure_names_its_backend_model_and_the_fields_it_gave_up() {
     let refused = failed_with(BackendError::Attempted {
         attempts: 3,
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: given,
         backend: Some(BackendKind::Bedrock),
@@ -730,6 +735,7 @@ fn a_refused_failures_model_is_spelled_and_pictured() {
         &TurnError::from(BackendError::Attempted {
             attempts: 1,
             usage: None,
+            cache_misses: Default::default(),
             context_tokens: None,
             conceded: Conceded::default(),
             backend: Some(BackendKind::Bedrock),
