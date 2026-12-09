@@ -31908,3 +31908,41 @@ fn a_one_shot_run_sends_one_usage_ping_a_day_and_a_scheduled_firing_sends_none()
     assert!(seen[0].contains("&surface=cli&"), "{seen:?}");
     assert!(seen[0].contains("&backend=openrouter&"), "{seen:?}");
 }
+
+/// CLI-10. A run that chose no model asks for the default, and a reply from another model is
+/// said on stderr beside the reply, which stays alone on stdout, and does not fail the run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
+    let gateway = a_gateway("[]", |_| a_reply_from("qwen-14b", "the reply"));
+    let scratch = Scratch::new("cli-running-default-substituted");
+    let endpoint = format!("http://127.0.0.1:{}", gateway.port);
+
+    let output = bravebot(
+        &scratch.path,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", &endpoint),
+            ("BRAVEBOT_DEFAULT_MODEL", "claude-3-haiku"),
+        ],
+        &["-p", "say something"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout.trim(), "the reply", "{stderr}");
+    assert!(
+        stderr.contains("claude-3-haiku") && stderr.contains("qwen-14b"),
+        "the substitution of the default was not reported: {stderr}"
+    );
+    let sent: Vec<serde_json::Value> = requests(&gateway)
+        .iter()
+        .map(|body| serde_json::from_str(body).expect("a JSON request"))
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|request| request["model"] == "claude-3-haiku"),
+        "the default was not what the run asked for: {sent:?}"
+    );
+}

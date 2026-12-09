@@ -2804,6 +2804,18 @@ fn a_model_answered_by_a_different_one_is_reported_as_substituted() {
     assert_eq!(session.substituted_model(), Some("claude-opus"));
 }
 
+/// The default is a model like any other: answered by a different one, it is reported.
+#[test]
+fn the_default_answered_by_a_different_model_is_reported_as_substituted() {
+    let mut session = Session::new("none");
+    session.choose_model(bravebot_config::DEFAULT_MODEL.to_string(), &a_config());
+    session.served(bravebot_config::DEFAULT_MODEL, "qwen-14b", false, true);
+    assert_eq!(
+        session.substituted_model(),
+        Some(bravebot_config::DEFAULT_MODEL)
+    );
+}
+
 /// A request may name a handle standing for a model rather than a model, and then the reply names
 /// something different every single time. Reported, that is a warning on every turn about nothing
 /// being wrong, which is how a real substitution stops being noticeable.
@@ -2819,23 +2831,6 @@ fn a_request_whose_name_was_never_comparable_reports_no_substitution() {
         "claude-sonnet-5",
         false,
         false,
-    );
-    assert_eq!(session.substituted_model(), None);
-}
-
-/// The automatic entry asks the server to choose per request, so a concrete name coming back is
-/// that entry working. Called a substitution, it puts a warning about nothing on every session
-/// that picked it from the picker, and says the opposite of what the panel says about the same
-/// turn.
-#[test]
-fn picking_automatic_and_being_answered_by_a_model_is_not_a_substitution() {
-    let mut session = Session::new("none");
-    session.choose_model(bravebot_config::DEFAULT_MODEL.to_string(), &a_config());
-    session.served(
-        bravebot_config::DEFAULT_MODEL,
-        "claude-3-haiku",
-        false,
-        true,
     );
     assert_eq!(session.substituted_model(), None);
 }
