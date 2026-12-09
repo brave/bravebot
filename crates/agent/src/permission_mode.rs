@@ -2041,6 +2041,32 @@ mod tests {
         );
     }
 
+    /// A write that needs the person themselves (`IMAGEGEN-6`) is answered by the mode alone under
+    /// Plan and Bypass, and the confirmer the wrapper holds is never put the question. Reached
+    /// directly on `Confining`, the confirmer a turn uses when nothing is lent, since the lent
+    /// path answers from its own copy of the policy without calling this method. Rejects: the
+    /// `Some` arm asking the held confirmer, which would turn a Plan refusal into whatever the
+    /// held confirmer says and put a Bypass approval to a person.
+    #[test]
+    fn plan_and_bypass_answer_a_personal_write_unasked_and_name_the_mode() {
+        for (mode, answer, named) in [
+            (PermissionMode::Plan, WriteDecision::reject(), "plan"),
+            (PermissionMode::Bypass, WriteDecision::approve(), "bypass"),
+        ] {
+            let mut inner = ApprovesAndCounts::default();
+            let mut confining = Confining::new(&mut inner, mode, false);
+            assert_eq!(
+                confining.confirm_personal_write_noting_the_mode(&a_write()),
+                (answer, Some(crate::confirm::WhoAnswered::Mode(named))),
+                "{named}"
+            );
+            assert_eq!(
+                inner.writes, 0,
+                "{named} put the personal write to the confirmer it holds"
+            );
+        }
+    }
+
     /// Plan mode refuses rather than asks, so a write does not happen even where the wrapped
     /// confirmer would have approved one. Asking is what `Ask` is for.
     #[test]

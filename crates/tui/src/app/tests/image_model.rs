@@ -333,6 +333,52 @@ fn image_model_named_and_off_typed_mid_turn_answer_under_the_turn() {
     assert!(session.queued.is_empty(), "the line waited for the turn");
 }
 
+/// The bare `/image-model` and `/image-model session` typed during a turn open the image picker in
+/// the scope each names, under the turn, which keeps running. Rejects: leaving
+/// `Action::ChooseImageModel` out of the commands answered during a turn, which falls to the
+/// catch-all that queues the line or hands it to the running turn.
+#[test]
+fn the_bare_image_model_command_typed_mid_turn_opens_the_picker_under_the_turn() {
+    use crate::picking::Picking;
+    for (line, scope) in [
+        ("/image-model", crate::model_prompt::Scope::EverySession),
+        (
+            "/image-model session",
+            crate::model_prompt::Scope::ThisSession,
+        ),
+    ] {
+        let mut config = test_config();
+        config.image_model = None;
+        let mut session = a_turn_running_on("first");
+        assert!(
+            session.picking().is_none(),
+            "{line}: a picker was already open"
+        );
+
+        beside_holding(&mut config, |beside| {
+            typed_during_a_turn(&mut session, line, key(KeyCode::Enter), beside)
+        });
+
+        assert!(
+            matches!(
+                session.picking(),
+                Some(Picking::ImageModel(picker)) if picker.scope() == scope
+            ),
+            "{line}: the image picker was not opened under the turn in {scope:?}"
+        );
+        assert!(session.a_turn_is_running(), "{line}: the turn was stopped");
+        assert!(
+            session.queued.is_empty(),
+            "{line}: the line waited for the turn"
+        );
+        assert_eq!(
+            session.interjections().take(),
+            None,
+            "{line}: the running turn was handed the command"
+        );
+    }
+}
+
 /// A `--settings` file that names another image model outranks the home file a pick is saved in.
 /// The pick is saved there and applies to the session, the inherited default stays what the named
 /// file says so sessions opened from this process and a restart read the same model, and the
