@@ -19,7 +19,7 @@ use crate::processor::Chat;
 use crate::report::{IgnoreReports, Reporter};
 use crate::scratch::SessionScratch;
 use crate::servers::EffectivePolicy;
-use bravebot_aichat::protocol::{Tool, Usage};
+use bravebot_aichat::protocol::{CacheMissCounts, Tool, Usage};
 use bravebot_config::mcp::{
     self as records, Approvals, ChoiceArguments, Declaration, Declarations, Digest, Problem,
     Standing,
@@ -467,14 +467,56 @@ pub enum Offering {
     Declined,
 }
 
+/// What the checks of the servers' lists cost a turn: their usage summed, and the cache-miss counts
+/// taken for each check as it completed (SESSION-41). Kept together so the sum is only ever added
+/// with the counts its requests took and never classified as one request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CheckCost {
+    pub usage: Usage,
+    pub cache_misses: CacheMissCounts,
+}
+
 /// What settling cost, which a turn reports with what it spent, and what it said.
 ///
 /// The notices are said to the reporter as they happen and handed back as well, since an
 /// interface that draws a turn once it ends reads them off the outcome.
 #[derive(Debug, Clone, Default)]
 pub struct Settled {
+    /// What the checks cost, summed. Not one request's figures: the cache figures of a stated zero
+    /// and a full hit sum to a partial read, so the sum is never classified.
     pub usage: Usage,
+    /// The cache-miss counts taken for each check as it completed, carried beside the sum so what
+    /// the turn records is each request's own.
+    pub cache_misses: CacheMissCounts,
     pub notices: Vec<String>,
+}
+
+impl Settled {
+    /// The cost of the checks, usage and counts together.
+    pub fn cost(&self) -> CheckCost {
+        CheckCost {
+            usage: self.usage,
+            cache_misses: self.cache_misses,
+        }
+    }
+    /// Add one check's usage to the sum, and record it as the one request it is.
+    ///
+    /// A usage with nothing in it is a check that made no request, such as one that was not made,
+    /// and is added without being recorded. A check that stated no figures has no cache figures
+    /// either, and is recorded as unstated.
+    fn add_check(&mut self, usage: Usage, completed: bool) {
+        self.usage.add(usage);
+        if completed {
+            self.cache_misses.record(&usage);
+        }
+    }
+
+    /// Add what the completed attempts of a check the person stopped cost, with the counts taken
+    /// for each of those attempts. The usage is their sum, so it is added and never classified.
+    fn add_stopped(&mut self, stopped: &crate::vet::Stopped) {
+        self.usage.add(stopped.usage);
+        self.cache_misses.add(stopped.cache_misses);
+    }
 }
 
 /// A reporter that keeps what it is told to say, for [`Settled::notices`].
@@ -895,10 +937,10 @@ impl Session {
                             .join()
                             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                         policy.rejoin(record);
-                        settled.usage.add(match checked {
-                            Ok(checked) => checked.usage,
-                            Err(stopped) => stopped.usage,
-                        });
+                        match checked {
+                            Ok(checked) => settled.add_check(checked.usage, checked.completed),
+                            Err(stopped) => settled.add_stopped(&stopped),
+                        }
                     }
                     *held(&server.state) = State::Unasked(listing);
                     continue;
@@ -908,6 +950,7 @@ impl Session {
                         Verdict::Inconclusive("the check was not made"),
                         None,
                         Usage::default(),
+                        false,
                     ),
                     (Some(spec), handle) => {
                         let checked = match handle {
@@ -934,7 +977,7 @@ impl Session {
                         let checked = match checked {
                             Ok(checked) => checked,
                             Err(stopped) => {
-                                settled.usage.add(stopped.usage);
+                                settled.add_stopped(&stopped);
                                 *held(&server.state) = State::Unasked(listing);
                                 continue;
                             }
@@ -944,17 +987,25 @@ impl Session {
                                 policy.authorise_display_release("what a check said about content");
                             reason.declassify(&proof)
                         });
-                        (checked.verdict, reason, checked.usage)
+                        (checked.verdict, reason, checked.usage, checked.completed)
                     }
                 };
+                let (verdict, reason, check_usage, completed) = checked;
                 let mut said = Said {
                     reporter: &mut *reporter,
                     notices: &mut settled.notices,
                 };
                 let (now, usage) = self.settle_one(
-                    policy, chat, confirmer, &mut said, mode, server, listing, checked,
+                    policy,
+                    chat,
+                    confirmer,
+                    &mut said,
+                    mode,
+                    server,
+                    listing,
+                    (verdict, reason, check_usage),
                 );
-                settled.usage.add(usage);
+                settled.add_check(usage, completed);
                 *held(&server.state) = now;
             }
         });
@@ -1496,6 +1547,62 @@ fn shadows_a_choice(tool: &Drawn, argument: &str) -> bool {
     tool.arguments.iter().any(|own| own.name == key)
 }
 
+/// Whether the server lists the tool `tool` with an argument named `argument`.
+fn declares(tool: &Drawn, argument: &str) -> bool {
+    tool.arguments.iter().any(|own| own.name == argument)
+}
+
+/// A tool whose choice argument the browser's `brave-input` server declared as `element_number`
+/// before the processor's own pick was split into an argument of its own, `chosen_number`
+/// (BROWSER-29, ROUTE-10). `element_number` stays the argument for a number the person gave.
+const LEGACY_CHOICE_ARGUMENTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "brave-input",
+        "click_element",
+        "element_number",
+        "chosen_number",
+    ),
+    (
+        "brave-input",
+        "type_text",
+        "element_number",
+        "chosen_number",
+    ),
+    (
+        "brave-input",
+        "select_option",
+        "element_number",
+        "chosen_number",
+    ),
+];
+
+/// The argument [`LEGACY_CHOICE_ARGUMENTS`] reads `declared` of `tool` of `alias` as also naming a
+/// choice for, where `declared` already names the argument an earlier version of that server used
+/// for the same thing.
+///
+/// A declaration naming `element_number` was approved before the split, for a server that then had
+/// no `chosen_number` to name. Reading it as naming `chosen_number` too keeps a call filled from
+/// the choice that approval was for: nothing about what was approved changes; only which argument
+/// name the server's own choice is read under does, so the person is not asked to declare the
+/// server again over a rename (SERVERS-22's digest is unaffected, since this reads `declared`
+/// rather than writing it).
+///
+/// The caller still requires the live schema to list the new name before using what this returns:
+/// a server not yet upgraded to `chosen_number` has nowhere for the reference this would offer to
+/// resolve to, and keeps naming only the one its declaration gives.
+fn legacy_choosable(
+    alias: &str,
+    tool: &str,
+    declared: Option<&BTreeSet<String>>,
+) -> Option<&'static str> {
+    LEGACY_CHOICE_ARGUMENTS
+        .iter()
+        .find(|(a, t, old, _)| {
+            *a == alias && *t == tool && declared.is_some_and(|set| set.contains(*old))
+        })
+        .map(|(.., new)| *new)
+}
+
 /// The arguments of `tool` that are offered as a choice, from the `declared` ones: those the
 /// server's list does not already give an argument `<argument>_ref` for.
 fn choosable<'a>(declared: Option<&'a BTreeSet<String>>, tool: &Drawn) -> Vec<&'a String> {
@@ -1953,10 +2060,7 @@ impl Offer {
                 // An argument the declaration says takes a choice is offered a second way to be
                 // given, beside the first, and neither is required: the planner gives one of the
                 // two (MCP-14). Not where the server lists an argument of that second name itself.
-                let choosing = choosable(
-                    self.choice_arguments(&tool.alias, &tool.drawn.name),
-                    &tool.drawn,
-                );
+                let choosing = self.choosable(&tool.alias, &tool.drawn.name);
                 for argument in &choosing {
                     properties.insert(
                         choice_key(argument),
@@ -1990,7 +2094,7 @@ impl Offer {
                     .arguments
                     .iter()
                     .filter(|argument| argument.required)
-                    .filter(|argument| !choosing.contains(&&argument.name))
+                    .filter(|argument| !choosing.contains(&argument.name.as_str()))
                     .map(|argument| argument.name.as_str())
                     .collect();
                 Tool::function(
@@ -2125,8 +2229,10 @@ impl Offer {
 
     /// The arguments of the tool `tool` of the server `alias` that are offered as a choice: those
     /// its declaration names, less those the server lists an argument `<argument>_ref` for itself
-    /// (SERVERS-22). That argument is the server's, and a call that gives it is sent as written.
-    fn choosable(&self, alias: &str, tool: &str) -> Vec<&String> {
+    /// (SERVERS-22), plus the one [`legacy_choosable`] reads a declaration naming an earlier
+    /// version's argument as also naming now, where the live schema already lists that argument
+    /// too. That argument is the server's, and a call that gives it is sent as written.
+    fn choosable(&self, alias: &str, tool: &str) -> Vec<&str> {
         let Some(offered) = self
             .tools
             .iter()
@@ -2134,7 +2240,19 @@ impl Offer {
         else {
             return Vec::new();
         };
-        choosable(self.choice_arguments(alias, tool), &offered.drawn)
+        let declared = self.choice_arguments(alias, tool);
+        let mut names: Vec<&str> = choosable(declared, &offered.drawn)
+            .into_iter()
+            .map(String::as_str)
+            .collect();
+        if let Some(upgraded) = legacy_choosable(alias, tool, declared)
+            && !names.contains(&upgraded)
+            && declares(&offered.drawn, upgraded)
+            && !shadows_a_choice(&offered.drawn, upgraded)
+        {
+            names.push(upgraded);
+        }
+        names
     }
 
     /// The tool offered under this wire name, as its alias and its word.
@@ -2296,7 +2414,7 @@ fn fill_from_a_choice<'a, S: Sink>(
     pairs: &Map<String, Value>,
     slots: Option<&'a mut SlotStore>,
 ) -> Result<Option<Filling<'a>>, String> {
-    let named: Vec<&String> = offer
+    let named: Vec<&str> = offer
         .choosable(alias, tool)
         .into_iter()
         .filter(|argument| pairs.contains_key(&choice_key(argument)))
@@ -2317,7 +2435,7 @@ fn fill_from_a_choice<'a, S: Sink>(
             "refused: {alias}:{tool} names a choice in {key}, and a plan holds no choice"
         ));
     };
-    if pairs.contains_key(argument.as_str()) {
+    if pairs.contains_key(argument) {
         return Err(format!(
             "error: {alias}:{tool} was given both {argument} and {key}: give one of the two"
         ));
@@ -2699,6 +2817,78 @@ fn reply_failure(name: &str, error: &McpError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SESSION-41: the checks of two servers' lists are counted one request each. A stated zero
+    /// and a full hit sum to a read of 1000 of 2000, which classified as one request is a miss
+    /// with no local cause that never happened. A check that was not made adds nothing, and one
+    /// that completed with no figure is unstated.
+    ///
+    /// The faults this rejects: classifying the sum, so the answer holds one cause-not-determined
+    /// miss; and recording a check that was not made.
+    #[test]
+    fn each_check_of_a_servers_list_is_counted_as_its_own_request() {
+        let check = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut settled = Settled::default();
+        settled.add_check(check(0), true);
+        settled.add_check(check(1000), true);
+        settled.add_check(Usage::default(), false);
+        settled.add_check(Usage::default(), true);
+
+        assert_eq!(settled.usage.prompt_tokens, 2000);
+        assert_eq!(settled.usage.cached.read_tokens, 1000);
+        assert_eq!(settled.cache_misses.stated_zero, 1);
+        assert_eq!(
+            settled.cache_misses.cause_not_determined, 0,
+            "the sum was classified as one request"
+        );
+        assert_eq!(settled.cache_misses.unstated, 1);
+        assert_eq!(settled.cost().cache_misses, settled.cache_misses);
+    }
+
+    /// SESSION-41: a check the person stopped after its request completed keeps that request's
+    /// own category, and the sum of its usage with another check's is not classified. A stated zero
+    /// stopped, then a full hit, count one stated-zero miss and no cause-not-determined miss.
+    ///
+    /// The faults this rejects: dropping a stopped check's counts, and classifying the sum.
+    #[test]
+    fn a_stopped_check_adds_the_counts_of_its_completed_requests_and_does_not_classify_the_sum() {
+        let request = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut counts = bravebot_aichat::protocol::CacheMissCounts::default();
+        counts.record(&request(0));
+        let mut summed = request(0);
+        summed.add(request(1000));
+        let mut counted_twice = counts;
+        counted_twice.record(&request(1000));
+        let stopped = crate::vet::Stopped {
+            attempts: Some(2),
+            usage: summed,
+            cache_misses: counted_twice,
+        };
+        let mut settled = Settled::default();
+        settled.add_stopped(&stopped);
+        assert_eq!(settled.usage.prompt_tokens, 2000);
+        assert_eq!(settled.cache_misses.stated_zero, 1);
+        assert_eq!(
+            settled.cache_misses.cause_not_determined, 0,
+            "the stopped check's sum was classified as one request"
+        );
+    }
 
     /// SERVERS-8: the values an argument takes are the server's strings, so they are kept one to a
     /// value apart from the client's own text for the argument, are not cut or joined, and are the

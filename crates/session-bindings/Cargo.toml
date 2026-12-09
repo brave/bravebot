@@ -16,6 +16,8 @@ workspace = true
 
 [dependencies]
 bravebot-session-client = { path = "../session-client" }
+# What each screen shows, worked out from the view and the app's own state.
+bravebot-session-presenter = { path = "../session-presenter" }
 # A question's answers arrive as JSON, which the core reads.
 serde_json = { workspace = true }
 # The runtime half of UniFFI, without the generator: `macro-scaffolding` only, so neither

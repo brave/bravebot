@@ -84,9 +84,10 @@ neither half runs.
    [every call is asked about](../mcp-servers.md#servers-that-ask-every-call) and no answer is
    remembered. The last seven also have `--tool-timeout 120`, which lets a call take two minutes
    while you answer in a window or a picker of the browser. The `input` line also has
-   `--choice click_element:element_number`, `--choice type_text:element_number` and
-   `--choice select_option:element_number`, which name the argument that takes an element's number
-   as one that [takes a choice](../mcp-servers.md#arguments-that-take-a-choice). A session that is already running keeps
+   `--choice click_element:chosen_number`, `--choice type_text:chosen_number` and
+   `--choice select_option:chosen_number`, which name the argument that takes an element's number
+   from a processor's choice as one that [takes a choice](../mcp-servers.md#arguments-that-take-a-choice).
+   `element_number`, the argument for a number you give yourself, does not take a choice. A session that is already running keeps
    the property its server started with, so declare these groups before you start it. Like any server, each one is then read to you before its
    tools are [offered to the model](../mcp-servers.md#offering-its-tools-to-the-model), and again if
    its list changes, and every call is put to you.

@@ -703,6 +703,7 @@ fn a_refused_command_is_not_taken_for_the_failure_of_the_turn_around_it() {
     session.note_refused("could not add ../before: refused during the turn");
     let error = bravebot_agent::backend::BackendError::Attempted {
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,
@@ -925,6 +926,7 @@ fn failure_reporting_uses_safe_fields_in_the_transcript_and_status() {
     session.submit().unwrap();
     let error = bravebot_agent::backend::BackendError::Attempted {
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,

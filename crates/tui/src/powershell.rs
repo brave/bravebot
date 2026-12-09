@@ -179,7 +179,7 @@ pub(crate) fn start(program: PathBuf) -> Option<Command> {
     Some(start_against(
         &Resolved::found_earlier(program)?,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     ))
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn start(program: PathBuf) -> Option<Command> {
 fn start_against(
     program: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Command {
     if is_powershell(program.as_path()) {
         bravebot_sandbox::programs::start_against(
@@ -295,9 +295,7 @@ mod tests {
         start_against(
             &Resolved::found_earlier(program).expect("an absolute path"),
             [(OsString::from(name), value.as_ref().to_os_string())],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         )
     }
 
@@ -772,9 +770,7 @@ mod tests {
                 OsString::from("CFFIXED_USER_HOME"),
                 home.clone().into_os_string(),
             )],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         );
         let removed = start
             .get_envs()
@@ -872,9 +868,7 @@ mod tests {
         let mut start = start_against(
             &Resolved::found_earlier(&powershell).expect("an absolute path"),
             [(OsString::from("PSModulePath"), held_path)],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         );
         let removed = start
             .get_envs()
@@ -989,9 +983,7 @@ mod tests {
             let mut command = start_against(
                 &Resolved::found_earlier(&program).expect("an absolute path"),
                 [(OsString::from(name), address.clone())],
-                &|file: &Path| {
-                    bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-                },
+                &bravebot_sandbox::programs::Judge::given(&writable, &[]),
             );
             // The start settles what a program inherits from this process, which holds no such
             // variable, so the variable reaches the program unless the start removed it.

@@ -23,7 +23,7 @@
 //! untrusted the report is quarantined and the parent is handed a reference, exactly as it would
 //! be for a file. Nothing is relabelled and nothing is asserted trusted on a delegate's word.
 
-use bravebot_aichat::protocol::Usage;
+use bravebot_aichat::protocol::{CacheMissCounts, Usage};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::delegate::DelegateSpec;
 use bravebot_core::event::Sink;
@@ -588,6 +588,10 @@ pub struct Delegated {
     pub kind: String,
     /// What it cost, so the turn can report the whole of what it spent.
     pub usage: Usage,
+    /// Cache-miss categories already counted for the requests in [`Delegated::usage`].
+    ///
+    /// Added to the parent's total as counts, not by classifying the summed usage again.
+    pub cache_misses: CacheMissCounts,
     /// Of that cost, what the parent counts against its own token budget: the delegate's total
     /// less the checks and processor calls it made, which its parent's budget does not count
     /// either (DELEGATE-29).
@@ -1118,7 +1122,6 @@ pub fn run(
     if let Some((written, resolved)) = &definition_model {
         let asked = crate::backend::Backend::name_as_asked(config, resolved);
         if crate::backend::Backend::reports_the_model_it_was_asked_for(config, resolved)
-            && asked != bravebot_config::DEFAULT_MODEL
             && asked != outcome.model
         {
             let said = t!(
@@ -1146,6 +1149,7 @@ pub fn run(
                 // turn whose cache never hit.
                 cached: outcome.cached,
             },
+            cache_misses: outcome.cache_misses,
             budgeted_tokens: outcome.budgeted_tokens,
             requests: outcome.timing.activity.requests,
         }),

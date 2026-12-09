@@ -30,7 +30,6 @@ use bravebot_config::{Held, Secret};
 use bravebot_sandbox::programs::{Names, Resolved, selectors};
 use std::ffi::{OsStr, OsString};
 use std::io::BufRead;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
@@ -118,7 +117,7 @@ const CODE_SELECTORS: [(&str, Names); 18] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
-    ("HOME", Names::Directory),
+    ("HOME", Names::Home),
     ("PAGER", Names::Commands),
     ("MANPAGER", Names::Commands),
     ("PYTHONWARNINGS", Names::Options),
@@ -146,7 +145,7 @@ fn command_for(program: &Resolved) -> Command {
     command_for_with(
         program,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -155,7 +154,7 @@ fn command_for(program: &Resolved) -> Command {
 fn command_for_with(
     program: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Command {
     // The names the CLI starts itself (an `env` shebang, a `credential_process` command) search
     // only the entries the lookup above searches (SANDBOX-30). The rest of the environment stays:
@@ -939,7 +938,7 @@ fn first_line(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     /// The program at an absolute path, as a lookup that found it would give it.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -1377,7 +1376,7 @@ mod tests {
         let command = command_for_with(
             &aws_at("/usr/bin/aws"),
             [(OsString::from(name), value.as_os_str().to_os_string())],
-            &|file: &Path| bravebot_sandbox::programs::outside_stage_writable_with(file, rows, &[]),
+            &bravebot_sandbox::programs::Judge::given(rows, &[]),
         );
         command
             .get_envs()
@@ -1393,7 +1392,7 @@ mod tests {
         let command = command_for_with(
             &aws_at("/usr/bin/aws"),
             [(OsString::from("HOME"), home.as_os_str().to_os_string())],
-            &|file: &Path| bravebot_sandbox::programs::outside_stage_writable_with(file, rows, &[]),
+            &bravebot_sandbox::programs::Judge::given(rows, &[]),
         );
         command
             .get_envs()
@@ -1425,6 +1424,31 @@ mod tests {
 
         assert!(turns_off_the_user_site(&home, &session));
         assert!(!turns_off_the_user_site(&safe, &session));
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging the user base only by whether it lies inside
+    /// a stage directory, so a session opened on `~/.local/lib/python3.14/site-packages` leaves
+    /// `PYTHONNOUSERSITE` unset and a `usercustomize.py` the stage wrote runs in the next `aws`
+    /// start, outside confinement, with the person's access to `~/.aws`.
+    #[cfg(unix)]
+    #[test]
+    fn the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base() {
+        let home = fresh_directory("credentials-user-site-inside-home");
+        let site = home
+            .join(".local")
+            .join("lib")
+            .join("python3.14")
+            .join("site-packages");
+        std::fs::create_dir_all(&site).unwrap();
+        let beside = home.join(".config");
+        std::fs::create_dir_all(&beside).unwrap();
+
+        assert!(turns_off_the_user_site(&home, &site));
+        assert!(turns_off_the_user_site(
+            &home,
+            &home.join(".local").join("lib")
+        ));
+        assert!(!turns_off_the_user_site(&home, &beside));
     }
 
     /// A file a stage can plant, in a directory it holds, and a genuine one in a directory outside

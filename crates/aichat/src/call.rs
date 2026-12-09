@@ -4,7 +4,7 @@
 //! completed, and waits out a pause in slices that a stop can interrupt. The rules are the same
 //! for each, so they are written once.
 
-use crate::protocol::{ChatRequest, Usage};
+use crate::protocol::{CacheMissCounts, ChatRequest, Usage};
 use crate::{Completion, Refusals};
 use bravebot_core::cancel::Cancel;
 use std::time::{Duration, Instant};
@@ -22,6 +22,9 @@ pub struct Spent {
     /// The usage of the attempts before that one, which a new attempt sets aside so that
     /// `completed` holds only the attempt that just ended.
     pub retried: Option<Usage>,
+    /// The cache-miss counts of the attempts set aside in `retried`, one request each. Kept apart
+    /// from `retried` because that is a sum, and a sum is not one request (SESSION-41).
+    pub retried_misses: CacheMissCounts,
     /// The fields the call left out of its later requests because the service refused the
     /// request, in the order they were given up
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -34,12 +37,16 @@ impl Spent {
         self.attempts = 0;
         self.completed = None;
         self.retried = None;
+        self.retried_misses = CacheMissCounts::default();
         self.conceded = Conceded::default();
     }
 
     /// Set aside what the call has been billed so far, so that what the next attempt reports
     /// replaces nothing.
     pub fn begin_attempt(&mut self) {
+        if let Some(finished) = self.completed {
+            self.retried_misses.record(&finished);
+        }
         self.retried = self.total();
         self.completed = None;
     }
@@ -65,6 +72,17 @@ impl Spent {
             }
             (earlier, current) => earlier.or(current),
         }
+    }
+
+    /// The cache-miss counts of the attempts that completed, each classified from its own usage
+    /// and never from [`Spent::total`], which sums them. An attempt that reported no usage
+    /// completed no request and counts nothing.
+    pub fn cache_misses(&self) -> CacheMissCounts {
+        let mut counts = self.retried_misses;
+        if let Some(finished) = self.completed {
+            counts.record(&finished);
+        }
+        counts
     }
 
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
@@ -161,6 +179,11 @@ impl CallState {
     /// Incomplete attempts add nothing. `None` if no completed usage was reported.
     pub fn completed_usage(&self) -> Option<Usage> {
         self.spent.total()
+    }
+
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> CacheMissCounts {
+        self.spent.cache_misses()
     }
 
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.
@@ -598,6 +621,45 @@ mod tests {
         spent.record(None);
         assert_eq!(spent.completed, None);
         assert_eq!(spent.total(), None);
+    }
+
+    /// SESSION-41: the counts are taken from each attempt's own usage as it is set aside or ends,
+    /// so a stated zero followed by a full hit is one stated-zero miss and no cause-not-determined
+    /// miss, though their summed usage reads as a partial hit. An attempt that reported nothing
+    /// counts nothing, and a new call forgets the counts.
+    #[test]
+    fn the_counts_are_one_request_each_and_not_taken_from_the_summed_usage() {
+        let stated = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: crate::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.begin_call();
+        spent.record(Some(stated(0)));
+        spent.begin_attempt();
+        spent.record(Some(stated(1000)));
+        let counts = spent.cache_misses();
+        assert_eq!(counts.stated_zero, 1);
+        assert_eq!(counts.cause_not_determined, 0, "the sum was classified");
+        assert_eq!(
+            spent.total().map(|usage| usage.cached.read_tokens),
+            Some(1000)
+        );
+
+        spent.begin_attempt();
+        assert_eq!(
+            spent.cache_misses(),
+            counts,
+            "an attempt with no usage counts nothing"
+        );
+
+        spent.begin_call();
+        assert_eq!(spent.cache_misses(), CacheMissCounts::default());
     }
 
     fn request_with(effort: Option<Effort>) -> ChatRequest {

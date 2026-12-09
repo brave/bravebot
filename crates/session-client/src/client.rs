@@ -1847,6 +1847,12 @@ impl Session {
             .map(|(_, question)| question.clone())
     }
 
+    /// Whether an answer to `request` is still being sent: it went and neither its reply nor its
+    /// deadline has come. A second answer to it is refused until then.
+    pub fn replying(&self, request: u64) -> bool {
+        lock(&self.cell).replying.contains(&request)
+    }
+
     /// The paired devices watching the session, as the host last said. A yes to a question that
     /// asks about devices may name them.
     pub fn devices(&self) -> Vec<String> {
@@ -1897,7 +1903,17 @@ impl Session {
             };
             let cell = self.cell.clone();
             let completion: Completion = Box::new(move |state, result, effects| {
-                let outcome = complete(state, &mut lock(&cell), carried, result);
+                let mut session = lock(&cell);
+                let replying = session.replying.clone();
+                let outcome = complete(state, &mut session, carried, result);
+                // A reply that settled changes what a listener may tell of the session, which is
+                // what it holds as being answered, so the listeners are told the view again.
+                if session.replying != replying
+                    && let Some(view) = session.current.clone()
+                {
+                    session.notify(view, &cell, effects);
+                }
+                drop(session);
                 effects.wake.extend(answer.set(outcome));
             });
             state.issue(&method, params, completion, options, effects);

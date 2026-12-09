@@ -43,7 +43,7 @@ impl Markers {
 }
 
 /// A command that starts `git` in a process whose environment holds `parent` besides this
-/// process's own, with the changes [`command_against`] makes applied to it. The test process's
+/// process's own, with the changes [`command_held`] makes applied to it. The test process's
 /// environment is never changed, so tests that run at the same time do not see each other's.
 ///
 /// The returned command is `env -i NAME=value ... <git>`, so the steps' own arguments follow it.
@@ -52,7 +52,7 @@ pub(super) fn as_if_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
-    let made = command_against(git, held.clone(), &outside_stage_writable);
+    let made = command_held(git, held.clone());
     let mut environment: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     environment.extend(held);
     for (name, value) in made.get_envs() {
@@ -78,7 +78,7 @@ pub(super) fn as_if_held(git: &Resolved, parent: &[(&str, String)]) -> Command {
 }
 
 /// A command that starts `git` with a cleared environment holding only `parent`, a fixed `PATH`
-/// and the variables [`command_against`] sets, as environment entries. Nothing of this process's
+/// and the variables [`command_held`] sets, as environment entries. Nothing of this process's
 /// environment is passed, as a variable or as an argument, so a credential the test runner holds
 /// does not appear in the started program's process metadata (CRED-24). The `PATH` is fixed
 /// instead of the reduction of this process's own, so a stand-in script finds the shell's tools
@@ -88,7 +88,7 @@ pub(super) fn with_only_held(git: &Resolved, parent: &[(&str, String)]) -> Comma
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
-    let mut made = command_against(git, held.clone(), &outside_stage_writable);
+    let mut made = command_held(git, held.clone());
     let mut environment: BTreeMap<OsString, OsString> = BTreeMap::new();
     environment.insert(OsString::from("PATH"), OsString::from("/usr/bin:/bin"));
     environment.extend(held);

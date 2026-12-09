@@ -2050,6 +2050,39 @@ mod tests {
         );
     }
 
+    /// A browser's parser reads `\` in an `http` or `https` authority as `/`, so
+    /// `https://evil.test\@good.brave.com/` goes to `evil.test` there and a reader that ends the
+    /// authority only at `/`, `?` and `#` would name `good.brave.com`. A gate that compared that
+    /// name would approve a request to another host. The client is the one that connects, so each
+    /// url here is either one it will not parse, which sends nothing, or one whose host is the
+    /// name `host_of` reports.
+    #[test]
+    fn a_backslash_does_not_make_the_gate_read_another_host_than_the_client() {
+        let mut refused = 0;
+        for url in [
+            "https://evil.test\\@good.brave.com/",
+            "https://evil.test\\.brave.com/",
+            "https://evil.test\\good.brave.com",
+            "http://evil.test\\?@good.brave.com/",
+            "http://evil.test\\#@good.brave.com/",
+            "https://good.brave.com\\@evil.test/",
+            "https://u@evil.test\\@good.brave.com/",
+            "https://evil.test%5C@good.brave.com/",
+            "https://good.brave.com/\\@evil.test/",
+        ] {
+            let Some(uri) = url.parse::<ureq::http::Uri>().ok() else {
+                refused += 1;
+                continue;
+            };
+            assert_eq!(
+                bravebot_core::url::host_of(url),
+                uri.host().map(str::to_ascii_lowercase),
+                "{url} is read as another host than the client connects to"
+            );
+        }
+        assert!(refused > 0, "no url here is one the client refuses");
+    }
+
     /// Only a connection that ends here is waited on without bounds. A name that merely sounds
     /// local, or an address on the local network, is another machine that can go quiet for good.
     #[test]

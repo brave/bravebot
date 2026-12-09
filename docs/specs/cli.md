@@ -589,9 +589,9 @@ nothing about having done so, which is the substitution the flag exists to make 
 
 Where the endpoint answers with a model other than the one in force, both names are said on
 stderr. Where the model in force is the one `--model` named, the run also exits non-zero. The reply
-still goes to stdout, and stdout carries nothing else. Two cases are neither reported nor failed: a
-name that asks for whichever model the server picks rather than for a particular one, and a backend
-that does not report the name it was asked for.
+still goes to stdout, and stdout carries nothing else. The default is a model like any other, so a
+different one answering it is reported. One case is neither reported nor failed: a backend that does
+not report the name it was asked for.
 
 **Why.** A model a run cannot be served is substituted rather than refused. A request for one that
 needs the premium key, sent without it, is answered by a weaker model with an ordinary reply and
@@ -607,18 +607,18 @@ and did not get it. The status is the part of a finished run a script is certain
 what makes it the thing that has to carry that, and the flag is what a script that cannot tolerate
 a substitution has.
 
-The two exclusions are the cases where a different name is not a substitution. A routing entry
-resolves to a model per request, which is what it is for. A backend asked by an opaque handle
-answers with a name that never matched what went in, so comparing them would fail every run made
-against one.
+The exclusion is the case where a different name is not a substitution: a backend asked by an
+opaque handle answers with a name that never matched what went in, so comparing them would fail
+every run made against one.
 
 `verified-by: bravebot_cli::main::a_model_asked_for_and_not_served_is_reported`
 `verified-by: bravebot_cli::main::a_model_that_answered_as_asked_is_no_complaint`
-`verified-by: bravebot_cli::main::a_routing_entry_answered_by_a_model_is_not_a_substitution`
 `verified-by: bravebot_cli::main::a_backend_that_does_not_report_what_it_was_asked_is_not_compared`
 `verified-by: bravebot_cli::main::a_substituted_model_is_reported_beside_the_reply_never_in_it`
 `verified-by: bravebot_cli::main::a_run_answered_by_a_model_other_than_the_one_it_named_does_not_succeed`
 `verified-by: bravebot_cli::main::a_substitution_the_command_line_did_not_ask_for_is_reported_and_not_failed`
+`verified-by: bravebot_cli::model::the_default_answered_by_a_different_model_is_reported`
+`verified-by: bravebot_cli::running::a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds`
 
 <a id="CLI-11"></a>
 ### CLI-11: `--add-dir` makes a directory reachable, and trusted where the run trusts its working directory
@@ -2768,7 +2768,9 @@ entry is a `.json` file that does not parse as a record, or a directory or an en
 listed. It is counted and never named, and adds to no figure. A directory that does not exist is not
 such an entry. A third says how many sessions carry no cache figures and are left out of the hit
 rate, when any do, how many of those name a service, which states no cache figure, and how many
-name no service: such a record may have been written before the cache figures were kept.
+name no service: such a record may have been written before the cache figures were kept. When the
+total has misses, stderr also carries the unexplained-share sentence
+([SESSION-41](sessions.md#SESSION-41)). Stdout stays the table. The columns do not change.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last
@@ -2902,10 +2904,12 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_cli::running::a_muddled_stats_request_is_refused_with_the_argument_status_and_no_figures`
 `verified-by: bravebot_cli::running::stats_runs_under_incognito_and_counts_the_records_written_before`
 `verified-by: bravebot_cli::running::stats_reports_how_the_tokens_of_one_shot_runs_divided`
+`verified-by: bravebot_cli::running::stats_says_how_many_cache_misses_have_no_determined_cause_on_stderr_only`
 `verified-by: bravebot_ui_bridge::stats::no_parameters_total_every_project_with_a_row_for_each_model`
 `verified-by: bravebot_ui_bridge::stats::a_model_name_reaches_the_answer_cleaned_of_its_escape`
 `verified-by: bravebot_ui_bridge::stats::a_directory_keeps_only_the_records_that_ran_in_it`
 `verified-by: bravebot_ui_bridge::stats::days_leave_out_a_record_last_written_before_the_cut`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs draws the notes under the all-chats table and asserts that the unexplained-share sentence is drawn where the bridge sent one and is absent where it sent none; make check-ui runs it)`
 `verified-by: bravebot_ui_bridge::stats::a_count_that_is_no_number_of_days_and_a_path_that_is_no_directory_are_refused`
 `verified-by: bravebot_ui_bridge::stats::a_model_answered_by_two_services_is_a_row_for_each_with_its_cache_figures`
 

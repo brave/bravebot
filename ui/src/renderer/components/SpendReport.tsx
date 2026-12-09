@@ -4,6 +4,7 @@ import { Alert, Button, ControlItem, SegmentedControl, Toggle } from '../nala'
 import { call } from '../request'
 import { statsRows, statsScope, type StatsReport } from '../reports'
 import { Modal } from './Modal'
+import { SpendNotes } from './SpendNotes'
 import { Skeleton } from './Skeleton'
 
 /** The "last n days" choices. `null` is no limit, as `bravebot stats` without `--days`. */
@@ -44,8 +45,6 @@ export function SpendReport({ directory, onClose }: {
   }, [directory, days])
 
   const rows = report ? statsRows(byModel ? report : { ...report, models: [] }) : []
-  const unreadable = report?.unreadable ?? 0
-  const withoutCache = report?.withoutCache.note ?? null
 
   return (
     <Modal title="Token spend across chats" subtitle={statsScope(days, report?.directory ?? directory)}
@@ -105,16 +104,7 @@ export function SpendReport({ directory, onClose }: {
                 ))}
               </tbody>
             </table>
-            {unreadable > 0 && (
-              <p className="spend-report-note" data-test="spend-report-unreadable">
-                {unreadable === 1
-                  ? '1 entry in the sessions directory could not be read as a record and is not counted.'
-                  : `${unreadable} entries in the sessions directory could not be read as records and are not counted.`}
-              </p>
-            )}
-            {withoutCache !== null && (
-              <p className="spend-report-note" data-test="spend-report-without-cache">{withoutCache}</p>
-            )}
+            <SpendNotes report={report} />
           </>
         )}
         <p className="spend-report-note" data-test="spend-report-incognito">
