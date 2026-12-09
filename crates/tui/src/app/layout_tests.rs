@@ -2257,7 +2257,7 @@ mod the_layout_command {
     fn a_bot_session_takes_layout_default() {
         let mut session = Session::new("none").in_layout(Layout::Bots);
         session.as_bot("keeper".to_string());
-        session.work_under(crate::state::Addressed {
+        session.work_under(bravebot_agent::standing_definition::Addressed {
             name: "keeper".to_string(),
             model: None,
         });
