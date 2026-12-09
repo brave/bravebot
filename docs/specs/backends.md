@@ -916,9 +916,12 @@ opencode names the SDK for a gateway, is an OpenAI-compatible gateway like any o
 endpoint of its own, since the address compiled in is the one the other protocol is spoken at. Its models are asked for as [BACKEND-19](#BACKEND-19) says, and
 [Known costs](#known-costs) records what that offers for this service.
 
-An entry naming `@ai-sdk/openai` in `npm` is reached in the Responses protocol whatever its id,
-except `google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
+An entry naming `@ai-sdk/openai` in `npm`, or a model under one naming it where the entry names
+none or names another SDK, is reached in the Responses protocol whatever its id, except
+`google-vertex`, whose id fixes its protocols ([BACKEND-61](#BACKEND-61)). Under the id `anthropic` it states an endpoint of its own, as one naming
 `@ai-sdk/openai-compatible` does, since the address compiled in is the one the Messages API is spoken at.
+A model's own `npm` outranks its entry's and reaches only that model, so one entry may list a model
+reached in the Responses protocol beside one reached in chat completions.
 
 One thing differs for `openai` and `anthropic`: the name a reply reports is not compared with the name
 asked for, as [BACKEND-18](#BACKEND-18) compares a gateway's. A name such as `gpt-4o` or
@@ -955,6 +958,9 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::provider::what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names`
 `verified-by: bravebot_config::provider::a_provider_without_a_base_url_is_not_offered`
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
 `verified-by: bravebot_config::provider::only_a_chatgpt_entry_that_states_no_endpoint_names_the_accounts_models`
 `verified-by: bravebot_config::lib::a_provider_entry_named_chatgpt_keeps_the_name_and_no_model_is_the_accounts`
 `verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
@@ -5235,15 +5241,16 @@ stopped at its ceiling or a turn of several rounds. No service has been seen to 
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
 item with a part of type `refusal`; those names are read from the protocol's published description.
 
-**Built:** the protocol for an entry that names `@ai-sdk/openai`, in `bravebot-aichat` beside the Anthropic
-and Gemini clients: the request, the events, calls and their results, usage, the level, the three endings
-of a stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+**Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
+where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
+clients: the request, the events, calls and their results, usage, the level, the three endings of a
+stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** an `npm` on a model, so the SDK an entry names decides for every model it lists; a run's
-`--output-schema`, which the request does not carry; a document attachment, which is dropped
-([#3121](https://github.com/brave/bravebot/issues/3121)); and [IMPORT-3](import.md#IMPORT-3) still leaves
-an `openai` entry that names `@ai-sdk/openai`.
+**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
+which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+[IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
+not read `npm` on a model.
 
 **Why.** The service decides the protocol, so the same JSON serves the ChatGPT account and a gateway that
 takes it, and the account's frame is that JSON encoded at the last step, so there is no second body to drift. `store` is `false` because a
@@ -5258,6 +5265,10 @@ and the ChatGPT host refuses `temperature`, so a field added for every service w
 clause was written for.
 
 `verified-by: bravebot_config::provider::an_entry_naming_the_openai_sdk_is_reached_through_the_responses_api`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions`
+`verified-by: bravebot_config::provider::a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
 `verified-by: bravebot_aichat::responses::protocol::a_request_is_the_body_this_api_states`
 `verified-by: bravebot_aichat::responses::protocol::a_listed_code_reported_on_the_stream_is_a_refusal_and_no_other_failure`

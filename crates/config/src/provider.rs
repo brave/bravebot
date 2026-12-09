@@ -475,6 +475,19 @@ pub fn ollama_window_for(budget: u64) -> u64 {
 pub struct Model {
     /// What the gateway calls it, which is what a request names.
     pub id: String,
+    /// The SDK this model's own requests are written for, where the file stated one, as opencode
+    /// reads it on a model and not only on a provider.
+    ///
+    /// Outranks the entry's own `npm` for this model alone ([`Provider::protocol_for`],
+    /// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)), so one entry may offer one model
+    /// over chat completions and another over the Responses API. `None` reads as the entry's own.
+    pub npm: Option<String>,
+    /// The protocol this model's own requests are written in, resolved once from [`Self::npm`]
+    /// where it names one and from the entry's protocol otherwise.
+    ///
+    /// Not read directly: [`Provider::protocol_for`] is the one place this is read, so a model
+    /// found by id and one that is not answer the same way.
+    pub(crate) protocol: Protocol,
     /// The context window, where the file stated one.
     ///
     /// `None` reads as the provider's [`Provider::assumed_window`]. Kept distinct from a stated
@@ -1204,7 +1217,7 @@ impl Provider {
             key_file,
             stored_key: None,
             endpoint_compiled_in,
-            models: models(entry.get("models")),
+            models: models(entry.get("models"), id, stated, protocol),
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
             written_in_entry: true,
@@ -1288,7 +1301,9 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
-        let models = models(entry.get("models"));
+        // Bedrock is reached on its own signed protocol, never through `Protocol`, so a model's own
+        // `npm` has nothing to outrank here.
+        let models = models(entry.get("models"), id, None, Protocol::ChatCompletions);
         let entries = bedrock_entries(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
             .with_patience(Patience::from_options(options));
@@ -1335,6 +1350,18 @@ impl Provider {
         self.protocol
     }
 
+    /// The protocol `model`'s own requests are written in: its own `npm` where the block names one
+    /// on it, which outranks the entry's, and [`Self::protocol`] otherwise
+    /// ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)).
+    ///
+    /// A name this block does not list is not a model it can answer this about: a row a listing
+    /// fetched cannot say which protocol it takes, so it is offered under the entry's, as
+    /// [`Self::protocol`] alone gave before a model could state its own.
+    pub fn protocol_for(&self, model: &str) -> Protocol {
+        self.model(model)
+            .map_or(self.protocol, |model| model.protocol)
+    }
+
     /// Whether a `provider` entry wrote this provider, so `options.maxRetries` has a place to be
     /// stated. False for the Vertex service the environment names.
     pub fn written_in_entry(&self) -> bool {
@@ -1346,19 +1373,36 @@ impl Provider {
         format!("{}/chat/completions", self.base_url)
     }
 
+    /// The URL one request in the Messages protocol goes to.
+    pub fn messages_url(&self) -> String {
+        format!("{}/messages", self.base_url)
+    }
+
+    /// The URL one request in the Responses protocol goes to.
+    pub fn responses_url(&self) -> String {
+        format!("{}/responses", self.base_url)
+    }
+
+    /// The URL one request in Ollama's own protocol goes to.
+    pub fn ollama_chat_url(&self) -> String {
+        format!("{}/chat", self.base_url)
+    }
+
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
     /// The one a refusal is remembered against and a diagnostic names, so neither says a route this
-    /// service does not have.
+    /// service does not have. This is the entry's own protocol; a client sending a particular
+    /// model's request reaches it by the fixed route its own protocol gives
+    /// ([`Self::protocol_for`]), since a model's `npm` may have moved it to another one.
     pub fn completion_url(&self) -> String {
         match self.protocol() {
             Protocol::ChatCompletions => self.chat_completions_url(),
-            Protocol::Messages => format!("{}/messages", self.base_url),
+            Protocol::Messages => self.messages_url(),
             Protocol::GenerateContent => {
                 format!("{}/publishers/{VERTEX_PUBLISHER}/models", self.base_url)
             }
-            Protocol::Responses => format!("{}/responses", self.base_url),
-            Protocol::Ollama => format!("{}/chat", self.base_url),
+            Protocol::Responses => self.responses_url(),
+            Protocol::Ollama => self.ollama_chat_url(),
         }
     }
 
@@ -2302,7 +2346,16 @@ pub(crate) fn account_models(
 }
 
 /// The `models` block, in the order the file listed it.
-fn models(value: Option<&serde_json::Value>) -> Vec<Model> {
+///
+/// `gateway_id` and `stated` are the entry's own, read again for a model that names its own `npm`
+/// ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)); `entry_protocol` is the entry's
+/// already-resolved protocol, kept for a model that names none.
+fn models(
+    value: Option<&serde_json::Value>,
+    gateway_id: &str,
+    stated: Option<&str>,
+    entry_protocol: Protocol,
+) -> Vec<Model> {
     let Some(serde_json::Value::Object(block)) = value else {
         return Vec::new();
     };
@@ -2311,8 +2364,15 @@ fn models(value: Option<&serde_json::Value>) -> Vec<Model> {
         .map(|(id, entry)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = entry.as_object();
+            let npm = entry.and_then(|entry| string(entry.get("npm")));
+            let protocol = match npm.as_deref() {
+                Some(npm) => protocol_of(gateway_id, Some(npm), stated),
+                None => entry_protocol,
+            };
             Model {
                 id: id.to_string(),
+                npm,
+                protocol,
                 context_window: entry.and_then(|entry| window(entry.get("limit"))),
                 output_limit: entry.and_then(|entry| ceiling(entry.get("limit"))),
                 options: entry.and_then(|entry| {
@@ -4697,6 +4757,69 @@ mod tests {
                 "options": {"project": "an-example-project", "apiKey": "a-key"}
             }}}"#);
         assert_eq!(vertex.protocol(), Protocol::ChatCompletions);
+    }
+
+    /// BACKEND-61: a model's own `npm` outranks its entry's, so one entry may offer one model over
+    /// the Responses API and another over chat completions. An entry naming none is reached in chat
+    /// completions by default here, so a model that also names none keeps that, and a name this
+    /// block does not list, such as a row a listing fetched, is not a model it can answer this
+    /// about and keeps the entry's protocol too ([BACKEND-19](../../../docs/specs/backends.md#BACKEND-19)).
+    #[test]
+    fn a_model_naming_ai_sdk_openai_under_an_entry_that_names_none_sends_to_responses() {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "responds": {"npm": "@ai-sdk/openai"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::ChatCompletions);
+        assert_eq!(provider.protocol_for("responds"), Protocol::Responses);
+        assert_eq!(provider.protocol_for("default"), Protocol::ChatCompletions);
+        // A name this block does not list keeps the entry's protocol, as a fetched roster row does.
+        assert_eq!(provider.protocol_for("unlisted"), Protocol::ChatCompletions);
+    }
+
+    /// BACKEND-61, the reverse of the test above: an entry naming `@ai-sdk/openai` is reached in the
+    /// Responses protocol by default, so a model naming `@ai-sdk/openai-compatible` moves only that
+    /// model to chat completions, and a sibling naming none keeps the entry's Responses.
+    #[test]
+    fn a_model_naming_ai_sdk_openai_compatible_overrides_an_entrys_ai_sdk_openai_to_chat_completions()
+     {
+        let provider = one(r#"{"provider": {"a-gateway": {
+                "npm": "@ai-sdk/openai",
+                "env": ["A_KEY"],
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "compatible": {"npm": "@ai-sdk/openai-compatible"},
+                    "default": {}
+                }
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Responses);
+        assert_eq!(
+            provider.protocol_for("compatible"),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(provider.protocol_for("default"), Protocol::Responses);
+    }
+
+    /// BACKEND-61: a model naming `@ai-sdk/openai-compatible` under the `openai` id, whose entry
+    /// also names `@ai-sdk/openai`, sends that model's requests to chat completions, as naming it on
+    /// the entry already does ([BACKEND-17](../../../docs/specs/backends.md#BACKEND-17)).
+    #[test]
+    fn a_model_naming_ai_sdk_openai_compatible_under_an_entry_naming_ai_sdk_openai_sends_to_chat_completions()
+     {
+        let provider = one(r#"{"provider": {"openai": {
+                "npm": "@ai-sdk/openai",
+                "env": ["A_KEY"],
+                "models": {"compatible": {"npm": "@ai-sdk/openai-compatible"}}
+            }}}"#);
+        assert_eq!(provider.protocol(), Protocol::Responses);
+        assert_eq!(
+            provider.protocol_for("compatible"),
+            Protocol::ChatCompletions
+        );
     }
 
     /// BACKEND-17 and BACKEND-61: an `openai` entry is reached in the Responses protocol where it is

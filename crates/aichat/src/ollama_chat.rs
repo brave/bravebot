@@ -207,8 +207,11 @@ impl<'a> OllamaChatClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is
+        // Ollama's, which a model's `npm` may state though the entry's does not.
         Ok(addressed(
-            self.provider.completion_url(),
+            self.provider.ollama_chat_url(),
             body,
             self.provider,
             self.token.as_ref(),

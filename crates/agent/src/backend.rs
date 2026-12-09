@@ -2034,7 +2034,10 @@ fn cache_key(
     })
 }
 
-/// A client pointed at `provider`, with its token resolved, in the protocol the provider speaks.
+/// A client pointed at `provider`, with its token resolved, in the protocol `wire_model` speaks
+/// there: its own `npm` where it names one, and the entry's otherwise
+/// ([`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for),
+/// [BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)).
 ///
 /// The token is read here rather than held on the variant, because it is read from the process
 /// environment at the point a request needs signing: a value read once at startup would go stale in a
@@ -2051,7 +2054,7 @@ fn gateway_client<'a>(
         |name| std::env::var(name).ok(),
         crate::google::bearer_token,
     )?;
-    let client = match provider.protocol() {
+    let client = match provider.protocol_for(wire_model) {
         Protocol::ChatCompletions => {
             let client = AichatClient::new(config, egress)
                 .for_gateway(provider, wire_model, token)
@@ -5809,6 +5812,66 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// BACKEND-61: a model's own `npm` decides the route and the client built for that model's
+    /// request, not only the id `gateway_client` reads the entry by. An entry naming
+    /// `@ai-sdk/openai` whose model overrides to `@ai-sdk/openai-compatible` reaches chat
+    /// completions for that model, and an entry naming none whose model overrides to
+    /// `@ai-sdk/openai` reaches the Responses route, each the opposite of what the entry's own
+    /// `npm` alone would send.
+    #[test]
+    fn a_request_reaches_the_route_its_models_own_protocol_states() {
+        for (entry_sdk, model_npm, reply, content_type, route) in [
+            (
+                r#""npm": "@ai-sdk/openai","#,
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+            ),
+            (
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+            ),
+        ] {
+            let (endpoint, received) = answer_once(reply, content_type);
+            let config = with_providers(&format!(
+                r#"{{"provider": {{"a-gateway": {{{entry_sdk}
+                    "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
+                    "models": {{"a-model": {{"npm": "{model_npm}"}}}}
+                }}}}}}"#
+            ));
+            let egress = Egress::new();
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut policy = bravebot_core::policy::Policy::begin(
+                {
+                    let mut routing = bravebot_core::policy::Routing::new();
+                    routing.insert_trusted("task", "say hello");
+                    routing
+                },
+                bravebot_core::policy::ReleasePlan::new(),
+                bravebot_core::capability::CapabilitySet::from_iter([
+                    bravebot_core::capability::Capability::WebFetch,
+                ]),
+                &mut sink,
+            )
+            .expect("policy");
+            let request = ChatRequest::new(
+                "a-gateway/a-model",
+                vec![bravebot_aichat::protocol::Message::user("hi")],
+            );
+
+            let mut backend = Backend::select(&config, &egress, "a-gateway/a-model");
+            let outcome = backend.complete(&mut policy, &request);
+
+            outcome.expect("the reply was read");
+            let received = received.recv().expect("the request arrived");
+            assert_eq!(received.0, route, "{model_npm}");
         }
     }
 

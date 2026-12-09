@@ -358,7 +358,10 @@ impl<'a> ResponsesClient<'a> {
 
     /// The request for one attempt, addressed and authenticated.
     fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        let mut http = Request::post(self.provider.completion_url(), body)
+        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+        // gives the entry's protocol: this client is built only where `self.model`'s own is the
+        // Responses one, which a model's `npm` may state though the entry's does not.
+        let mut http = Request::post(self.provider.responses_url(), body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
