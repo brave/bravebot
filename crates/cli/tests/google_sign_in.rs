@@ -648,12 +648,29 @@ fn the_way_list_marks_a_held_sign_in_without_asking_gcloud() {
 
     let ran = terminal.finish(BOUND);
 
-    let after_google = ran
-        .shown
-        .split_once("google")
-        .map(|(_, rest)| rest)
-        .unwrap_or_default();
-    assert!(after_google.contains("(signed in)"), "{}", ran.shown);
+    // Strip ANSI escape sequences and isolate the `google` row up to the footer so a badge on an
+    // earlier or later row cannot satisfy the assertion.
+    let mut clean = String::with_capacity(ran.shown.len());
+    let mut chars = ran.shown.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for esc in chars.by_ref() {
+                if esc.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if c != '\r' {
+            clean.push(c);
+        }
+    }
+    let (_, after_google) = clean
+        .split_once("\n    google")
+        .unwrap_or_else(|| panic!("google row not listed: {clean}"));
+    let google_entry = after_google
+        .split_once("\n\n")
+        .map_or(after_google, |(entry, _)| entry);
+    assert!(google_entry.contains("(signed in)"), "{google_entry}");
     assert!(
         home.gcloud_starts().is_empty(),
         "the CLI was started: {:?}",

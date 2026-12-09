@@ -170,12 +170,19 @@ fn login(args: &[String]) -> ExitCode {
         return refused_with_the_forms(t!(auth_needs_a_terminal));
     }
     let directory = home::directory();
+    // Compute each way's held status once so a fallback to line-based prompting does not probe
+    // external tools (such as Google Cloud CLI's five-second check) a second time.
+    let statuses: Vec<Option<String>> = Way::ALL
+        .into_iter()
+        .map(|way| held(way, directory.as_deref()))
+        .collect();
     let options: Vec<SelectOption> = Way::ALL
         .into_iter()
-        .map(|way| SelectOption {
+        .zip(statuses.iter())
+        .map(|(way, badge)| SelectOption {
             label: way.name().to_string(),
             description: way.description(),
-            badge: held(way, directory.as_deref()),
+            badge: badge.clone(),
         })
         .collect();
     let prompt = SelectPrompt {
@@ -196,7 +203,12 @@ fn login(args: &[String]) -> ExitCode {
     // own, and a second lock on stdin from the same thread waits forever.
     let picked = {
         let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
-        picked(&mut asking, &|way| held(way, directory.as_deref()))
+        picked(&mut asking, &|way| {
+            Way::ALL
+                .iter()
+                .position(|listed| *listed == way)
+                .and_then(|idx| statuses.get(idx).cloned().flatten())
+        })
     };
     match picked {
         Ok(Some((way, rest))) => sign_in(way, &rest),

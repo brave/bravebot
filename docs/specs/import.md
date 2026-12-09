@@ -66,8 +66,9 @@ guided first-run setup list with importing those detected sources as the first r
 beside direct sign-in and API key setup options, and opens the session as soon as a service is
 configured. When nothing is detected, the interactive terminal start still presents the guided
 first-run setup list so the person can sign in, add an API key, or run import without leaving the
-program; cancelling exits cleanly. `--plain` and dumb-terminal fallbacks ask one line at a time
-without escape sequences, and refuse as before when nothing is importable or when declined.
+program. Cancelling the setup list goes on to the refusal as before. `--plain` and dumb-terminal
+fallbacks ask one line at a time without escape sequences, and refuse as before when nothing is
+importable or when declined.
 
 The case where a service is configured and names no model gets no offer: what is missing there is
 one key, which the refusal already names.

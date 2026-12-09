@@ -506,7 +506,6 @@ onboarding-option-bedrock = Connect AWS Bedrock
 onboarding-option-bedrock-desc = Sign in to an AWS account for Amazon Bedrock
 onboarding-option-brave = Sign in with Brave
 onboarding-option-brave-desc = Brave's premium service (API key)
-onboarding-welcome-cancelled = Setup cancelled. Run `bravebot` or `bravebot auth login` when you are ready to configure a model service.
 onboarding-welcome-retry = No model service is configured yet. Choose another option or press Esc to exit.
 
 

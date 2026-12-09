@@ -1073,16 +1073,16 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
                 clean.push(c);
             }
         }
-        let start = clean
-            .find("    xai")
+        let (_, rest) = clean
+            .split_once("    xai")
             .unwrap_or_else(|| panic!("xai is not listed: {clean}"));
-        let rest = &clean[start..];
-        let end = rest.find("\n    google").unwrap_or(rest.len());
-        rest[..end]
-            .lines()
-            .map(str::trim)
-            .collect::<Vec<_>>()
-            .join(" ")
+        let entry = rest
+            .split_once("\n    google")
+            .map_or(rest, |(before, _)| before);
+        format!(
+            "xai {}",
+            entry.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+        )
     };
 
     let nothing = Home::new("cli-xai-list-none");

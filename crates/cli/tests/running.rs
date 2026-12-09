@@ -10640,21 +10640,27 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
 
 /// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
 /// IMPORT-1: a first run in a terminal with Claude Code configured leads with importing it in the
-/// welcome setup list, and `--plain` asks one line at a time without escape sequences.
+/// welcome setup list, cancelling ends with BACKEND-39's refusal, and `--plain` asks one line at a
+/// time without escape sequences.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interactive terminal start shows the welcome setup list with detected import first.
+    // The interactive terminal start shows the welcome setup list with detected import first, and
+    // cancelling ends with BACKEND-39's configuration refusal.
     let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
     let (transcript, _) = said(&output);
-    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
     assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
     assert!(transcript.contains("Import existing setup"), "{transcript}");
     assert!(transcript.contains("Claude Code"), "{transcript}");
     assert!(transcript.contains("recommended"), "{transcript}");
+    assert!(
+        transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
     assert!(
         !scratch.settings().exists(),
         "a cancelled setup wrote the file"
@@ -10686,7 +10692,7 @@ fn a_first_run_with_claude_code_configured_offers_to_import_it() {
 }
 
 /// IMPORT-1: a first run in an interactive terminal with nothing configured shows the guided
-/// welcome setup list instead of failing immediately, and cancelling exits cleanly.
+/// welcome setup list, and cancelling goes on to BACKEND-39's refusal.
 #[cfg(unix)]
 #[test]
 fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
@@ -10695,7 +10701,7 @@ fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
     let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
-        assert_eq!(output.status.code(), Some(0), "{transcript}");
+        assert_eq!(output.status.code(), Some(3), "{transcript}");
     }
     assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
     assert!(transcript.contains("Sign in with ChatGPT"), "{transcript}");
@@ -10704,8 +10710,245 @@ fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
         transcript.contains("Import from another tool"),
         "{transcript}"
     );
-    assert!(transcript.contains("Setup cancelled"), "{transcript}");
+    assert!(
+        transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
     assert!(!scratch.settings().exists());
+}
+
+/// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
+/// the process to exit and return `(status_code, transcript)`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let drawn = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let mut readers = Vec::new();
+    for mut stream in [
+        Box::new(child.stdout.take().expect("the terminal's output")) as Box<dyn Read + Send>,
+        Box::new(child.stderr.take().expect("the terminal's errors")),
+    ] {
+        let drawn = Arc::clone(&drawn);
+        readers.push(std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stream.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                drawn
+                    .lock()
+                    .expect("the transcript")
+                    .extend_from_slice(&chunk[..read]);
+            }
+        }));
+    }
+    let mut typing = child.stdin.take().expect("the terminal's input");
+    let mut seen = 0;
+    for (wait_for, send) in steps {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let so_far =
+                String::from_utf8_lossy(&drawn.lock().expect("the transcript")).into_owned();
+            if let Some(rest) = so_far.get(seen..)
+                && let Some(at) = rest.find(wait_for)
+            {
+                seen += at + wait_for.len();
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        typing.write_all(send.as_bytes()).expect("send keys");
+        typing.flush().expect("flush keys");
+    }
+    if stop_after_last_step {
+        std::thread::sleep(Duration::from_millis(800));
+        let _ = child.kill();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let code = loop {
+        if let Some(status) = child.try_wait().expect("wait child") {
+            break status.code();
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(typing);
+    for reader in readers {
+        let _ = reader.join();
+    }
+    let transcript = String::from_utf8_lossy(&drawn.lock().expect("the transcript")).into_owned();
+    (code, transcript)
+}
+
+/// IMPORT-1, IMPORT-9, BACKEND-39: selecting options from the first-run welcome menu retries when
+/// nothing is configured, blocks when an imported gateway needs an unset key, ends with
+/// `no_bedrock_model()` when Bedrock is turned on without a tier model, and opens the session once
+/// an import configures a usable service.
+#[cfg(unix)]
+#[test]
+fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open() {
+    // 1. Selecting manual import when nothing is found returns to the welcome menu with retry text.
+    let empty = Scratch::new("cli-running-welcome-retry");
+    let (_, retry_transcript) = in_a_terminal_stepping(
+        &empty.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        retry_transcript.contains("Choose another option"),
+        "{retry_transcript}"
+    );
+    assert!(
+        retry_transcript.contains("no model service is configured yet"),
+        "{retry_transcript}"
+    );
+    assert!(!empty.settings().exists());
+
+    // 2. IMPORT-9: importing an OpenRouter default with OPENROUTER_API_KEY unset blocks startup.
+    let unset_key = Scratch::new("cli-running-welcome-unset-key").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"model": "openrouter/z-ai/glm-4.6", "provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "options": {"baseURL": "https://openrouter.example/api/v1"}}}}"#,
+    );
+    let (_, unset_transcript) = in_a_terminal_stepping(
+        &unset_key.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import existing setup", "\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(unset_key.settings().exists(), "{unset_transcript}");
+    assert!(
+        unset_transcript.contains("OPENROUTER_API_KEY"),
+        "expected unset key block: {unset_transcript}"
+    );
+    assert!(
+        unset_transcript.contains("BB1003"),
+        "expected configuration refusal for unset key: {unset_transcript}"
+    );
+
+    // 3. BACKEND-39: importing Bedrock without a tier model ends with the Bedrock refusal.
+    let no_tier = Scratch::new("cli-running-welcome-bedrock-no-tier").with_file(
+        ".claude/settings.json",
+        r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
+    );
+    let (_, no_tier_transcript) = in_a_terminal_stepping(
+        &no_tier.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import existing setup", "\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    assert!(
+        no_tier_transcript.contains(NO_BEDROCK_MODEL),
+        "expected no-bedrock-model refusal: {no_tier_transcript}"
+    );
+
+    // 4. Approving a complete Claude Code Bedrock import reloads config and opens the session.
+    let ready = Scratch::new("cli-running-welcome-ready")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+    let (_, ready_transcript) = in_a_terminal_stepping(
+        &ready.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import existing setup", "\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        true,
+    );
+    assert!(ready.settings().exists(), "{ready_transcript}");
+    assert!(
+        !ready_transcript.contains("BB1003")
+            && !ready_transcript.contains("no model service is configured yet"),
+        "approved import should open the session without configuration refusal: {ready_transcript}"
+    );
+}
+
+/// CLI-18: cancelling the interactive `auth login gateway` list stops before any key or project
+/// prompt and writes neither credentials nor settings.
+#[cfg(unix)]
+#[test]
+fn auth_login_gateway_cancel_in_interactive_list_writes_nothing() {
+    let scratch = Scratch::new("cli-running-gateway-inline-cancel");
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[("Enter select", "q")],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("openrouter"), "{transcript}");
+    assert!(
+        !transcript.contains("API key") && !transcript.contains("Google Cloud project"),
+        "cancelling should not proceed to key or project prompt: {transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: navigating away from the default entry in the interactive `auth login` list dispatches
+/// the selected way (`import`) and saves its configuration.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_interactive_selection_dispatches_nondefault_way() {
+    let scratch = Scratch::new("cli-running-auth-inline-import")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+
+    // Navigate two rows down from `brave` -> `bedrock` -> `import` and confirm, then approve.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login"],
+        &[
+            ("Enter select", "jj\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let value: serde_json::Value = serde_json::from_str(&recorded).expect("json");
+    assert_eq!(value["env"]["BRAVEBOT_USE_BEDROCK"], "1", "{recorded}");
 }
 
 /// IMPORT-1: a machine whose Claude Code and opencode hold nothing bravebot can use is not asked
@@ -12586,23 +12829,39 @@ fn auth_login_list_shows_google_held_where_the_cli_gives_a_token() {
             Some(&cwd),
             &environment,
             &["auth", "login"],
-            "\n",
+            "q",
         );
         said(&output).0
     };
-    let line_of = |transcript: &str| {
-        transcript
-            .lines()
-            .find(|line| line.contains("7. google"))
-            .unwrap_or_else(|| panic!("google is not listed: {transcript}"))
-            .to_string()
+    let google_entry = |transcript: &str| {
+        let mut clean = String::with_capacity(transcript.len());
+        let mut chars = transcript.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for esc in chars.by_ref() {
+                    if esc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else if c != '\r' {
+                clean.push(c);
+            }
+        }
+        let (_, after_google) = clean
+            .split_once("\n    google")
+            .unwrap_or_else(|| panic!("google is not listed: {clean}"));
+        let entry = after_google
+            .split_once("\n\n")
+            .map_or(after_google, |(entry, _)| entry);
+        entry.lines().map(str::trim).collect::<Vec<_>>().join(" ")
     };
 
-    let before = line_of(&list());
+    let before = google_entry(&list());
     assert!(!before.contains("(signed in)"), "{before}");
     std::fs::write(scratch.path.join("gcloud-signed"), "").expect("sign in");
     let transcript = list();
-    let held = line_of(&transcript);
+    let held = google_entry(&transcript);
     assert!(held.ends_with("(signed in)"), "{held}");
     assert!(
         !transcript.contains("placeholder-gcloud-token"),

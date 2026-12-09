@@ -131,7 +131,7 @@ fn before_the_session_with_mode(
     // start reads back, the start goes on to the refusal.
     let mut why_no_model_was_offered = None;
     if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
-        match crate::model::ask_which_of_the_accounts_models(config, accounts, interactive) {
+        match crate::model::ask_which_of_the_accounts_models(config, accounts) {
             crate::model::Asked::InForce => return None,
             // Asking for the listing removes a sign-in that has ended, so what the refusal says about
             // the sign-in is read again, and says why the account offered no model.
@@ -143,7 +143,7 @@ fn before_the_session_with_mode(
         }
     } else if crate::model::asks_which_of_the_configured_models(&serving, named)
         && matches!(
-            crate::model::ask_which_of_the_configured_models(config, interactive),
+            crate::model::ask_which_of_the_configured_models(config),
             crate::model::Asked::InForce
         )
     {
@@ -176,6 +176,18 @@ fn before_the_session_with_mode(
         match first_run_setup(config, named) {
             FirstRun::Ready => return None,
             FirstRun::Exit(code) => return Some(code),
+            FirstRun::Refuse(looked) => {
+                return Some(fail(
+                    Ending::Configuration,
+                    crate::model::how_to_configure_a_model(
+                        a_service_is_configured,
+                        chatgpt,
+                        xai,
+                        &looked,
+                        why_no_model_was_offered.as_deref(),
+                    ),
+                ));
+            }
             FirstRun::Fallback => {}
         }
     }
@@ -202,8 +214,10 @@ fn before_the_session_with_mode(
 enum FirstRun {
     /// A model service is now configured and ready; open the session.
     Ready,
-    /// Stop startup with this exit code (e.g. cancelled cleanly or configuration error).
+    /// Stop startup with this exit code.
     Exit(ExitCode),
+    /// The person cancelled without configuring a service; end with BACKEND-39's refusal.
+    Refuse(Looked),
     /// The inline selector was unavailable (e.g. `TERM=dumb`); fall back to line-based start.
     Fallback,
 }
@@ -305,12 +319,81 @@ fn welcome_menu(detected: &[Source]) -> (Vec<OnboardingChoice>, Vec<SelectOption
     (choices, options)
 }
 
+/// Run an import from the welcome menu, enforcing IMPORT-9 so an imported gateway whose credential
+/// variable is unset blocks startup when it serves the active model.
+fn run_welcome_import(named: Option<&str>) -> Option<ExitCode> {
+    if bravebot_core::incognito::engaged() {
+        return Some(fail(Ending::Failed, t!(import_not_while_incognito)));
+    }
+    let Some(file) = destination_file() else {
+        return Some(fail(Ending::Failed, t!(import_no_home)));
+    };
+    let mut destination = match Destination::open(&file) {
+        Ok(destination) => destination,
+        Err(why) => return Some(fail(Ending::Failed, unwritable(why, &file))),
+    };
+    let found = import::found(&import::Places::from_env(), exported, ask_server);
+    let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
+    let offered = offer(
+        &mut asking,
+        found,
+        &mut destination,
+        &Managed::load(),
+        &exported,
+    );
+    if !offered.asked {
+        asking.say(match offered.settled {
+            true => t!(import_nothing_new),
+            false => t!(import_nothing_found),
+        });
+        return None;
+    }
+    if offered.imported.is_empty() {
+        return None;
+    }
+    if let Err(problem) = write(&destination, unwritable) {
+        return Some(fail(Ending::Failed, problem));
+    }
+    for source in &offered.imported {
+        asking.say(&imported(*source, &file));
+    }
+    let config = match Config::from_env() {
+        Ok(config) => config,
+        Err(err) => {
+            return Some(fail(
+                Ending::Configuration,
+                crate::progress::printable_lines(&t!(cli_configuration_problem, problem = err)),
+            ));
+        }
+    };
+    let unset = unset_gateways(&config, &offered.gateways);
+    let blocked = config
+        .provider_for(&crate::model::model_for_this_run(named, &config))
+        .is_some_and(|(serving, _)| unset.iter().any(|provider| provider.id == serving.id));
+    if blocked {
+        let lines: Vec<String> = unset
+            .iter()
+            .map(|provider| unset_line(provider, &file, false))
+            .collect();
+        return Some(fail(Ending::Configuration, lines.join("\n")));
+    }
+    for provider in &unset {
+        asking.say(&unset_line(provider, &file, true));
+    }
+    None
+}
+
 /// Interactive first-run welcome and setup loop.
 ///
 /// Leads a person into importing an existing setup or signing in / adding an API key, then
 /// immediately verifies the configuration (and offers a model pick when needed) so the session
 /// opens without requiring them to re-run `bravebot`.
 fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
+    // Check selector availability before probing local model servers so `TERM=dumb` falls back
+    // without running discovery twice (IMPORT-10, IMPORT-12).
+    if !bravebot_tui::inline_select::is_available() {
+        return FirstRun::Fallback;
+    }
     let mut detected = looked(false).importable;
     let mut subtitle = t!(onboarding_welcome_subtitle);
 
@@ -325,22 +408,35 @@ fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
         };
         let choice = match select_inline(&prompt) {
             SelectOutcome::Selected(idx) => choices[idx],
-            SelectOutcome::Cancelled => {
-                let _ = writeln!(std::io::stderr(), "{}", t!(onboarding_welcome_cancelled));
-                return FirstRun::Exit(ExitCode::SUCCESS);
-            }
+            SelectOutcome::Cancelled => return FirstRun::Refuse(Looked::default()),
             SelectOutcome::Unavailable => return FirstRun::Fallback,
         };
 
-        let _ = match choice {
-            OnboardingChoice::ImportDetected | OnboardingChoice::ImportManual => providers(&[]),
-            OnboardingChoice::ChatGpt => crate::auth::run_way(crate::auth::Way::ChatGpt),
-            OnboardingChoice::Xai => crate::auth::run_way(crate::auth::Way::Xai),
-            OnboardingChoice::Gateway => crate::auth::run_way(crate::auth::Way::Gateway),
-            OnboardingChoice::Google => crate::auth::run_way(crate::auth::Way::Google),
-            OnboardingChoice::Bedrock => crate::auth::run_way(crate::auth::Way::Bedrock),
-            OnboardingChoice::Brave => crate::auth::run_way(crate::auth::Way::Brave),
-        };
+        match choice {
+            OnboardingChoice::ImportDetected | OnboardingChoice::ImportManual => {
+                if let Some(ended) = run_welcome_import(named) {
+                    return FirstRun::Exit(ended);
+                }
+            }
+            OnboardingChoice::ChatGpt => {
+                let _ = crate::auth::run_way(crate::auth::Way::ChatGpt);
+            }
+            OnboardingChoice::Xai => {
+                let _ = crate::auth::run_way(crate::auth::Way::Xai);
+            }
+            OnboardingChoice::Gateway => {
+                let _ = crate::auth::run_way(crate::auth::Way::Gateway);
+            }
+            OnboardingChoice::Google => {
+                let _ = crate::auth::run_way(crate::auth::Way::Google);
+            }
+            OnboardingChoice::Bedrock => {
+                let _ = crate::auth::run_way(crate::auth::Way::Bedrock);
+            }
+            OnboardingChoice::Brave => {
+                let _ = crate::auth::run_way(crate::auth::Way::Brave);
+            }
+        }
 
         let reloaded = match Config::from_env() {
             Ok(reloaded) => reloaded,
@@ -354,35 +450,54 @@ fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
 
         let model = crate::model::model_for_this_run(named, &reloaded);
         let egress = bravebot_net::Egress::new();
-        let serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+        let mut serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
 
-        if matches!(serving, bravebot_agent::backend::Serving::Configured) {
-            *config = reloaded;
-            return FirstRun::Ready;
-        }
-        if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named)
+        if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
+            match crate::model::ask_which_of_the_accounts_models(&reloaded, accounts) {
+                crate::model::Asked::InForce => {
+                    *config = reloaded;
+                    return FirstRun::Ready;
+                }
+                crate::model::Asked::NothingOffered(why) => {
+                    let _ = writeln!(std::io::stderr(), "{why}");
+                    serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+                }
+                crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
+            }
+        } else if crate::model::asks_which_of_the_configured_models(&serving, named)
             && matches!(
-                crate::model::ask_which_of_the_accounts_models(&reloaded, accounts, true),
+                crate::model::ask_which_of_the_configured_models(&reloaded),
                 crate::model::Asked::InForce
             )
         {
             *config = reloaded;
             return FirstRun::Ready;
         }
-        if crate::model::asks_which_of_the_configured_models(&serving, named)
-            && matches!(
-                crate::model::ask_which_of_the_configured_models(&reloaded, true),
-                crate::model::Asked::InForce
-            )
-        {
-            *config = reloaded;
-            return FirstRun::Ready;
-        }
-        if let bravebot_agent::backend::Serving::Refused { file, why } = serving {
-            return FirstRun::Exit(fail(
-                Ending::Configuration,
-                crate::model::managed_refusal(&model, file.as_deref(), why),
-            ));
+
+        match serving {
+            bravebot_agent::backend::Serving::Configured => {
+                *config = reloaded;
+                return FirstRun::Ready;
+            }
+            bravebot_agent::backend::Serving::Refused { file, why } => {
+                return FirstRun::Exit(fail(
+                    Ending::Configuration,
+                    crate::model::managed_refusal(&model, file.as_deref(), why),
+                ));
+            }
+            bravebot_agent::backend::Serving::Unconfigured { id } => {
+                return FirstRun::Exit(fail(
+                    Ending::Configuration,
+                    crate::model::unconfigured_service(&model, &id),
+                ));
+            }
+            bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+                return FirstRun::Exit(fail(
+                    Ending::Configuration,
+                    crate::auth::no_bedrock_model(),
+                ));
+            }
+            bravebot_agent::backend::Serving::NothingConfigured { .. } => {}
         }
 
         // The person cancelled or the chosen step did not finish configuring a usable service.
