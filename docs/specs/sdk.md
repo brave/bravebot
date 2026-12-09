@@ -192,9 +192,12 @@ The command line, and not the library, decides whether a prompt or steer line is
 empty one for example: it writes an `input_refused` event numbered by the line, and `prompt()`
 rejects with an `InputRefusedError` for that line and leaves the session usable. `prompt()` resolves with
 the first turn that ends after its line was sent, so a turn that had already ended and was not read
-stays for `nextTurn()`, including when the line is refused.
+stays for `nextTurn()`, including when the line is refused. A turn sent earlier can end before the
+command line has read the line, so a result taken for an earlier line settles `prompt()` only after
+the command line has read the line, which the library learns from the refusal of a line it sends
+after it, and a refusal in that time rejects `prompt()` and leaves the result for `nextTurn()`.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open and a kill in the middle of a turn)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, and a result that ends an earlier turn before the refusal of the prompt arrives; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
 
 <a id="SDK-9"></a>
 ### SDK-9: what the library does not offer

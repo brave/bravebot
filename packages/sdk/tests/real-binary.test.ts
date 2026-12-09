@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { InputRefusedError, isEvent, run, startSession, type BravebotEvent, type QuestionEvent, type Session, type SessionOptions } from '../src/index.js'
 import { startRig, type Rig } from './support/rig.js'
-import { within } from './support/wait.js'
+import { cleanUp, within } from './support/wait.js'
 
 // These tests run the real `bravebot` binary against a stand-in model service. Nothing is trusted:
 // each run starts in an empty directory with a home of its own and no --trust-workspace.
@@ -26,8 +26,8 @@ function begin(options: SessionOptions): Session {
 }
 
 after(async () => {
-  for (const session of sessions) await within(session.kill(), 'a session process to end')
-  for (const made of rigs) await made.stop()
+  // Every child and every model server is attempted, and the failures are reported once all were.
+  await cleanUp([...sessions.map((session) => () => within(session.kill(), 'a session process to end')), ...rigs.map((made) => () => made.stop())])
 })
 
 /**

@@ -17,10 +17,20 @@ import type { BravebotEvent, ExitInfo, InputRefusedEvent, Positions, QuestionEve
  */
 export class SessionCore {
   readonly #running: ReturnType<typeof start>
-  readonly #turns = new Mailbox<Turn>()
+  /** Each turn that ended, with the line the library took it to be the turn of (see `#unresolved`). */
+  readonly #turns = new Mailbox<{ turn: Turn; line: number | undefined }>()
   readonly #options: SessionOptions
   /** For each line sent that a `prompt` call is waiting on, how that call is told the line was refused. */
   readonly #refusals = new Map<number, (error: InputRefusedError) => void>()
+  /**
+   * The numbers of the prompt and steer lines sent that neither ended in a result nor were refused,
+   * oldest first. Turns end in the order their lines were sent, and the command line writes the
+   * refusal of a line before anything that a later line causes, so a result belongs to the first
+   * entry unless that line is refused later and the result belongs to an entry before it.
+   */
+  readonly #unresolved: number[] = []
+  /** For each probe line sent, how the wait for its refusal ends. */
+  readonly #probes = new Map<number, () => void>()
   #events: BravebotEvent[] = []
   #inputClosed = false
   #lines = 0
@@ -34,17 +44,30 @@ export class SessionCore {
     this.#running = begin(sessionArguments(options), options, {
       message: (message) => {
         if (message.type === 'result') {
-          this.#turns.push({ events: this.#events, result: message.result })
+          this.#turns.push({ turn: { events: this.#events, result: message.result }, line: this.#unresolved.shift() })
           this.#events = []
           return
+        }
+        // The refusal of a probe line is the library's own and says nothing to the caller.
+        if (isEvent(message.event, 'input_refused')) {
+          const probe = this.#probes.get(message.event.line)
+          if (probe) {
+            this.#probes.delete(message.event.line)
+            probe()
+            return
+          }
         }
         this.#events.push(message.event)
         options.onEvent?.(message.event)
         if (isEvent(message.event, 'question')) this.#questioned(message.event)
         else if (isEvent(message.event, 'input_refused')) this.#refused(message.event)
       },
-      failed: (error) => this.#turns.fail(error),
+      failed: (error) => {
+        this.#turns.fail(error)
+        this.#settleProbes()
+      },
       ended: (info) => {
+        this.#settleProbes()
         if (!this.#inputClosed) this.#turns.fail(new ProcessError('bravebot ended while the session was open', info))
         // A signal is not the process's own status: the turns that were still to end did not.
         else if (info.signal !== null) this.#turns.fail(new ProcessError('bravebot was ended by a signal while the session closed', info))
@@ -65,7 +88,31 @@ export class SessionCore {
     return this.#lines
   }
 
+  /** Ends every wait for a probe's refusal: once the process is over no further refusal can come. */
+  #settleProbes(): void {
+    const waiting = [...this.#probes.values()]
+    this.#probes.clear()
+    for (const settle of waiting) settle()
+  }
+
+  /**
+   * Resolves once the command line has read the line sent just before the probe, which it does when
+   * it refuses the probe: it refuses lines in the order it reads them, and a line that was refused
+   * was refused before. The probe is an answer to question 0, which is never asked, so it is always
+   * refused and never changes the conversation. It resolves at once when nothing can be sent.
+   */
+  #read(): Promise<void> {
+    if (this.#inputClosed) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const line = this.#send({ type: 'answer', id: 0, choices: [] })
+      if (line === undefined) resolve()
+      else this.#probes.set(line, resolve)
+    })
+  }
+
   #refused(event: InputRefusedEvent): void {
+    const unresolved = this.#unresolved.indexOf(event.line)
+    if (unresolved >= 0) this.#unresolved.splice(unresolved, 1)
     const reject = this.#refusals.get(event.line)
     if (!reject) return
     this.#refusals.delete(event.line)
@@ -95,7 +142,9 @@ export class SessionCore {
 
   #submit(type: 'prompt' | 'steer', text: string): number | undefined {
     if (typeof text !== 'string') throw new ArgumentError(`the ${type} must be a string`)
-    return this.#send({ type, text })
+    const number = this.#send({ type, text })
+    if (number !== undefined) this.#unresolved.push(number)
+    return number
   }
 
   /** Ends the turn that is running. Prompts waiting behind it still run. */
@@ -113,7 +162,7 @@ export class SessionCore {
    * session is closed and every turn has ended. Rejects if the process failed.
    */
   nextTurn(): Promise<Turn | undefined> {
-    return this.#turns.next().then((step) => (step.done ? undefined : step.value))
+    return this.#turns.next().then((step) => (step.done ? undefined : step.value.turn))
   }
 
   /**
@@ -122,6 +171,10 @@ export class SessionCore {
    * start a turn of its own. A turn that had ended and was not read before the call is not taken: it
    * stays for `nextTurn`. Rejects with an `InputRefusedError`, and leaves the session usable, when the
    * command line does not take the line.
+   *
+   * A turn sent before this line can end before the command line has read it. That result is this
+   * prompt's only if the line was taken, so the call waits until the command line has read the line,
+   * and a refusal in that time gives the result back to `nextTurn`.
    */
   async prompt(text: string): Promise<Turn> {
     const number = this.#submit('prompt', text)
@@ -142,7 +195,11 @@ export class SessionCore {
     try {
       const step = await (refused ? Promise.race([waiting.result, refused]) : waiting.result)
       if (step.done) throw new ProcessError('the session ended before the turn did')
-      return step.value
+      const { turn, line } = step.value
+      // A result taken for an earlier line may be that turn's and not this one's, and it is this
+      // prompt's only if the line is taken, which the command line has not said yet.
+      if (refused && number !== undefined && line !== undefined && line < number) await Promise.race([this.#read(), refused])
+      return turn
     } catch (error) {
       // A refused line makes no turn, so the wait is withdrawn: a later turn is not this one's.
       waiting.cancel()

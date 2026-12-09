@@ -4,7 +4,7 @@ import { ArgumentError, InputRefusedError, ProcessError, startSession, type Ques
 import type { Handlers, Running } from '../src/process.js'
 import { SessionCore as Session } from '../src/session-impl.js'
 import { fake } from './support/fake.js'
-import { processGone, within } from './support/wait.js'
+import { cleanUp, processGone, within } from './support/wait.js'
 
 const opened: Session[] = []
 
@@ -21,9 +21,9 @@ async function withFake<T>(scenario: string, body: (stand: ReturnType<typeof fak
     return await body(stand)
   } finally {
     // A session that is already over resolves at once, and one that is not has its process killed
-    // and reaped, so a failed assertion leaves no child holding the test worker open.
-    for (const session of opened.splice(0)) await within(session.kill(), 'the process to end')
-    stand.dispose()
+    // and reaped, so a failed assertion leaves no child holding the test worker open. The stand-in's
+    // directory is removed whether or not a kill failed.
+    await cleanUp([...opened.splice(0).map((session) => () => within(session.kill(), 'the process to end')), () => stand.dispose()])
   }
 }
 
@@ -289,6 +289,93 @@ test('a prompt the command line refuses leaves a result that was already waiting
   await assert.rejects(within(refused, 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 2)
   const earlier = await turnOf(session.nextTurn())
   assert.equal(earlier.result.reply, 'earlier', 'the earlier turn was not consumed by the refused prompt')
+})
+
+/** A session whose process the test writes for: `handlers` is what the process would write, and `sent` the lines the session wrote. */
+function driven(): { session: Session; handlers: Handlers; sent: string[] } {
+  const started: { handlers?: Handlers } = {}
+  const sent: string[] = []
+  const running: Running = { write: (line) => (sent.push(line), true), endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
+  const session = new Session({}, (_args, _options, given) => {
+    started.handlers = given
+    return running
+  })
+  assert.ok(started.handlers, 'the session started its process')
+  return { session, handlers: started.handlers, sent }
+}
+
+const finished = (reply: string): RunResult => ({ ok: true, status: 0, reply }) as unknown as RunResult
+const nextMacrotask = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+test('a prompt the command line refuses after an earlier turn ended rejects, and leaves that turn for nextTurn', async () => {
+  const { session, handlers } = driven()
+  session.send('earlier')
+  const refused = session.prompt('')
+  // The earlier turn ends before the command line has read the second line.
+  handlers.message({ type: 'result', result: finished('earlier') })
+  await nextMacrotask()
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 2, reason: 'bad_field' } })
+  await assert.rejects(within(refused, 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 2)
+  const earlier = await turnOf(session.nextTurn())
+  assert.equal(earlier.result.reply, 'earlier', 'the earlier turn was not consumed by the refused prompt')
+})
+
+test('a prompt is settled by an earlier turn that ended before its line was read only once the line was taken', async () => {
+  const { session, handlers, sent } = driven()
+  session.send('earlier')
+  let settled = false
+  const later = session.prompt('later').then((turn) => {
+    settled = true
+    return turn
+  })
+  handlers.message({ type: 'result', result: finished('earlier') })
+  await nextMacrotask()
+  assert.equal(settled, false, 'the result alone does not settle a line that may still be refused')
+  // The command line reads lines in order and refuses the probe the library sent after the prompt, which says the prompt was read.
+  const probe = JSON.parse(sent[sent.length - 1] as string) as { type: string }
+  assert.equal(probe.type, 'answer')
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: sent.length, reason: 'no_such_question' } })
+  const turn = await within(later, 'the later turn')
+  assert.equal(turn.result.reply, 'earlier', 'the first turn that ended after the line was sent')
+  assert.deepEqual(turn.events, [], 'the probe refusal is not an event of the turn')
+})
+
+test('a throw from onEvent rejects the next turn of a session and stops the process, and the failure is the one thrown', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the observer failed')
+    const session = open({
+      command: stand.command,
+      env: stand.env,
+      onEvent: () => {
+        throw failure
+      },
+    })
+    await assert.rejects(within(session.nextTurn(), 'the rejection'), (error: unknown) => error === failure)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a failing cleanup does not stop the cleanups after it, and every failure is reported', async () => {
+  const ran: string[] = []
+  await assert.rejects(
+    cleanUp([
+      () => {
+        ran.push('first')
+        throw new Error('one')
+      },
+      () => {
+        ran.push('second')
+      },
+      async () => {
+        ran.push('third')
+        throw new Error('three')
+      },
+    ]),
+    (error: unknown) => error instanceof AggregateError && error.errors.length === 2,
+  )
+  assert.deepEqual(ran, ['first', 'second', 'third'])
 })
 
 test('a refusal and the result of the next turn written together by a process go to the right prompts', async () => {

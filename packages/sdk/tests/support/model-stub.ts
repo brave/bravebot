@@ -23,6 +23,10 @@ export class ModelStub {
   readonly requests: string[] = []
   /** Requests that carried no plan key. */
   readonly unmatched: string[] = []
+  /** Requests being served, so `stop` can wait for them and no failure is left without a handler. */
+  private readonly tasks = new Set<Promise<void>>()
+  /** What went wrong in serving a request other than the client going away. `stop` reports them. */
+  private readonly failures: Error[] = []
   private readonly gates = new Map<string, { released: Promise<void>; release: () => void; reached: Promise<void>; arrive: () => void }>()
   private constructor(
     private readonly server: Server,
@@ -32,7 +36,7 @@ export class ModelStub {
 
   static async start(plans: Record<string, PlannerStep[]>): Promise<ModelStub> {
     const holder: { stub?: ModelStub } = {}
-    const server = createServer((request, response) => void holder.stub!.serve(request, response))
+    const server = createServer((request, response) => holder.stub!.track(request, response))
     // A listen error is emitted by the server and never reaches the success callback, so it is
     // what rejects the wait, and a server that did not start is closed rather than left behind.
     const listening = new Promise<void>((resolve, reject) => {
@@ -79,6 +83,24 @@ export class ModelStub {
     for (const gate of this.gates.values()) gate.release()
     this.server.closeAllConnections()
     await within(new Promise<void>((resolve) => this.server.close(() => resolve())), 'the model stub to close')
+    await within(Promise.allSettled([...this.tasks]), 'the requests being served to end')
+    if (this.failures.length > 0) throw new AggregateError(this.failures, `the model stub failed to serve ${this.failures.length} request(s)`)
+  }
+
+  /**
+   * Serves one request on a task that is kept until it ends. A client that went away while its body
+   * was read (a process that was killed, or a connection closed by `stop`) is an ordinary end of the
+   * request. Anything else is the fixture's own failure, which `stop` reports.
+   */
+  private track(request: IncomingMessage, response: ServerResponse): void {
+    const task: Promise<void> = this.serve(request, response)
+      .catch((error: unknown) => {
+        if (!interrupted(error)) this.failures.push(error instanceof Error ? error : new Error('the model stub failed', { cause: error }))
+        if (!response.headersSent) response.writeHead(500).end()
+        else response.destroy()
+      })
+      .finally(() => this.tasks.delete(task))
+    this.tasks.add(task)
   }
 
   private async serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -138,4 +160,10 @@ export class ModelStub {
       .writeHead(200, { 'Content-Type': 'text/event-stream' })
       .end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
   }
+}
+
+/** Whether `error` is a client ending a request before its body was read in full. */
+function interrupted(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code
+  return code === 'ECONNRESET' || code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ECONNABORTED'
 }

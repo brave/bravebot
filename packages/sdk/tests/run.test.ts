@@ -105,6 +105,80 @@ test('leaving a stream early stops the process, which then ends', async () => {
   })
 })
 
+test('a throw from onEvent rejects a run and stops the process, and the failure is the one thrown', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the observer failed')
+    await assert.rejects(
+      within(
+        run('x', {
+          command: stand.command,
+          env: stand.env,
+          onEvent: () => {
+            throw failure
+          },
+        }),
+        'the rejection',
+      ),
+      (error: unknown) => error === failure,
+    )
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a throw from onEvent rejects the stream the caller is reading and stops the process', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the observer failed')
+    await assert.rejects(
+      within(
+        (async () => {
+          for await (const message of stream('x', {
+            command: stand.command,
+            env: stand.env,
+            onEvent: () => {
+              throw failure
+            },
+          })) {
+            assert.ok(message.type === 'event' || message.type === 'result')
+          }
+        })(),
+        'the rejection',
+      ),
+      (error: unknown) => error === failure,
+    )
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a callback that throws a value whose conversion to text throws still rejects the run, with the value as the cause', async () => {
+  await withFake('hang', async (stand) => {
+    const hostile = {
+      toString(): string {
+        throw new Error('the conversion was called')
+      },
+    }
+    await assert.rejects(
+      within(
+        run('x', {
+          command: stand.command,
+          env: stand.env,
+          onEvent: () => {
+            throw hostile
+          },
+        }),
+        'the rejection',
+      ),
+      (error: unknown) => error instanceof Error && error.cause === hostile && !error.message.includes('the conversion was called'),
+    )
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
 test('a stderr sink that throws rejects the run, and the error is not left to escape the process stream', async () => {
   await withFake('stderr', async (stand) => {
     await assert.rejects(

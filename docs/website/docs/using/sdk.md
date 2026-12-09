@@ -50,7 +50,8 @@ gives that turn after the one that was running.
 
 The command line decides whether a line is acceptable, an empty prompt for example. It writes an
 `input_refused` event for the line, and `prompt` rejects with an `InputRefusedError` that names the
-line and the reason. The session stays usable.
+line and the reason. The session stays usable. A prompt whose line is refused leaves the result of any
+earlier turn for `nextTurn`, including one that ended before the refusal arrived.
 
 ## Questions
 

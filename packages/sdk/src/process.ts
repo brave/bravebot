@@ -23,6 +23,20 @@ export interface Running {
 }
 
 /**
+ * What a callback threw, as an `Error`. A value that is not an `Error` is kept as the `cause` and
+ * is never converted to text, since its conversion methods are the caller's and can throw. Testing
+ * the value can throw as well (a proxy's prototype lookup), so that is guarded too.
+ */
+function failureOf(thrown: unknown): Error {
+  try {
+    if (thrown instanceof Error) return thrown
+  } catch {
+    // Handled as a value that is not an Error.
+  }
+  return new Error('a callback threw a value that is not an Error', { cause: thrown })
+}
+
+/**
  * Starts `command` with `args`, reads its stdout a line at a time and hands each line on.
  *
  * Stderr is handed to `onStderr` as text or inherited, and never read here. The library reads from
@@ -53,7 +67,7 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
     } catch (error) {
       broken = true
       child.kill()
-      handlers.failed(error instanceof Error ? error : new Error(String(error)))
+      handlers.failed(failureOf(error))
     }
   }
 

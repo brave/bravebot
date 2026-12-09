@@ -67,8 +67,11 @@ export async function startRig(plans: Record<string, PlannerStep[]>, stderr: str
     home,
     options: { command, cwd: project, env: environment(home, stub.endpoint), onStderr: (text) => stderr.push(text) },
     async stop() {
-      await stub.stop()
-      rmSync(scratch, { recursive: true, force: true })
+      try {
+        await stub.stop()
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
     },
   }
 }
