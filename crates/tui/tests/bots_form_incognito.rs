@@ -1,6 +1,9 @@
 //! BOT-7, BOT-12, BOT-17. A binary of its own: engaging incognito lasts for the life of the process,
 //! so this file never asserts a write that an ordinary run would keep.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
 use bravebot_tui::Session;
 use bravebot_tui::app::handle_key;
 use bravebot_tui::bots_pane::State;
@@ -30,12 +33,14 @@ fn an_incognito_make_says_so_and_writes_nothing() {
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
         .collect::<Vec<_>>();
-    // SAFETY: the mutex is held until this test returns, and the other test in this binary takes
-    // it before it reads the variables.
-    unsafe {
-        std::env::set_var("BRAVEBOT_HOME", root.join("state"));
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-    }
+    // SAFETY: this test holds the environment mutex until it returns, and the other test in this
+    // binary takes that mutex before it reads the variables, so no other test observes the
+    // process-wide change.
+    unsafe { std::env::set_var("BRAVEBOT_HOME", root.join("state")) };
+    // SAFETY: this test holds the environment mutex until it returns, and the other test in this
+    // binary takes that mutex before it reads the variables, so no other test observes the
+    // process-wide change.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
 
     bravebot_core::incognito::engage();
     let mut session = Session::new("none")
@@ -87,12 +92,14 @@ fn enter_on_a_bot_while_incognito_says_so_and_begins_none() {
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
         .collect::<Vec<_>>();
-    // SAFETY: the mutex is held until this test returns, and the other test in this binary takes
-    // it before it reads the variables.
-    unsafe {
-        std::env::set_var("BRAVEBOT_HOME", root.join("state"));
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-    }
+    // SAFETY: this test holds the environment mutex until it returns, and the other test in this
+    // binary takes that mutex before it reads the variables, so no other test observes the
+    // process-wide change.
+    unsafe { std::env::set_var("BRAVEBOT_HOME", root.join("state")) };
+    // SAFETY: this test holds the environment mutex until it returns, and the other test in this
+    // binary takes that mutex before it reads the variables, so no other test observes the
+    // process-wide change.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
 
     let state = root.join("state");
     let home = root.join("ada-home");
@@ -141,11 +148,17 @@ fn type_text(session: &mut Session, text: &str) {
 }
 
 fn restore(saved: &[(&str, Option<OsString>)]) {
-    unsafe {
-        for (name, value) in saved {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+    for (name, value) in saved {
+        match value {
+            Some(value) => {
+                // SAFETY: the caller holds the environment mutex until the test returns, so another
+                // test does not observe the restored variable.
+                unsafe { std::env::set_var(name, value) }
+            }
+            None => {
+                // SAFETY: the caller holds the environment mutex until the test returns, so another
+                // test does not observe the cleared variable.
+                unsafe { std::env::remove_var(name) }
             }
         }
     }

@@ -7544,6 +7544,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/sidebar",
         "/diff",
         "/todos",
+        "/layout",
         "/caffeinate",
         "/redraw",
         "/thinking",

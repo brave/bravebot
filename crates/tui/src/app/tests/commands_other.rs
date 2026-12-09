@@ -3864,7 +3864,9 @@ fn change_directory_by_command(
         settings,
         run_settings: &run_settings,
     }
-    .change_directory_command(&mut terminal, &mut config.clone(), directory);
+    .change_directory_command(&mut config.clone(), directory, |asking, carried| {
+        crate::trust_prompt::ask_granted(&mut terminal, asking, carried)
+    });
     assert!(ended.is_none(), "{ended:?}");
 }
 

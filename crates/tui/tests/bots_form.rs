@@ -2,6 +2,10 @@
 //! directory. The library tests share a process with every other test and must not move that
 //! variable.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
 use bravebot_agent::bots::{NewBot, Refused, Row};
 use bravebot_tui::Session;
 use bravebot_tui::app::{handle_key, handle_paste};
@@ -33,13 +37,18 @@ impl Scratch {
             .into_iter()
             .map(|name| (name, std::env::var_os(name)))
             .collect();
-        // SAFETY: the mutex is held until this value drops, and every test in this binary takes it
-        // before it reads the variables, so no other test observes a mix of the two.
-        unsafe {
-            std::env::set_var("BRAVEBOT_HOME", root.join("state"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-            std::env::set_var("HOME", root.join("home"));
-        }
+        // SAFETY: this scratch holds the environment mutex until it drops, and every test in this
+        // binary takes that mutex before it reads the variables, so no other test observes the
+        // process-wide change.
+        unsafe { std::env::set_var("BRAVEBOT_HOME", root.join("state")) };
+        // SAFETY: this scratch holds the environment mutex until it drops, and every test in this
+        // binary takes that mutex before it reads the variables, so no other test observes the
+        // process-wide change.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
+        // SAFETY: this scratch holds the environment mutex until it drops, and every test in this
+        // binary takes that mutex before it reads the variables, so no other test observes the
+        // process-wide change.
+        unsafe { std::env::set_var("HOME", root.join("home")) };
         Self {
             root,
             saved,
@@ -51,6 +60,10 @@ impl Scratch {
         self.root.join("state")
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "the folder is the one this scratch put in the environment"
+    )]
     fn data(&self) -> PathBuf {
         bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
             std::env::var_os(name)
@@ -100,11 +113,17 @@ impl Drop for Scratch {
                 std::fs::Permissions::from_mode(0o700),
             );
         }
-        unsafe {
-            for (name, value) in &self.saved {
-                match value {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
+        for (name, value) in &self.saved {
+            match value {
+                Some(value) => {
+                    // SAFETY: this scratch still holds the environment mutex, so another test does
+                    // not observe the restored variable.
+                    unsafe { std::env::set_var(name, value) }
+                }
+                None => {
+                    // SAFETY: this scratch still holds the environment mutex, so another test does
+                    // not observe the cleared variable.
+                    unsafe { std::env::remove_var(name) }
                 }
             }
         }
