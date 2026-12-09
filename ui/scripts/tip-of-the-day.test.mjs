@@ -244,6 +244,59 @@ test('a General Settings save that was not kept leaves the welcome card showing 
   assert.ok(view.find('tip-of-the-day'), 'a change nothing kept does not hide the card')
 })
 
+const unsavedLine = /Couldn't save the tip of the day setting/
+
+test('Turn off tips on the welcome card hides it once the bridge kept the choice', async (context) => {
+  context.after(closeWindow)
+  const { view, store, calls } = await openWindow()
+  view.find('tip-turn-off').props.onClick()
+  await settle()
+  assert.deepEqual(calls.filter(([method]) => method === 'tip_of_the_day.set'), [['tip_of_the_day.set', { enabled: false }]])
+  assert.equal(store.enabled, false)
+  assert.equal(view.find('tip-of-the-day'), undefined, 'a kept choice leaves the card hidden')
+  assert.equal(view.find('problem'), undefined, 'a kept choice says nothing')
+})
+
+test('Turn off tips restores the card and shows the save error when the bridge answers saved: false', async (context) => {
+  context.after(closeWindow)
+  const { view, store, calls } = await openWindow({ saves: () => false })
+  view.find('tip-turn-off').props.onClick()
+  // Hidden while the save is in flight, as the card shows what the person asked for.
+  assert.equal(view.find('tip-of-the-day'), undefined, 'the card hides as soon as it is pressed')
+  await settle()
+  assert.equal(calls.filter(([method]) => method === 'tip_of_the_day.set').length, 1)
+  assert.equal(store.enabled, true)
+  assert.ok(view.find('tip-of-the-day'), 'the card is restored when nothing was saved')
+  assert.equal(view.text('.tip-title'), 'Second tip')
+  assert.match(view.text('problem'), unsavedLine)
+})
+
+test('Turn off tips restores the card and shows the save error when the request is rejected', async (context) => {
+  context.after(closeWindow)
+  const { view, calls } = await openWindow({
+    request: (method) => { if (method === 'tip_of_the_day.set') throw new Error('bridge unavailable') },
+  })
+  view.find('tip-turn-off').props.onClick()
+  await settle()
+  assert.equal(calls.filter(([method]) => method === 'tip_of_the_day.set').length, 1)
+  assert.ok(view.find('tip-of-the-day'), 'the card is restored when the request failed')
+  assert.match(view.text('problem'), unsavedLine)
+})
+
+test('a second Turn off after a failed save clears the earlier error before the new answer', async (context) => {
+  context.after(closeWindow)
+  let saves = false
+  const { view } = await openWindow({ saves: () => saves })
+  view.find('tip-turn-off').props.onClick()
+  await settle()
+  assert.match(view.text('problem'), unsavedLine)
+  saves = true
+  view.find('tip-turn-off').props.onClick()
+  await settle()
+  assert.equal(view.find('tip-of-the-day'), undefined)
+  assert.equal(view.find('problem'), undefined, 'the earlier error is gone once the save is kept')
+})
+
 test('Tip of the Day methods are allowlisted in the main process', () => {
   const main = readFileSync('src/main/index.ts', 'utf8')
   for (const method of ['tip_of_the_day.get', 'tip_of_the_day.set']) {
