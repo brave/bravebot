@@ -9,6 +9,12 @@
     clippy::unwrap_used,
     reason = "a test that unwraps fails at the line that did"
 )]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "a scratch directory already gone, a child already ended, or a reply the stub's caller has stopped reading is not a fault of the test"
+)]
 
 #[path = "../test-support/message_ids.rs"]
 mod message_ids;
@@ -250,6 +256,10 @@ impl Window {
     }
 
     /// Send a request and wait for its answer.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds its parameters with `json!` for this call alone"
+    )]
     fn call(&mut self, method: &str, params: Value) -> Value {
         self.asked += 1;
         let id = self.asked;
