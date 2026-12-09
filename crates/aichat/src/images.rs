@@ -6,7 +6,9 @@
 //! the stream's label so the driver can write them without inspecting or branching on response
 //! bytes.
 
+use crate::call::Pace;
 use crate::protocol::Usage;
+use crate::{Arrived, read_in_background};
 use base64::Engine as _;
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::Sink;
@@ -65,25 +67,19 @@ pub fn json_response_cap(image_cap: usize) -> usize {
         .min(usize::MAX - 1)
 }
 
-enum StreamEvent {
-    Piece(Labelled<Vec<u8>>),
-    Ended { truncated: bool },
-    Failed,
-}
-
 #[cfg(test)]
 std::thread_local! {
     static AFTER_DECODE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-    static BODY_STALL_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    static BEFORE_BODY_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Runs when the wait for the next piece of the body ends with nothing received, so a test can stop
-/// the turn at the moment a stalled body is being waited on.
+/// Runs once the headers have arrived and before the body is waited on, so a test can stop the turn
+/// while a body that never arrives is being waited for.
 #[cfg(test)]
-fn run_body_stall_hook() {
-    let hook = BODY_STALL_HOOK.with(|cell| cell.borrow_mut().take());
+fn run_before_body_hook() {
+    let hook = BEFORE_BODY_HOOK.with(|cell| cell.borrow_mut().take());
     if let Some(hook) = hook {
         hook();
     }
@@ -113,52 +109,22 @@ pub fn generate<S: Sink>(
     let label = stream.label();
     let decoding = policy.decode_transport("images", label);
 
-    let (tx, rx) = std::sync::mpsc::sync_channel::<StreamEvent>(16);
-    std::thread::spawn(move || {
-        let mut stream = stream;
-        loop {
-            match stream.next_chunk() {
-                Ok(Some(piece)) => {
-                    if tx.send(StreamEvent::Piece(piece)).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => {
-                    drop(tx.send(StreamEvent::Ended {
-                        truncated: stream.truncated(),
-                    }));
-                    return;
-                }
-                Err(_) => {
-                    drop(tx.send(StreamEvent::Failed));
-                    return;
-                }
-            }
-        }
-    });
+    let mut pace = Pace::new(std::time::Duration::ZERO);
+    pace.cancel = cancel.cloned();
+    let mut arriving = read_in_background(stream);
+    #[cfg(test)]
+    run_before_body_hook();
 
     let mut raw = Vec::new();
     let truncated = loop {
-        if cancel.is_some_and(Cancel::is_cancelled) {
-            return Err(ImageError::Cancelled { usage: None });
-        }
-        match rx.recv_timeout(crate::WAKE) {
-            Ok(StreamEvent::Piece(piece)) => {
-                if cancel.is_some_and(Cancel::is_cancelled) {
-                    return Err(ImageError::Cancelled { usage: None });
-                }
+        match arriving.next(&pace) {
+            Arrived::Piece(piece) => {
                 let (bytes, _) = decoding.decode(piece);
                 raw.extend_from_slice(&bytes);
             }
-            Ok(StreamEvent::Ended { truncated }) => break truncated,
-            Ok(StreamEvent::Failed) => return Err(ImageError::Failed),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                #[cfg(test)]
-                run_body_stall_hook();
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(ImageError::Failed);
-            }
+            Arrived::Ended { cut } => break cut,
+            Arrived::StoppedPartWay(_) | Arrived::Failed(_) => return Err(ImageError::Failed),
+            Arrived::Cancelled => return Err(ImageError::Cancelled { usage: None }),
         }
     };
     if truncated {
@@ -435,12 +401,12 @@ mod tests {
             }
         });
 
-        // The stop is pressed from the hook `generate` runs when a wait for the body ends with
-        // nothing received, which is after `fetch_streaming` has returned with the headers. The
-        // body never arrives, so only the cancel-aware read can end the call.
+        // The stop is pressed from the hook `generate` runs after `fetch_streaming` has returned
+        // with the headers and before the body is waited on. The body never arrives, so only the
+        // cancel-aware read can end the call.
         let cancel = Cancel::new();
         let cancel_while_stalled = cancel.clone();
-        BODY_STALL_HOOK.with(|cell| {
+        BEFORE_BODY_HOOK.with(|cell| {
             *cell.borrow_mut() = Some(Box::new(move || cancel_while_stalled.cancel()));
         });
 
@@ -528,5 +494,59 @@ mod tests {
             "expected Cancelled with usage, got {err:?}"
         );
         assert_eq!(err.completed_usage().map(|u| u.total()), Some(40));
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn generate_refuses_a_body_the_cap_cut_and_accepts_one_that_ends_at_it() {
+        let image_cap = 3;
+        let cap = json_response_cap(image_cap);
+        let serve = |body: Vec<u8>| {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            listener.set_nonblocking(true).expect("nonblocking");
+            let addr = listener.local_addr().expect("addr");
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_bg = Arc::clone(&stop);
+            let server = std::thread::spawn(move || {
+                let Some(mut stream) = accept_with_stop(&listener, &stop_bg) else {
+                    return;
+                };
+                let mut req = [0u8; 1024];
+                drop(stream.read(&mut req));
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                drop(stream.write_all(head.as_bytes()));
+                drop(stream.write_all(&body));
+            });
+            let egress = Egress::new();
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let req = Request::post(
+                format!("http://{addr}/v1/images/generations"),
+                b"{}".to_vec(),
+            )
+            .refusing_redirects()
+            .stream_within(Duration::from_secs(10));
+            let result = generate(&mut policy, &egress, req, image_cap, None);
+            stop.store(true, Ordering::SeqCst);
+            drop(server.join());
+            result
+        };
+
+        // One byte past the cap is cut by it, whatever those bytes would have parsed as.
+        let err = serve(vec![b' '; cap + 1]).expect_err("a cut body is refused");
+        assert!(
+            matches!(err, ImageError::TooLarge { usage: None }),
+            "{err:?}"
+        );
+
+        // A body that ends exactly at the cap was not cut, so it is read as the JSON it is.
+        let mut exact = br#"{"data":[{"b64_json":"Zm9v"}]}"#.to_vec();
+        exact.resize(cap, b' ');
+        let image = serve(exact).expect("a body ending at the cap is read");
+        assert_eq!(image.byte_count, 3);
     }
 }

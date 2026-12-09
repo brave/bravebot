@@ -1069,7 +1069,7 @@ impl<'a> AichatClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(stopped_part_way(cause)),
                 Arrived::Failed(e) => return Err(e.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),
@@ -1475,6 +1475,8 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
     const CHUNKS_AHEAD: usize = 16;
 
     let (chunks, arriving) = std::sync::mpsc::sync_channel(CHUNKS_AHEAD);
+    let cut = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cut_by_the_cap = std::sync::Arc::clone(&cut);
     std::thread::spawn(move || {
         let mut stream = stream;
         loop {
@@ -1487,6 +1489,9 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
                     }
                 }
                 end => {
+                    // Recorded before the end is sent, so a caller that has received the end
+                    // reads the answer to whether the cap cut the body.
+                    cut_by_the_cap.store(stream.truncated(), std::sync::atomic::Ordering::SeqCst);
                     let _ = chunks.send(end);
                     return;
                 }
@@ -1496,6 +1501,7 @@ pub fn read_in_background(stream: bravebot_net::Streamed<'static>) -> Arriving {
     Arriving {
         receiver: arriving,
         began: false,
+        cut,
     }
 }
 
@@ -1504,7 +1510,10 @@ pub enum Arrived {
     /// A piece of the body, unopened and under the label it arrived with.
     Piece(Labelled<Vec<u8>>),
     /// The body ended, or the reader is gone without saying so.
-    Ended,
+    ///
+    /// `cut` is whether the cap on the body stopped it before the server did, which a reader that
+    /// is gone without saying so reports as `false`.
+    Ended { cut: bool },
     /// A read failed after some of the body had arrived, and which part of the request the
     /// transport said it ended, where it named one.
     StoppedPartWay(Option<bravebot_net::TransportCause>),
@@ -1522,6 +1531,8 @@ pub struct Arriving {
     /// Whether any of the body has arrived, which is a fact about the connection and not about
     /// what the body said.
     began: bool,
+    /// Whether the cap on the body cut it, set by the reading thread before it sends the end.
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Arriving {
@@ -1542,7 +1553,11 @@ impl Arriving {
                     }
                     return Arrived::Piece(piece);
                 }
-                Ok(Ok(None)) => return Arrived::Ended,
+                Ok(Ok(None)) => {
+                    return Arrived::Ended {
+                        cut: self.cut.load(std::sync::atomic::Ordering::SeqCst),
+                    };
+                }
                 // A read that fails once the reply has begun is the reply stopping, whatever the
                 // socket reported: the request got through and part of the answer is here.
                 // Reported as a connection failure, the turn said so to a person whose model had
@@ -1561,7 +1576,9 @@ impl Arriving {
                 }
                 // The reader is gone without having said the body ended, which is the silence a
                 // connection that died leaves, and the caller answers it as one.
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Arrived::Ended,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Arrived::Ended { cut: false };
+                }
             }
         }
     }
@@ -3198,6 +3215,7 @@ mod tests {
             let arriving = Arriving {
                 receiver,
                 began: false,
+                cut: std::sync::Arc::default(),
             };
             // The sender is kept for as long as the caller holds it, so an empty channel is a
             // reader still waiting rather than one that is gone.
@@ -3292,11 +3310,11 @@ mod tests {
 
         let (mut ended, _keep) = arriving(vec![piece(), Ok(None)], false);
         assert!(matches!(ended.next(&going), Arrived::Piece(_)));
-        assert!(matches!(ended.next(&going), Arrived::Ended));
+        assert!(matches!(ended.next(&going), Arrived::Ended { cut: false }));
 
         let (mut gone, _gone) = arriving(vec![], true);
         assert!(
-            matches!(gone.next(&going), Arrived::Ended),
+            matches!(gone.next(&going), Arrived::Ended { cut: false }),
             "a reader gone without a word is an end the caller answers"
         );
 

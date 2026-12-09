@@ -950,7 +950,7 @@ impl<'a> BedrockClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => {
                     return Err(self.stopped_part_way(request, cause));
                 }

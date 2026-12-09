@@ -131,7 +131,14 @@ pub struct Model {
 
 impl Model {
     /// Whether this model generates images, either because the service advertised `"image"` among
-    /// its output modalities or because its model slug matches a known image-generation family.
+    /// its output modalities or because its model slug matches an image-generation family whose
+    /// `/images/generations` reply carries the image as base64 on the request `image_generate`
+    /// sends.
+    ///
+    /// A family served by hosts that reply with a URL unless asked otherwise (FLUX, Imagen, Recraft,
+    /// Ideogram, Stable Diffusion) is left out, since offering it would end every approved call in
+    /// an unusable response after the host had billed it. The families that need `response_format`
+    /// are the ones `needs_b64_json_response_format` in the agent crate asks for it on.
     pub fn supports_image_generation(&self) -> bool {
         if self
             .advertised
@@ -150,17 +157,8 @@ impl Model {
         slug.starts_with("gpt-image")
             || slug.starts_with("chatgpt-image")
             || slug.starts_with("dall-e")
-            || slug.starts_with("imagen")
-            || slug == "flux"
-            || slug.starts_with("flux-")
-            || slug.starts_with("flux.")
             || slug.starts_with("grok-imagine-image")
             || (slug.starts_with("grok-") && slug.contains("-image"))
-            || slug.starts_with("recraft-")
-            || slug.starts_with("ideogram-")
-            || slug.starts_with("stable-diffusion")
-            || slug.starts_with("sdxl")
-            || slug.starts_with("sd3")
     }
 }
 
@@ -2774,7 +2772,7 @@ mod tests {
             !model_with("anthropic/claude-sonnet-4-5", &["text", "image"], &["text"])
                 .supports_image_generation()
         );
-        assert!(!Model::automatic().supports_image_generation());
+        assert!(!model_with("bravebot", &[], &[]).supports_image_generation());
         assert!(!model_with("xai/grok-3", &[], &[]).supports_image_generation());
         assert!(!model_with("xai/grok-imagine-video", &[], &[]).supports_image_generation());
         assert!(!model_with("xai/grok-imagine-video-pro", &[], &[]).supports_image_generation());
@@ -2787,13 +2785,38 @@ mod tests {
             "openai/dall-e-3",
             "xai/grok-2-image-1212",
             "xai/grok-imagine-image",
-            "openrouter/google/imagen-3",
-            "openrouter/black-forest-labs/flux-1.1-pro",
         ] {
             assert!(
                 model_with(key, &[], &[]).supports_image_generation(),
                 "expected {key} to be recognized as an image model"
             );
         }
+
+        // These families reply with a URL on hosts that return one unless asked for base64, and
+        // `image_generate` cannot save a URL, so a slug alone does not offer them.
+        for key in [
+            "together/black-forest-labs/FLUX.2-dev",
+            "openrouter/black-forest-labs/flux-1.1-pro",
+            "openrouter/google/imagen-3",
+            "recraft/recraft-v3",
+            "ideogram/ideogram-v2",
+            "stability/stable-diffusion-3",
+            "stability/sdxl-turbo",
+            "stability/sd3-medium",
+        ] {
+            assert!(
+                !model_with(key, &[], &[]).supports_image_generation(),
+                "{key} must not be offered on its slug alone"
+            );
+        }
+        // A host that advertises image output for one of them still offers it.
+        assert!(
+            model_with(
+                "together/black-forest-labs/FLUX.2-dev",
+                &["text"],
+                &["image"]
+            )
+            .supports_image_generation()
+        );
     }
 }
