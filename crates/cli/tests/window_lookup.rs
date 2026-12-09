@@ -7,6 +7,11 @@
 //! answered, so both are told from the order in which the gateway saw things and not from how long
 //! anything took.
 //!
+//! The tests below `a_turn_sent_before_the_window_arrives_waits_for_it` are about the window kept
+//! from an earlier session (also BACKEND-64): one that is fresh is adopted before the first frame,
+//! ahead of the listing; one that is stale is not; a settings-stated budget outranks it as it
+//! outranks a live listing; and an incognito session reads it but does not write one.
+//!
 //! These tests run on Linux and macOS, as `chatgpt_start.rs` does, since the home directory the
 //! binary reads is set by `HOME` and a terminal is made with `script`.
 
@@ -184,8 +189,8 @@ const RESUMED: &str = "window-lookup-session";
 /// budget, which a session that has not adopted the window draws as a full context.
 const MEASURED: u64 = WINDOW / 2;
 
-/// Store a session in the home's working directory whose last request came to [`MEASURED`] tokens.
-fn store_a_measured_session(home: &Scratch) {
+/// Store a session in the home's working directory whose last request came to `measured` tokens.
+fn store_a_measured_session(home: &Scratch, measured: u64) {
     let work = home.path.join("work");
     let project = work.to_str().expect("utf-8");
     let key: String = project
@@ -203,7 +208,7 @@ fn store_a_measured_session(home: &Scratch) {
         "conversation": {
             "messages": [{"role": "user", "content": "earlier"}],
             "context": "trusted",
-            "measured": MEASURED,
+            "measured": measured,
         },
     });
     std::fs::write(
@@ -211,6 +216,44 @@ fn store_a_measured_session(home: &Scratch) {
         record.to_string(),
     )
     .expect("write the record");
+}
+
+/// Seed `model-windows.json` in `home`'s state directory with a window kept for `model`, as an
+/// earlier session's listing would have left it, reported `age` before now
+/// ([BACKEND-64](../../../docs/specs/backends.md#BACKEND-64)).
+fn seed_kept_window(home: &Scratch, model: &str, window: u64, age: Duration) {
+    std::fs::create_dir_all(home.path.join(".bravebot")).expect("the state directory");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    let found = now.saturating_sub(age.as_secs());
+    std::fs::write(
+        home.path.join(".bravebot/model-windows.json"),
+        format!(r#"{{"windows":{{"{model}":{{"window":{window},"found":{found}}}}}}}"#),
+    )
+    .expect("seed the kept window");
+}
+
+/// What `model-windows.json` in `home`'s state directory holds, or `None` where there is no such
+/// file.
+fn kept_window_file(home: &Scratch) -> Option<String> {
+    std::fs::read_to_string(home.path.join(".bravebot/model-windows.json")).ok()
+}
+
+/// Whether `home`'s kept window file contains `needle` before `bound` passes.
+///
+/// Polled rather than read once: the write happens once the process has read the listing's
+/// reply, which is after the gateway has seen itself send it.
+fn kept_window_file_shows(home: &Scratch, needle: &str, bound: Duration) -> bool {
+    let stop = Instant::now() + bound;
+    while Instant::now() < stop {
+        if kept_window_file(home).is_some_and(|text| text.contains(needle)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    false
 }
 
 /// BACKEND-64: the first frame is drawn while the window is still being asked for, and the window is
@@ -230,7 +273,7 @@ fn store_a_measured_session(home: &Scratch) {
 fn a_session_draws_while_its_window_is_asked_for_and_takes_it_when_it_comes() {
     let gateway = Gateway::holding_its_listing(Duration::from_secs(60));
     let home = home_on("cli-window-lookup-frame", &gateway);
-    store_a_measured_session(&home);
+    store_a_measured_session(&home, MEASURED);
     let stand_in = StandIn::new(vec![]);
     let mut command = in_a_sized_terminal(&["--resume", RESUMED, "--dangerously-skip-permissions"]);
     environment(&mut command, &home, &stand_in);
@@ -292,5 +335,217 @@ fn a_turn_sent_before_the_window_arrives_waits_for_it() {
         ["listing asked", "listing answered", "turn sent"],
         "{}",
         ran.shown
+    );
+}
+
+/// A window kept for `held/m` that is neither [`WINDOW`] (what the gateway states) nor
+/// [`bravebot_config::DEFAULT_CONTEXT_BUDGET`], so the three are told apart on the screen.
+const KEPT_WINDOW: u64 = 48_000;
+
+/// BACKEND-64: a window kept from an earlier session, reported within the last thirty days, is
+/// adopted before the first frame is drawn, so a start on a slow service compacts against it
+/// rather than the default while the listing is asked again, and the listing's own answer still
+/// replaces it once it arrives.
+///
+/// The session resumed has a last request of half [`KEPT_WINDOW`]: against the default budget
+/// that reads `context ~100%`, as the unkept case above shows; against the kept window it reads
+/// `context 50%`. Seeing the second on the first frame is what shows the kept window was adopted
+/// before anything was asked for. Once the listing answers, what is kept on disk is checked
+/// instead of the screen: the hint line is redrawn as a diff, and a percentage that happens to
+/// share a digit, or all of them, with the one it replaces may not be resent at all
+/// ([`a_session_draws_while_its_window_is_asked_for_and_takes_it_when_it_comes`] picks `50%` for
+/// its own second reading for the same reason), where the file is not.
+#[test]
+fn a_fresh_kept_window_is_used_while_the_listing_is_asked_again() {
+    let measured = KEPT_WINDOW / 2;
+    let gateway = Gateway::holding_its_listing(Duration::from_secs(60));
+    let home = home_on("cli-window-lookup-kept-fresh", &gateway);
+    seed_kept_window(
+        &home,
+        "held/m",
+        KEPT_WINDOW,
+        Duration::from_secs(24 * 60 * 60),
+    );
+    store_a_measured_session(&home, measured);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&["--resume", RESUMED, "--dangerously-skip-permissions"]);
+    environment(&mut command, &home, &stand_in);
+    let terminal = Terminal::start(command);
+
+    let drawn = terminal.shows("context 50%", Duration::from_secs(30));
+    let asked = gateway.saw("listing asked", Duration::from_secs(5));
+    let events_at_the_frame = gateway.events();
+    gateway.release();
+    let replaced = kept_window_file_shows(
+        &home,
+        &format!("\"window\":{WINDOW}"),
+        Duration::from_secs(30),
+    );
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(
+        drawn,
+        "the kept window was not adopted before the first frame: {}",
+        ran.shown
+    );
+    assert!(asked, "the window was never asked for: {}", ran.shown);
+    assert_eq!(
+        events_at_the_frame,
+        ["listing asked"],
+        "the frame was drawn after the listing was answered or given up on"
+    );
+    assert!(
+        replaced,
+        "the listing's own window did not replace the kept one once it arrived: {:?}",
+        kept_window_file(&home)
+    );
+}
+
+/// BACKEND-64: a window kept more than thirty days ago is not used, and the default stands in
+/// while the listing is asked again, the same as where nothing was ever kept.
+///
+/// The session resumed is measured the same as
+/// [`a_fresh_kept_window_is_used_while_the_listing_is_asked_again`], half [`KEPT_WINDOW`], which
+/// would read `context 50%` were the stale entry honoured. Reading `context ~100%` instead, the
+/// same the unkept case reads, is what shows it was not.
+#[test]
+fn a_kept_window_older_than_thirty_days_is_not_used() {
+    let measured = KEPT_WINDOW / 2;
+    let gateway = Gateway::holding_its_listing(Duration::from_secs(60));
+    let home = home_on("cli-window-lookup-kept-expired", &gateway);
+    seed_kept_window(
+        &home,
+        "held/m",
+        KEPT_WINDOW,
+        Duration::from_secs(31 * 24 * 60 * 60),
+    );
+    store_a_measured_session(&home, measured);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&["--resume", RESUMED, "--dangerously-skip-permissions"]);
+    environment(&mut command, &home, &stand_in);
+    let terminal = Terminal::start(command);
+
+    let on_the_default_budget = terminal.shows("context ~100%", Duration::from_secs(30));
+    gateway.release();
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(
+        on_the_default_budget,
+        "a kept window older than thirty days was used instead of the default: {}",
+        ran.shown
+    );
+}
+
+/// BACKEND-64, BACKEND-14: a budget set by hand (`BRAVEBOT_CONTEXT_BUDGET`) outranks a fresher
+/// kept window, as it already outranks a live listing's own figure: both are adopted through
+/// `Config::adopt_window`, which this setting turns into a no-op regardless of what it is asked
+/// to adopt.
+///
+/// The session resumed has a last request of half the chosen budget, 6,000 against 12,000, which
+/// reads `context 50%`. Against the fresher kept window, 48,000, the same count would read
+/// `context 12%`, and that is never shown, before the listing answers or after.
+#[test]
+fn a_budget_set_by_hand_outranks_a_fresher_kept_window() {
+    const CHOSEN: u64 = 12_000;
+    let measured = CHOSEN / 2;
+    let gateway = Gateway::holding_its_listing(Duration::from_secs(60));
+    let home = home_on("cli-window-lookup-kept-outranked", &gateway);
+    seed_kept_window(
+        &home,
+        "held/m",
+        KEPT_WINDOW,
+        Duration::from_secs(24 * 60 * 60),
+    );
+    store_a_measured_session(&home, measured);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&["--resume", RESUMED, "--dangerously-skip-permissions"]);
+    environment(&mut command, &home, &stand_in);
+    command.env("BRAVEBOT_CONTEXT_BUDGET", CHOSEN.to_string());
+    let terminal = Terminal::start(command);
+
+    let drawn = terminal.shows("context 50%", Duration::from_secs(30));
+    gateway.release();
+    let answered = gateway.saw("listing answered", Duration::from_secs(30));
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(
+        drawn,
+        "the kept window stood against the budget set by hand: {}",
+        ran.shown
+    );
+    assert!(answered, "the listing never answered: {}", ran.shown);
+    assert!(
+        !ran.shown.contains("context 12%"),
+        "the kept window reached the budget at some point: {}",
+        ran.shown
+    );
+}
+
+/// BACKEND-64, INCOG-5: an incognito session reads a window an earlier, ordinary session kept,
+/// exactly as [BACKEND-63](../../../docs/specs/backends.md#BACKEND-63)'s kept refusal is read in
+/// one.
+///
+/// The seeded file is the same one
+/// [`a_fresh_kept_window_is_used_while_the_listing_is_asked_again`] writes by hand to stand in
+/// for what an earlier ordinary session would have left; this run is the one that is incognito.
+#[test]
+fn an_incognito_session_reads_a_window_an_earlier_session_kept() {
+    let measured = KEPT_WINDOW / 2;
+    let gateway = Gateway::holding_its_listing(Duration::from_secs(60));
+    let home = home_on("cli-window-lookup-kept-incognito-read", &gateway);
+    seed_kept_window(
+        &home,
+        "held/m",
+        KEPT_WINDOW,
+        Duration::from_secs(24 * 60 * 60),
+    );
+    store_a_measured_session(&home, measured);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&[
+        "--resume",
+        RESUMED,
+        "--incognito",
+        "--dangerously-skip-permissions",
+    ]);
+    environment(&mut command, &home, &stand_in);
+    let terminal = Terminal::start(command);
+
+    let drawn = terminal.shows("context 50%", Duration::from_secs(30));
+    gateway.release();
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(
+        drawn,
+        "an incognito session did not read the window an earlier session kept: {}",
+        ran.shown
+    );
+}
+
+/// BACKEND-64, INCOG-5: an incognito session writes no kept window, the same as the kept
+/// refusal of BACKEND-63 ([`INCOG-5`](../../../docs/specs/incognito.md#INCOG-5)).
+///
+/// The gateway states [`WINDOW`] for `held/m`, which a session that could write one would keep.
+#[test]
+fn an_incognito_session_writes_no_kept_window() {
+    let gateway = Gateway::holding_its_listing(Duration::from_secs(2));
+    let home = home_on("cli-window-lookup-kept-incognito-write", &gateway);
+    let stand_in = StandIn::new(vec![]);
+    let mut command = in_a_sized_terminal(&[
+        "-i",
+        "hello",
+        "--incognito",
+        "--dangerously-skip-permissions",
+    ]);
+    environment(&mut command, &home, &stand_in);
+    let terminal = Terminal::start(command);
+
+    let answered = gateway.saw("listing answered", Duration::from_secs(60));
+    let ran = terminal.finish(Duration::from_millis(200));
+
+    assert!(answered, "the listing never answered: {}", ran.shown);
+    assert_eq!(
+        kept_window_file(&home),
+        None,
+        "an incognito session wrote a kept window"
     );
 }

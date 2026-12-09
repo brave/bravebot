@@ -766,7 +766,7 @@ fn asking_for_the_window_at_start_adopts_it_only_when_the_answer_is_taken() {
     let mut session = Session::new("none");
     session.choose_model("one/llama3".to_string(), &config);
 
-    ask_for_the_budget_of_the_model_in_force(&mut session, &config);
+    ask_for_the_budget_of_the_model_in_force(&mut session, &mut config);
     assert_eq!(
         config.context_budget,
         bravebot_config::DEFAULT_CONTEXT_BUDGET,
