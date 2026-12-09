@@ -67,6 +67,10 @@ pub struct SettingsRules {
     pub reads_stay_in_workspace: bool,
     /// Whether bypass is out of reach (PERM-17), as the files said when the session opened.
     pub bypass_unreachable: bool,
+    /// What put bypass out of reach ([`bypass_bar`]), as the files said when the session opened.
+    /// Kept with the restriction, so a refusal after the file is edited still names where it came
+    /// from (PERM-17, MODE-11).
+    pub bypass_bar: Option<BypassBar>,
 }
 
 /// Whether a settings layer or the managed file asks for the file tools to stay inside the
@@ -90,27 +94,55 @@ pub fn bypass_unreachable(settings: &Settings, managed: &Managed) -> bool {
 /// The sentence for refusing bypass where something puts it out of reach (PERM-17): locked mode, or
 /// `permissions.bypassUnreachable` with the file that set it. `None` where nothing does.
 pub fn bypass_refusal(settings: &Settings, managed: &Managed) -> Option<String> {
+    bypass_bar(settings, managed).map(|bar| bar.refusal(true))
+}
+
+/// What puts bypass out of reach: locked mode, or `permissions.bypassUnreachable` in the file
+/// named, as it is shown. `None` where nothing does, or where no file can be named.
+pub fn bypass_bar(settings: &Settings, managed: &Managed) -> Option<BypassBar> {
     if !bypass_unreachable(settings, managed) {
         return None;
     }
     if bravebot_config::locked() {
-        return Some(
-            "Bypass is refused: bravebot was started in locked mode, which does not allow it."
-                .to_string(),
-        );
+        return Some(BypassBar::Locked);
     }
     let by = crate::settings::narrowed_by(
         settings,
         managed,
         bravebot_config::Narrowing::BYPASS_UNREACHABLE,
     );
-    let file = by
-        .path
+    by.path
         .or_else(|| managed.path().filter(|_| by.managed))
-        .map(bravebot_agent::confirm::shown_path)?;
-    Some(format!(
-        "Bypass is refused: permissions.bypassUnreachable is set in {file}."
-    ))
+        .map(|file| BypassBar::Key(bravebot_agent::confirm::shown_path(file)))
+}
+
+/// What put bypass out of reach, kept with the restriction so a refusal names it after the file is
+/// edited (PERM-17, MODE-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BypassBar {
+    /// bravebot was started in locked mode.
+    Locked,
+    /// `permissions.bypassUnreachable` in this file, as it is shown.
+    Key(String),
+}
+
+impl BypassBar {
+    /// The sentence that refuses bypass. `now` is whether the file still sets the key; where it
+    /// does not, the sentence says it was set and holds until the session is closed.
+    pub fn refusal(&self, now: bool) -> String {
+        match (self, now) {
+            (Self::Locked, _) => {
+                "Bypass is refused: bravebot was started in locked mode, which does not allow it."
+                    .to_string()
+            }
+            (Self::Key(file), true) => {
+                format!("Bypass is refused: permissions.bypassUnreachable is set in {file}.")
+            }
+            (Self::Key(file), false) => format!(
+                "Bypass is refused: permissions.bypassUnreachable was set in {file}, and it holds until this session is closed."
+            ),
+        }
+    }
 }
 
 /// One entry of `sandbox.filesystem.<key>`.
@@ -271,6 +303,7 @@ impl SettingsRules {
             ),
             reads_stay_in_workspace: reads_stay_in_workspace(settings, &managed),
             bypass_unreachable: bypass_unreachable(settings, &managed),
+            bypass_bar: bypass_bar(settings, &managed),
         }
     }
 

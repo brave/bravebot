@@ -107,6 +107,9 @@ struct Open {
     /// opens. A copy of the value the session's rules hold, for the reason
     /// `reads_stay_in_workspace` is.
     bypass_unreachable: bool,
+    /// What put bypass out of reach, the file or locked mode, kept from when the restriction was
+    /// found, so a refusal still names it after the file is edited (PERM-17, MODE-11).
+    bypass_bar: Option<crate::rules::BypassBar>,
     /// The definition this session's turns are addressed to, once a turn has settled it, and where
     /// its name came from ([ADDRESS-3](../../../docs/specs/addressing-a-definition.md#ADDRESS-3),
     /// [MEMORY-10](../../../docs/specs/definition-memory.md#MEMORY-10)).
@@ -209,6 +212,7 @@ impl Open {
             // Set with the rules, which are read once the session is minted.
             reads_stay_in_workspace: false,
             bypass_unreachable: false,
+            bypass_bar: None,
             permission_mode: LiveMode::default(),
             sandbox: None,
             offered_definitions: Mutex::new(Vec::new()),
@@ -1682,6 +1686,7 @@ impl Bridge {
         let answered_trust = open.answered_trust;
         let auto_vetting = open.auto_vetting;
         let bypass_unreachable = open.bypass_unreachable;
+        let bypass_bar = open.bypass_bar.clone();
         // A question the parent has not answered is the child's to answer, since the child carries
         // on the same session and is refused turns until it is.
         let questions = open.questions.clone();
@@ -1849,6 +1854,7 @@ impl Bridge {
                 // What the parent's own reply said. Its rules may have been read again since, when
                 // its questions were settled.
                 bypass_unreachable,
+                bypass_bar,
                 ..inherited
             }),
         );
@@ -2294,8 +2300,7 @@ impl Bridge {
             .set_by(mode, bravebot_agent::ModeCause::Request);
         // The mode's name cannot say that a read a check does not pass is refused with nobody
         // asked (MODE-5).
-        let notice = (mode == PermissionMode::Bypass && was != mode && open.auto_vetting)
-            .then(bravebot_agent::report::vetting_in_bypass);
+        let notice = mode.vetting_notice_from(was, open.auto_vetting);
         let mut reply = json!({
             "permissionMode": wire::permission_mode_name(mode),
             "bypassReachable": self.bypass_reachable(&handle),
@@ -2334,12 +2339,20 @@ impl Bridge {
         if self.bypass_reachable(handle) {
             return Ok(());
         }
-        // No file names the key now where one did and it was removed while the session was open.
+        // The sentence kept with the restriction, which names the file even where it has since
+        // been edited. The fallback is for a restriction whose file could not be named.
+        let kept = self
+            .open
+            .get(handle)
+            .and_then(|open| open.bypass_bar.as_ref())
+            .map(|bar| bar.refusal(false));
         Err(Failure::bad_request(
-            crate::rules::bypass_refusal(&settings, &managed).unwrap_or_else(|| {
-                "Bypass is refused: permissions.bypassUnreachable was set earlier, and it holds until this session is closed."
-                    .to_string()
-            }),
+            crate::rules::bypass_refusal(&settings, &managed)
+                .or(kept)
+                .unwrap_or_else(|| {
+                    "Bypass is refused: permissions.bypassUnreachable was set earlier, and it holds until this session is closed."
+                        .to_string()
+                }),
         ))
     }
 
@@ -2359,14 +2372,10 @@ impl Bridge {
         };
         let known = open.bypass_unreachable;
         open.bypass_unreachable |= crate::rules::bypass_unreachable(settings, managed);
-        let dropped =
-            open.bypass_unreachable && open.permission_mode.get() == PermissionMode::Bypass;
-        if dropped {
-            open.permission_mode.set_by(
-                PermissionMode::Ask,
-                bravebot_agent::ModeCause::BypassUnreachable,
-            );
+        if let Some(bar) = crate::rules::bypass_bar(settings, managed) {
+            open.bypass_bar = Some(bar);
         }
+        let dropped = open.bypass_unreachable && open.permission_mode.leave_unreachable_bypass();
         if !dropped && known == open.bypass_unreachable {
             return;
         }
@@ -5350,6 +5359,9 @@ impl Bridge {
 fn held_to(open: &mut Open, rules: crate::rules::SettingsRules) {
     open.reads_stay_in_workspace = rules.reads_stay_in_workspace;
     open.bypass_unreachable = rules.bypass_unreachable;
+    if rules.bypass_bar.is_some() || !open.bypass_unreachable {
+        open.bypass_bar.clone_from(&rules.bypass_bar);
+    }
     if let Ok(mut state) = open.state.lock() {
         state.answers.rules = rules;
     }
@@ -7096,7 +7108,9 @@ impl bravebot_agent::servers::Asker for NotingNo<'_> {
 /// which starts nothing and leaves the servers to the next one, so a stop is not read as a no.
 ///
 /// Bypassing answers the question about a server a person declared, as it does in the terminal
-/// (SERVERS-13). The mode is read once, as the servers start, and every other mode asks the window.
+/// (SERVERS-13), and every other mode asks the window. The mode is read again at each server's
+/// decision ([`FollowingTheMode`]), so leaving bypass while servers start asks about the rest
+/// (MODE-8).
 fn start_mcp(
     emitter: &Emitter,
     session: &str,
@@ -7118,11 +7132,11 @@ fn start_mcp(
     let reached = bravebot_agent::servers::reach_requested(
         requested.to_vec(),
         project,
-        match permission_mode.get() {
-            PermissionMode::Bypass => bravebot_agent::servers::Asking::Bypass,
-            _ => bravebot_agent::servers::Asking::Person,
+        bravebot_agent::servers::Asking::under(permission_mode.get()),
+        &mut FollowingTheMode {
+            confirmer,
+            mode: permission_mode,
         },
-        confirmer,
         bravebot_sandbox::Stream::Null,
     );
     if cancel.is_cancelled() {
@@ -7138,6 +7152,42 @@ fn start_mcp(
         }),
     ));
     Some(reached.session())
+}
+
+/// The window's confirmer, answering for the servers as the session's mode says at each decision,
+/// so a mode chosen while they start governs the servers decided after it (MODE-8). A question
+/// already on screen keeps its answer.
+struct FollowingTheMode<'a> {
+    confirmer: &'a mut BridgeConfirmer,
+    mode: &'a LiveMode,
+}
+
+impl bravebot_agent::servers::Asker for FollowingTheMode<'_> {
+    fn anybody_there(&self) -> bool {
+        bravebot_agent::servers::Asker::anybody_there(&*self.confirmer)
+    }
+
+    fn ask_to_start(
+        &mut self,
+        question: &bravebot_agent::servers::Question<'_>,
+    ) -> bravebot_agent::servers::Answer {
+        self.confirmer.ask_to_start(question)
+    }
+
+    fn ask_to_move(&mut self, request: &bravebot_agent::confirm::MoveRequest) -> bool {
+        self.confirmer.ask_to_move(request)
+    }
+
+    fn records(&self) -> bool {
+        bravebot_agent::servers::Asker::records(&*self.confirmer)
+    }
+
+    fn asking_now(
+        &self,
+        _given: bravebot_agent::servers::Asking,
+    ) -> bravebot_agent::servers::Asking {
+        bravebot_agent::servers::Asking::under(self.mode.get())
+    }
 }
 
 /// How a failure is reported to a front end: `kind`, `message`, `category`, `attempts`, `status`,
