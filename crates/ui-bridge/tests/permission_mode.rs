@@ -684,8 +684,8 @@ fn a_turn_in_bypass_writes_and_runs_with_no_question() {
 }
 
 /// SANDBOX-29: bypass does not answer a line that asks to run with no sandbox. The window is asked,
-/// and its no holds. The first line fails in the sandbox, which the request needs, and is not asked
-/// about.
+/// and its no holds. The line redirects its output out of the workspace, which the sandbox refuses
+/// before anything runs, so the request needs no line to have failed first.
 #[test]
 fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
     if bravebot_sandbox::base::Prelude::current().is_none()
@@ -694,14 +694,16 @@ fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
         return;
     }
     let scratch = Scratch::new("bridge-mode-bypass-unconfined");
-    let (endpoint, _rounds) = a_planner(|_, this_turn| match this_turn {
-        0 => Some(("run", json!({"command": "/usr/bin/false"}))),
-        1 => Some((
-            "run",
-            json!({"command": "/usr/bin/touch ran.txt", "unconfined": true,
-                "why": "the sandbox refuses it"}),
-        )),
-        _ => None,
+    let outside = scratch.path.join("outside.txt");
+    let command = format!("/usr/bin/true > {}", outside.display());
+    let (endpoint, _rounds) = a_planner(move |_, this_turn| {
+        (this_turn == 0).then(|| {
+            (
+                "run",
+                json!({"command": command.clone(), "unconfined": true,
+                    "why": "the sandbox refuses the redirection"}),
+            )
+        })
     });
     let mut front = FrontEnd::start(&scratch, &endpoint);
     let (session, _) = front.session(&scratch, true);
@@ -713,7 +715,7 @@ fn a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass() {
     assert_eq!(question["data"]["unconfined"], true, "{question}");
     front.reply("run.reply", &session, &question, "reject");
     assert_eq!(front.question_or_the_end()["event"], "turn.done");
-    assert_eq!(scratch.written("ran.txt"), None, "a refused command ran");
+    assert!(!outside.exists(), "a refused command ran");
 }
 
 /// MODE-10, MODE-11: a new session, a fork and a resume of a session in bypass all open asking.
