@@ -10698,7 +10698,7 @@ fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
 }
 
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
-/// the process to exit and return `(status_code, transcript)`.
+/// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -10716,69 +10716,114 @@ fn in_a_terminal_stepping(
         .stderr(Stdio::piped())
         .spawn()
         .expect("script runs the built binary in a terminal");
-    let drawn = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
-    let mut readers = Vec::new();
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    let mut open_streams = 0usize;
     for mut stream in [
         Box::new(child.stdout.take().expect("the terminal's output")) as Box<dyn Read + Send>,
         Box::new(child.stderr.take().expect("the terminal's errors")),
     ] {
-        let drawn = Arc::clone(&drawn);
-        readers.push(std::thread::spawn(move || {
+        open_streams += 1;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
             let mut chunk = [0u8; 4096];
             while let Ok(read) = stream.read(&mut chunk) {
                 if read == 0 {
                     break;
                 }
-                drawn
-                    .lock()
-                    .expect("the transcript")
-                    .extend_from_slice(&chunk[..read]);
+                if tx.send(Some(chunk[..read].to_vec())).is_err() {
+                    return;
+                }
             }
-        }));
+            drop(tx.send(None));
+        });
     }
+    drop(tx);
+
+    let mut drawn = Vec::<u8>::new();
     let mut typing = child.stdin.take().expect("the terminal's input");
     let mut seen = 0;
     for (wait_for, send) in steps {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
-            let so_far =
-                String::from_utf8_lossy(&drawn.lock().expect("the transcript")).into_owned();
+            let so_far = String::from_utf8_lossy(&drawn).into_owned();
             if let Some(rest) = so_far.get(seen..)
                 && let Some(at) = rest.find(wait_for)
             {
                 seen += at + wait_for.len();
                 break;
             }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                drop(child.kill());
+                drop(child.wait());
                 panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
+            };
+            match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+                Ok(None) => open_streams = open_streams.saturating_sub(1),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    open_streams = 0;
+                    let final_text = String::from_utf8_lossy(&drawn).into_owned();
+                    if let Some(rest) = final_text.get(seen..)
+                        && let Some(at) = rest.find(wait_for)
+                    {
+                        seen += at + wait_for.len();
+                        break;
+                    }
+                    drop(child.kill());
+                    drop(child.wait());
+                    panic!("stream closed before seeing {wait_for:?}:\n{final_text}");
+                }
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
-        typing.write_all(send.as_bytes()).expect("send keys");
-        typing.flush().expect("flush keys");
+        if !send.is_empty() {
+            typing.write_all(send.as_bytes()).expect("send keys");
+            typing.flush().expect("flush keys");
+        }
     }
     if stop_after_last_step {
-        let _ = child.kill();
+        drop(child.kill());
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let code = loop {
         if let Some(status) = child.try_wait().expect("wait child") {
             break status.code();
         }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
             break None;
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => open_streams = 0,
         }
-        std::thread::sleep(Duration::from_millis(20));
     };
     drop(typing);
-    for reader in readers {
-        let _ = reader.join();
+    while open_streams > 0 {
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            if stop_after_last_step {
+                break;
+            }
+            let so_far = String::from_utf8_lossy(&drawn).into_owned();
+            panic!("output pipes stayed open past the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if stop_after_last_step {
+                    break;
+                }
+                let so_far = String::from_utf8_lossy(&drawn).into_owned();
+                panic!("output pipes stayed open past the deadline:\n{so_far}");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
-    let transcript = String::from_utf8_lossy(&drawn.lock().expect("the transcript")).into_owned();
+    let transcript = String::from_utf8_lossy(&drawn).into_owned();
     (code, transcript)
 }
 
@@ -10884,6 +10929,39 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
     assert!(
         !ready_transcript.contains("Choose another option") && !ready_transcript.contains("BB1003"),
         "approved import fell back to retry or refused instead of opening the session: {ready_transcript}"
+    );
+
+    // 5. BACKEND-39: importing a gateway that names no default model (and lists no models) ends
+    //    with the configuration refusal naming the `model` key rather than retrying the menu.
+    let no_model = Scratch::new("cli-running-welcome-configured-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"work": {"env": ["WORK_API_KEY"], "options": {"baseURL": "http://127.0.0.1:1/v1"}}}}"#,
+    );
+    let mut env_with_key = NOTHING_CONFIGURED.to_vec();
+    env_with_key.push(("WORK_API_KEY", "test-key"));
+    let (_, no_model_transcript) = in_a_terminal_stepping(
+        &no_model.path,
+        &env_with_key,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(no_model.settings().exists(), "{no_model_transcript}");
+    assert!(
+        no_model_transcript.contains("BB1003"),
+        "expected configuration refusal for configured service without model: {no_model_transcript}"
+    );
+    assert!(
+        no_model_transcript.contains("`model` key"),
+        "expected model-key guidance: {no_model_transcript}"
+    );
+    assert!(
+        !no_model_transcript.contains("Choose another option"),
+        "configured service without model should not retry the welcome menu: {no_model_transcript}"
     );
 }
 

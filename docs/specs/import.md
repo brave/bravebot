@@ -87,6 +87,8 @@ should not open with a question about another program.
 `verified-by: bravebot_cli::running::a_first_run_with_nothing_importable_refuses_as_before`
 `verified-by: bravebot_cli::running::a_configured_service_with_a_brave_model_is_not_offered_an_import`
 `verified-by: bravebot_cli::running::nothing_is_asked_where_stdin_or_stdout_is_not_a_terminal`
+`verified-by: bravebot_cli::running::a_first_run_with_nothing_configured_shows_the_welcome_setup_list`
+`verified-by: bravebot_cli::running::first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open`
 
 <a id="IMPORT-2"></a>
 ### IMPORT-2: only a person's own user-level configuration is read, never a checkout's

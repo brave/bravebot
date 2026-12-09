@@ -122,6 +122,14 @@ impl InlineSelectState {
             KeyCode::End => self.move_to(self.len - 1),
             KeyCode::PageUp => self.move_to(self.selected.saturating_sub(5)),
             KeyCode::PageDown => self.move_to((self.selected + 5).min(self.len - 1)),
+            KeyCode::Char(digit @ '1'..='9') if !ctrl => {
+                let target = usize::from(digit as u8 - b'1');
+                if target < self.len {
+                    self.move_to(target)
+                } else {
+                    Action::Ignore
+                }
+            }
             _ => Action::Ignore,
         }
     }
@@ -881,6 +889,23 @@ mod tests {
         assert_eq!(
             state.handle_key(KeyCode::Home, KeyModifiers::NONE),
             Action::Moved
+        );
+        assert_eq!(state.selected(), 0);
+
+        // Digit shortcuts jump to the 1-based entry when in range, and ignore out-of-range digits.
+        assert_eq!(
+            state.handle_key(KeyCode::Char('3'), KeyModifiers::NONE),
+            Action::Moved
+        );
+        assert_eq!(state.selected(), 2);
+        assert_eq!(
+            state.handle_key(KeyCode::Char('1'), KeyModifiers::NONE),
+            Action::Moved
+        );
+        assert_eq!(state.selected(), 0);
+        assert_eq!(
+            state.handle_key(KeyCode::Char('9'), KeyModifiers::NONE),
+            Action::Ignore
         );
         assert_eq!(state.selected(), 0);
     }
