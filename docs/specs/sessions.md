@@ -2390,6 +2390,7 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
 `verified-by: bravebot_agent::outcome::one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss`
 `verified-by: bravebot_agent::outcome::a_delegates_summed_usage_is_added_with_its_own_counts_and_not_classified_again`
+`verified-by: bravebot_agent::turn::a_delegates_requests_reach_the_turn_outcome_one_request_each`
 `verified-by: bravebot_agent::outcome::a_call_that_made_no_request_records_no_cache_figure`
 `verified-by: bravebot_agent::outcome::a_completed_check_records_its_request_and_a_sum_records_nothing`
 `verified-by: bravebot_agent::outcome::a_stated_zero_request_with_no_tokens_still_records_its_miss`
