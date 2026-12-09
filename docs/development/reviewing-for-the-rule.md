@@ -259,6 +259,16 @@ part of the target reaches the planner, a sentence or a label, and no label is b
 change that put part of a target in a sentence, or chose from it anything but whether to follow,
 would be a violation of shape 1.
 
+Whether a `gitdir:` or `commondir` value in a checkout's `.git` file is a network path decides one
+thing: whether that value is followed (`is_network_path` in `bravebot-core`, used by `find_git` and
+`origin_of` in `bravebot-session` and by `linked_git_directory` in `bravebot-agent`). It is a branch
+on the text of a value a checkout wrote, taken before any call is made on it, and the text is
+already what those functions branch on to find the file's `gitdir:` line. Its only effect is that a
+read does not happen, because on Windows a call on a share connects to the host it names. No byte of
+the value reaches the planner, a label or an effect, and no label is built or changed. A change that
+put any part of the value in a sentence, or chose from it anything but whether to read, would be a
+violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change

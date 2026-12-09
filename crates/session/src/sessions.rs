@@ -49,6 +49,7 @@ use bravebot_aichat::protocol::{CacheMissCounts, Cached, Effort};
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
+use bravebot_core::spelling::is_network_path;
 use bravebot_core::todo::{self, Item, List, Row, Status};
 use bravebot_core::trust::TrustStore;
 use bravebot_i18n::t;
@@ -4399,6 +4400,7 @@ const GIT_FILE_LIMIT: u64 = 1 << 20;
 pub fn origin_of(directory: &Path) -> Option<String> {
     let git = find_git(directory)?;
     let common = match read_git_file(&git.join("commondir")) {
+        Some(named) if is_network_path(named.trim()) => return None,
         Some(named) => git.join(named.trim()),
         None => git,
     };
@@ -4457,6 +4459,12 @@ fn remote_url(config: &str, remote: &str) -> Option<String> {
 }
 
 /// The git directory for a checkout, walking up from `directory`.
+///
+/// A `gitdir:` value that is a network path ([`is_network_path`]) names no git directory: it is
+/// refused from its text before it is joined or any call is made on it, because on Windows a call
+/// on one connects to the host the checkout named, and the walk stops there, so a checkout
+/// further up is not taken for this one. `git worktree add` writes an absolute path on a local
+/// drive, which is followed.
 fn find_git(directory: &Path) -> Option<PathBuf> {
     for candidate in directory.ancestors() {
         let git = candidate.join(".git");
@@ -4468,6 +4476,10 @@ fn find_git(directory: &Path) -> Option<PathBuf> {
             && let Ok(contents) = std::fs::read_to_string(&git)
             && let Some(path) = contents.trim().strip_prefix("gitdir: ")
         {
+            let path = path.trim();
+            if is_network_path(path) {
+                return None;
+            }
             return Some(candidate.join(path));
         }
     }
@@ -6358,6 +6370,154 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Spellings of a network path that a host separating with `/` alone reads as one ordinary
+    /// file name, so a directory can be made at the place each resolves to and a test can see
+    /// whether the value was followed. They are not planted on a host where a backslash separates,
+    /// where creating one would reach the network it names.
+    #[cfg(unix)]
+    const BACKSLASH_SHARES: [&str; 6] = [
+        r"\\host\share\x",
+        r"\\?\UNC\host\share\x",
+        r"\\?\unc\host\share\x",
+        r"\\.\UNC\host\share\x",
+        r"\\.\pipe\x",
+        r"\\.\C:\other",
+    ];
+
+    /// A git directory at `directory` with a `HEAD` on `branch` and an `origin` of `url`.
+    #[cfg(unix)]
+    fn git_directory_on(directory: &Path, branch: &str, url: &str) {
+        std::fs::create_dir_all(directory).expect("git directory");
+        std::fs::write(
+            directory.join("HEAD"),
+            format!("ref: refs/heads/{branch}\n"),
+        )
+        .expect("HEAD");
+        std::fs::write(
+            directory.join("config"),
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+        )
+        .expect("config");
+    }
+
+    /// SESSION-3, VIEW-32: a `gitdir:` that is a network path is not followed, so a checkout cannot
+    /// make a session call out to a host it names when the session opens, before the person has been
+    /// asked. Each value resolves, on the host the test runs on, to a directory holding a `HEAD`
+    /// and a `config` that name another branch and remote: the backslash spellings as a file name
+    /// below the checkout, and `//` followed by an absolute path as that path. An implementation
+    /// that joins and reads the value reports `planted` and the other remote and fails this. The
+    /// same directory named by a single leading separator is followed, which shows the fixture can
+    /// be read.
+    #[cfg(unix)]
+    #[test]
+    fn a_gitdir_that_is_a_network_path_is_not_followed() {
+        let root = crate::testutil::scratch_dir("bravebot-sessions-gitdir-network");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("root");
+        let outside = root.join("outside");
+        git_directory_on(&outside, "planted", "https://github.com/victim/private");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).expect("work");
+
+        std::fs::write(
+            work.join(".git"),
+            format!("gitdir: {}\n", outside.display()),
+        )
+        .expect(".git file");
+        assert_eq!(branch_of(&work), Some("planted".to_string()));
+        assert_eq!(
+            origin_of(&work),
+            Some("https://github.com/victim/private".to_string())
+        );
+
+        let mut values: Vec<String> = BACKSLASH_SHARES.iter().map(|v| (*v).to_string()).collect();
+        for value in &values {
+            git_directory_on(
+                &work.join(value),
+                "planted",
+                "https://github.com/victim/private",
+            );
+        }
+        values.push(format!("/{}", outside.display()));
+        for value in values {
+            std::fs::write(work.join(".git"), format!("gitdir: {value}\n")).expect(".git file");
+            assert_eq!(branch_of(&work), None, "the gitdir '{value}' was followed");
+            assert_eq!(origin_of(&work), None, "the gitdir '{value}' was followed");
+        }
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// SESSION-3: a refused `gitdir:` ends the walk. A checkout further up is not taken for the
+    /// one whose `.git` file named a network path, so the branch and the remote shown are not
+    /// another repository's.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_gitdir_does_not_leave_the_checkout_above_to_answer() {
+        let root = fake_checkout("gitdir-network-above", "ref: refs/heads/main\n");
+        std::fs::write(
+            root.join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/above/repo\n",
+        )
+        .expect("config");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).expect("nested");
+        assert_eq!(branch_of(&nested), Some("main".to_string()));
+
+        std::fs::write(nested.join(".git"), "gitdir: \\\\host\\share\\x\n").expect(".git file");
+        assert_eq!(branch_of(&nested), None);
+        assert_eq!(origin_of(&nested), None);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// SESSION-3, VIEW-32: a `commondir` that is a network path is not followed either, in a git
+    /// directory reached by a local path, and the second join cannot name another host. The
+    /// worktree's own `HEAD` is still read, and an absolute local `commondir` is followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_commondir_that_is_a_network_path_is_not_followed() {
+        let root = crate::testutil::scratch_dir("bravebot-sessions-commondir-network");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("root");
+        let outside = root.join("outside");
+        git_directory_on(&outside, "planted", "https://github.com/victim/private");
+        let admin = root.join("admin");
+        git_directory_on(&admin, "story", "https://github.com/own/config-in-admin");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).expect("work");
+        std::fs::write(work.join(".git"), format!("gitdir: {}\n", admin.display()))
+            .expect(".git file");
+
+        std::fs::write(admin.join("commondir"), format!("{}\n", outside.display()))
+            .expect("commondir");
+        assert_eq!(
+            origin_of(&work),
+            Some("https://github.com/victim/private".to_string())
+        );
+
+        let mut values: Vec<String> = BACKSLASH_SHARES.iter().map(|v| (*v).to_string()).collect();
+        for value in &values {
+            git_directory_on(
+                &admin.join(value),
+                "planted",
+                "https://github.com/victim/private",
+            );
+        }
+        values.push(format!("/{}", outside.display()));
+        for value in values {
+            std::fs::write(admin.join("commondir"), format!("{value}\n")).expect("commondir");
+            assert_eq!(
+                origin_of(&work),
+                None,
+                "the commondir '{value}' was followed"
+            );
+            assert_eq!(branch_of(&work), Some("story".to_string()));
+        }
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// What a value holds beyond its characters changes what git reads it as, and a wrong
