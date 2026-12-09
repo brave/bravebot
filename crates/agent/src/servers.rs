@@ -5174,6 +5174,7 @@ mod tests {
     /// servers are requested; the first starts unasked, and the second is put to the person, whose
     /// no holds. The fault it rejects is the mode read once for the whole start, which starts both.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn leaving_bypass_while_servers_start_asks_about_the_rest() {
         let (home, project, declaration) = declared("cli-servers-leaving-bypass", &["weather-mcp"]);
         let bin = home.parent().unwrap().join("bin");
