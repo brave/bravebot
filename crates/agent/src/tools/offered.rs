@@ -2318,8 +2318,9 @@ pub fn offer_image_generate(tools: &mut Vec<Tool>) {
     let mut image = Tool::function(
         "image_generate",
         "Generate an image from a text prompt using the configured image model and save it \
-         directly to a path in the workspace. Every call asks the user for approval before \
-         sending the prompt or writing the file. The saved image is marked untrusted and \
+         directly to a path in the workspace. Each call asks the user for approval before \
+         sending the prompt or writing the file unless the permission mode answers (plan \
+         mode refuses, bypass mode approves). The saved image is marked untrusted and \
          quarantined, and only its path and byte count are returned; you cannot read it back. \
          Never pass private content in the prompt.",
         json!({
