@@ -221,6 +221,22 @@ test('only the Providers page of Settings moves the accounts revision, and a run
   assert.equal(bumps.length, 2, 'something other than a sign-in and the Providers page moves the revision')
 })
 
+// A model's name and details come from a service's listing, so the one row body both the model
+// picker and the chooser draw writes out their formatting characters, and neither draws a row of its own.
+test('both lists draw their rows with the one body, which writes out formatting characters', () => {
+  const read = (file) => readFileSync(new URL(`../src/renderer/components/${file}`, import.meta.url), 'utf8')
+  const body = read('ModelOptionBody.tsx')
+  assert.match(body, /const name = visibleFormatting\(row\.name\)/)
+  assert.match(body, /data-tooltip=\{name\}>\{name\}</, 'the name or its tooltip is drawn unescaped')
+  assert.match(body, /\{visibleFormatting\(\[\.\.\.before, context, \.\.\.after\]\.filter\(Boolean\)\.join\(' · '\)\)\}/)
+  assert.doesNotMatch(body, /\{row\.name\}/, 'the raw name is drawn')
+  for (const file of ['ModelPicker.tsx', 'PickAccountModel.tsx']) {
+    const source = read(file)
+    assert.match(source, /<ModelOptionBody row=\{row\}/, `${file} does not draw its rows with ModelOptionBody`)
+    assert.doesNotMatch(source, />\{row\.name\}<|data-tooltip=\{row\.name\}/, `${file} draws a model's name itself`)
+  }
+})
+
 // Where no account offered a model the toast says why once; the model picker keeps saying it, with
 // its way to sign in, after the toast has gone, and does not say a reason its own listing gives.
 test('the model picker adds why no account offered a model to its own warnings, each once', () => {
