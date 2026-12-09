@@ -75,6 +75,18 @@ enum StreamEvent {
 std::thread_local! {
     static AFTER_DECODE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    static BODY_STALL_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs when the wait for the next piece of the body ends with nothing received, so a test can stop
+/// the turn at the moment a stalled body is being waited on.
+#[cfg(test)]
+fn run_body_stall_hook() {
+    let hook = BODY_STALL_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +152,10 @@ pub fn generate<S: Sink>(
             }
             Ok(StreamEvent::Ended { truncated }) => break truncated,
             Ok(StreamEvent::Failed) => return Err(ImageError::Failed),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                #[cfg(test)]
+                run_body_stall_hook();
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(ImageError::Failed);
             }
@@ -403,8 +418,6 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
-        let headers_sent = Arc::new(AtomicBool::new(false));
-        let headers_sent_bg = Arc::clone(&headers_sent);
 
         let server = std::thread::spawn(move || {
             let Some(mut stream) = accept_with_stop(&listener, &stop_bg) else {
@@ -416,25 +429,19 @@ mod tests {
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1024\r\n\r\n",
             ));
             drop(stream.flush());
-            headers_sent_bg.store(true, Ordering::SeqCst);
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             while !stop_bg.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }
         });
 
+        // The stop is pressed from the hook `generate` runs when a wait for the body ends with
+        // nothing received, which is after `fetch_streaming` has returned with the headers. The
+        // body never arrives, so only the cancel-aware read can end the call.
         let cancel = Cancel::new();
-        let cancel_bg = cancel.clone();
-        let headers_for_canceller = Arc::clone(&headers_sent);
-        let canceller = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-            while !headers_for_canceller.load(Ordering::SeqCst)
-                && std::time::Instant::now() < deadline
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-            cancel_bg.cancel();
+        let cancel_while_stalled = cancel.clone();
+        BODY_STALL_HOOK.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || cancel_while_stalled.cancel()));
         });
 
         let egress = Egress::new();
@@ -453,7 +460,6 @@ mod tests {
         let elapsed = started.elapsed();
 
         stop.store(true, Ordering::SeqCst);
-        drop(canceller.join());
         drop(server.join());
 
         assert!(
