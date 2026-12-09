@@ -520,9 +520,15 @@ impl Driven for BedrockClient<'_> {
                     && self
                         .converse_for(request, &self.learned_for, false)
                         .states_a_lifetime()
-                    && error.may_refuse_caching()
+                    && (error.may_refuse_caching() || error.is_refused_on_contents())
             }
-            Concession::Breakpoints => error.may_refuse_caching(),
+            Concession::Breakpoints => {
+                error.may_refuse_caching()
+                    || (error.is_refused_on_contents()
+                        && self
+                            .converse_for(request, &self.learned_for, false)
+                            .carries_breakpoints())
+            }
             Concession::ThinkingShown => error.is_refused_on_contents(),
             Concession::Effort => request.effort.is_some() && error.is_refused_on_contents(),
             Concession::Ceiling => {
@@ -662,16 +668,21 @@ impl<'a> BedrockClient<'a> {
 
     /// The order a refusal of a whole-reply request is answered in.
     ///
-    /// The lifetime, ahead of the breakpoints that carry it: a model that reads a breakpoint and
-    /// refuses a lifetime on it keeps its caching at its own default, where the other order would
-    /// give up the caching for the sake of a lifetime. The breakpoints, the one part of a request
-    /// nobody asked for. The level, only where the request carried one. The ceiling, only where the
-    /// one sent was the assumed one.
+    /// The level, only where the request carried one. The ceiling, only where the one sent was the
+    /// assumed one. Then the cache lifetime, ahead of the breakpoints that carry it: a model that
+    /// reads a breakpoint and refuses a lifetime on it keeps its caching at its own default, where
+    /// the other order would give up the caching for the sake of a lifetime.
+    ///
+    /// The cache fields are last because the status that refuses them is also the validation status
+    /// of every other field here. A model that reads caching and refuses the level answers 400, and
+    /// giving the cache up first would cost it the caching and still be refused. A refusal with the
+    /// status of an expired credential, 403, is answered by the cache fields alone whichever place
+    /// they hold, so the order does not change what a 403 gives up.
     const CONCESSIONS: [Concession; 4] = [
-        Concession::CacheTtl,
-        Concession::Breakpoints,
         Concession::Effort,
         Concession::Ceiling,
+        Concession::CacheTtl,
+        Concession::Breakpoints,
     ];
 
     /// The same for a streamed request, which can also be refused for the ask to show thinking as it
@@ -683,13 +694,15 @@ impl<'a> BedrockClient<'a> {
     /// the ask along with it, and none measured does. The ceiling goes before the ask for
     /// arguments: given up wrongly, the ceiling costs a model its replies longer than the fallback,
     /// and that ask costs it every long argument, written into a silence the idle bound cuts.
+    ///
+    /// The cache lifetime and the breakpoints are last, for the reason given above.
     const STREAMING_CONCESSIONS: [Concession; 6] = [
-        Concession::CacheTtl,
-        Concession::Breakpoints,
         Concession::ThinkingShown,
         Concession::Effort,
         Concession::Ceiling,
         Concession::ArgumentsAsWritten,
+        Concession::CacheTtl,
+        Concession::Breakpoints,
     ];
 
     /// The ceiling a request to `model` carries.
@@ -2329,8 +2342,9 @@ mod tests {
             sent[1]
         );
 
-        // Once only: the level and then the assumed ceiling are given up, and a third refusal has
-        // nothing left to give up, so it is the caller's and a fourth request is not sent.
+        // Once only: the level, the assumed ceiling and then the breakpoints are given up, each by
+        // one request, and the refusal after the last has nothing left to give up, so it is the
+        // caller's and no further request is sent.
         let model = "a-model-that-refuses-the-level-twice";
         let request =
             ChatRequest::new(model, vec![Message::user("hello")]).with_effort(Some(Effort::High));
@@ -2341,11 +2355,13 @@ mod tests {
                 refused_with(400),
                 refused_with(400),
                 refused_with(400),
+                refused_with(400),
                 whole_reply(),
             ],
         );
         assert!(result.is_err());
-        assert_eq!(sent.len(), 3, "a concession was offered twice");
+        assert_eq!(sent.len(), 4, "a concession was offered twice");
+        assert!(marked(&sent[2]) && !marked(&sent[3]), "{sent:?}");
         assert_eq!(refusals(model), Refusals::default());
     }
 
@@ -2440,24 +2456,33 @@ mod tests {
         assert!(!refusals("a-model-never-asked-about-the-level").effort);
     }
 
-    /// The two are told apart by status alone, so neither concession is spent on the other's
-    /// refusal: a rejected parameter must not cost the session its caching, and a model without
-    /// caching must not cost it the level it was asked for.
+    /// A 403 is what an expired credential, a throttled burst and a model without caching answer,
+    /// and only the cache fields are given up for it: a model without caching must not cost the
+    /// session the level it was asked for. A 400 could be about any field, the cache fields
+    /// included, since a model can refuse a cache field with the validation status. A request with
+    /// no breakpoint left has none for a 400 to be about.
     #[test]
     fn each_refusal_gives_up_only_its_own_part_of_the_request() {
         let config = config();
         let egress = Egress::new();
-        let client = BedrockClient::new(&config, &egress);
+        let mut client = BedrockClient::new(&config, &egress);
         let request = writing_a_file("opus-arn").with_effort(Some(Effort::High));
-        let refused = |concession, status| client.refused(&request, concession, &refusal(status));
+        let refused = |client: &BedrockClient<'_>, concession, status| {
+            client.refused(&request, concession, &refusal(status))
+        };
 
-        assert!(refused(Concession::Breakpoints, 403));
-        assert!(!refused(Concession::Effort, 403));
-        assert!(!refused(Concession::ArgumentsAsWritten, 403));
+        assert!(refused(&client, Concession::Breakpoints, 403));
+        assert!(!refused(&client, Concession::Effort, 403));
+        assert!(!refused(&client, Concession::ArgumentsAsWritten, 403));
 
-        assert!(refused(Concession::Effort, 400));
-        assert!(refused(Concession::ArgumentsAsWritten, 400));
-        assert!(!refused(Concession::Breakpoints, 400));
+        assert!(refused(&client, Concession::Effort, 400));
+        assert!(refused(&client, Concession::ArgumentsAsWritten, 400));
+        assert!(refused(&client, Concession::CacheTtl, 400));
+        assert!(refused(&client, Concession::Breakpoints, 400));
+
+        client.call.refusals.caching = true;
+        assert!(!refused(&client, Concession::Breakpoints, 400));
+        assert!(!refused(&client, Concession::CacheTtl, 400));
     }
 
     /// A request is refused on its contents for reasons that have nothing to do with the
@@ -2723,7 +2748,8 @@ mod tests {
 
     /// Both entry points count every probe, none of which advances the retry ordinal. Only a
     /// streamed request asks to show thinking and for arguments as they are written, so only it has
-    /// those two more to give up.
+    /// those two more to give up. The 403 gives up the lifetime, each 400 after it gives up one
+    /// more field with the breakpoints last, and the refusal after the last is the call's own.
     #[test]
     fn request_counts_include_capability_probes() {
         use bravebot_core::{
@@ -2732,11 +2758,11 @@ mod tests {
             policy::{ReleasePlan, Routing},
         };
         for streaming in [false, true] {
-            let sent = if streaming { 6 } else { 4 };
+            let sent = if streaming { 7 } else { 5 };
             let config = config();
             let egress = Egress::new();
             let (http, received) =
-                refused_requests(vec![403, 400, 400, 400, 400, 400][..sent].to_vec());
+                refused_requests(vec![403, 400, 400, 400, 400, 400, 400][..sent].to_vec());
             let mut client = BedrockClient::new(&config, &egress);
             client.test_request = Some(http);
             let mut sink = RecordingSink::new();
@@ -3746,7 +3772,12 @@ mod tests {
             let (result, sent) = stream_against(
                 &config,
                 &request,
-                vec![refused_with(400), refused_with(400), answered()],
+                vec![
+                    refused_with(400),
+                    refused_with(400),
+                    refused_with(400),
+                    answered(),
+                ],
             );
 
             assert!(
@@ -3759,10 +3790,12 @@ mod tests {
                 ),
                 "{model}: {result:?}"
             );
-            // The second without the ask to show thinking, still with the stated ceiling.
+            // The ask to show thinking, then the breakpoints are given up, and every attempt keeps
+            // the stated ceiling. The request states no lifetime, so there is none to give up.
+            assert_eq!(sent.len(), 3, "{model}: attempts");
             assert_eq!(
                 sent.iter().map(ceiling_of).collect::<Vec<_>>(),
-                [ceiling, ceiling],
+                [ceiling; 3],
                 "{model}: the ceiling of each attempt"
             );
             assert_eq!(refusals(model), Refusals::default(), "{model}");
@@ -3791,6 +3824,8 @@ mod tests {
                 refused_with(400),
                 refused_with(400),
                 refused_with(400),
+                refused_with(400),
+                refused_with(400),
             ],
         );
 
@@ -3801,7 +3836,9 @@ mod tests {
                 (true, false, true),
                 (false, false, true),
                 (false, false, true),
-                (false, false, false)
+                (false, false, false),
+                (false, false, false),
+                (false, false, false),
             ],
             "(shown, level, ask) of each attempt"
         );
@@ -3811,9 +3848,16 @@ mod tests {
                 OUTPUT_LIMIT,
                 OUTPUT_LIMIT,
                 OUTPUT_LIMIT_FALLBACK,
-                OUTPUT_LIMIT_FALLBACK
+                OUTPUT_LIMIT_FALLBACK,
+                OUTPUT_LIMIT_FALLBACK,
+                OUTPUT_LIMIT_FALLBACK,
             ],
             "the ceiling of each attempt"
+        );
+        assert_eq!(
+            sent.iter().map(marked).collect::<Vec<_>>(),
+            [true, true, true, true, true, false],
+            "the breakpoints are given up last"
         );
         assert_eq!(
             refusals(model),
@@ -5720,6 +5764,56 @@ mod tests {
         assert_ne!(
             a["messages"], b["messages"],
             "the two requests hold the same conversation, so the portions were not compared across a difference"
+        );
+    }
+
+    /// A model that refuses a cache field with the validation status, 400, as a Bedrock-hosted
+    /// OpenAI model does for a lifetime and for a breakpoint, is still reached: the other fields
+    /// the request can do without are given up first, then the lifetime, then the breakpoints, and
+    /// the request that carries none of them answers. Measured: such a model answers 400 "Extended
+    /// TTL prompt caching is only supported for Anthropic models" to a lifetime and 400 "This model
+    /// doesn't support the cachePoint field" to a breakpoint in the tool list.
+    #[test]
+    fn a_model_that_refuses_the_cache_fields_with_a_400_is_reached_without_them() {
+        let model = "a-model-that-refuses-the-cache-fields-with-a-400";
+        let config = config_for(model).with_cache_ttl(Some(bravebot_config::CacheTtl::OneHour));
+        let request = ChatRequest::new(model, vec![Message::user("write fish.py")])
+            .with_effort(Some(Effort::High));
+        let cached = |body: &serde_json::Value| body.to_string().contains("cachePoint");
+        let lasting = |body: &serde_json::Value| body.to_string().contains("\"ttl\"");
+
+        let (result, sent) = stream_against(
+            &config,
+            &request,
+            vec![
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                refused_with(400),
+                answered(),
+            ],
+        );
+
+        result.expect("the request without the cache fields answers");
+        let last = sent.last().expect("a request was sent");
+        assert!(
+            !cached(last),
+            "the answered request kept a breakpoint: {last}"
+        );
+        assert!(
+            !lasting(last),
+            "the answered request kept a lifetime: {last}"
+        );
+        assert!(
+            sent.iter().any(lasting),
+            "no request carried the lifetime the config asked for"
+        );
+        let first_without_lifetime = sent.iter().position(|body| !lasting(body)).unwrap();
+        let first_without_breakpoint = sent.iter().position(|body| !cached(body)).unwrap();
+        assert!(
+            first_without_lifetime <= first_without_breakpoint,
+            "the breakpoints were given up before the lifetime"
         );
     }
 

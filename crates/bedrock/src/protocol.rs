@@ -555,6 +555,25 @@ impl ConverseRequest {
         self
     }
 
+    /// Whether this request carries a cache breakpoint anywhere, which is what a refusal of the
+    /// breakpoints could be about.
+    pub fn carries_breakpoints(&self) -> bool {
+        self.tool_config
+            .iter()
+            .flat_map(|c| &c.tools)
+            .any(|entry| matches!(entry, ToolEntry::CachePoint(_)))
+            || self
+                .system
+                .iter()
+                .flatten()
+                .any(|block| matches!(block, SystemBlock::CachePoint(_)))
+            || self
+                .messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(block, Block::CachePoint(_)))
+    }
+
     /// Whether any breakpoint this request carries states a lifetime, which is what a refusal of a
     /// lifetime could be about.
     pub fn states_a_lifetime(&self) -> bool {

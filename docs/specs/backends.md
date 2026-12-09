@@ -1507,11 +1507,18 @@ that carried no level is reported as it was refused.
 **On Bedrock, four fields are given up in order.** A Bedrock request carries cache breakpoints too, a
 streamed one asks for the model's thinking as it happens ([BACKEND-46](#BACKEND-46)), and a streamed
 one offering a tool asks for its arguments as they are written ([BACKEND-44](#BACKEND-44)). There
-the breakpoints are refused with a status of their own, the one an expired credential also gets, so
-they are given up on that status and never for a refusal of any field. The ask to show thinking,
-the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for arguments share one
-status, so they are given up in that order, each only where the request is refused again without the
-one before. Each is given up only by a request that carried it, so a request that carried no level
+the breakpoints are refused with a status of their own, the one an expired credential also gets, and
+they are given up on that status. The ask to show thinking, the level, the assumed ceiling of
+[BACKEND-41](#BACKEND-41) and the ask for arguments share the status of a rejected field, so they
+are given up in that order, each only where the request is refused again without the one before.
+The cache lifetime and then the breakpoints are given up after them for that status too, only by a
+request that carries them, because a model can refuse a cache field with the status of a rejected
+field. Measured on 2026-12-09: a Bedrock-hosted `openai.gpt-6.2-sol` answers 400 to a `ttl` on a
+cache point ("Extended TTL prompt caching is only supported for Anthropic models"), 400 to a cache
+point in the tool list ("This model doesn't support the cachePoint field"), and 400 to `thinking`,
+`anthropic_beta` and `output_config`. The cache fields go last because a model that reads them and
+refuses another field also answers 400, and giving them up first would cost that model its caching
+and leave the request refused. Each is given up only by a request that carried it, so a request that carried no level
 never records the model as refusing one, and a stated ceiling is never given up. The order keeps
 what a model does read, measured: Claude Sonnet 5 refuses a `thinking` field that carries only a
 display, 400 `thinking.type: Field required`, and reads the level, so the ask goes first, where the
@@ -2007,8 +2014,12 @@ say whether this clause is working.
 
 **A model that refuses them is not sent them again, once it has refused twice.** Prompt caching is
 not something every model this backend can reach offers, and one that does not refuses the whole
-request rather than reading past the breakpoints. A request refused on its contents is therefore
-sent once more without them. The status that refuses them is the one an expired credential or a
+request rather than reading past the breakpoints. A request refused with the status of a model
+without caching is therefore sent once more without them. A request refused on its contents is sent
+once more without them too, after every other field it can do without has been given up
+([BACKEND-22](#BACKEND-22)), because a model can refuse a cache field with that status. Measured on
+2026-12-09, a Bedrock-hosted `openai.gpt-6.2-sol` answers 400 to a breakpoint in the tool list and to
+a lifetime on any breakpoint. The status that refuses them in the first case is the one an expired credential or a
 burst of requests also gets, so one refusal that the next request answers is not proof of anything:
 it is held as a doubt, and the request that answered is the only one that goes without them. The
 model is recorded as refusing them when a request that began after that doubt was held is refused
@@ -2118,6 +2129,7 @@ for one that does not.
 `verified-by: bravebot_bedrock::protocol::a_request_giving_up_its_conversation_keeps_the_prompts_breakpoint_alone`
 `verified-by: bravebot_bedrock::lib::a_request_giving_up_its_conversation_sends_no_breakpoint_on_the_end_of_it`
 `verified-by: bravebot_bedrock::lib::a_whole_reply_request_gives_up_a_refused_lifetime_before_the_breakpoints`
+`verified-by: bravebot_bedrock::lib::a_model_that_refuses_the_cache_fields_with_a_400_is_reached_without_them`
 `verified-by: bravebot_bedrock::lib::each_refusal_gives_up_only_its_own_part_of_the_request`
 `verified-by: bravebot_bedrock::protocol::a_reply_without_a_breakpoint_still_parses`
 `verified-by: bravebot_bedrock::protocol::cached_tokens_are_counted_as_the_prompt_they_were`
