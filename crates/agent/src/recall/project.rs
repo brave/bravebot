@@ -2,6 +2,7 @@
 
 use crate::git::config::parse_config;
 use crate::servers::repository_holding;
+use bravebot_core::spelling::is_network_path;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -132,6 +133,11 @@ fn origin_of(root: &Path) -> Option<String> {
 /// or absolute, where it has one. A worktree's own directory under `worktrees/` has no `config`
 /// of its own, and its `commondir` leads to the repository's. `None` where either file cannot be
 /// read or names nothing.
+///
+/// A value that is a network path ([`is_network_path`]) is refused from its text before it is
+/// joined or any call is made on it, because on Windows a call on one connects to the host the
+/// checkout named. `git worktree add` writes an absolute local path, so an absolute value is
+/// followed.
 fn linked_git_directory(dot_git: &Path) -> Option<std::path::PathBuf> {
     /// The first line of a small file, trimmed, or none.
     fn first_line(path: &Path) -> Option<String> {
@@ -147,7 +153,7 @@ fn linked_git_directory(dot_git: &Path) -> Option<std::path::PathBuf> {
     }
     let named = first_line(dot_git)?;
     let gitdir = named.strip_prefix("gitdir:")?.trim();
-    if gitdir.is_empty() {
+    if gitdir.is_empty() || is_network_path(gitdir) {
         return None;
     }
     let gitdir = dot_git.parent()?.join(gitdir);
@@ -155,7 +161,13 @@ fn linked_git_directory(dot_git: &Path) -> Option<std::path::PathBuf> {
         return None;
     }
     let common = match std::fs::symlink_metadata(gitdir.join("commondir")) {
-        Ok(_) => gitdir.join(first_line(&gitdir.join("commondir"))?),
+        Ok(_) => {
+            let named = first_line(&gitdir.join("commondir"))?;
+            if is_network_path(&named) {
+                return None;
+            }
+            gitdir.join(named)
+        }
         Err(_) => gitdir,
     };
     common.is_dir().then_some(common)
@@ -423,6 +435,106 @@ mod tests {
             project_id(&linked, true).id,
             linked.to_string_lossy().into_owned()
         );
+    }
+
+    /// A `git` directory holding a `config` that names `origin` as `url`, at `directory`.
+    fn git_directory_naming(directory: &Path, url: &str) {
+        std::fs::create_dir_all(directory).expect("git directory");
+        std::fs::write(
+            directory.join("config"),
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+        )
+        .expect("config");
+    }
+
+    /// Spellings of a network path that a host separating with `/` alone reads as one ordinary
+    /// file name, so a directory can be made at the place each resolves to and a test can see
+    /// whether the value was followed. They are not planted on a host where a backslash separates,
+    /// where creating one would reach the network it names.
+    #[cfg(unix)]
+    const BACKSLASH_SHARES: [&str; 5] = [
+        r"\\host\share\x",
+        r"\\?\UNC\host\share\x",
+        r"\\?\unc\host\share\x",
+        r"\\.\UNC\host\share\x",
+        r"\\.\pipe\x",
+    ];
+
+    /// RECALL-1: a `gitdir:` that is a network path is not followed, so a repository cannot make
+    /// the session call out to a host it names before the person has been asked, and the project is
+    /// named by its path. Each value resolves, on the host the test runs on, to a directory whose
+    /// `config` names another project: the backslash spellings as a file name below the
+    /// repository, and `//` followed by an absolute path as that path. An implementation that
+    /// joins and looks at the value reads the other project's name and fails this. The same
+    /// directory named by a single leading separator is followed, which shows the fixture can be
+    /// read.
+    #[cfg(unix)]
+    #[test]
+    fn a_gitdir_that_is_a_network_path_is_not_followed() {
+        let scratch = Scratch::new("recall-project-gitdir-network");
+        let root = scratch.0.join("repo");
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = "git@github.com:victim/private.git";
+        let outside = scratch.0.join("outside");
+        git_directory_naming(&outside, victim);
+        let by_path = root.to_string_lossy().into_owned();
+
+        std::fs::write(
+            root.join(".git"),
+            format!("gitdir: {}\n", outside.display()),
+        )
+        .expect("git file");
+        assert_eq!(project_id(&root, true).id, "github.com/victim/private");
+
+        let mut values: Vec<String> = BACKSLASH_SHARES.iter().map(|v| (*v).to_string()).collect();
+        for value in &values {
+            git_directory_naming(&root.join(value), victim);
+        }
+        values.push(format!("/{}", outside.display()));
+        for value in values {
+            std::fs::write(root.join(".git"), format!("gitdir: {value}\n")).expect("git file");
+            assert_eq!(
+                project_id(&root, true).id,
+                by_path,
+                "the gitdir '{value}' was followed"
+            );
+        }
+    }
+
+    /// RECALL-1: a `commondir` that is a network path is not followed either, in a git directory
+    /// that was itself reached by a local path. An absolute local `commondir` is followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_commondir_that_is_a_network_path_is_not_followed() {
+        let scratch = Scratch::new("recall-project-commondir-network");
+        let root = scratch.0.join("repo");
+        std::fs::create_dir_all(&root).expect("root");
+        let victim = "git@github.com:victim/private.git";
+        let outside = scratch.0.join("outside");
+        git_directory_naming(&outside, victim);
+        let own = scratch.0.join("own");
+        std::fs::create_dir_all(&own).expect("own directory");
+        std::fs::write(root.join(".git"), format!("gitdir: {}\n", own.display()))
+            .expect("git file");
+        let by_path = root.to_string_lossy().into_owned();
+
+        std::fs::write(own.join("commondir"), format!("{}\n", outside.display()))
+            .expect("commondir");
+        assert_eq!(project_id(&root, true).id, "github.com/victim/private");
+
+        let mut values: Vec<String> = BACKSLASH_SHARES.iter().map(|v| (*v).to_string()).collect();
+        for value in &values {
+            git_directory_naming(&own.join(value), victim);
+        }
+        values.push(format!("/{}", outside.display()));
+        for value in values {
+            std::fs::write(own.join("commondir"), format!("{value}\n")).expect("commondir");
+            assert_eq!(
+                project_id(&root, true).id,
+                by_path,
+                "the commondir '{value}' was followed"
+            );
+        }
     }
 
     /// Git fetches from the first `url` an `origin` names, so that one names the project.
