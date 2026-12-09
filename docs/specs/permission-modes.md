@@ -840,7 +840,8 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_tui::ask::page_keys_scroll_a_long_question_to_its_last_line_and_back`
 `verified-by: bravebot_ui_bridge::permission_mode::approving_a_plan_tells_the_window_the_mode_before_the_turn_ends`
 `verified-by: bravebot_ui_bridge::permission_mode::keeping_planning_tells_the_window_no_new_mode`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, to keeping the mode it had when turn.started carries none, and the mode key's next mode to following from the mode the approval chose; make check-ui runs it)`
+`verified-by: bravebot_ui_bridge::permission_mode::the_next_mode_after_an_approved_plan_follows_from_the_mode_it_chose`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, and to keeping the mode it had when turn.started carries none; make check-ui runs it)`
 
 <a id="MODE-15"></a>
 ### MODE-15: accepting runs is offered under the sandbox mode `off`, and answers a write and the runs no profile holds

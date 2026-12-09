@@ -1417,6 +1417,16 @@ fn keeping_planning_tells_the_window_no_new_mode() {
     assert_eq!(front.ask(&session), "plan");
 }
 
+/// MODE-14 with MODE-11: the mode key moves on from the mode a plan's approval chose. The plan is
+/// approved with accept edits, and `next` then answers plan, the rung after accept edits. The fault
+/// it rejects is the key moving on from plan, which answers auto.
+#[test]
+fn the_next_mode_after_an_approved_plan_follows_from_the_mode_it_chose() {
+    let scratch = Scratch::new("bridge-plan-approved-next");
+    let (mut front, session, _) = a_plan_answered(&scratch, 0);
+    assert_eq!(front.mode(&session, "next")["ok"], chosen("plan"));
+}
+
 /// RUN-5: a command vouched for in one turn runs unasked in the turns after it, and once the
 /// grant is revoked between turns the next run of it is asked about again. The failures this
 /// rejects are a vouch that lasts one turn, a vouched command refused without a question, and a
