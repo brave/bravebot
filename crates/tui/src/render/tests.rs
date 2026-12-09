@@ -8528,8 +8528,8 @@ fn the_compact_command_offers_a_focus_after_its_word() {
     assert!(!input_row(&typed("/compact"), 90).contains("[focus]"));
 }
 
-/// `/effort` spells out the word `session` and the levels it takes once the word is typed,
-/// while the completion list keeps `[level]` so its description column does not move.
+/// `/effort` spells out the words `project` and `session` and the levels it takes once the word
+/// is typed, while the completion list keeps `[level]` so its description column does not move.
 #[test]
 fn the_effort_command_offers_its_levels_after_its_word() {
     let row = input_row(&typed("/effort "), 90);
@@ -8539,8 +8539,18 @@ fn the_effort_command_offers_its_levels_after_its_word() {
     );
 }
 
+/// CMD-21. After `/effort project ` or `/effort session ` the box draws `clear` and the five
+/// levels, which are the words that follow a scope word, and after `/model project ` or
+/// `/model session ` it draws `clear` alone. It does not draw the scope words again. The hint goes
+/// at the first character of the next word, at the end of the line, outside shell mode, and only
+/// after the exact lower-case scope word. The faults it rejects are no hint for the second word,
+/// so the box draws nothing after those lines, the first word's hint repeated there, `clear`
+/// missing from the list, the `/effort` list drawn after `/model`, the hint kept over a word
+/// being typed or after a finished one, drawn for a longer word or one in another case, drawn in
+/// shell mode or with the caret moved back into the line, and a hint cut across a second row
+/// instead of at the row's edge.
 #[test]
-fn after_effort_session_the_box_draws_the_levels_alone() {
+fn after_a_scope_word_the_box_draws_clear_and_the_levels() {
     let row = input_row(&typed("/effort session "), 90);
     assert!(
         row.ends_with("/effort session  [clear | low | medium | high | xhigh | max]"),
@@ -8585,8 +8595,12 @@ fn after_effort_session_the_box_draws_the_levels_alone() {
     assert!(narrow.ends_with('…'), "{narrow}");
 }
 
+/// CMD-21. The first word's hint is one row however narrow the terminal is, cut at the row's
+/// edge with an ellipsis, and drawn whole at eighty columns, where the longer list with `project`
+/// and `session` in it must still fit. The faults it rejects are the longer hint wrapping onto a
+/// row the box did not reserve and the longer hint being cut at eighty columns.
 #[test]
-fn the_effort_hint_with_session_in_it_fits_eighty_columns_and_is_cut_below_that() {
+fn the_effort_hint_with_both_scope_words_fits_eighty_columns_and_is_cut_below_that() {
     let whole = "/effort  [project | session | low | medium | high | xhigh | max]";
     assert!(input_row(&typed("/effort "), 80).ends_with(whole));
 

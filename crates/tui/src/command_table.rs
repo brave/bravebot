@@ -1849,13 +1849,15 @@ mod tests {
         }
     }
 
-    /// R6. `/model` takes exactly one fixed word, `session`, and no model name. `/model session`
-    /// is the command and is carried out at once; every other line with words after `/model` is a
-    /// prompt, so `/model gpt-5`, `/model sessions`, `/model session now`, `/model Session` and
-    /// `/models` stay sent to the model. The faults it rejects are a prefix match on the word, a
-    /// case-insensitive one, trailing words ignored, and any word accepted as a model name.
+    /// R6, CMD-17. `/model` takes four fixed lines and no model name: `project`, `project clear`,
+    /// `session` and `session clear`. Each is the command and is carried out at once; every other
+    /// line with words after `/model` is a prompt, so `/model gpt-5`, `/model projects`,
+    /// `/model clear`, `/model sessions`, `/model session now`, `/model project now`,
+    /// `/model Project`, `/model Session` and `/models` stay sent to the model. The faults it
+    /// rejects are a prefix match on a word, a case-insensitive one, trailing words ignored, `clear`
+    /// accepted without a scope word, and any word accepted as a model name.
     #[test]
-    fn model_takes_exactly_the_word_session_and_nothing_else() {
+    fn model_takes_exactly_the_scope_words_with_or_without_clear_and_nothing_else() {
         for line in [
             "/model",
             "/model project",
@@ -1900,8 +1902,20 @@ mod tests {
         assert!(command_typed("/models").is_none());
     }
 
+    /// CMD-35. The one parse of the text after `/effort`: no words asks for the every-session
+    /// picker, `project` or `session` alone for the picker of that scope, `project clear` or
+    /// `session clear` for clearing that scope's level, `project <text>` or `session <text>` for
+    /// the text taken for that scope only, and every other text for the text taken and recorded.
+    /// The scope words and `clear` are matched whole and in lower case, and the level that follows
+    /// a scope word is left as typed so it is read as `/effort <level>` reads it. The faults it
+    /// rejects are a prefix match on a scope word (`sessions`, `projects`, `sessionhigh`,
+    /// `sess high`), a case-insensitive one (`Session high`, `Project high`), the scope lost so
+    /// that `project high` or `session high` records for every session, `clear` read as a level
+    /// so that it is refused as one, the whole text kept as the level so that the refusal names
+    /// `session highest`, and the level lower-cased or checked here so that `session HIGH` is read
+    /// differently from `HIGH`.
     #[test]
-    fn effort_takes_session_and_a_level_and_reads_the_rest_as_a_level_to_record() {
+    fn effort_takes_a_scope_word_then_clear_or_a_level_and_reads_the_rest_as_a_level_to_record() {
         use crate::model_prompt::Scope::{EverySession, ThisProject, ThisSession};
         for (argument, asked) in [
             ("", EffortAsk::Picker(EverySession)),
@@ -1952,8 +1966,17 @@ mod tests {
         }
     }
 
+    /// R17, R18, R53, CMD-17. Typing `/model ` offers `project` and `session` as rows with their
+    /// own descriptions, and `/model project ` or `/model session ` offers `clear` as one row.
+    /// Tab finishes a start of each word, the hint after `/model ` is `[project | session]`, and a
+    /// model name after the space is offered nothing. Enter on `/model `, `/model project ` or
+    /// `/model session ` keeps opening the picker, while Enter on the offered row of a longer line
+    /// takes the row. The faults it rejects are no row offered, a row offered for any word after
+    /// `/model`, a missing description, `clear` not offered after a scope word or offered after
+    /// none, no Tab completion (or `/mode` swallowing `/model`), and Enter on a scope word with a
+    /// trailing space taking the row.
     #[test]
-    fn typing_model_and_a_space_offers_the_session_word() {
+    fn typing_model_and_a_space_offers_the_scope_words_and_then_clear() {
         let rows = completions("/model ");
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert_eq!(rows[0].name, MODEL_PROJECT_LINE);
@@ -2014,8 +2037,19 @@ mod tests {
         assert!(enter_takes_the_row("/model session cl", clear_row));
     }
 
+    /// CMD-21. Typing `/effort ` offers `project`, `session` and the five levels as the hint, and
+    /// `project ` or `session ` then offers `clear` and the levels; `/model project ` and
+    /// `/model session ` offer `clear` alone. The completion list keeps the short `[level]` and
+    /// offers no row for `/effort `, as it does for the levels. Tab finishes `p` to `project` and
+    /// `s` to `session`, leaves `/effort `, `/effort project` and `/effort session` as typed, and
+    /// after a scope word finishes `clear` or a level by the same rule as the levels. The faults it
+    /// rejects are a scope word left out of the hint, `clear` or the levels left out of the second
+    /// hint or a scope word repeated there, a row offered for `/effort ` that Enter would take, `p`
+    /// or `s` finished to a level or not at all, a scope word finished from a line that already
+    /// holds it, the first word's list used for the second word so a scope word completes there,
+    /// and the second word completed from the wrong list so `m` becomes `medium` or `max`.
     #[test]
-    fn typing_effort_and_a_space_offers_the_session_word_and_the_levels() {
+    fn typing_effort_and_a_space_offers_the_scope_words_and_then_clear_and_the_levels() {
         let effort = commands()
             .iter()
             .find(|command| command.name == EFFORT_COMMAND)

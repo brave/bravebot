@@ -1022,7 +1022,7 @@ hint after `/model project ` or `/model session ` is `[clear]`, and `--help` lis
 `verified-by: bravebot_tui::render::tests::a_skill_shows_the_hint_its_file_gave`
 `verified-by: bravebot_tui::render::tests::a_turn_running_draws_no_skill_as_recognised`
 `verified-by: bravebot_tui::render::tests::a_hint_is_cut_to_the_row_and_holds_no_escape`
-`verified-by: bravebot_tui::command_table::typing_model_and_a_space_offers_the_session_word`
+`verified-by: bravebot_tui::command_table::typing_model_and_a_space_offers_the_scope_words_and_then_clear`
 `verified-by: bravebot_tui::app::tests::commands_other::the_skills_are_resolved_once_a_line_and_let_go_after_it`
 
 ## Copying a reply
@@ -1514,7 +1514,7 @@ read from a file.
 `verified-by: bravebot_tui::app::tests::commands_other::a_workspace_prompt_file_that_cannot_be_used_names_the_workspace_path`
 `verified-by: bravebot_tui::app::tests::commands_other::an_unusable_workspace_file_does_not_fall_through_to_the_home_file`
 `verified-by: bravebot_tui::app::tests::commands_other::a_workspace_file_the_map_no_longer_vouches_for_is_refused`
-`verified-by: bravebot_tui::command_table::model_takes_exactly_the_word_session_and_nothing_else`
+`verified-by: bravebot_tui::command_table::model_takes_exactly_the_scope_words_with_or_without_clear_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::commands_other::model_session_asks_for_the_picker_in_the_this_session_scope`
 `verified-by: bravebot_tui::app::tests::commands_other::the_bare_model_command_opens_the_picker_and_marks_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_this_session_scope_is_not_recorded`
@@ -1650,10 +1650,10 @@ Completing a start from the same set the command accepts keeps the hint, the com
 refusal for an unknown word in step.
 
 `verified-by: bravebot_tui::render::tests::the_effort_command_offers_its_levels_after_its_word`
-`verified-by: bravebot_tui::render::tests::after_effort_session_the_box_draws_the_levels_alone`
-`verified-by: bravebot_tui::render::tests::the_effort_hint_with_session_in_it_fits_eighty_columns_and_is_cut_below_that`
+`verified-by: bravebot_tui::render::tests::after_a_scope_word_the_box_draws_clear_and_the_levels`
+`verified-by: bravebot_tui::render::tests::the_effort_hint_with_both_scope_words_fits_eighty_columns_and_is_cut_below_that`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_effort_hint_lists_every_level_and_the_list_stays_short`
-`verified-by: bravebot_tui::command_table::typing_effort_and_a_space_offers_the_session_word_and_the_levels`
+`verified-by: bravebot_tui::command_table::typing_effort_and_a_space_offers_the_scope_words_and_then_clear_and_the_levels`
 `verified-by: bravebot_tui::command_table::a_start_fitting_session_and_a_level_is_carried_as_far_as_they_agree`
 `verified-by: bravebot_tui::command_table::the_effort_hints_and_tab_and_the_levels_the_command_accepts_are_one_set`
 `verified-by: bravebot_tui::command_table::the_effort_and_sandbox_hints_and_completions_offer_the_same_words`
@@ -2394,7 +2394,7 @@ they make in the list, and nothing about it is inferred. The word is matched exa
 sentence mentioning a level is never read as a scope, and a refusal names what was typed so that a
 mistyped word is visible.
 
-`verified-by: bravebot_tui::command_table::effort_takes_session_and_a_level_and_reads_the_rest_as_a_level_to_record`
+`verified-by: bravebot_tui::command_table::effort_takes_a_scope_word_then_clear_or_a_level_and_reads_the_rest_as_a_level_to_record`
 `verified-by: bravebot_tui::app::tests::commands_effort::effort_session_asks_for_the_picker_in_the_this_session_scope`
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_effort_command_opens_the_picker`
 `verified-by: bravebot_tui::app::tests::commands_words::the_effort_command_carries_its_level`
