@@ -678,6 +678,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
               sandboxMode={sandboxMode} onSandboxMode={onSandbox} />
             {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} onRefused={onAgentRefused} />}
             <VariantPicker key={`variant-${session}`} session={session} model={model} running={running} />
+            <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />
             {/* The question about the accounts' models, offered rather than opened, so it takes no
                 focus until the person presses it (CHATGPT-16, BACKEND-39, UI-003). */}
             {accountModel.offer?.handle === session && !running && (
@@ -686,7 +687,6 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
                 {t.uiPickAccountModelOpen()}
               </Button>
             )}
-            <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />
             <IconButton icon={running ? 'stop-circle' : 'arrow-up'} label={running ? 'Stop' : 'Send'}
               shortcut={running ? '⌘.' : '⌘↩'}
               kind={running ? 'plain' : 'filled'} size="medium" className={running ? 'send stop' : 'send'}
