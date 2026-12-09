@@ -66,6 +66,7 @@ kept_in:
   - Asker::ask_to_start: MCP servers approved; MCP projects answered for
   - Asker::ask_to_move: MCP server moves
   - Asker::records: nothing
+  - Asker::asking_now: nothing
   - Answers::trust: the trust map
   - Answers::programs: programs vouched for
   - Answers::servers: language servers started
