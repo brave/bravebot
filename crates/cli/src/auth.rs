@@ -751,11 +751,6 @@ fn gateway_refused(err: &mut impl Write, task: &Task<'_>, refusal: key_entry::Re
     }
 }
 
-/// Ask which service the key is for and, where one is stored for it, whether to replace it.
-///
-/// A service whose block has to be recorded is checked before the question about replacing a key,
-/// so nobody answers it and is then told the sign-in cannot be finished. Vertex AI, whose block
-/// states a project and a location, is checked before those are asked for, and again with them.
 /// Shared presentation data for one gateway offer, used by both the inline selector and the
 /// numbered fallback list.
 struct GatewayDisplay {
@@ -777,6 +772,11 @@ fn gateway_display(offer: &Offer<'_>, stored: &Keys) -> GatewayDisplay {
     }
 }
 
+/// Ask which service the key is for and, where one is stored for it, whether to replace it.
+///
+/// A service whose block has to be recorded is checked before the question about replacing a key,
+/// so nobody answers it and is then told the sign-in cannot be finished. Vertex AI, whose block
+/// states a project and a location, is checked before those are asked for, and again with them.
 fn asked<'a, R: BufRead, W: Write>(
     ready: &Ready<'a>,
     settings: &Path,

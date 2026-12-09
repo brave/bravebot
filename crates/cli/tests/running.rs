@@ -11025,6 +11025,43 @@ fn auth_login_gateway_cancel_in_interactive_list_writes_nothing() {
     assert!(!scratch.settings().exists());
 }
 
+/// CLI-18: selecting a non-default offer in the interactive `auth login gateway` list prompts for
+/// that service's key and stores it under the selected id, not under the first offer's id.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_gateway_interactive_selection_stores_key_under_selected_id() {
+    let scratch = Scratch::new("cli-running-gateway-inline-select");
+    // Offers are `openrouter`, `openai`, `anthropic`, `google-vertex`; `j\r` picks `openai`.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[
+            ("Enter select", "j\r"),
+            ("api.openai.com", "sk-test-openai-key\r"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .expect("gateway keys written");
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+}
+
 /// CLI-18: navigating away from the default entry in the interactive `auth login` list dispatches
 /// the selected way (`import`) and saves its configuration.
 #[cfg(unix)]
