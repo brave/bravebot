@@ -2904,6 +2904,7 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_cli::running::a_muddled_stats_request_is_refused_with_the_argument_status_and_no_figures`
 `verified-by: bravebot_cli::running::stats_runs_under_incognito_and_counts_the_records_written_before`
 `verified-by: bravebot_cli::running::stats_reports_how_the_tokens_of_one_shot_runs_divided`
+`verified-by: bravebot_cli::running::stats_says_how_many_cache_misses_have_no_determined_cause_on_stderr_only`
 `verified-by: bravebot_ui_bridge::stats::no_parameters_total_every_project_with_a_row_for_each_model`
 `verified-by: bravebot_ui_bridge::stats::a_model_name_reaches_the_answer_cleaned_of_its_escape`
 `verified-by: bravebot_ui_bridge::stats::a_directory_keeps_only_the_records_that_ran_in_it`

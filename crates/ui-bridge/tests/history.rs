@@ -1068,7 +1068,7 @@ fn a_failed_turn_keeps_its_spend_and_its_task_list() {
     assert_eq!(
         saved["split"],
         json!({"read": 100, "written": 7,
-               "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
+               "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the failed turn's tokens were not divided as the service counted them: {saved}"
     );
@@ -1106,7 +1106,7 @@ fn a_stopped_turn_keeps_its_spend_its_wall_time_and_its_task_list() {
     assert_eq!(
         saved["split"],
         json!({"read": 100, "written": 7,
-               "cache_misses": {"unstated": 2, "stated_zero": 0, "cause_not_determined": 0,
+               "cache_misses": {"unstated": 1, "stated_zero": 0, "cause_not_determined": 0,
                                 "stated_zero_uncached": 0, "cause_not_determined_uncached": 0}}),
         "the stopped turn's tokens were not divided as the service counted them: {saved}"
     );

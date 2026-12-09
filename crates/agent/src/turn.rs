@@ -2766,7 +2766,7 @@ struct State<'s> {
     /// Which of the tools that results name the turn's list holds, and which it holds back for
     /// `load_tool`, built where the list settles and moved by each load (TOOL-6, TOOL-8).
     beside: tools::Beside,
-    mcp: Option<(crate::mcp::Offer, bravebot_aichat::protocol::Usage)>,
+    mcp: Option<(crate::mcp::Offer, crate::mcp::CheckCost)>,
     servers: Option<&'s mut crate::lsp::LanguageServers>,
     hook_notices: &'s mut Vec<String>,
     /// The rule files no file touched so far matches, for a round to add once one does (INSTR-16).
@@ -3864,8 +3864,8 @@ where
         context_tokens: conversation.last_request_tokens(),
         ..Default::default()
     };
-    if let Some((_, usage)) = &mcp {
-        account.add_unbudgeted(*usage);
+    if let Some((_, cost)) = &mcp {
+        account.add_unbudgeted_counted(cost.usage, cost.cache_misses);
     }
     // Reported before the rounds begin, so a turn stopped or failed at the question, before any
     // round closes, still carries the wait in its record.

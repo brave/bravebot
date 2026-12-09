@@ -2358,9 +2358,12 @@ share that is low for one turn is a different fault from one that is low for the
 
 The record keeps, under the split's `cache_misses`, how many requests fell into each fixed category
 and the uncached prompt tokens of the misses. A request is classified from its own `Usage` by
-`cache_miss_category`, at the point that usage is added, and not from a summed cache total. A sum
-of a full hit and a stated zero looks like a partial miss, so a delegate's already-counted totals
-are added and not classified again.
+`cache_miss_category`, at the point where that request completes, and not from a summed cache
+total. A sum of a full hit and a stated zero looks like a partial miss, so every usage that is a
+sum is added with the counts taken for its requests and is not classified again: a delegate's
+total, and the checks of the servers' lists, each of which is counted as its own request. A call
+that made no request, such as a local tool, records nothing, and a request that completed with
+no tokens still records its category, so a turn that fails after one keeps it.
 
 An unstated figure is its own category and is not a miss. [BACKEND-31](backends.md#BACKEND-31)
 still calls a missing figure silence, and this clause does not change that presentation. A stated
@@ -2382,6 +2385,11 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
 `verified-by: bravebot_agent::outcome::one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss`
 `verified-by: bravebot_agent::outcome::a_delegates_summed_usage_is_added_with_its_own_counts_and_not_classified_again`
+`verified-by: bravebot_agent::outcome::a_call_that_made_no_request_records_no_cache_figure`
+`verified-by: bravebot_agent::outcome::a_completed_check_records_its_request_and_a_sum_records_nothing`
+`verified-by: bravebot_agent::outcome::a_stated_zero_request_with_no_tokens_still_records_its_miss`
+`verified-by: bravebot_agent::mcp::each_check_of_a_servers_list_is_counted_as_its_own_request`
+`verified-by: bravebot_session::sessions::a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted`
 `verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
 `verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`
 `verified-by: bravebot_session::stats::merging_spent_rows_adds_cache_miss_counts`

@@ -561,7 +561,7 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
     subscription: &mut Option<crate::shared::Spending<'_>>,
     notices: &mut Vec<crate::skills::Notice>,
     offers_vet_content: bool,
-) -> Option<(crate::mcp::Offer, bravebot_aichat::protocol::Usage)> {
+) -> Option<(crate::mcp::Offer, crate::mcp::CheckCost)> {
     let Inputs {
         config,
         egress,
@@ -600,7 +600,7 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
         (_, Some(_)) if bravebot_core::tool_set::names_only() => None,
         (Some(_), Some(session)) => Some((
             session.offer().holding(&holding),
-            bravebot_aichat::protocol::Usage::default(),
+            crate::mcp::CheckCost::default(),
         )),
         (None, Some(session)) => {
             let settled = session.settle(
@@ -614,13 +614,14 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
                 task.permission_mode.get(),
                 &holding,
             );
+            let cost = settled.cost();
             notices.extend(
                 settled
                     .notices
                     .into_iter()
                     .map(crate::skills::Notice::from_message),
             );
-            Some((session.offer().holding(&holding), settled.usage))
+            Some((session.offer().holding(&holding), cost))
         }
         (_, None) => None,
     };

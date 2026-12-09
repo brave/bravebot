@@ -2519,6 +2519,11 @@ pub struct Summary {
 /// A turn that completed no request leaves the record as it was. `spent` is the latest cumulative
 /// report, so it is added once. The wall time is the caller's own clock, and the report's own wall
 /// figure is left out. The terminal and the desktop window both charge through here.
+///
+/// A completed request can cost no tokens and still state a cache figure of zero, which is a miss
+/// (SESSION-41), so the counts are kept even where there is nothing to charge. The tokens, the
+/// turn's row and its time are charged only where there are tokens, as before, and the answer is
+/// whether anything was charged.
 pub fn charge_failed_turn(
     tokens: &mut u64,
     split: &mut Split,
@@ -2529,6 +2534,7 @@ pub fn charge_failed_turn(
     took: std::time::Duration,
 ) -> bool {
     if spent.tokens == 0 {
+        split.cache_misses.add(spent.cache_misses);
         return false;
     }
     *tokens = tokens.saturating_add(spent.tokens);
@@ -4769,6 +4775,40 @@ pub fn fork(project: &Path, source_id: &str) -> Option<Record> {
 mod tests {
     use super::*;
     use crate::test_profile::in_isolated_profile;
+
+    /// SESSION-41: a turn that fails after a completed request that cost no tokens but stated a
+    /// cache read of zero still keeps that miss, while its tokens, its row and its time are not
+    /// charged and the answer is that nothing was.
+    ///
+    /// The fault this rejects: the early return for zero tokens, which discards the miss.
+    #[test]
+    fn a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted() {
+        let (mut tokens, mut split, mut spend, mut timing) = Default::default();
+        let mut spent = bravebot_agent::Spent::default();
+        spent.add_request(bravebot_aichat::protocol::Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        });
+        assert_eq!(spent.tokens, 0);
+
+        assert!(!charge_failed_turn(
+            &mut tokens,
+            &mut split,
+            &mut spend,
+            &mut timing,
+            1,
+            spent,
+            std::time::Duration::from_millis(500)
+        ));
+        assert_eq!(tokens, 0);
+        assert!(spend.is_empty() && timing.is_empty());
+        assert_eq!(split.cache_misses.stated_zero, 1, "the miss was dropped");
+    }
 
     /// SESSION-11, SESSION-12, TURN-5: both clients charge a failed turn through one function, so
     /// a turn that completed no request is skipped in both and one that did is charged once, with

@@ -251,7 +251,7 @@ pub(crate) fn work_towards<C: Confirmer + Send>(
                     && let Some(usage) = backend.completed_usage()
                 {
                     let mut cost = Spent::default();
-                    cost.add_usage(usage);
+                    cost.add_request(usage);
                     reporter.charge(cost);
                 }
                 let unmet = Unmet::Unchecked {
@@ -262,7 +262,7 @@ pub(crate) fn work_towards<C: Confirmer + Send>(
             }
         };
         let mut cost = Spent::default();
-        cost.add_usage(assessed.usage);
+        cost.add_request(assessed.usage);
         reporter.charge(cost);
 
         let reason = match assessed.verdict {

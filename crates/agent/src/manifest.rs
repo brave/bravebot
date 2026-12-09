@@ -844,7 +844,9 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         cancel,
     ) {
         Ok(settling) => {
-            accounting.spent.add_unbudgeted(settling.usage);
+            accounting
+                .spent
+                .add_unbudgeted_counted(settling.usage, settling.cache_misses);
             accounting.elapsed.stalled += settling.waited;
             accounting.publish(reporter);
         }

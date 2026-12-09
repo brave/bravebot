@@ -19,7 +19,7 @@ use crate::processor::Chat;
 use crate::report::{IgnoreReports, Reporter};
 use crate::scratch::SessionScratch;
 use crate::servers::EffectivePolicy;
-use bravebot_aichat::protocol::{Tool, Usage};
+use bravebot_aichat::protocol::{CacheMissCounts, Tool, Usage};
 use bravebot_config::mcp::{
     self as records, Approvals, ChoiceArguments, Declaration, Declarations, Digest, Problem,
     Standing,
@@ -467,14 +467,56 @@ pub enum Offering {
     Declined,
 }
 
+/// What the checks of the servers' lists cost a turn: their usage summed, and the cache-miss counts
+/// taken for each check as it completed (SESSION-41). Kept together so the sum is only ever added
+/// with the counts its requests took and never classified as one request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CheckCost {
+    pub usage: Usage,
+    pub cache_misses: CacheMissCounts,
+}
+
 /// What settling cost, which a turn reports with what it spent, and what it said.
 ///
 /// The notices are said to the reporter as they happen and handed back as well, since an
 /// interface that draws a turn once it ends reads them off the outcome.
 #[derive(Debug, Clone, Default)]
 pub struct Settled {
+    /// What the checks cost, summed. Not one request's figures: the cache figures of a stated zero
+    /// and a full hit sum to a partial read, so the sum is never classified.
     pub usage: Usage,
+    /// The cache-miss counts taken for each check as it completed, carried beside the sum so what
+    /// the turn records is each request's own.
+    pub cache_misses: CacheMissCounts,
     pub notices: Vec<String>,
+}
+
+impl Settled {
+    /// The cost of the checks, usage and counts together.
+    pub fn cost(&self) -> CheckCost {
+        CheckCost {
+            usage: self.usage,
+            cache_misses: self.cache_misses,
+        }
+    }
+    /// Add one check's usage to the sum, and record it as the one request it is.
+    ///
+    /// A usage with nothing in it is a check that made no request, such as one that was not made,
+    /// and is added without being recorded. A check that stated no figures has no cache figures
+    /// either, and is recorded as unstated.
+    fn add_check(&mut self, usage: Usage, completed: bool) {
+        self.usage.add(usage);
+        if completed {
+            self.cache_misses.record(&usage);
+        }
+    }
+
+    /// Add what the completed attempts of a check the person stopped cost. The attempts are summed
+    /// in the stop and their own figures are not kept, so the sum is added and no category is
+    /// recorded for it.
+    fn add_stopped(&mut self, usage: Usage) {
+        self.usage.add(usage);
+    }
 }
 
 /// A reporter that keeps what it is told to say, for [`Settled::notices`].
@@ -895,10 +937,10 @@ impl Session {
                             .join()
                             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                         policy.rejoin(record);
-                        settled.usage.add(match checked {
-                            Ok(checked) => checked.usage,
-                            Err(stopped) => stopped.usage,
-                        });
+                        match checked {
+                            Ok(checked) => settled.add_check(checked.usage, checked.completed),
+                            Err(stopped) => settled.add_stopped(stopped.usage),
+                        }
                     }
                     *held(&server.state) = State::Unasked(listing);
                     continue;
@@ -908,6 +950,7 @@ impl Session {
                         Verdict::Inconclusive("the check was not made"),
                         None,
                         Usage::default(),
+                        false,
                     ),
                     (Some(spec), handle) => {
                         let checked = match handle {
@@ -934,7 +977,7 @@ impl Session {
                         let checked = match checked {
                             Ok(checked) => checked,
                             Err(stopped) => {
-                                settled.usage.add(stopped.usage);
+                                settled.add_stopped(stopped.usage);
                                 *held(&server.state) = State::Unasked(listing);
                                 continue;
                             }
@@ -944,17 +987,25 @@ impl Session {
                                 policy.authorise_display_release("what a check said about content");
                             reason.declassify(&proof)
                         });
-                        (checked.verdict, reason, checked.usage)
+                        (checked.verdict, reason, checked.usage, checked.completed)
                     }
                 };
+                let (verdict, reason, check_usage, completed) = checked;
                 let mut said = Said {
                     reporter: &mut *reporter,
                     notices: &mut settled.notices,
                 };
                 let (now, usage) = self.settle_one(
-                    policy, chat, confirmer, &mut said, mode, server, listing, checked,
+                    policy,
+                    chat,
+                    confirmer,
+                    &mut said,
+                    mode,
+                    server,
+                    listing,
+                    (verdict, reason, check_usage),
                 );
-                settled.usage.add(usage);
+                settled.add_check(usage, completed);
                 *held(&server.state) = now;
             }
         });
@@ -2699,6 +2750,41 @@ fn reply_failure(name: &str, error: &McpError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SESSION-41: the checks of two servers' lists are counted one request each. A stated zero
+    /// and a full hit sum to a read of 1000 of 2000, which classified as one request is a miss
+    /// with no local cause that never happened. A check that was not made adds nothing, and one
+    /// that completed with no figure is unstated.
+    ///
+    /// The faults this rejects: classifying the sum, so the answer holds one cause-not-determined
+    /// miss; and recording a check that was not made.
+    #[test]
+    fn each_check_of_a_servers_list_is_counted_as_its_own_request() {
+        let check = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut settled = Settled::default();
+        settled.add_check(check(0), true);
+        settled.add_check(check(1000), true);
+        settled.add_check(Usage::default(), false);
+        settled.add_check(Usage::default(), true);
+
+        assert_eq!(settled.usage.prompt_tokens, 2000);
+        assert_eq!(settled.usage.cached.read_tokens, 1000);
+        assert_eq!(settled.cache_misses.stated_zero, 1);
+        assert_eq!(
+            settled.cache_misses.cause_not_determined, 0,
+            "the sum was classified as one request"
+        );
+        assert_eq!(settled.cache_misses.unstated, 1);
+        assert_eq!(settled.cost().cache_misses, settled.cache_misses);
+    }
 
     /// SERVERS-8: the values an argument takes are the server's strings, so they are kept one to a
     /// value apart from the client's own text for the argument, are not cut or joined, and are the
