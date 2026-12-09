@@ -196,9 +196,6 @@ fr:onboarding-option-google
 fr:onboarding-option-google-desc
 fr:onboarding-option-import
 fr:onboarding-option-import-desc
-fr:onboarding-option-import-detected
-fr:onboarding-option-import-detected-desc
-fr:onboarding-option-recommended
 fr:onboarding-option-xai
 fr:onboarding-option-xai-desc
 fr:onboarding-welcome-retry

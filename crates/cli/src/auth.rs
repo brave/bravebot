@@ -333,8 +333,8 @@ fn gateways_held(stored: Result<Keys, keys::Unreadable>) -> Option<String> {
 }
 
 /// Run one way directly with no extra arguments, used by first-run onboarding.
-pub(crate) fn run_way(way: Way) -> ExitCode {
-    sign_in(way, &[])
+pub(crate) fn run_way(way: Way) {
+    let _status = sign_in(way, &[]);
 }
 
 /// Run one way with the arguments that followed its name.
@@ -756,6 +756,27 @@ fn gateway_refused(err: &mut impl Write, task: &Task<'_>, refusal: key_entry::Re
 /// A service whose block has to be recorded is checked before the question about replacing a key,
 /// so nobody answers it and is then told the sign-in cannot be finished. Vertex AI, whose block
 /// states a project and a location, is checked before those are asked for, and again with them.
+/// Shared presentation data for one gateway offer, used by both the inline selector and the
+/// numbered fallback list.
+struct GatewayDisplay {
+    id: String,
+    host: String,
+    vertex_note: Option<&'static str>,
+    stored_note: Option<&'static str>,
+}
+
+fn gateway_display(offer: &Offer<'_>, stored: &Keys) -> GatewayDisplay {
+    GatewayDisplay {
+        id: printable(offer.id()),
+        host: printable(offer.provider.host()),
+        vertex_note: offer
+            .provider
+            .is_google_vertex()
+            .then(|| t!(auth_service_google_vertex)),
+        stored_note: stored.get(offer.id()).map(|_| t!(auth_gateway_key_stored)),
+    }
+}
+
 fn asked<'a, R: BufRead, W: Write>(
     ready: &Ready<'a>,
     settings: &Path,
@@ -770,18 +791,15 @@ fn asked<'a, R: BufRead, W: Write>(
             .offers
             .iter()
             .map(|offer| {
-                let mut description = printable(offer.provider.host());
-                if offer.provider.is_google_vertex() {
-                    description.push_str(&format!(" ({})", t!(auth_service_google_vertex)));
+                let row = gateway_display(offer, &ready.stored);
+                let mut description = row.host;
+                if let Some(note) = row.vertex_note {
+                    description.push_str(&format!(" ({note})"));
                 }
-                let badge = ready
-                    .stored
-                    .get(offer.id())
-                    .map(|_| t!(auth_gateway_key_stored).to_string());
                 SelectOption {
-                    label: printable(offer.id()),
+                    label: row.id,
                     description,
-                    badge,
+                    badge: row.stored_note.map(str::to_string),
                 }
             })
             .collect();
@@ -1613,19 +1631,17 @@ fn which_gateway<'o, 'c, R: BufRead, W: Write>(
             // In characters, which is what the padding counts; an id is free text in settings.
             let width = offers.iter().map(|offer| offer.id().chars().count()).max();
             for (number, offer) in (1..).zip(offers) {
-                let held = match stored.get(offer.id()) {
-                    Some(_) => format!(" ({})", t!(auth_gateway_key_stored)),
-                    None => String::new(),
-                };
-                // The name a person looking for Gemini knows the service by, which its id does not say.
-                let named = match offer.provider.is_google_vertex() {
-                    true => format!(" ({})", t!(auth_service_google_vertex)),
-                    false => String::new(),
-                };
+                let row = gateway_display(offer, stored);
+                let held = row
+                    .stored_note
+                    .map_or_else(String::new, |note| format!(" ({note})"));
+                let named = row
+                    .vertex_note
+                    .map_or_else(String::new, |note| format!(" ({note})"));
                 asking.say(&format!(
                     "  {number}. {:<width$}  {}{held}{named}",
-                    printable(offer.id()),
-                    printable(offer.provider.host()),
+                    row.id,
+                    row.host,
                     width = width.unwrap_or(0)
                 ));
             }

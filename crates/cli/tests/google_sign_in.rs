@@ -624,6 +624,7 @@ fn with_gcloud_and_no_sign_in_held_no_client_is_asked_for() {
 ///
 /// Rejects a list that asks the CLI before looking at the file.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn the_way_list_marks_a_held_sign_in_without_asking_gcloud() {
     let home = Home::new("google-sign-in-list-held");
     let stand_in = StandIn::new();

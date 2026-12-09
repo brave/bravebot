@@ -10639,52 +10639,32 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
 }"#;
 
 /// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
-/// IMPORT-1: a first run in a terminal with Claude Code configured leads with importing it in the
-/// welcome setup list, cancelling ends with BACKEND-39's refusal, and `--plain` asks one line at a
-/// time without escape sequences.
+/// IMPORT-1: a first run in a terminal with Claude Code configured asks to import it directly
+/// before anything is drawn, and a start nobody answers is declined and refused as before.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interactive terminal start shows the welcome setup list with detected import first, and
-    // cancelling ends with BACKEND-39's configuration refusal.
+    // The interface that draws, whose start is the one most people meet.
     let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
+
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
-    assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
-    assert!(transcript.contains("Import existing setup"), "{transcript}");
-    assert!(transcript.contains("Claude Code"), "{transcript}");
-    assert!(transcript.contains("recommended"), "{transcript}");
-    assert!(
-        transcript.contains("no model service is configured yet"),
-        "{transcript}"
-    );
-    assert!(
-        !scratch.settings().exists(),
-        "a cancelled setup wrote the file"
-    );
-
-    // `--plain` asks in lines with no escape sequences and refuses when declined.
-    let plain = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &["--plain"]);
-    let (plain_transcript, _) = said(&plain);
-    assert_eq!(plain.status.code(), Some(3), "{plain_transcript}");
-    let question = plain_transcript
+    let question = transcript
         .find("Import this from Claude Code?")
-        .unwrap_or_else(|| panic!("no import was offered: {plain_transcript}"));
-    let refusal = plain_transcript
+        .unwrap_or_else(|| panic!("no import was offered: {transcript}"));
+    let refusal = transcript
         .find("no model service is configured yet")
-        .unwrap_or_else(|| panic!("the declined start was not refused: {plain_transcript}"));
-    assert!(question < refusal, "{plain_transcript}");
+        .unwrap_or_else(|| panic!("the declined start was not refused: {transcript}"));
+    assert!(question < refusal, "{transcript}");
     assert!(
-        plain_transcript[..question].contains(r#"env.AWS_REGION: "us-west-2""#),
-        "what would be written was not shown before the question: {plain_transcript}"
+        transcript[..question].contains(r#"env.AWS_REGION: "us-west-2""#),
+        "what would be written was not shown before the question: {transcript}"
     );
-    assert!(
-        !plain_transcript[..question].contains('\x1b'),
-        "{plain_transcript:?}"
-    );
+    // Nothing was drawn before the question: it is asked in lines, before the interface exists.
+    assert!(!transcript[..question].contains('\x1b'), "{transcript:?}");
     assert!(
         !scratch.settings().exists(),
         "a declined import wrote the file"
@@ -10831,7 +10811,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
     );
     assert!(!empty.settings().exists());
 
-    // 2. IMPORT-9: importing an OpenRouter default with OPENROUTER_API_KEY unset blocks startup.
+    // 2. IMPORT-9: declining the initial import and then importing an OpenRouter default from the
+    //    welcome menu with OPENROUTER_API_KEY unset blocks startup.
     let unset_key = Scratch::new("cli-running-welcome-unset-key").with_file(
         ".config/opencode/opencode.json",
         r#"{"model": "openrouter/z-ai/glm-4.6", "provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "options": {"baseURL": "https://openrouter.example/api/v1"}}}}"#,
@@ -10841,7 +10822,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         NOTHING_CONFIGURED,
         &[],
         &[
-            ("Import existing setup", "\r"),
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
             ("Import this from opencode?", "y\n"),
         ],
         false,
@@ -10856,7 +10838,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         "expected configuration refusal for unset key: {unset_transcript}"
     );
 
-    // 3. BACKEND-39: importing Bedrock without a tier model ends with the Bedrock refusal.
+    // 3. BACKEND-39: importing Bedrock without a tier model via the welcome menu ends with the
+    //    Bedrock refusal.
     let no_tier = Scratch::new("cli-running-welcome-bedrock-no-tier").with_file(
         ".claude/settings.json",
         r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
@@ -10866,7 +10849,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         NOTHING_CONFIGURED,
         &[],
         &[
-            ("Import existing setup", "\r"),
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
             ("Import this from Claude Code?", "y\n"),
         ],
         false,
@@ -10876,8 +10860,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         "expected no-bedrock-model refusal: {no_tier_transcript}"
     );
 
-    // 4. Approving a complete Claude Code Bedrock import reloads config and opens the TUI session
-    //    (which enters the alternate screen `\x1b[?1049h`; the welcome menu never does).
+    // 4. Approving a complete Claude Code Bedrock import via the welcome menu reloads config and
+    //    opens the TUI session (which enters the alternate screen `\x1b[?1049h`).
     let ready = Scratch::new("cli-running-welcome-ready")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
     let (_, ready_transcript) = in_a_terminal_stepping(
@@ -10885,7 +10869,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         NOTHING_CONFIGURED,
         &[],
         &[
-            ("Import existing setup", "\r"),
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
             ("Import this from Claude Code?", "y\n"),
             ("\x1b[?1049h", ""),
         ],

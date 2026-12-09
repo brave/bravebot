@@ -172,41 +172,33 @@ fn before_the_session_with_mode(
             xai,
         } => (a_service_is_configured, chatgpt, xai),
     };
-    if interactive && !a_service_is_configured && a_person_can_be_asked() {
-        match first_run_setup(config, named) {
-            FirstRun::Ready => return None,
-            FirstRun::Exit(code) => return Some(code),
-            FirstRun::Refuse(looked) => {
-                return Some(fail(
-                    Ending::Configuration,
-                    crate::model::how_to_configure_a_model(
-                        a_service_is_configured,
-                        chatgpt,
-                        xai,
-                        &looked,
-                        why_no_model_was_offered.as_deref(),
-                    ),
-                ));
-            }
-            FirstRun::Fallback => {}
-        }
-    }
     match at_the_start(a_service_is_configured, named) {
         Start::Serving(imported) => {
             *config = *imported;
             None
         }
         Start::Ended(code) => Some(code),
-        Start::Refuse(looked) => Some(fail(
-            Ending::Configuration,
-            crate::model::how_to_configure_a_model(
-                a_service_is_configured,
-                chatgpt,
-                xai,
-                &looked,
-                why_no_model_was_offered.as_deref(),
-            ),
-        )),
+        Start::Refuse(looked) => {
+            let looked = if interactive && !a_service_is_configured && a_person_can_be_asked() {
+                match first_run_setup(config, named, looked) {
+                    FirstRun::Ready => return None,
+                    FirstRun::Exit(code) => return Some(code),
+                    FirstRun::Refuse(looked) => looked,
+                }
+            } else {
+                looked
+            };
+            Some(fail(
+                Ending::Configuration,
+                crate::model::how_to_configure_a_model(
+                    a_service_is_configured,
+                    chatgpt,
+                    xai,
+                    &looked,
+                    why_no_model_was_offered.as_deref(),
+                ),
+            ))
+        }
     }
 }
 
@@ -216,16 +208,13 @@ enum FirstRun {
     Ready,
     /// Stop startup with this exit code.
     Exit(ExitCode),
-    /// The person cancelled without configuring a service; end with BACKEND-39's refusal.
+    /// The person cancelled or the selector was unavailable; end with BACKEND-39's refusal.
     Refuse(Looked),
-    /// The inline selector was unavailable (e.g. `TERM=dumb`); fall back to line-based start.
-    Fallback,
 }
 
 /// Action a person can choose from the first-run welcome menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnboardingChoice {
-    ImportDetected,
     ChatGpt,
     Xai,
     Gateway,
@@ -236,35 +225,8 @@ enum OnboardingChoice {
 }
 
 /// Build the first-run menu choices and their rendered options.
-///
-/// When one or more importable sources are detected on the machine, importing them is placed first
-/// and marked recommended; otherwise direct sign-in/configuration routes lead and manual import
-/// remains available below.
-fn welcome_menu(detected: &[Source]) -> (Vec<OnboardingChoice>, Vec<SelectOption>) {
-    let mut choices = Vec::new();
-    let mut options = Vec::new();
-
-    if !detected.is_empty() {
-        let sources_text: Vec<String> = detected
-            .iter()
-            .enumerate()
-            .map(|(at, source)| match at {
-                0 => named_to_begin(*source),
-                _ => named(*source),
-            })
-            .collect();
-        choices.push(OnboardingChoice::ImportDetected);
-        options.push(SelectOption {
-            label: t!(onboarding_option_import_detected).to_string(),
-            description: t!(
-                onboarding_option_import_detected_desc,
-                sources = sources_text.join(", ").as_str()
-            ),
-            badge: Some(t!(onboarding_option_recommended).to_string()),
-        });
-    }
-
-    let standard = [
+fn welcome_menu() -> (Vec<OnboardingChoice>, Vec<SelectOption>) {
+    let entries = [
         (
             OnboardingChoice::ChatGpt,
             t!(onboarding_option_chatgpt),
@@ -290,8 +252,20 @@ fn welcome_menu(detected: &[Source]) -> (Vec<OnboardingChoice>, Vec<SelectOption
             t!(onboarding_option_bedrock),
             t!(onboarding_option_bedrock_desc),
         ),
+        (
+            OnboardingChoice::ImportManual,
+            t!(onboarding_option_import),
+            t!(onboarding_option_import_desc),
+        ),
+        (
+            OnboardingChoice::Brave,
+            t!(onboarding_option_brave),
+            t!(onboarding_option_brave_desc),
+        ),
     ];
-    for (choice, label, desc) in standard {
+    let mut choices = Vec::with_capacity(entries.len());
+    let mut options = Vec::with_capacity(entries.len());
+    for (choice, label, desc) in entries {
         choices.push(choice);
         options.push(SelectOption {
             label: label.to_string(),
@@ -299,28 +273,36 @@ fn welcome_menu(detected: &[Source]) -> (Vec<OnboardingChoice>, Vec<SelectOption
             badge: None,
         });
     }
-
-    if detected.is_empty() {
-        choices.push(OnboardingChoice::ImportManual);
-        options.push(SelectOption {
-            label: t!(onboarding_option_import).to_string(),
-            description: t!(onboarding_option_import_desc).to_string(),
-            badge: None,
-        });
-    }
-
-    choices.push(OnboardingChoice::Brave);
-    options.push(SelectOption {
-        label: t!(onboarding_option_brave).to_string(),
-        description: t!(onboarding_option_brave_desc).to_string(),
-        badge: None,
-    });
-
     (choices, options)
 }
 
-/// Run an import from the welcome menu, enforcing IMPORT-9 so an imported gateway whose credential
-/// variable is unset blocks startup when it serves the active model.
+/// Enforce IMPORT-9 after writing imported gateways: block startup when the active model's
+/// provider has an unset credential variable, and warn for any other unset gateway.
+fn enforce_unset_gateways<R: BufRead, W: Write>(
+    config: &Config,
+    gateways: &[String],
+    file: &Path,
+    named: Option<&str>,
+    asking: &mut Prompting<R, W>,
+) -> Option<ExitCode> {
+    let unset = unset_gateways(config, gateways);
+    let blocked = config
+        .provider_for(&crate::model::model_for_this_run(named, config))
+        .is_some_and(|route| provider_is_unset(&route.provider.id, &unset));
+    if blocked {
+        let lines: Vec<String> = unset
+            .iter()
+            .map(|provider| unset_line(provider, file, false))
+            .collect();
+        return Some(fail(Ending::Configuration, lines.join("\n")));
+    }
+    for provider in &unset {
+        asking.say(&unset_line(provider, file, true));
+    }
+    None
+}
+
+/// Run an import from the welcome menu, enforcing IMPORT-9 through [`enforce_unset_gateways`].
 fn run_welcome_import(named: Option<&str>) -> Option<ExitCode> {
     if bravebot_core::incognito::engaged() {
         return Some(fail(Ending::Failed, t!(import_not_while_incognito)));
@@ -366,21 +348,7 @@ fn run_welcome_import(named: Option<&str>) -> Option<ExitCode> {
             ));
         }
     };
-    let unset = unset_gateways(&config, &offered.gateways);
-    let blocked = config
-        .provider_for(&crate::model::model_for_this_run(named, &config))
-        .is_some_and(|(serving, _)| unset.iter().any(|provider| provider.id == serving.id));
-    if blocked {
-        let lines: Vec<String> = unset
-            .iter()
-            .map(|provider| unset_line(provider, &file, false))
-            .collect();
-        return Some(fail(Ending::Configuration, lines.join("\n")));
-    }
-    for provider in &unset {
-        asking.say(&unset_line(provider, &file, true));
-    }
-    None
+    enforce_unset_gateways(&config, &offered.gateways, &file, named, &mut asking)
 }
 
 /// Reload configuration after a welcome-menu step and decide whether the session can open, must
@@ -399,6 +367,7 @@ fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstR
     let model = crate::model::model_for_this_run(named, &reloaded);
     let egress = bravebot_net::Egress::new();
     let mut serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+    let mut why_no_model_was_offered = None;
 
     if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
         match crate::model::ask_which_of_the_accounts_models(&reloaded, accounts) {
@@ -407,8 +376,9 @@ fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstR
                 return Some(FirstRun::Ready);
             }
             crate::model::Asked::NothingOffered(why) => {
-                let _ = writeln!(std::io::stderr(), "{why}");
+                drop(writeln!(std::io::stderr(), "{why}"));
                 serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+                why_no_model_was_offered = Some(why);
             }
             crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
         }
@@ -439,26 +409,41 @@ fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstR
             Ending::Configuration,
             crate::auth::no_bedrock_model(),
         ))),
-        bravebot_agent::backend::Serving::NothingConfigured { .. } => None,
+        bravebot_agent::backend::Serving::NothingConfigured {
+            a_service_is_configured: true,
+            chatgpt,
+            xai,
+        } => Some(FirstRun::Exit(fail(
+            Ending::Configuration,
+            crate::model::how_to_configure_a_model(
+                true,
+                chatgpt,
+                xai,
+                &Looked::default(),
+                why_no_model_was_offered.as_deref(),
+            ),
+        ))),
+        bravebot_agent::backend::Serving::NothingConfigured {
+            a_service_is_configured: false,
+            ..
+        } => None,
     }
 }
 
 /// Interactive first-run welcome and setup loop.
 ///
-/// Leads a person into importing an existing setup or signing in / adding an API key, then
-/// immediately verifies the configuration (and offers a model pick when needed) so the session
-/// opens without requiring them to re-run `bravebot`.
-fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
-    // Check selector availability before probing local model servers so `TERM=dumb` falls back
-    // without running discovery twice (IMPORT-10, IMPORT-12).
+/// Shown when no model service is configured and any detected import was declined or absent. Leads
+/// a person into signing in, adding an API key, or running import, then reloads configuration so
+/// the session opens without requiring them to re-run `bravebot`. Retains `looked` so cancelling
+/// preserves any IMPORT-4 diagnostics without probing again.
+fn first_run_setup(config: &mut Config, named: Option<&str>, looked: Looked) -> FirstRun {
     if !bravebot_tui::inline_select::is_available() {
-        return FirstRun::Fallback;
+        return FirstRun::Refuse(looked);
     }
-    let mut detected = looked(false).importable;
     let mut subtitle = t!(onboarding_welcome_subtitle);
 
     loop {
-        let (choices, options) = welcome_menu(&detected);
+        let (choices, options) = welcome_menu();
         let prompt = SelectPrompt {
             title: t!(onboarding_welcome_title),
             subtitle: Some(subtitle),
@@ -468,45 +453,31 @@ fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
         };
         let choice = match select_inline(&prompt) {
             SelectOutcome::Selected(idx) => choices[idx],
-            SelectOutcome::Cancelled => return FirstRun::Refuse(Looked::default()),
-            SelectOutcome::Unavailable => return FirstRun::Fallback,
+            SelectOutcome::Cancelled | SelectOutcome::Unavailable => {
+                return FirstRun::Refuse(looked);
+            }
         };
 
         match choice {
-            OnboardingChoice::ImportDetected | OnboardingChoice::ImportManual => {
+            OnboardingChoice::ImportManual => {
                 if let Some(ended) = run_welcome_import(named) {
                     return FirstRun::Exit(ended);
                 }
             }
-            OnboardingChoice::ChatGpt => {
-                let _ = crate::auth::run_way(crate::auth::Way::ChatGpt);
-            }
-            OnboardingChoice::Xai => {
-                let _ = crate::auth::run_way(crate::auth::Way::Xai);
-            }
-            OnboardingChoice::Gateway => {
-                let _ = crate::auth::run_way(crate::auth::Way::Gateway);
-            }
-            OnboardingChoice::Google => {
-                let _ = crate::auth::run_way(crate::auth::Way::Google);
-            }
-            OnboardingChoice::Bedrock => {
-                let _ = crate::auth::run_way(crate::auth::Way::Bedrock);
-            }
-            OnboardingChoice::Brave => {
-                let _ = crate::auth::run_way(crate::auth::Way::Brave);
-            }
+            OnboardingChoice::ChatGpt => crate::auth::run_way(crate::auth::Way::ChatGpt),
+            OnboardingChoice::Xai => crate::auth::run_way(crate::auth::Way::Xai),
+            OnboardingChoice::Gateway => crate::auth::run_way(crate::auth::Way::Gateway),
+            OnboardingChoice::Google => crate::auth::run_way(crate::auth::Way::Google),
+            OnboardingChoice::Bedrock => crate::auth::run_way(crate::auth::Way::Bedrock),
+            OnboardingChoice::Brave => crate::auth::run_way(crate::auth::Way::Brave),
         }
 
         if let Some(outcome) = settle_after_setup(config, named) {
             return outcome;
         }
 
-        // The person cancelled or the chosen step did not finish configuring a usable service.
-        // Refresh detected sources and return to the welcome menu so they can try another option.
-        detected = looked(false).importable;
         subtitle = t!(onboarding_welcome_retry);
-        let _ = writeln!(std::io::stderr());
+        drop(writeln!(std::io::stderr()));
     }
 }
 
@@ -603,20 +574,11 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
 
     // Only the session's own model has to answer before it opens. Another entry's key can be
     // exported later, and ending here over it would refuse a service that works.
-    let unset = unset_gateways(&config, &offered.gateways);
-    let blocked = config
-        .provider_for(&crate::model::model_for_this_run(named, &config))
-        .is_some_and(|route| provider_is_unset(&route.provider.id, &unset));
-    if blocked {
-        let lines: Vec<String> = unset
-            .iter()
-            .map(|provider| unset_line(provider, &file, false))
-            .collect();
-        return Start::Ended(fail(Ending::Configuration, lines.join("\n")));
-    }
     let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
-    for provider in &unset {
-        asking.say(&unset_line(provider, &file, true));
+    if let Some(ended) =
+        enforce_unset_gateways(&config, &offered.gateways, &file, named, &mut asking)
+    {
+        return Start::Ended(ended);
     }
     let model = crate::model::model_for_this_run(named, &config);
     match bravebot_agent::backend::serving(&config, &bravebot_net::Egress::new(), &model) {
@@ -2843,34 +2805,12 @@ mod tests {
         );
     }
 
-    /// When importable sources are detected, the welcome menu puts importing first with a
-    /// recommended badge and lists the detected sources.
+    /// The welcome menu offers direct sign-in options and manual import in a stable order.
     #[test]
-    fn welcome_menu_leads_with_detected_import_when_sources_are_found() {
-        let (choices, options) = welcome_menu(&[Source::ClaudeCode, Source::Ollama]);
-        assert_eq!(choices.len(), options.len());
-        assert_eq!(choices[0], OnboardingChoice::ImportDetected);
-        assert_eq!(options[0].badge.as_deref(), Some("recommended"));
-        assert!(
-            options[0].description.contains("Claude Code")
-                && options[0].description.contains("Ollama"),
-            "{:?}",
-            options[0]
-        );
-        assert!(
-            !choices.contains(&OnboardingChoice::ImportManual),
-            "manual import duplicates detected import"
-        );
-    }
-
-    /// When no importable source is detected, the welcome menu leads with direct sign-in options
-    /// and still includes a manual import option.
-    #[test]
-    fn welcome_menu_offers_direct_setup_and_manual_import_when_nothing_is_detected() {
-        let (choices, options) = welcome_menu(&[]);
+    fn welcome_menu_offers_direct_setup_and_manual_import() {
+        let (choices, options) = welcome_menu();
         assert_eq!(choices.len(), options.len());
         assert_eq!(choices[0], OnboardingChoice::ChatGpt);
-        assert!(!choices.contains(&OnboardingChoice::ImportDetected));
         assert!(choices.contains(&OnboardingChoice::ImportManual));
         assert!(choices.contains(&OnboardingChoice::Gateway));
         assert!(choices.contains(&OnboardingChoice::Bedrock));

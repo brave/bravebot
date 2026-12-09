@@ -205,7 +205,7 @@ impl RawModeGuard {
     fn enter(out: &mut impl Write) -> io::Result<Self> {
         enable_raw_mode()?;
         if let Err(err) = execute!(out, Hide) {
-            let _ = disable_raw_mode();
+            drop(disable_raw_mode());
             return Err(err);
         }
         Ok(Self)
@@ -215,8 +215,8 @@ impl RawModeGuard {
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
         let mut stderr = io::stderr();
-        let _ = execute!(stderr, Show);
-        let _ = disable_raw_mode();
+        drop(execute!(stderr, Show));
+        drop(disable_raw_mode());
     }
 }
 
@@ -231,13 +231,13 @@ pub fn is_available() -> bool {
 }
 
 /// Resolve terminal dimensions, falling back to 80x24 when the PTY reports 0x0 (e.g. unsized `script`).
-fn effective_size(reported: io::Result<(u16, u16)>) -> (u16, u16) {
+fn effective_size(reported: Option<(u16, u16)>) -> (u16, u16) {
     match reported {
-        Ok((cols, rows)) => (
+        Some((cols, rows)) => (
             if cols == 0 { 80 } else { cols },
             if rows == 0 { 24 } else { rows },
         ),
-        Err(_) => (80, 24),
+        None => (80, 24),
     }
 }
 
@@ -689,24 +689,24 @@ fn clear_drawn(out: &mut impl Write, drawn_lines: u16) -> io::Result<()> {
 /// Write the compact confirmation line after clearing the inline selector.
 fn write_confirmed_selection(out: &mut impl Write, label: &str, color: bool) {
     if color {
-        let _ = queue!(
+        drop(queue!(
             out,
             SetForegroundColor(Color::Green),
             SetAttribute(Attribute::Bold)
-        );
-        let _ = out.write_all(b"  \xe2\x9c\x93 ");
-        let _ = queue!(out, ResetColor, SetAttribute(Attribute::Reset));
-        let _ = out.write_all(label.as_bytes());
-        let _ = out.write_all(b"\r\n");
+        ));
+        drop(out.write_all(b"  \xe2\x9c\x93 "));
+        drop(queue!(out, ResetColor, SetAttribute(Attribute::Reset)));
+        drop(out.write_all(label.as_bytes()));
+        drop(out.write_all(b"\r\n"));
     } else {
-        let _ = write!(out, "  > {label}\r\n");
+        drop(write!(out, "  > {label}\r\n"));
     }
 }
 
 /// Clear the drawn menu and flush `out`, returning `outcome`.
 fn finish_inline(out: &mut impl Write, drawn_lines: u16, outcome: SelectOutcome) -> SelectOutcome {
-    let _ = clear_drawn(out, drawn_lines);
-    let _ = out.flush();
+    drop(clear_drawn(out, drawn_lines));
+    drop(out.flush());
     outcome
 }
 
@@ -720,7 +720,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
         return SelectOutcome::Unavailable;
     }
 
-    let (mut cols, mut rows) = effective_size(terminal_size());
+    let (mut cols, mut rows) = effective_size(terminal_size().ok());
     let mut state = InlineSelectState::new(prompt.options.len(), prompt.initial);
     // Verify the initial viewport fits before entering raw mode so tiny panes fall back cleanly.
     let Some(mut pending_lines) =
@@ -775,11 +775,11 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
                 }
                 Action::Ignore => {}
                 Action::Confirm(idx) => {
-                    let _ = clear_drawn(&mut stderr, drawn_lines);
+                    drop(clear_drawn(&mut stderr, drawn_lines));
                     if let Some(option) = prompt.options.get(idx) {
                         write_confirmed_selection(&mut stderr, &option.label, color);
                     }
-                    let _ = stderr.flush();
+                    drop(stderr.flush());
                     return SelectOutcome::Selected(idx);
                 }
                 Action::Cancel => {
@@ -787,7 +787,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
                 }
             },
             TermEvent::Resize(new_cols, new_rows) => {
-                (cols, rows) = effective_size(Ok((new_cols, new_rows)));
+                (cols, rows) = effective_size(Some((new_cols, new_rows)));
                 let Some(lines) =
                     layout_for_viewport(prompt, &mut state, usize::from(cols), usize::from(rows))
                 else {
@@ -802,6 +802,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 mod tests {
     use super::*;
 
@@ -998,6 +999,43 @@ mod tests {
     }
 
     #[test]
+    fn layout_returns_none_when_chrome_fits_but_wrapped_selected_entry_exceeds_remaining_rows() {
+        // Short title and footer fit in 4 chrome rows at width 24 (title + blank + blank + footer),
+        // leaving 2 body rows at height 6. The highlighted option wraps to > 2 physical rows, so
+        // `fit_window` (not the chrome/width guard) must reject it.
+        let options = vec![
+            SelectOption {
+                label: "gateway".into(),
+                description: "A long description that wraps across several lines at width 24"
+                    .into(),
+                badge: Some("key stored".into()),
+            },
+            SelectOption {
+                label: "brave".into(),
+                description: "Short".into(),
+                badge: None,
+            },
+        ];
+        let prompt = SelectPrompt {
+            title: "Pick one",
+            subtitle: None,
+            options: &options,
+            initial: 0,
+            footer: "Enter",
+        };
+        let mut state = InlineSelectState::new(options.len(), 0);
+        assert!(header_lines(&prompt, 24).len() + footer_lines(&prompt, 24).len() == 4);
+        assert!(
+            layout_for_viewport(&prompt, &mut state, 24, 6).is_none(),
+            "wrapped highlighted option exceeding the 2 remaining body rows should not fit"
+        );
+        // With enough height for the wrapped option + bottom scroll hint, it fits.
+        let lines = layout_for_viewport(&prompt, &mut state, 24, 14).expect("fits at height 14");
+        assert!(lines.len() <= 14);
+        assert!(lines.iter().any(|l| l.kind == LineKind::SelectedOption));
+    }
+
+    #[test]
     fn empty_options_returns_unavailable() {
         let prompt = SelectPrompt {
             title: "Empty",
@@ -1011,9 +1049,10 @@ mod tests {
 
     #[test]
     fn zero_reported_terminal_size_falls_back_to_default() {
-        assert_eq!(effective_size(Ok((0, 0))), (80, 24));
-        assert_eq!(effective_size(Ok((120, 0))), (120, 24));
-        assert_eq!(effective_size(Ok((0, 40))), (80, 40));
-        assert_eq!(effective_size(Ok((100, 30))), (100, 30));
+        assert_eq!(effective_size(Some((0, 0))), (80, 24));
+        assert_eq!(effective_size(Some((120, 0))), (120, 24));
+        assert_eq!(effective_size(Some((0, 40))), (80, 40));
+        assert_eq!(effective_size(Some((100, 30))), (100, 30));
+        assert_eq!(effective_size(None), (80, 24));
     }
 }
