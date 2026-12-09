@@ -532,7 +532,17 @@ pub fn judged_request(
     if !path.exists() {
         return Err(RequestRefusal::Missing);
     }
-    let denied = person.in_force().any(|item| {
+    match denies(person, &path, write) {
+        true => Err(RequestRefusal::Denied),
+        false => Ok(path),
+    }
+}
+
+/// Whether the person's own `denyRead` covers `path`, or `denyWrite` too where `write` is set. The
+/// comparison `judged_request` makes, for a caller with no home directory to judge the rest of a
+/// request against: an entry that is an absolute path needs none.
+pub fn denies(person: &Rules, path: &Path, write: bool) -> bool {
+    person.in_force().any(|item| {
         let covers = match item.list {
             List::DenyRead => true,
             List::DenyWrite => write,
@@ -540,12 +550,8 @@ pub fn judged_request(
         };
         covers
             && matches!(&item.state, State::InForce(paths)
-                if paths.iter().any(|denied| starts_with_folded(&path, denied)))
-    });
-    match denied {
-        true => Err(RequestRefusal::Denied),
-        false => Ok(path),
-    }
+                if paths.iter().any(|denied| starts_with_folded(path, denied)))
+    })
 }
 
 /// The rows that reach every path a request for writing would be granted for, which is every path

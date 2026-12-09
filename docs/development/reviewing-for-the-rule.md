@@ -254,6 +254,10 @@ shape 1.
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
 that read a file's content to decide either one would be a violation of shape 1.
 
+The wording of the refusal `refused_source` gives for a `<` source in a `run` line depends on where
+a link leads and on whether a path exists. That is the same class as the `.git` and `hard_links()`
+exceptions above: a path and file system metadata, and never file bytes.
+
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
 reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
 matched with the bound, and the refusal states the cap and no count taken from the directory, so
