@@ -10817,34 +10817,187 @@ fn an_unset_variable_for_another_entry_is_said_and_the_session_opens() {
     );
 }
 
-/// IMPORT-9: an import that names no default model leaves a service configured and no model on it,
-/// so the session does not open: the refusal for that case is shown, after the line saying what was
-/// written.
+/// IMPORT-9: a pick served by an entry whose variable is not set in this environment ends the
+/// start the same way an entry named any other way would, naming the variable rather than opening
+/// a session whose every request would fail.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
-    let scratch = Scratch::new("cli-running-import-no-model").with_file(
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it() {
+    let scratch = Scratch::new("cli-running-import-pick-unset").with_file(
         ".config/opencode/opencode.json",
         r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
     );
-    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
 
-    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n");
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here: export it, then run bravebot again")
+        .unwrap_or_else(|| {
+            panic!("the blocking unset-variable diagnostic was not said: {transcript}")
+        });
+    assert!(offered < unset, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: two cases still end an approved import in the refusal that names the `model` key,
+/// after the line saying what was written: the written service lists no model to choose from, so
+/// nothing is asked about it, and the written service lists one but the question about it is
+/// declined. Neither opens the session.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case() {
+    // No model is named and the entry names none to choose from either, since its key is not
+    // exported and it names no models of its own: the question is not put, and the unset variable
+    // is still said, as it is where the session opens on another entry.
+    let scratch = Scratch::new("cli-running-import-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"]}}}"#,
+    );
+
+    let output = in_a_terminal_answering(&scratch.path, NOTHING_CONFIGURED, &["--plain"], "y\n");
 
     let (transcript, _) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{transcript}");
     let said_written = transcript
         .find("imported what opencode configured into")
         .unwrap_or_else(|| panic!("the write was not said: {transcript}"));
+    assert!(
+        !transcript.contains("offers these models"),
+        "a question was put over nothing to choose from: {transcript}"
+    );
+    let unset = transcript
+        .find("OPENROUTER_API_KEY, which is not set here: its models answer once it is exported")
+        .unwrap_or_else(|| panic!("the unset variable was not said: {transcript}"));
     let refusal = transcript
         .find("name one of your own with the `model` key")
         .unwrap_or_else(|| panic!("the refusal for a missing model was not shown: {transcript}"));
-    assert!(said_written < refusal, "{transcript}");
+    assert!(said_written < unset && unset < refusal, "{transcript}");
     assert!(
         !transcript.contains("trust this directory?"),
         "the session opened: {transcript}"
     );
     assert!(scratch.settings().exists(), "the import was not written");
+
+    // The entry names a model to choose from, and the question about it is declined: the start is
+    // refused as it is where nothing could be asked.
+    let scratch = Scratch::new("cli-running-import-no-model-declined").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(offered < refusal, "{transcript}");
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: a pick the model store does not read back as the one just recorded, such as one
+/// trailing whitespace is trimmed from, declines the same way an empty answer does, and the start
+/// refuses rather than opening on whatever the store ended up holding.
+///
+/// `openrouter`'s routing only reads the provider id off the model string
+/// (`Config::provider_for`), not the exact model name, so the trimmed id this records is still
+/// one `openrouter` would serve: a start that ignored the decline would open a session on it
+/// instead of refusing, which is the regression this rejects.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let not_remembered = transcript
+        .find("Could not remember")
+        .unwrap_or_else(|| panic!("the failed read-back was not said: {transcript}"));
+    let refusal = transcript
+        .find("name one of your own with the `model` key")
+        .unwrap_or_else(|| panic!("the refusal for a declined pick was not shown: {transcript}"));
+    assert!(
+        offered < not_remembered && not_remembered < refusal,
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "the session opened on the trimmed id instead of refusing: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// IMPORT-9: a written service that lists a model and nothing serving the model in force is asked
+/// which to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block already
+/// configured. The pick is recorded as `/model` records one, and the session opens on it.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::string_slice, reason = "a terminal transcript is ASCII")]
+fn a_pick_after_an_approved_import_opens_the_session_on_it() {
+    let scratch = Scratch::new("cli-running-import-pick").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let output = in_a_terminal_answering(&scratch.path, &environment, &["--plain"], "y\n1\n");
+
+    let (transcript, _) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{transcript}");
+    let imported = transcript
+        .find("imported what opencode configured into")
+        .unwrap_or_else(|| panic!("the import was not said: {transcript}"));
+    let offered = transcript
+        .find("offers these models")
+        .unwrap_or_else(|| panic!("the question was not put: {transcript}"));
+    let row = transcript
+        .find("z-ai/glm-4.6 (openrouter/z-ai/glm-4.6)")
+        .unwrap_or_else(|| panic!("the model was not offered: {transcript}"));
+    let chosen = transcript
+        .find("Using z-ai/glm-4.6. It is remembered for the next start, and /model changes it.")
+        .unwrap_or_else(|| panic!("the pick was not said: {transcript}"));
+    let opened = transcript
+        .find("trust this directory?")
+        .unwrap_or_else(|| panic!("the session did not open: {transcript}"));
+    assert!(
+        imported < offered && offered < row && row < chosen && chosen < opened,
+        "{transcript}"
+    );
+    assert!(
+        transcript[chosen..].contains("in lines, openrouter/z-ai/glm-4.6."),
+        "the session did not open on the picked model: {transcript}"
+    );
 }
 
 /// IMPORT-9, BACKEND-39: an import that turns Bedrock on with a region and names no tier model
