@@ -832,6 +832,19 @@ fn an_image_model_chosen_applies_to_the_session_and_is_not_recorded() {
         session.image_model_in_force(&config),
         Some("openai/gpt-image-1")
     );
+    // A session opened afterwards from the same config, as `/resume` does, inherits the recorded
+    // default and not the private pick.
+    assert_eq!(
+        config.image_model(),
+        Some("openai/dall-e-3"),
+        "an incognito pick changed the config a later session inherits"
+    );
+    let later = bravebot_tui::state::Session::new("later");
+    assert_eq!(
+        later.image_model_in_force(&config),
+        Some("openai/dall-e-3"),
+        "a session opened after an incognito pick inherited it"
+    );
     assert_eq!(
         std::fs::read_to_string(scratch.own_directory().join("settings.json"))
             .expect("the seeded settings file"),

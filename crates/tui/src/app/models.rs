@@ -1080,7 +1080,11 @@ pub(super) fn apply_image_model(
             if session.persists() {
                 persist_image_model_in_settings(Some(model))?;
             }
-            config.image_model = Some(model.to_string());
+            // An incognito pick is for this session only: a session opened afterwards from the
+            // same config inherits the recorded default, not the private choice (INCOG-2).
+            if !bravebot_core::incognito::engaged() {
+                config.image_model = Some(model.to_string());
+            }
         }
         crate::model_prompt::Scope::ThisSession => {}
     }

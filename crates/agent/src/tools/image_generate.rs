@@ -78,13 +78,18 @@ fn resolve_image_endpoint(
     config: &bravebot_config::Config,
     configured_model: &str,
 ) -> Result<ImageEndpoint, Box<Produced>> {
-    resolve_image_endpoint_with(config, configured_model, |name| std::env::var(name).ok())
+    resolve_image_endpoint_with(config, configured_model, |name| std::env::var(name))
 }
 
+/// Resolve the endpoint, reading each environment variable the provider names through `lookup`.
+///
+/// A variable that is set to something that is not text is told apart from one that is not set: the
+/// provider's header and credential interfaces carry text only, so a value that cannot be carried is
+/// refused here, before the person is asked, rather than dropped from the request.
 fn resolve_image_endpoint_with(
     config: &bravebot_config::Config,
     configured_model: &str,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<ImageEndpoint, Box<Produced>> {
     let (provider, wire_model) = match config.image_provider_for(configured_model) {
         Ok(found) => found,
@@ -119,7 +124,24 @@ fn resolve_image_endpoint_with(
             )));
         }
     };
-    let credential = match provider.credential(&lookup) {
+    let not_text = std::cell::Cell::new(false);
+    let reading = |name: &str| match lookup(name) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            not_text.set(true);
+            None
+        }
+    };
+    let credential = provider.credential(reading);
+    let extra_headers = provider.request_headers(reading);
+    if not_text.get() {
+        return Err(Box::new(Produced::problem(
+            "refused: an environment variable the configured image model's provider reads holds \
+             a value that is not text, so nothing was sent.",
+        )));
+    }
+    let credential = match credential {
         Credential::Token(token) => Some(token),
         Credential::NotNeeded => None,
         Credential::Absent | Credential::KeyFileUnusable(_) => {
@@ -130,7 +152,6 @@ fn resolve_image_endpoint_with(
     };
     let url = provider.images_generations_url();
     let host = bravebot_core::url::host_of(&url).unwrap_or_default();
-    let extra_headers = provider.request_headers(&lookup);
     let auth_header = credential
         .as_ref()
         .map(|token| provider.credential_header(token.expose()));
@@ -391,6 +412,35 @@ fn record_failed_image_generate<S: Sink>(
     problem
 }
 
+/// Refuse a destination the person could not be asked about: one outside the workspace, or one
+/// that is already a directory and so cannot take the staged file (TRUST-10).
+///
+/// Decided before the person is asked and before the request is sent, so a billed generation is
+/// never spent on a path that cannot hold it. A destination that changes while the request is in
+/// flight is still handled when the file is written.
+fn refuse_a_destination_that_cannot_be_saved<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &crate::workspace::Workspace,
+    proposed_path: &str,
+    shown_path: &str,
+) -> Option<Produced> {
+    let failure = match workspace.resolve(proposed_path) {
+        Err(unreachable) => unreachable,
+        Ok(resolved) if resolved.is_dir() => crate::workspace::WorkspaceError::Invalid {
+            path: shown_path.to_string(),
+            reason: "is a directory, not a file",
+        },
+        Ok(_) => return None,
+    };
+    Some(Produced::problem(workspace_failure(
+        policy,
+        "image_generate",
+        "path",
+        &failure,
+        shown_path,
+    )))
+}
+
 pub(super) fn image_generate<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -435,15 +485,10 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
     };
     let (path, shown_path, proposed_path) = (found.path, found.shown, found.released);
 
-    // Before asking the person, as a write's and download's are (TRUST-10).
-    if let Err(unreachable) = workspace.resolve(&proposed_path) {
-        return Produced::problem(workspace_failure(
-            policy,
-            "image_generate",
-            "path",
-            &unreachable,
-            &shown_path,
-        ));
+    if let Some(refusal) =
+        refuse_a_destination_that_cannot_be_saved(policy, workspace, &proposed_path, &shown_path)
+    {
+        return refusal;
     }
 
     // What the file holds now is not read: it is replaced whole, and the person is told so.
@@ -2052,7 +2097,11 @@ mod tests {
         config.providers = settings.providers().to_vec();
 
         let endpoint = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
-            (name == "GW_ROUTE").then(|| "eu".to_string())
+            if name == "GW_ROUTE" {
+                Ok("eu".to_string())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
         })
         .ok()
         .expect("endpoint");
@@ -2081,6 +2130,140 @@ mod tests {
             "literal env reference must never be sent on the wire: {:?}",
             captured[0]
         );
+    }
+
+    #[test]
+    fn image_generate_refuses_a_retrieving_image_model_before_prompting_or_sending() {
+        let server = StubServer::start(vec![]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let raw = serde_json::json!({
+            "provider": {
+                "openai": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": { "baseURL": server.base_url, "apiKey": "k" },
+                    "models": { "gpt-5-search-api": {}, "gpt-image-1": {} }
+                }
+            }
+        })
+        .to_string();
+        let mut config = config_with_openai_stub(&server.base_url, Some("k"));
+        config.providers = Settings::parse(&raw).providers().to_vec();
+        assert!(
+            matches!(
+                config.model_refused("openai/gpt-5-search-api"),
+                Some((None, bravebot_config::ModelRefusal::Retrieves))
+            ),
+            "the fixture must make the model a retrieving one"
+        );
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-5-search-api"),
+            &call,
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("searches the web before replying"), "{text}");
+        assert!(
+            !text.contains("do not allow the configured image model"),
+            "the generic managed-refusal wording was used: {text}"
+        );
+        assert!(confirmer.writes.is_empty(), "the person was asked");
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.path().join("out.png").exists());
+    }
+
+    #[test]
+    fn image_generate_refuses_an_existing_directory_before_prompting_or_sending() {
+        let server = StubServer::start(vec![]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("taken")).expect("seed directory");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "taken", "prompt": "a cat", "why": "test" }),
+        );
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call,
+        );
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("directory"), "{text}");
+        assert!(confirmer.writes.is_empty(), "the person was asked");
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        assert!(dir.path().join("taken").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn image_generate_refuses_a_provider_variable_that_is_not_text_and_omits_an_unset_one() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let raw = serde_json::json!({
+            "imageModel": "openai/gpt-image-1",
+            "provider": {
+                "openai": {
+                    "options": {
+                        "baseURL": "http://127.0.0.1:9/v1",
+                        "apiKey": "k",
+                        "headers": { "x-route": "{env:GW_ROUTE}" }
+                    },
+                    "models": { "gpt-image-1": {} }
+                }
+            }
+        })
+        .to_string();
+        let mut config = config_with_openai_stub("http://127.0.0.1:9/v1", Some("k"));
+        config.providers = Settings::parse(&raw).providers().to_vec();
+
+        let invalid = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
+            if name == "GW_ROUTE" {
+                Err(std::env::VarError::NotUnicode(
+                    std::ffi::OsString::from_vec(vec![0x66, 0xff, 0x6f]),
+                ))
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        });
+        let refusal = invalid
+            .err()
+            .expect("a header value that is not text must be refused, not dropped");
+        assert!(refusal.note.contains("not text"), "{}", refusal.note);
+
+        let unset = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
+            Err(std::env::VarError::NotPresent)
+        })
+        .ok()
+        .expect("an unset variable only omits the header");
+        assert!(unset.extra_headers.is_empty());
     }
 
     #[test]

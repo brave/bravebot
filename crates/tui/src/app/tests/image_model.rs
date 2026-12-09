@@ -194,9 +194,20 @@ fn image_model_pick_persists_every_session_and_preserves_other_keys() {
 
 #[test]
 fn image_model_session_scope_does_not_write_settings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings_path = dir.path().join("settings.json");
+    let seeded = r#"{
+  "advisorModel": "anthropic/claude-opus-4-5",
+  "imageModel": "openai/dall-e-3"
+}
+"#;
+    std::fs::write(&settings_path, seeded).expect("seed settings");
+
     let mut config = test_config();
     config.image_model = Some("openai/dall-e-3".to_string());
-    let mut session = Session::new("test");
+    // The session persists, so only the scope stands between the pick and the settings file.
+    let mut session = Session::new("test").with_stored_history();
+    assert!(session.persists());
 
     // Open picker in EverySession, press Tab to toggle to ThisSession, press Enter to pick.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -222,15 +233,103 @@ fn image_model_session_scope_does_not_write_settings() {
         crate::picking::Picked::ImageModel(model, crate::model_prompt::Scope::ThisSession)
     );
 
-    carry_out_pick(&mut session, &mut config, picked);
+    scripted_image_settings::with_path(settings_path.clone(), || {
+        carry_out_pick(&mut session, &mut config, picked);
+    });
     assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
     assert_eq!(
         config.image_model(),
         Some("openai/dall-e-3"),
         "ThisSession scope must not overwrite config.image_model"
     );
+    assert_eq!(
+        std::fs::read_to_string(&settings_path).expect("read settings"),
+        seeded,
+        "a ThisSession pick wrote the settings file"
+    );
     let task = with_session_image_model(Task::new("draw a cat"), &session);
     assert_eq!(task.image_model.as_deref(), Some("openai/gpt-image-1"));
+}
+
+/// The task a turn is built with carries the session's image model, and carries the explicit off
+/// value too, so an off session does not fall back to the model in settings. Built through
+/// `the_turn_task`, the production builder, and not through the helper it calls.
+#[test]
+fn the_turn_task_carries_the_session_image_model_and_the_off_value() {
+    let root = a_workspace_with_a_readme();
+    let mut session = Session::new("test");
+    assert_eq!(
+        a_task_built_for(&mut session, root.path(), "draw a cat").image_model,
+        None,
+        "a session with no choice carries none, so the setting applies"
+    );
+
+    session.choose_image_model(Some("openai/custom-artist".to_string()));
+    assert_eq!(
+        a_task_built_for(&mut session, root.path(), "draw a cat")
+            .image_model
+            .as_deref(),
+        Some("openai/custom-artist")
+    );
+
+    session.choose_image_model(Some(String::new()));
+    assert_eq!(
+        a_task_built_for(&mut session, root.path(), "draw a cat")
+            .image_model
+            .as_deref(),
+        Some(""),
+        "off must reach the task, or the saved model is used again"
+    );
+}
+
+/// `/image-model <model>` and `/image-model off` typed during a turn answer under the turn and
+/// change the session's choice, as the bare command's picker does not. Rejects: a dispatch that
+/// leaves the named and off forms out of the commands answered during a turn, which queues the
+/// line or hands it to the running turn.
+#[test]
+fn image_model_named_and_off_typed_mid_turn_answer_under_the_turn() {
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = a_turn_running_on("first");
+
+    beside_holding(&mut config, |beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/image-model openai/custom-artist",
+            key(KeyCode::Enter),
+            beside,
+        )
+    });
+    assert_eq!(session.image_model(), Some("openai/custom-artist"));
+    assert!(
+        said_under_the_turn(&session)
+            .iter()
+            .any(|said| said.contains("openai/custom-artist")),
+        "the answer was not put under the turn: {:?}",
+        said_under_the_turn(&session)
+    );
+    assert!(session.queued.is_empty(), "the line waited for the turn");
+    assert_eq!(
+        session.interjections().take(),
+        None,
+        "the running turn was handed the command"
+    );
+
+    let before = said_under_the_turn(&session).len();
+    beside_holding(&mut config, |beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/image-model off",
+            key(KeyCode::Enter),
+            beside,
+        )
+    });
+    assert_eq!(session.image_model(), Some(""));
+    assert!(
+        said_under_the_turn(&session).len() > before,
+        "the off answer was not put under the turn"
+    );
+    assert!(session.queued.is_empty(), "the line waited for the turn");
 }
 
 /// The typed command saves through the same operation the picker does: with stored history it
