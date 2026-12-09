@@ -347,9 +347,11 @@ fn image_model_picker_opened_for_real_lists_only_eligible_rows() {
     );
 }
 
-/// A model the machine settings deny, and one no configured provider serves, are refused by the
-/// typed command: neither the session's own choice nor `config.image_model` changes, and a denied
-/// model is told in the managed-refusal words.
+/// A person who types `/image-model` for a model and sees nothing change needs to know which of two
+/// different things happened: the machine settings forbid the model (a policy they cannot work
+/// around by configuring a provider) or no configured provider route serves it (which they can fix
+/// in settings). Each gets its own note, and in both the model already in force stays in force, so
+/// a refused attempt never leaves image generation pointed somewhere unusable.
 #[test]
 fn image_model_command_refuses_a_denied_model_and_an_unconfigured_provider() {
     let dir = tempfile::tempdir().expect("tempdir");
