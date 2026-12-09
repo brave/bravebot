@@ -334,6 +334,7 @@ fn fixture_with_one_model_on_three_services() -> (Fixture, PathBuf) {
 /// answer names 1 of 2 misses and 6 of 16 uncached tokens, and the records of the other project
 /// hold none. A bridge that sent no counts, or counted the unstated requests as misses, fails it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn session_stats_carries_the_cache_miss_counts_and_their_sentence() {
     let fixture = Fixture::new("bravebot-ui-bridge-stats-misses");
     let c = fixture.root.join("c");
