@@ -537,6 +537,10 @@ fn carries(line: &str) -> Carries {
 /// Every word [`commands`] names is answered here. The last line is unreachable for any of them and
 /// is a table entry that nobody wired up: `every_command_in_the_table_dispatches` is what says so,
 /// since a word recognised and then quietly dropped would be worse than one never recognised.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch for each command word, each a short return"
+)]
 fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -> Action {
     // What the line named survives only as far as the command can take it. For a word the driver
     // carries out itself the marker becomes a sentence saying a picture was pasted, or the dropped

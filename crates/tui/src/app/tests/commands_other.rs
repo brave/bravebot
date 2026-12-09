@@ -3519,6 +3519,7 @@ fn a_checkouts_away_recap_does_not_turn_the_recap_on() {
 /// lower-scope changes while a higher-precedence override is active (both on command dispatch and
 /// on picker confirmation).
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn project_model_precedence_clear_and_conflict_refusals() {
     use crate::model_prompt::Scope;
     if !crate::test_profile::in_isolated_profile() {

@@ -892,6 +892,10 @@ fn text_width(width: u16) -> usize {
 ///
 /// The two sections of references take at most `refs_room` rows between them, pull requests first,
 /// and are left out where it is 0.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the panel's sections, each a short block that shares the rows built so far"
+)]
 fn head(session: &Session, text: usize, refs_room: usize) -> Body {
     let mut targets = Vec::new();
     let mut body: Vec<Line<'static>> = Vec::new();
@@ -1543,11 +1547,14 @@ mod tests {
         let project_marker = t!(panel_model_this_project).to_string();
         session.choose_model_for_this_project("claude-opus", &model_config());
         let drawn = rows(&session);
-        let at = drawn
-            .iter()
-            .position(|row| row == "claude-opus")
-            .unwrap_or_else(|| panic!("the project model is not named: {drawn:?}"));
-        assert_eq!(drawn[at + 1], project_marker);
+        assert_eq!(
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == "claude-opus")
+                .map(|pair| pair[1].as_str()),
+            Some(project_marker.as_str()),
+            "the project model marker is not drawn under claude-opus: {drawn:?}"
+        );
         assert!(session.clear_model_for_this_project());
         assert!(!rows(&session).contains(&project_marker));
     }
@@ -1669,13 +1676,28 @@ mod tests {
             0,
             "the marker outlived the cleared session level"
         );
+    }
 
+    /// PANEL-9. A level chosen with `/effort project` has a row under it saying `this project`, and
+    /// the row goes when the project level is cleared. Rejects: no marker for a project level, a
+    /// marker that is the session-only one, and one that stays after `/effort project clear`.
+    #[test]
+    fn the_info_panel_marks_a_project_level() {
+        use bravebot_aichat::protocol::Effort;
         let project_marker = t!(panel_model_this_project).to_string();
+        let effort = t!(panel_effort, level = "xhigh").to_string();
+        let rows = |session: &Session| texts(&lines(session, WIDTH, 40));
+
+        let mut session = Session::new("none");
         session.choose_effort_for_this_project(Some(Effort::Xhigh));
         let drawn = rows(&session);
         assert_eq!(
-            after(&drawn, &effort("xhigh")),
-            Some(project_marker.clone())
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == effort)
+                .map(|pair| pair[1].as_str()),
+            Some(project_marker.as_str()),
+            "no project marker under the level: {drawn:?}"
         );
         assert!(session.clear_effort_for_this_project());
         assert!(!rows(&session).contains(&project_marker));
