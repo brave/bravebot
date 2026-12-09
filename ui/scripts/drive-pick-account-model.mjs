@@ -285,13 +285,24 @@ try {
   assert.equal(await offerButton.count(), 0, 'a question was offered with nothing to choose')
   await shootBoth('pick-account-model-none')
   await noneToast.waitFor({ state: 'detached', timeout: 10000 })
+  // The model picker goes on saying why after the toast has gone, with its way to sign in. The
+  // stub's own `models.list` gives no warning, so the one shown is the reason the window kept.
+  await page.locator('[data-test="model-trigger"]').click()
+  const popover = page.locator('[data-test="model-popover"]')
+  await popover.waitFor()
+  const kept = popover.locator('[data-test="model-warning"]').filter({ hasText: 'Your ChatGPT sign-in has ended' })
+  await kept.waitFor()
+  assert.equal(await kept.locator('[data-test="sign-in-chatgpt"]').count(), 1, 'the kept reason has no sign-in button')
+  await page.screenshot({ path: join(output, 'pick-account-model-none-picker-light.png') })
+  await page.keyboard.press('Escape')
+  await popover.waitFor({ state: 'hidden' })
   await openOnNone()
   // The toast is drawn as the reply is handled, and no toast is a signal; this waits longer than a
   // reply takes to be handled once the bridge was asked, then checks none came.
   await page.waitForTimeout(500)
   assert.equal(await noneToast.count(), 0, 'the reason was said again for the next conversation')
   assert.equal(await dialogBox.count(), 0)
-  console.log('PASS: an answer naming only an account that offered nothing says why once, in a toast, with no dialog')
+  console.log('PASS: an answer naming only an account that offered nothing says why once, in a toast, with no dialog, and the model picker keeps saying it with Sign in')
 
   // Both accounts' rows, each with its service's mark; picking an xAI row says so in a light toast.
   await openAsking('both')

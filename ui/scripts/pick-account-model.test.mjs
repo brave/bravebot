@@ -245,4 +245,9 @@ test('the window keeps why no account offered a model only under the accounts it
   assert.match(app, /setAccountModelAsk\(null\); setAccountModelUnserved\(null\) \}, \[accountsRevision\]\)/)
   assert.match(app, /setAccountModelUnserved\(warnings\.length > 0/)
   assert.equal((app.match(/setAccountModelUnserved\(/g) ?? []).length, 3)
+  // The picker is the store's one reader of the kept reasons, and draws them with its own warnings.
+  const picker = readFileSync(new URL('../src/renderer/components/ModelPicker.tsx', import.meta.url), 'utf8')
+  assert.match(picker, /const \{ unserved \} = useAccountModelState\(\)/)
+  assert.match(picker, /<ModelWarnings \{\.\.\.withUnserved\(catalogue\.warnings, catalogue\.warningCommands, unserved\)\}/,
+    'the model picker draws only its own listing\'s warnings')
 })
