@@ -1,6 +1,6 @@
 [package]
 name = "bravebot-session-presenter"
-description = "What each of the phone's screens shows, read from a session's view: the payload readers and the escaping"
+description = "What each of the phone's screens shows, worked out from a session's view and the app's own state: the payload readers, the escaping, the cards, each screen's state and the sessions drawer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

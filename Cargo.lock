@@ -471,6 +471,7 @@ version = "0.25.0"
 dependencies = [
  "bravebot-listener",
  "bravebot-session-client",
+ "bravebot-session-presenter",
  "serde_json",
  "uniffi",
 ]
