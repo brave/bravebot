@@ -274,7 +274,8 @@ there was nothing for a prompt to decide.
 
 That holds where every step of the plan is one of the audited programs (`wc`, `head`, `tail`, `cut`,
 `tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`, `rev`,
-`comm`, `cmp`, `readlink`), called with options that program's entry lists, and the
+`comm`, `cmp`, `readlink`, `od`, `xxd`, and `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`
+and `sha512sum`), called with options that program's entry lists, and the
 plan writes nothing and reads only paths the trust map answers for. The output's label is the map's
 answer about what the line read. Where any path is one nobody vouched for, the output is untrusted and
 private and the prompt stands, exactly as for every other run.
@@ -337,8 +338,10 @@ directory the trust map's rules are written against.
 **`git` is not audited and will not be.** A repository's own config can define an alias that runs a
 command and a pager that runs a command, so `git log` is an interpreter whose program is a file in the
 tree being inspected. `sed` and `awk` are out for the same reason: their program is an argument, and
-`awk` can reach the shell this design excludes. All three stay on the vouching road, where a person
-answers for them.
+`awk` can reach the shell this design excludes. `jq` is an interpreter too, and can print any
+environment variable. `rg` is out because the ignore files in the tree it walks decide what it reads;
+use the `search` tool for that. All of these stay on the vouching road, where a person answers for
+them.
 
 **This is not an allowlist.** A program that is not audited is asked about, never refused. A `deny` or
 `ask` rule you wrote still decides, because proof removes the default prompt and does not overrule a

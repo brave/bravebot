@@ -14,6 +14,7 @@ use crate::policy::{
     WriteFacts, WriteReason,
 };
 use crate::programs::Command;
+use crate::pure::Argument;
 use crate::remembered::{
     OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
 };
@@ -949,6 +950,227 @@ pub open spec fn environment_admits(
         (Some(names), Some(held)) => inherits_none(held, names, cfg!(windows)),
         _ => false,
     }
+}
+
+/// Some word of a call has this role.
+pub(crate) open spec fn some_role(roles: Seq<Argument>, role: Argument) -> bool {
+    exists|i: int| 0 <= i < roles.len() && #[trigger] roles[i] == role
+}
+
+/// An option that takes the next word as its value.
+pub(crate) open spec fn takes_the_next_word(role: Argument) -> bool {
+    role == Argument::FlagTakingTheNextWord || role == Argument::InstructionInTheNextWord
+}
+
+/// An option, `--` included: neither an operand nor an option's value.
+pub(crate) open spec fn is_an_option(role: Argument) -> bool {
+    role != Argument::Operand && role != Argument::Value
+}
+
+/// What `recognise` made of a word gives it no role: it is no option the entry lists, or the
+/// role only a value has.
+pub(crate) open spec fn unreadable(recognised: Option<Argument>) -> bool {
+    match recognised {
+        Some(role) => role == Argument::Value,
+        None => true,
+    }
+}
+
+/// Some word before `i` is `--` read as `--`.
+pub(crate) open spec fn ended_before(roles: Seq<Argument>, i: int) -> bool {
+    exists|k: int| 0 <= k < i && #[trigger] roles[k] == Argument::EndOfFlags
+}
+
+/// The role of word `i` is the one the reading rules give it: a value after an option that takes
+/// the next word, an operand after `--`, and otherwise what `recognise` made of the word.
+pub(crate) open spec fn role_follows(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    i: int,
+) -> bool {
+    if i > 0 && takes_the_next_word(roles[i - 1]) {
+        roles[i] == Argument::Value
+    } else if ended_before(roles, i) {
+        roles[i] == Argument::Operand
+    } else {
+        recognised[i] == Some(roles[i]) && roles[i] != Argument::Value
+    }
+}
+
+/// Every word of a call has the role the reading rules give it.
+pub(crate) open spec fn roles_follow(recognised: Seq<Option<Argument>>, roles: Seq<Argument>) -> bool {
+    &&& roles.len() == recognised.len()
+    &&& forall|i: int| 0 <= i < roles.len() ==> #[trigger] role_follows(recognised, roles, i)
+}
+
+/// Pushing a role leaves whether `--` came before each earlier word as it was, and `--` came
+/// before the next word exactly where it came before this one or this one is `--`.
+pub(crate) proof fn lemma_ended_before_push(roles: Seq<Argument>, role: Argument)
+    ensures
+        ended_before(roles.push(role), roles.len() as int) == ended_before(roles, roles.len() as int),
+        ended_before(roles.push(role), roles.len() + 1int) == (ended_before(roles, roles.len() as int)
+            || role == Argument::EndOfFlags),
+{
+    let pushed = roles.push(role);
+    let n = roles.len() as int;
+    if ended_before(roles, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] roles[k] == Argument::EndOfFlags;
+        assert(pushed[k] == Argument::EndOfFlags);
+    }
+    if ended_before(pushed, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] pushed[k] == Argument::EndOfFlags;
+        assert(roles[k] == Argument::EndOfFlags);
+    }
+    if role == Argument::EndOfFlags {
+        assert(pushed[n] == Argument::EndOfFlags);
+    }
+    if ended_before(pushed, n + 1) {
+        let k = choose|k: int| 0 <= k < n + 1 && #[trigger] pushed[k] == Argument::EndOfFlags;
+        if k < n {
+            assert(roles[k] == Argument::EndOfFlags);
+        }
+    }
+}
+
+/// Two sequences of roles that follow the rules for the same words agree on every word the
+/// shorter one covers: each role is decided by the word and the roles before it.
+pub(crate) proof fn lemma_roles_follow_agree(
+    recognised: Seq<Option<Argument>>,
+    a: Seq<Argument>,
+    b: Seq<Argument>,
+    n: int,
+)
+    requires
+        a.len() <= recognised.len(),
+        0 <= n <= a.len(),
+        roles_follow(recognised.take(a.len() as int), a),
+        roles_follow(recognised, b),
+    ensures
+        forall|i: int| 0 <= i < n ==> a[i] == b[i],
+    decreases n,
+{
+    if n > 0 {
+        lemma_roles_follow_agree(recognised, a, b, n - 1);
+        let i = n - 1;
+        assert(role_follows(recognised.take(a.len() as int), a, i));
+        assert(role_follows(recognised, b, i));
+        assert(recognised.take(a.len() as int)[i] == recognised[i]);
+        if ended_before(a, i) {
+            let k = choose|k: int| 0 <= k < i && #[trigger] a[k] == Argument::EndOfFlags;
+            assert(b[k] == Argument::EndOfFlags);
+        }
+        if ended_before(b, i) {
+            let k = choose|k: int| 0 <= k < i && #[trigger] b[k] == Argument::EndOfFlags;
+            assert(a[k] == Argument::EndOfFlags);
+        }
+    }
+}
+
+/// Where the roles for the words before `roles.len()` follow the rules, the next word is not a
+/// value and not past `--`, and what `recognise` made of it gives it no role, no sequence of roles
+/// for all the words follows the rules.
+pub(crate) proof fn lemma_no_role_at(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    other: Seq<Argument>,
+)
+    requires
+        roles.len() < recognised.len(),
+        roles_follow(recognised.take(roles.len() as int), roles),
+        !(roles.len() > 0 && takes_the_next_word(roles[roles.len() - 1])),
+        !ended_before(roles, roles.len() as int),
+        unreadable(recognised[roles.len() as int]),
+        roles_follow(recognised, other),
+    ensures
+        false,
+{
+    let n = roles.len() as int;
+    lemma_roles_follow_agree(recognised, roles, other, n);
+    assert(role_follows(recognised, other, n));
+    if ended_before(other, n) {
+        let k = choose|k: int| 0 <= k < n && #[trigger] other[k] == Argument::EndOfFlags;
+        assert(roles[k] == Argument::EndOfFlags);
+    }
+}
+
+/// A role that follows the rules for the next word keeps every earlier role following them.
+pub(crate) proof fn lemma_roles_follow_push(
+    recognised: Seq<Option<Argument>>,
+    roles: Seq<Argument>,
+    role: Argument,
+)
+    requires
+        recognised.len() == roles.len() + 1,
+        roles_follow(recognised.drop_last(), roles),
+        role_follows(recognised, roles.push(role), roles.len() as int),
+    ensures
+        roles_follow(recognised, roles.push(role)),
+{
+    let pushed = roles.push(role);
+    assert forall|i: int| 0 <= i < pushed.len() implies #[trigger] role_follows(
+        recognised,
+        pushed,
+        i,
+    ) by {
+        if i < roles.len() {
+            assert(role_follows(recognised.drop_last(), roles, i));
+            assert(ended_before(pushed, i) == ended_before(roles, i)) by {
+                if ended_before(roles, i) {
+                    let k = choose|k: int| 0 <= k < i && #[trigger] roles[k] == Argument::EndOfFlags;
+                    assert(pushed[k] == Argument::EndOfFlags);
+                }
+                if ended_before(pushed, i) {
+                    let k = choose|k: int| 0 <= k < i && #[trigger] pushed[k] == Argument::EndOfFlags;
+                    assert(roles[k] == Argument::EndOfFlags);
+                }
+            }
+        }
+    }
+}
+
+/// The word at `i` is one the audited table can read where it stands: an option with no operand
+/// before it, an option that takes the next word with its value after it, and a value only after
+/// the option that takes it (CMDLINE-8).
+pub(crate) open spec fn readable_at(roles: Seq<Argument>, i: int) -> bool {
+    &&& is_an_option(roles[i]) ==> !some_role(roles.take(i), Argument::Operand)
+    &&& takes_the_next_word(roles[i]) ==> i + 1 < roles.len() && roles[i + 1] == Argument::Value
+    &&& roles[i] == Argument::Value ==> i > 0 && takes_the_next_word(roles[i - 1])
+}
+
+/// Every word before `n` is readable where it stands.
+pub(crate) open spec fn walkable_to(roles: Seq<Argument>, n: int) -> bool {
+    forall|i: int| 0 <= i < n ==> #[trigger] readable_at(roles, i)
+}
+
+/// Every word of the call is readable where it stands.
+pub(crate) open spec fn walkable(roles: Seq<Argument>) -> bool {
+    walkable_to(roles, roles.len() as int)
+}
+
+/// The positions of the operands, in order.
+pub(crate) open spec fn operand_positions(roles: Seq<Argument>) -> Seq<usize>
+    decreases roles.len(),
+{
+    if roles.len() == 0 {
+        Seq::empty()
+    } else if roles.last() == Argument::Operand {
+        operand_positions(roles.drop_last()).push((roles.len() - 1) as usize)
+    } else {
+        operand_positions(roles.drop_last())
+    }
+}
+
+/// The operand at `i`, whose first character is `first`, may be an offset into `od`'s input.
+pub open spec fn offset_at(i: int, first: Option<char>) -> bool {
+    match first {
+        Some(c) => c == '+' || (i > 0 && '0' <= c && c <= '9'),
+        None => false,
+    }
+}
+
+/// Some `od` operand may be an offset, given the first character of each (CMDLINE-8).
+pub open spec fn may_be_an_offset(firsts: Seq<Option<char>>) -> bool {
+    exists|i: int| 0 <= i < firsts.len() && offset_at(i, #[trigger] firsts[i])
 }
 
 /// Two routes are the same stream, the same way of writing it, and the same path.
