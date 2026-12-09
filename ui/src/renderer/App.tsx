@@ -646,7 +646,7 @@ export function App(): React.JSX.Element {
   const renameConversation = useCallback(async (summary: Renaming, name: string) => {
     const open = summary.handle !== undefined
       ? openedLives.current.get(summary.handle)
-      : [...openedLives.current.values()].find((item) => summary.id !== null && item.summary.id === summary.id && item.summary.directory === summary.directory)
+      : [...openedLives.current.values()].find((item) => summary.id !== null && (item.summary.id ?? item.draftId) === summary.id && item.summary.directory === summary.directory)
     try {
       if (!open && summary.id === null) throw new Error('That chat is no longer open.')
       const { title } = open
@@ -1204,7 +1204,10 @@ export function App(): React.JSX.Element {
     copyProjectPath,
     renameSession: (id) => {
       const found = sessions.find((session) => session.id === id)
-      if (found) setRenaming(found)
+      if (found) return setRenaming(found)
+      // An open chat with no record yet is listed under its draft id, which no saved session has.
+      const open = [...openedLives.current.values()].find((item) => item.summary.id === null && item.draftId === id)
+      if (open) setRenaming({ handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: open.summary.title })
     },
     stopBackground: (id) => void stopBackground(id),
     copyEntry,
