@@ -2206,7 +2206,7 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
 | [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises nothing but the one opt-in, and a notification is ignored | Extended. A notification with the method `notifications/event` is an event ([MCP-17](mcp.md#MCP-17)) from a server whose declaration lists senders, and nothing more is advertised for it. **Applied**. |
 | [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12)'s known cost, that a remote server has nowhere to receive a notice | Extended to events, which a remote server cannot leave either. **Applied**. |
-| [permissions.md](permissions.md) | [PERM-1](permissions.md#PERM-1), a rule names a family, and five families exist | Extended. A sixth family, `Event`, written `Event(weather:actionable)`, names a server and one of three fixed questions about its events. An `allow` rule must name the question. **Applied**. |
+| [permissions.md](permissions.md) | [PERM-1](permissions.md#PERM-1), a rule names a family, and six families exist | Extended. A seventh family, `Event`, written `Event(weather:actionable)`, names a server and one of three fixed questions about its events. An `allow` rule must name the question. **Applied**. |
 | [processors.md](processors.md) | [PROC-16](processors.md#PROC-16), a processor may be asked for one number | Extended by [PROC-17](processors.md#PROC-17), three fixed questions about an event, read by the same reader. **Applied**. |
 | [trust-map.md](trust-map.md) | the issue's wording that the sender list is kept in the trust map | Answered by a recorded decision: the list is a field of the declaration in `mcp.json` and the trust map holds paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for an event's text and sender, and by the twelfth Known cost, the comparison of a sender with the person's list. **Applied**. |
@@ -3265,12 +3265,10 @@ declaration for a server in an OpenShell sandbox: no event reaches a session fro
 declaration that lists none leaves no event, and nothing it writes is held or counted.
 
 The list is in the declaration and nowhere else, so a settings layer, a checkout and the managed
-layer cannot widen it ([SERVERS-1](#SERVERS-1)). **Recorded decision.** The issue that asked for
-events says the sender list is kept in the trust map. The trust map holds the paths a person vouched
-for ([trust-map.md](trust-map.md)), and a server's declaration is already kept in the person's own
-directory with a digest an approval is bound to ([SERVERS-5](#SERVERS-5)), so the list is a field of
-the declaration and trust-map.md carries a cross-reference. A person changes it only by editing
-`mcp.json` or by adding the server again.
+layer cannot widen it ([SERVERS-1](#SERVERS-1)). The list is a field of the declaration and not of
+the trust map, because the map holds the paths a person vouched for ([trust-map.md](trust-map.md))
+and the declaration's digest binds an approval to the list ([SERVERS-5](#SERVERS-5)). A person
+changes it only by editing `mcp.json` or by adding the server again.
 
 The list is part of the declaration's digest only where it is not empty, as a set, so a declaration
 without it digests as it did before and the approval given it stands. Adding or changing it asks

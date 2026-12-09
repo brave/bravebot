@@ -2307,7 +2307,6 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
         let Some(form) = asking.server.as_ref() else {
             return Vec::new();
         };
-        let total = asking.prompts.len();
         // The form closes this long after it is put, whatever is typed meanwhile (SERVERS-28).
         self.closing_at = std::time::Instant::now().checked_add(form.closes_after);
         let answers = self.put_the_questions_of(asking, form);
@@ -2315,7 +2314,7 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
         match std::mem::take(&mut self.closed_on_the_clock) {
             // Every question closed on the clock, which the server is answered as `cancel` and the
             // person is told (SERVERS-28).
-            true => (0..total).map(|_| Answer::TimedOut).collect(),
+            true => asking.closed_on_the_clock(Vec::new()),
             false => answers,
         }
     }
@@ -2331,8 +2330,8 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
         let mut answers = Vec::new();
         for (at, prompt) in asking.prompts.iter().enumerate() {
             let last = at + 1 == total;
-            let required = form.required.get(at).copied().unwrap_or(false);
-            let default = form.defaults.get(at).and_then(|default| default.as_deref());
+            let required = form.is_required(at);
+            let default = form.default_for(at);
             let mut lines = vec![match total > 1 {
                 true => t!(
                     mcp_elicit_title_numbered,
@@ -2380,10 +2379,12 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                         break Answer::Typed(default.unwrap_or_default().to_string());
                     }
                     (_, true) if last => return Vec::new(),
-                    (_, true) if required => {
-                        self.say(t!(mcp_elicit_required));
-                    }
-                    (_, true) => break Answer::Declined,
+                    (_, true) => match form.settle_empty(at) {
+                        bravebot_core::ask::LeftEmpty::AskAgain => {
+                            self.say(t!(mcp_elicit_required));
+                        }
+                        bravebot_core::ask::LeftEmpty::Answered(answer) => break answer,
+                    },
                     (true, false) => break Answer::Typed(typed.to_string()),
                     (false, false) => match numbered_row(typed, &prompt.rows) {
                         Some(row) => break Answer::Chosen(vec![row.index]),

@@ -15,7 +15,7 @@
 //! (ASK-9). Past that, every question still open is closed as [`Answer::TimedOut`], which the planner
 //! reads as no answer from somebody who may be away.
 
-use bravebot_core::ask::{Answer, Asking, Prompt, Row};
+use bravebot_core::ask::{Answer, Asking, LeftEmpty, Prompt, Row};
 use bravebot_i18n::t;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
@@ -475,9 +475,7 @@ impl<'a> Picker<'a> {
         self.asking
             .server
             .as_ref()
-            .and_then(|form| form.required.get(self.at))
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|form| form.is_required(self.at))
     }
 
     /// Where the free-text row sits: one past the last option.
@@ -560,8 +558,8 @@ impl<'a> Picker<'a> {
     /// closed.
     fn time_out(&mut self) -> Vec<Answer> {
         let mut answers = std::mem::take(&mut self.answers);
-        answers.resize(self.asking.prompts.len(), Answer::TimedOut);
-        answers
+        answers.truncate(self.asking.prompts.len());
+        self.asking.closed_on_the_clock(answers)
     }
 
     /// What a key does on the review: send, or go back to a question.
@@ -620,10 +618,12 @@ impl<'a> Picker<'a> {
                 KeyCode::Enter => {
                     let answer = text.trim().to_string();
                     if answer.is_empty() {
-                        // Nothing typed is not an answer. On a server's form it is a skipped
-                        // question where the server did not require it, and stays open where it did.
-                        if self.is_a_servers_form() && !self.required() {
-                            return self.settle(Answer::Declined);
+                        // Nothing typed is not an answer. On a server's form the server's list says
+                        // whether it is a skipped question or stays open.
+                        if let Some(form) = &self.asking.server
+                            && let LeftEmpty::Answered(left) = form.settle_empty(self.at)
+                        {
+                            return self.settle(left);
                         }
                         return Step::Waiting;
                     }
@@ -686,8 +686,16 @@ impl<'a> Picker<'a> {
                 }
                 KeyCode::Esc => self.settle(Answer::Declined),
                 // A list question the server did not require can be left empty.
-                KeyCode::Delete | KeyCode::Backspace if self.server_words() && !self.required() => {
-                    self.settle(Answer::Declined)
+                KeyCode::Delete | KeyCode::Backspace if self.server_words() => {
+                    match self
+                        .asking
+                        .server
+                        .as_ref()
+                        .map(|form| form.settle_empty(self.at))
+                    {
+                        Some(LeftEmpty::Answered(left)) => self.settle(left),
+                        _ => Step::Waiting,
+                    }
                 }
                 // Back to the question before, with what was answered there. What is marked on
                 // this one is not carried, as it belongs to this one.
@@ -754,8 +762,7 @@ impl<'a> Picker<'a> {
             .asking
             .server
             .as_ref()
-            .and_then(|form| form.defaults.get(self.at))
-            .and_then(|default| default.as_deref());
+            .and_then(|form| form.default_for(self.at));
         if let Some(default) = default {
             lines.extend(crate::render::marked_rows(
                 &margin,
@@ -828,8 +835,31 @@ impl<'a> Picker<'a> {
         // An option costs the rows its label wraps onto, not one. Costed at one apiece, a list of
         // ordinary sentences fits twice over and the half that does not fit is drawn past the
         // bottom border: neither on screen, nor counted in `hidden`, nor reachable by scrolling.
+        // A server's option labels are drawn behind the margin on every row they wrap onto, after
+        // the marker, which is this program's. The margin takes the columns of a marker and the
+        // bar, so the cost of a row is counted with it.
+        let server_rows = self.server_words();
+        let option_margin = || {
+            Span::styled(
+                format!(
+                    "{}{} ",
+                    " ".repeat(MARKER_WIDTH),
+                    crate::render::QUARANTINE_BAR
+                ),
+                Style::default().fg(theme::running()),
+            )
+        };
         let height = |row: &Row, first: bool| {
-            drawn_rows(&indented(&row.label), inside)
+            let label = match server_rows {
+                true => crate::render::marked_rows(
+                    &option_margin(),
+                    &[Span::raw(row.label.clone())],
+                    usize::from(inside),
+                )
+                .len(),
+                false => drawn_rows(&indented(&row.label), inside),
+            };
+            label
                 + row
                     .detail
                     .as_deref()
@@ -951,10 +981,31 @@ impl<'a> Picker<'a> {
             } else {
                 Style::default()
             };
-            lines.push(Line::from(vec![
-                Span::styled(marker, style),
-                Span::styled(row.label.clone(), style),
-            ]));
+            if server_rows {
+                let mut shown = crate::render::marked_rows(
+                    &option_margin(),
+                    &[Span::styled(row.label.clone(), style)],
+                    usize::from(inside),
+                );
+                if let Some(first) = shown.first_mut() {
+                    first.spans.splice(
+                        0..1,
+                        [
+                            Span::styled(marker, style),
+                            Span::styled(
+                                format!("{} ", crate::render::QUARANTINE_BAR),
+                                Style::default().fg(theme::running()),
+                            ),
+                        ],
+                    );
+                }
+                lines.extend(shown);
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(marker, style),
+                    Span::styled(row.label.clone(), style),
+                ]));
+            }
 
             // Beneath the label rather than beside it, aligned under it, so a long explanation
             // cannot push the option it belongs to off the edge of the box.
@@ -1381,7 +1432,7 @@ fn clipped(text: &str, limit: usize) -> String {
 
 /// Where a server's default for the question at `at` starts a typed field, or nothing.
 fn prefill(asking: &Asking, at: usize) -> Option<String> {
-    asking.server.as_ref()?.defaults.get(at)?.clone()
+    asking.server.as_ref()?.default_for(at).map(str::to_string)
 }
 
 /// The tag a question is shown under, or nothing where it has none.
@@ -3722,6 +3773,52 @@ mod tests {
                 "{key:?}"
             );
         }
+    }
+
+    /// SERVERS-28, PROMPT-3: the labels of the options a server offered are the server's words, so
+    /// each row of each is drawn behind the margin, on every row it wraps onto, and the marker
+    /// before the margin is this program's. Rejects: drawing the labels as the program's own text
+    /// with no margin, and a margin on the first row of a long label only.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_option_labels_of_a_servers_list_are_drawn_behind_the_margin() {
+        let mut form = a_servers_list(true);
+        let long: Vec<String> = (0..30).map(|n| format!("w{n:02}")).collect();
+        form.prompts[0].rows[1].label = long.join(" ");
+        let rows = rows_after(&form, &[], 50, 24);
+        let bar = crate::render::QUARANTINE_BAR;
+        let inside = |row: &str| {
+            row.trim_start()
+                .trim_start_matches('\u{2502}')
+                .trim_start()
+                .to_string()
+        };
+        let reached: Vec<&String> = rows
+            .iter()
+            .filter(|row| {
+                row.contains("option 0")
+                    || row.contains("option 2")
+                    || (0..30).any(|n| row.contains(&format!("w{n:02}")) && !row.contains("Which"))
+            })
+            .collect();
+        assert!(
+            reached.len() > 3,
+            "the labels did not wrap:\n{}",
+            rows.join("\n")
+        );
+        for row in reached {
+            assert!(
+                inside(row).contains(bar),
+                "a row of a server's option is outside the margin: {row:?}"
+            );
+        }
+        // The question that sends or declines is this program's and carries none.
+        let sent = rows_after(&form, &[KeyCode::Enter], 80, 24);
+        let ours = sent
+            .iter()
+            .find(|row| row.contains("Send them"))
+            .expect("the send row");
+        assert!(!ours.contains(bar), "{ours:?}");
     }
 
     /// SERVERS-28: a list the server offered has no free-text row, so `o` does not open one, on the

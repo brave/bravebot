@@ -3853,12 +3853,15 @@ impl Session {
     }
 
     /// Look at the servers' pipes for events, where the last look was at least [`EVENT_LOOK_EVERY`]
-    /// ago, and record how many wait for each server. Whether what the hint line says changed.
+    /// ago, say what it took in as notes, and record how many wait for each server. Whether what is
+    /// drawn changed: the hint line's figure, or a note added.
     ///
     /// Called by the loop at rest only, so no turn is calling a server while this reads one. It
-    /// starts nothing: an event is a count here, and what it holds is neither read nor kept (the
-    /// servers' session holds it, in a quarantined slot). What the look would say is not said here,
-    /// because the hint line says the same and `/event` lists it.
+    /// starts nothing and no event begins a turn: an event is a count here, and what it holds is
+    /// neither read nor kept (the servers' session holds it, in a quarantined slot). Each note is a
+    /// fixed sentence naming the alias the person gave the server and a number, so it says that
+    /// events waited or were dropped and nothing of what they hold. The hint line still shows how
+    /// many wait, and `/event` lists them.
     pub fn look_for_events(&mut self, now: std::time::Instant) -> bool {
         let due = self
             .events_looked_at
@@ -3870,9 +3873,13 @@ impl Session {
         let Some(servers) = self.servers.session.as_ref() else {
             return self.note_events_waiting(Vec::new());
         };
-        drop(servers.look_for_events());
+        let said = servers.look_for_events();
         let waiting = servers.events_waiting();
-        self.note_events_waiting(waiting)
+        let spoke = !said.is_empty();
+        for sentence in said {
+            self.note(sentence);
+        }
+        self.note_events_waiting(waiting) || spoke
     }
 
     /// The event read the person asked for with `/event`, for the turn starting now to carry.

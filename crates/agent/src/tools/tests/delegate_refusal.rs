@@ -441,3 +441,114 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         assert!(!changed, "{name}: the refused call changed the file");
     }
 }
+
+/// What a call to the tool `ask` of an asking server answers, through `dispatch_with`, when the run is
+/// a delegate (`delegated`) or in `mode`, on a confirmer that can put a form: the text the server
+/// echoed of what it was sent, the forms the confirmer was put, and the notices the call gave.
+/// `None` where this machine confines nothing.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn asking_server_called_as(
+    name: &str,
+    delegated: bool,
+    mode: crate::PermissionMode,
+) -> Option<(String, Vec<bravebot_core::ask::Asking>, Vec<String>)> {
+    let reached =
+        crate::mcp::tests::reach_asking(name, &["weather"], crate::servers::Asking::Person, true)?;
+    let session = reached
+        .session()
+        .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+    let offer: &'static crate::mcp::Offer = Box::leak(Box::new(crate::mcp::offer_over_for_test(
+        &session,
+        &[("mcp__weather__ask", "weather", "ask")],
+    )));
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let call: ToolCall = serde_json::from_value(serde_json::json!({
+        "id": "a",
+        "function": {"name": "mcp__weather__ask", "arguments": "{}"}
+    }))
+    .expect("a call");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "call a server that asks");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::McpCall(
+            bravebot_core::capability::ServerAlias::new("weather"),
+        )]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut confirmer = crate::mcp::tests::can();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let output = with_tools(&workspace, |tools| {
+        tools.delegated = delegated;
+        tools.permission_mode = crate::LiveMode::new(mode);
+        tools.mcp = Some(offer);
+        dispatch_with(
+            &mut policy,
+            tools,
+            &mut confirmer,
+            &mut reporter,
+            &call,
+            None,
+        )
+    });
+    let said = told(&mut policy, &output.text);
+    Some((said, confirmer.forms, reporter.notices))
+}
+
+/// SERVERS-28: a form a server puts during a call made through `dispatch_with` is put to the person
+/// only by a turn that is not bypassing, and is answered `cancel` with a notice of the reason in a
+/// delegate and in a bypassing turn, on a confirmer that can put it. The control is a normal turn
+/// on the same confirmer, which puts one form, so the others are not passing because nothing
+/// could ask.
+///
+/// Rejects a dispatch that maps a delegate (`(true, _)`) to `Caller::Turn`, and one that maps a
+/// bypassing turn (`(false, Bypass)`) to `Caller::Turn`: either puts a planner-chosen question to
+/// the person, or answers a request for information that bypass must not answer.
+#[cfg(unix)]
+#[test]
+fn a_form_is_put_by_a_normal_turn_and_answered_cancel_in_a_delegate_and_under_bypass() {
+    use crate::PermissionMode;
+    let cases = [
+        ("form-turn", false, PermissionMode::Ask, true, None),
+        (
+            "form-delegate",
+            true,
+            PermissionMode::Ask,
+            false,
+            Some(crate::mcp::Told::Unasked(
+                bravebot_core::policy::NobodyToAsk::Delegate,
+            )),
+        ),
+        (
+            "form-bypass",
+            false,
+            PermissionMode::Bypass,
+            false,
+            Some(crate::mcp::Told::Unasked(
+                bravebot_core::policy::NobodyToAsk::Bypass,
+            )),
+        ),
+    ];
+    for (name, delegated, mode, put, notice) in cases {
+        let Some((said, forms, notices)) = asking_server_called_as(name, delegated, mode) else {
+            return;
+        };
+        assert_eq!(forms.len(), usize::from(put), "{name}: {said}");
+        match notice {
+            Some(told) => {
+                assert!(said.contains("'action':'cancel'"), "{name}: {said}");
+                assert_eq!(notices, [told.sentence("weather")], "{name}");
+            }
+            None => {
+                assert!(said.contains("'action':'accept'"), "{name}: {said}");
+                assert!(notices.is_empty(), "{name}: {notices:?}");
+            }
+        }
+    }
+}

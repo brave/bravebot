@@ -2862,6 +2862,15 @@ pub(crate) fn offer_for_test(entries: &[(&str, &str, &str)]) -> Offer {
     }
 }
 
+/// An offer of the tools in `entries`, as [`offer_for_test`] makes it, called through `session`.
+#[cfg(test)]
+pub(crate) fn offer_over_for_test(session: &Session, entries: &[(&str, &str, &str)]) -> Offer {
+    Offer {
+        session: session.clone(),
+        ..offer_for_test(entries)
+    }
+}
+
 /// How a call to a server's tool ended, before it is told to the planner.
 pub(crate) enum Called {
     /// The server answered, with content nobody vouched for: its text, and the pictures it sent
@@ -3376,7 +3385,7 @@ fn reply_failure(name: &str, error: &McpError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// SESSION-41: the checks of two servers' lists are counted one request each. A stated zero
@@ -3453,10 +3462,10 @@ mod tests {
 
     /// What a double that can be put a server's question counts, and answers to the form with
     /// `answers`. Every other question is refused as [`Unattended`] refuses it.
-    struct Putting1 {
-        can: Result<(), NobodyToAsk>,
-        answers: Vec<ask::Answer>,
-        forms: Vec<ask::Asking>,
+    pub(crate) struct Putting1 {
+        pub(crate) can: Result<(), NobodyToAsk>,
+        pub(crate) answers: Vec<ask::Answer>,
+        pub(crate) forms: Vec<ask::Asking>,
     }
 
     impl Confirmer for Putting1 {
@@ -3496,8 +3505,10 @@ mod tests {
         fn confirm_tool_list(&mut self, r: &ToolListRequest) -> Decision {
             crate::confirm::Unattended.confirm_tool_list(r)
         }
-        fn confirm_mcp_call(&mut self, r: &McpCallRequest) -> CallDecision {
-            crate::confirm::Unattended.confirm_mcp_call(r)
+        fn confirm_mcp_call(&mut self, _r: &McpCallRequest) -> CallDecision {
+            // A call through `dispatch` is put to the person first, and a test of what a server
+            // asks during the call needs it approved.
+            CallDecision::approve()
         }
         fn confirm_move(&mut self, r: &MoveRequest) -> Decision {
             crate::confirm::Unattended.confirm_move(r)
@@ -3568,7 +3579,7 @@ mod tests {
         (reply, told.into_inner())
     }
 
-    fn can() -> Putting1 {
+    pub(crate) fn can() -> Putting1 {
         Putting1 {
             can: Ok(()),
             answers: vec![
@@ -3749,7 +3760,7 @@ done
     /// them, under `asking` with a person who `present`ly says yes to each, or `None` where this
     /// machine confines nothing.
     #[cfg(unix)]
-    fn reach_asking(
+    pub(crate) fn reach_asking(
         name: &str,
         aliases: &[&str],
         asking: crate::servers::Asking,
@@ -3761,7 +3772,6 @@ done
     /// [`reach_asking`] for any `script` (every `ME` in it is the alias), and with the declaration of
     /// each server listing `senders` for the events it may hand over.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn reach_script_server(
         name: &str,
         aliases: &[&str],
@@ -3770,13 +3780,31 @@ done
         asking: crate::servers::Asking,
         present: bool,
     ) -> Option<crate::servers::Reached> {
+        reach_script_server_in(name, aliases, script, senders, asking, present, true)
+    }
+
+    /// [`reach_script_server`] that keeps what an earlier reach under `name` left in its home and
+    /// project, the approvals it recorded among them, where `fresh` is false.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn reach_script_server_in(
+        name: &str,
+        aliases: &[&str],
+        script: &str,
+        senders: &[&str],
+        asking: crate::servers::Asking,
+        present: bool,
+        fresh: bool,
+    ) -> Option<crate::servers::Reached> {
         use std::os::unix::fs::PermissionsExt;
         if !bravebot_sandbox::confinement_works_here() {
             eprintln!("SKIPPED (no confinement here)");
             return None;
         }
         let root = crate::testutil::scratch_dir(name);
-        std::fs::remove_dir_all(&root).ok();
+        if fresh {
+            std::fs::remove_dir_all(&root).ok();
+        }
         let home = root.join("home");
         let project = root.join("project");
         for directory in [&home, &project.join(".bravebot"), &root.join("bin")] {
@@ -3885,6 +3913,43 @@ done
                 "{name}: {seen}"
             );
         }
+    }
+
+    /// SERVERS-4, SERVERS-28, E2: a server approved earlier and started now, where nobody is at a
+    /// terminal to answer a form, is not told it may ask. The approval is the one the first reach
+    /// recorded, so the second start needs no question and the server is reached; the control is the
+    /// same server started with a person present, which is told it may.
+    ///
+    /// A wrong implementation tells a server it may ask wherever the mode is not bypass, whether or
+    /// not somebody is there, so the server is offered a form nobody can answer.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_server_approved_earlier_is_not_told_it_may_ask_where_nobody_is_there() {
+        let name = "asking-nobody";
+        let Some(first) = reach_asking(name, &["weather"], crate::servers::Asking::Person, true)
+        else {
+            return;
+        };
+        assert!(first.session().is_some(), "{:?}", first.notes);
+        drop(first);
+        let Some(reached) = reach_script_server_in(
+            name,
+            &["weather"],
+            ASKING_SERVER,
+            &[],
+            crate::servers::Asking::Person,
+            false,
+            false,
+        ) else {
+            return;
+        };
+        let session = reached
+            .session()
+            .unwrap_or_else(|| panic!("not reached: {:?}", reached.notes));
+        let seen = called(&session, "weather", "handshake", &mut can());
+        assert!(seen.contains("'capabilities':{},"), "{seen}");
+        assert!(!seen.contains("elicitation"), "{seen}");
     }
 
     /// SERVERS-28, E9: an answer is written to the pipe of the server that asked and to no other.

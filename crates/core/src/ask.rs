@@ -169,6 +169,46 @@ impl Asking {
     pub fn ends_at(&self, at: usize) -> bool {
         at + 1 >= self.prompts.len()
     }
+
+    /// The answers of a series closed because nobody answered in time (ASK-9, SERVERS-28): what was
+    /// already settled stays, and every question not settled is [`Answer::TimedOut`], so there is
+    /// one answer for each question. A client gives what it had settled and takes this back.
+    pub fn closed_on_the_clock(&self, mut settled: Vec<Answer>) -> Vec<Answer> {
+        settled.resize(self.prompts.len(), Answer::TimedOut);
+        settled
+    }
+}
+
+/// What a server's question becomes where the person gave it no answer (SERVERS-28).
+#[derive(Debug, PartialEq, Eq)]
+pub enum LeftEmpty {
+    /// The server required an answer, so the question is put again.
+    AskAgain,
+    /// The question is settled as this one.
+    Answered(Answer),
+}
+
+impl ServerForm {
+    /// Whether the server requires an answer to the question at `at`, from its `required` list. A
+    /// question the form holds no entry for is not required.
+    pub fn is_required(&self, at: usize) -> bool {
+        self.required.get(at).copied().unwrap_or(false)
+    }
+
+    /// The server's default for the question at `at` as display text, where it gave one.
+    pub fn default_for(&self, at: usize) -> Option<&str> {
+        self.defaults.get(at)?.as_deref()
+    }
+
+    /// What the question at `at` becomes when it is left empty: put again where the server
+    /// required it, and a skipped question where it did not. Decided by the form's list and by
+    /// nothing the person or the server wrote. Both clients call this rather than decide.
+    pub fn settle_empty(&self, at: usize) -> LeftEmpty {
+        match self.is_required(at) {
+            true => LeftEmpty::AskAgain,
+            false => LeftEmpty::Answered(Answer::Declined),
+        }
+    }
 }
 
 /// What the person did.
@@ -692,6 +732,63 @@ mod tests {
             "the last of three did not end the series"
         );
         assert!(asking(&Series::new(vec![question()])).ends_at(0));
+    }
+
+    fn a_form(required: Vec<bool>, defaults: Vec<Option<String>>) -> ServerForm {
+        ServerForm {
+            alias: "weather".into(),
+            closes_after: std::time::Duration::from_secs(300),
+            defaults,
+            required,
+        }
+    }
+
+    /// SERVERS-28: a question left empty is asked again where the server required it and is a
+    /// skipped one where it did not. The form's own list decides, by position. Rejects: deciding
+    /// from the position of the question in some other way (the last one, the first one), treating
+    /// every empty answer as a skip so a required field is sent empty, and treating every one as
+    /// asked again so an optional field can never be left.
+    #[test]
+    fn a_question_left_empty_is_asked_again_only_where_the_server_required_it() {
+        let form = a_form(vec![true, false, true], vec![None; 3]);
+        assert_eq!(form.settle_empty(0), LeftEmpty::AskAgain);
+        assert_eq!(form.settle_empty(1), LeftEmpty::Answered(Answer::Declined));
+        assert_eq!(form.settle_empty(2), LeftEmpty::AskAgain);
+        assert!(form.is_required(0) && !form.is_required(1) && form.is_required(2));
+        // A question the form holds no entry for was not required by the server.
+        assert_eq!(form.settle_empty(3), LeftEmpty::Answered(Answer::Declined));
+        assert!(!form.is_required(3));
+    }
+
+    /// SERVERS-28: the default of a question is the one at its position, and none where the server
+    /// gave none or the form holds no entry. Rejects: a default read from the wrong position.
+    #[test]
+    fn a_default_is_the_one_at_the_questions_position() {
+        let form = a_form(
+            vec![false; 3],
+            vec![Some("alice".into()), None, Some("bob".into())],
+        );
+        assert_eq!(form.default_for(0), Some("alice"));
+        assert_eq!(form.default_for(1), None);
+        assert_eq!(form.default_for(2), Some("bob"));
+        assert_eq!(form.default_for(3), None);
+    }
+
+    /// ASK-9, SERVERS-28: closing a series on the clock keeps what was settled and closes every
+    /// other question as timed out, so a client that closes a form gives one answer for each
+    /// question. Rejects: dropping the settled answers, leaving the series short, and closing a
+    /// settled answer again.
+    #[test]
+    fn a_series_closed_on_the_clock_keeps_what_was_settled_and_times_out_the_rest() {
+        let series = asking(&Series::new(vec![question(), question(), question()]));
+        assert_eq!(
+            series.closed_on_the_clock(Vec::new()),
+            vec![Answer::TimedOut, Answer::TimedOut, Answer::TimedOut]
+        );
+        assert_eq!(
+            series.closed_on_the_clock(vec![Answer::Chosen(vec![1]), Answer::Declined]),
+            vec![Answer::Chosen(vec![1]), Answer::Declined, Answer::TimedOut]
+        );
     }
 
     #[test]
