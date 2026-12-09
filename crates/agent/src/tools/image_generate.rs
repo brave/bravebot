@@ -2411,6 +2411,10 @@ mod tests {
             dest.is_dir(),
             "the conflicting directory must remain in place"
         );
+        assert!(
+            !out.changed_a_file,
+            "a save that failed was reported as having changed a file"
+        );
         assert_eq!(out.usage.prompt_tokens, 15);
         assert_eq!(out.usage.completion_tokens, 31);
         assert_eq!(out.usage.total(), 46);
