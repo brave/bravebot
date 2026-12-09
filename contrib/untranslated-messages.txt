@@ -46,6 +46,7 @@ fr:command-plugin
 fr:command-sessions
 fr:command-unfinished
 fr:configured-start-heading
+fr:cost-cache-misses
 fr:delegate-model-unconfigured
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active
@@ -556,6 +557,7 @@ fr:skill-eval-without
 fr:skill-from-plugin
 fr:skill-model-unconfigured
 fr:skill-named-without-its-slash
+fr:stats-unexplained-misses
 fr:status-mcp-servers-unread-manifest
 fr:status-sandbox-mode
 fr:status-server-openshell

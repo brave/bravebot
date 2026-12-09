@@ -201,8 +201,8 @@ pub struct Completion {
     /// an injected instruction put there.
     pub content: Labelled<String>,
     /// The model reported by the server, which may differ from the one requested:
-    /// unrecognised names are reset to [`bravebot_config::DEFAULT_MODEL`], and some entries resolve randomly
-    /// within a weighted ensemble.
+    /// unrecognised names may be reset by the server, and some entries resolve randomly within a
+    /// weighted ensemble.
     pub model: String,
     /// Tools the model asked to call. Empty when it answered directly.
     ///
@@ -556,6 +556,11 @@ impl<'a> AichatClient<'a> {
     /// Incomplete attempts add nothing. Returns `None` if no completed usage was reported.
     pub fn completed_usage(&self) -> Option<protocol::Usage> {
         self.call.completed_usage()
+    }
+
+    /// The cache-miss counts of the attempts that completed in the last call, one request each.
+    pub fn completed_cache_misses(&self) -> protocol::CacheMissCounts {
+        self.call.completed_cache_misses()
     }
 
     /// The final attempt's measured prompt size, separate from the cost of earlier attempts.

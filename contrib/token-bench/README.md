@@ -451,9 +451,11 @@ contestants of a pair need the same model on different routes, or the gap measur
 
 To measure delegates on two routes, give the pair credentials and run
 `bench.py run --config my.json --only bravebot-anthropic,bravebot-brave --scenarios multi_turn,delegate_fanout,delegate_serial,delegate_nested --repeats 5`
-then read the route comparison lines of its output, or of `bench.py report` on the results file. If the
-`multi_turn` gap is not about +30%, the route has changed since #4524 and the delegate gaps are read
-against the new figure, not against 30%.
+then read the route comparison lines of its output, or of `bench.py report` on the results file. #4524
+measured a `multi_turn` gap of +30% on build `afa31023c`. On 2026-12-08, with the change that marks the
+answer the previous turn ended in, one run of three repeats on `bravebot 0.25.0` (`c2134d041`)
+measured +4% on OpenRouter and +5% on Brave (see Known limits), so read the delegate gaps against
+the `multi_turn` gap of the same run, not against 30%.
 
 ### Bedrock
 
@@ -502,9 +504,20 @@ The benchmark controls these, and each can change a result:
   the session's scratch path moved out of the system prompt (#4513) a new process wrote the whole
   prefix again, so results from builds older than that commit are not comparable.
 - Routes differ in cost on multi-turn tool conversations. Brave's gateway and OpenRouter take the
-  OpenAI-compatible request body, and `multi_turn` costs about 30% more there than on Bedrock or
-  the Anthropic API, which take native bodies. The other scenarios agree within 1%. The measurement
-  and what was tried are in #4524.
+  OpenAI-compatible request body, and `multi_turn` costs more there than on the Anthropic API,
+  which takes a native body. The other scenarios agreed within 1% when this was measured. #4524
+  measured +30% on build `afa31023c` (Sonnet 5.5, three repeats: Bedrock 24,448 and the Anthropic
+  API 24,869 against Brave 31,692 and OpenRouter 32,440). After the change that marks the answer the
+  previous turn ended in, one run of three repeats on 2026-12-08 (`bravebot 0.25.0`, `c2134d041`,
+  modified, `--safe`, Sonnet 5.5) gave a median cost of 14,194 on the Anthropic API, 14,757 on
+  OpenRouter (+4%) and 14,946 on Brave (+5%). The two builds have different prompt sizes, so the
+  percentages are not comparable except as +30% before and +4% and +5% after. No run of the code
+  before the change was made on the later build, and Bedrock was not run. Later turns on the
+  OpenAI-compatible routes read 14,535 to 14,775 tokens and wrote 292 to 296 on turns 2 to 4, against
+  299 to 537 written on the native route. The turn that makes the tool call still carries about 1,640
+  fresh tokens against 6 on the native route, because a `tool` message cannot carry a mark, and the
+  turn after the first answer writes the whole conversation once (1,813 to 1,995 tokens against 181).
+  The measurement and what was tried are in #4524.
 - Whether delegates show the same route difference is not measured. Measuring it needs a
   credential for each route, which the change that added the scenarios did not have, so the
   comparison of `delegate_fanout`, `delegate_serial` and `delegate_nested` with the 30% of `multi_turn`

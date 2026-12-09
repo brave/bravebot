@@ -19,7 +19,7 @@
 use crate::plugin_source::{Commit, GitSource, Source};
 use crate::plugins::{Refusal, Staged, stage_directory};
 use bravebot_sandbox::programs::{
-    CodeSelectors, Inherits, Names, Resolved, SearchPath, outside_stage_writable, start_against,
+    CodeSelectors, Inherits, Judge, Names, Resolved, SearchPath, StageWritable, start_against,
 };
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -117,7 +117,7 @@ pub(crate) fn locate() -> Option<Resolved> {
 fn command_against(
     git: &Resolved,
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside: &impl Fn(&Path) -> bool,
+    outside: &impl StageWritable,
 ) -> Command {
     let mut command = start_against(
         git,
@@ -135,7 +135,14 @@ fn command_against(
 }
 
 fn command(git: &Resolved) -> Command {
-    command_against(git, std::env::vars_os(), &outside_stage_writable)
+    command_held(git, std::env::vars_os())
+}
+
+/// [`command`] against a given environment to check. The judgment is the production one, the
+/// directories this process has recorded, so a test of this function fails when the launcher stops
+/// asking whether a directory holds one.
+fn command_held(git: &Resolved, held: impl IntoIterator<Item = (OsString, OsString)>) -> Command {
+    command_against(git, held, &Judge::recorded())
 }
 
 /// A step's command: `base`, the pinned configuration, then the protocols `allow` names, then
@@ -387,6 +394,47 @@ mod tests {
         command
             .get_envs()
             .any(|(held, set)| held == OsStr::new(name) && set.is_none())
+    }
+
+    /// SANDBOX-30, PLUGIN-3: the launcher's own judgment removes a directory variable that holds a
+    /// directory a stage may write, and keeps one that does not. The start is the one `command`
+    /// makes, which passes the directories this process has recorded.
+    ///
+    /// Rejects: a launcher that passes a judgment answering only whether a directory lies inside a
+    /// row, such as the plain function `outside_stage_writable`, which keeps `XDG_CONFIG_HOME` when
+    /// it is the parent of the session directory.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write() {
+        let scratch = crate::testutil::scratch_dir("plugin-git-selector-holds-row");
+        std::fs::remove_dir_all(&scratch).ok();
+        let session = scratch.join("session");
+        std::fs::create_dir_all(&session).unwrap();
+        bravebot_sandbox::programs::keep_out(&session.canonicalize().unwrap());
+        let removed = |value: &Path| {
+            let command = command_held(
+                &Resolved::written_in_source("/usr/bin/git"),
+                [(
+                    OsString::from("XDG_CONFIG_HOME"),
+                    value.as_os_str().to_owned(),
+                )],
+            );
+            command
+                .get_envs()
+                .any(|(held, set)| held == OsStr::new("XDG_CONFIG_HOME") && set.is_none())
+        };
+        assert!(
+            removed(&scratch.canonicalize().unwrap()),
+            "a directory holding the session directory was kept"
+        );
+        assert!(
+            removed(&session.canonicalize().unwrap()),
+            "the session directory itself was kept"
+        );
+        assert!(
+            !removed(Path::new("/usr")),
+            "a directory no stage may write was removed"
+        );
     }
 
     /// SANDBOX-30, PLUGIN-3: each variable that names a program for `git` or `ssh` to run is taken

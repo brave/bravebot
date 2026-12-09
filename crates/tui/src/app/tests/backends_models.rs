@@ -135,7 +135,7 @@ fn configured_tiers_are_offered_alongside_the_brave_roster() {
     let roster = combined(
         configured,
         Ok(vec![
-            bravebot_aichat::models::Model::automatic(),
+            listed(bravebot_config::DEFAULT_MODEL, None),
             listed("claude-sonnet", Some(102_400)),
         ]),
     )
@@ -218,20 +218,6 @@ fn the_picker_does_not_offer_a_model_this_machine_may_not_request() {
 #[test]
 fn an_unreachable_listing_with_no_tiers_configured_is_still_a_failure() {
     assert!(combined(vec![], Err("the endpoint is unreachable".into())).is_err());
-}
-
-/// `automatic` means "let the server choose", which Bedrock does not offer: a request names one
-/// model and gets it or an error. It reaches the picker from the Brave half instead.
-#[test]
-fn the_bedrock_picker_does_not_offer_automatic() {
-    use bravebot_config::env_var;
-
-    let models = bedrock_models(&bedrock_configured(&[
-        (env_var::USE_BEDROCK, "1"),
-        (env_var::AWS_REGION, "us-west-2"),
-        (env_var::BEDROCK_OPUS_MODEL, "opus-arn"),
-    ]));
-    assert!(!models.iter().any(|model| model.is_automatic()));
 }
 
 /// Premium means the premium key. Reaching a model through somebody's own AWS account does
@@ -375,7 +361,7 @@ fn gateway_models_are_offered_alongside_the_other_rosters() {
 
     let roster = combined(
         configured,
-        Ok(vec![bravebot_aichat::models::Model::automatic()]),
+        Ok(vec![listed(bravebot_config::DEFAULT_MODEL, None)]),
     )
     .expect("a roster");
     let keys: Vec<&str> = roster.iter().map(|m| m.key.as_str()).collect();
@@ -553,10 +539,7 @@ fn the_brave_roster_is_offered_only_where_this_build_can_sign_for_it() {
         assert_eq!(offered(&unsigned), ["opus-arn"], "{state}");
         assert!(!unsigned.serves_aichat(), "{state}");
     }
-    assert_eq!(
-        offered(&holding(true, true)),
-        ["opus-arn", bravebot_config::DEFAULT_MODEL, "brave-model"]
-    );
+    assert_eq!(offered(&holding(true, true)), ["opus-arn", "brave-model"]);
     assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["/v1/models"]);
 }
 
@@ -679,10 +662,7 @@ fn a_lookup_asks_brave_only_for_a_model_brave_answers() {
     let rows = |chosen: Option<&str>| keys_of(list_models(&config, chosen).expect("a roster"));
     let requests = || (asked_brave.try_iter().count(), asked_one.try_iter().count());
 
-    assert_eq!(
-        rows(Some("brave-model")),
-        ["opus-arn", bravebot_config::DEFAULT_MODEL, "brave-model"]
-    );
+    assert_eq!(rows(Some("brave-model")), ["opus-arn", "brave-model"]);
     assert_eq!(requests(), (1, 0), "a Brave model asked a gateway");
     assert_eq!(rows(Some("one/llama3")), ["opus-arn", "one/llama3"]);
     assert_eq!(requests(), (0, 1), "a gateway's model asked Brave");
@@ -1341,7 +1321,7 @@ fn a_turn_addressed_to_a_model_whose_listing_fails_does_not_keep_the_session_win
 /// BACKEND-11: the list `/model` opens marks the model in force, and picking a row puts that
 /// model in force. Run with the model set by settings and nothing picked, with a pick, and where
 /// a row is typed to and chosen. The regressions it rejects are the pick alone read as the model
-/// in force, which marks Brave's `automatic` for a session on the settings model, a default that
+/// in force, which marks Brave's default for a session on the settings model, a default that
 /// outranks a pick, and a row chosen that is not put in force.
 #[test]
 fn the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force() {
@@ -1349,7 +1329,7 @@ fn the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is
     let mut config = a_config_with_a_named_roster();
     config.default_model = "chatgpt/gpt-5.5".to_string();
     offer(vec![
-        bravebot_aichat::models::Model::automatic(),
+        listed(bravebot_config::DEFAULT_MODEL, None),
         listed("chatgpt/gpt-5.5", Some(65_536)),
     ]);
 
@@ -2223,6 +2203,7 @@ fn a_rejected_request_is_said_with_the_configured_model_in_the_transcript() {
     session.submit().unwrap();
     let error = bravebot_agent::backend::BackendError::Attempted {
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,

@@ -688,7 +688,7 @@ fn tool(name: &str) -> Option<std::process::Command> {
     Some(started(
         &found,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     ))
 }
 
@@ -701,7 +701,7 @@ fn tool(name: &str) -> Option<std::process::Command> {
 fn started(
     program: &bravebot_sandbox::programs::Resolved,
     held: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> std::process::Command {
     let credentials = bravebot_config::scrub::own_credentials();
     if bravebot_sandbox::programs::program_name(program.as_path())
@@ -2844,9 +2844,7 @@ mod tests {
             &bravebot_sandbox::programs::Resolved::found_earlier(program)
                 .expect("an absolute path"),
             [(std::ffi::OsString::from(name), value.to_os_string())],
-            &|file: &Path| {
-                bravebot_sandbox::programs::outside_stage_writable_with(file, &writable, &[])
-            },
+            &bravebot_sandbox::programs::Judge::given(&writable, &[]),
         )
         .get_envs()
         .any(|(set, now)| set == std::ffi::OsStr::new(name) && now.is_none())
@@ -2972,13 +2970,7 @@ mod tests {
                 let mut command = started(
                     &systemctl,
                     [(std::ffi::OsString::from(NAME), address.clone())],
-                    &|file: &Path| {
-                        bravebot_sandbox::programs::outside_stage_writable_with(
-                            file,
-                            &writable,
-                            &[],
-                        )
-                    },
+                    &bravebot_sandbox::programs::Judge::given(&writable, &[]),
                 );
                 // The start settles what a program inherits from this process, which holds no
                 // such variable, so the variable reaches the program unless the start removed it.

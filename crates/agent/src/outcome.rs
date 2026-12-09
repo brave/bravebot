@@ -3,7 +3,7 @@
 use crate::timing::Timing;
 use bravebot_aichat::AccountFailure;
 use bravebot_aichat::call::Conceded;
-use bravebot_aichat::protocol::{Cached, Usage};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Usage};
 pub use bravebot_net::TransportCause;
 
 /// Which backend a request was sent to, as a closed set of words.
@@ -504,6 +504,11 @@ pub struct Spent {
     pub context_tokens: u64,
     /// How much of the total the service served out of its prompt cache.
     pub cached: Cached,
+    /// Cache-miss categories already counted for the requests in this total.
+    ///
+    /// Added by classifying one request in [`Spent::add_unbudgeted`], or by adding counts a
+    /// delegate already took. A summed usage is not classified again.
+    pub cache_misses: CacheMissCounts,
     /// How many model requests completed to make the total: the planner's rounds, a processor's
     /// call, a summary, the check on a released read and a delegate's own requests. Counted by
     /// [`Spent::add_request`], and not by [`Spent::add_usage`], which is also given the empty usage
@@ -525,28 +530,46 @@ impl Spent {
     /// check over content nobody vouched for or a processor, whose reply depends on the content it
     /// read, so its size must not decide anything a delegate's planner is told or does; and a
     /// delegate's own cost, whose budgeted part is added to [`Spent::budgeted_tokens`] separately.
+    ///
+    /// Records no cache-miss count: the usage may be a sum of several requests, or the empty usage
+    /// of a call that made none, and neither is one request (SESSION-41). A request that completed
+    /// is recorded by [`Spent::add_request`] and [`Spent::add_unbudgeted_call`], and a sum is added
+    /// with the counts taken for its requests by [`Spent::add_unbudgeted_counted`].
     pub fn add_unbudgeted(&mut self, usage: Usage) {
         self.tokens = self.tokens.saturating_add(usage.total());
         self.output_tokens = self.output_tokens.saturating_add(usage.completion_tokens);
         self.cached.add(usage.cached);
     }
 
+    /// Add a sum's tokens and cache, and the counts already taken for the requests it sums.
+    ///
+    /// Does not call [`CacheMissCounts::record`]: classifying a sum would call a full hit plus a
+    /// stated zero a partial miss. Used for a delegate's total and for the checks of the servers'
+    /// lists, each of which counted its own requests.
+    pub fn add_unbudgeted_counted(&mut self, usage: Usage, counts: CacheMissCounts) {
+        self.add_unbudgeted(usage);
+        self.cache_misses.add(counts);
+    }
+
     /// Add a check's or a processor's usage as [`Spent::add_unbudgeted`] does, counting a request
-    /// where one completed for it.
+    /// where one completed for it and recording that request's cache figures.
     pub fn add_unbudgeted_call(&mut self, usage: Usage, completed: bool) {
         self.add_unbudgeted(usage);
         if completed {
             self.requests += 1;
+            self.cache_misses.record(&usage);
         }
     }
 
     /// Add the usage of a model request that completed, and count the request.
     ///
     /// A reply that stated no usage is still a request, which is why the count is made here and
-    /// not from whether the usage was empty.
+    /// not from whether the usage was empty. It is also what records the request's cache figures,
+    /// so a call that made no request records nothing.
     pub fn add_request(&mut self, usage: Usage) {
         self.add_usage(usage);
         self.requests += 1;
+        self.cache_misses.record(&usage);
     }
 
     /// Add a call's usage, counting a request where one completed for it.
@@ -566,6 +589,7 @@ impl Spent {
         self.budgeted_tokens = self.budgeted_tokens.saturating_add(other.budgeted_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cached.add(other.cached);
+        self.cache_misses.add(other.cache_misses);
         self.requests = self.requests.saturating_add(other.requests);
     }
 }
@@ -603,6 +627,7 @@ mod tests {
                 written_tokens: 20,
                 stated: true,
             },
+            cache_misses: Default::default(),
             requests: 4,
             timing,
         };
@@ -634,6 +659,7 @@ mod tests {
                 written_tokens: 200,
                 stated: true,
             },
+            cache_misses: Default::default(),
             requests: 3,
             timing: Timing {
                 wall_ms: 5_000,
@@ -966,6 +992,142 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss() {
+        let stated_zero = Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.add_request(stated_zero);
+        assert_eq!(spent.cache_misses.stated_zero, 1);
+        assert_eq!(spent.cache_misses.misses(), 1);
+        let full_hit = Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 1000,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        spent.add_request(full_hit);
+        assert_eq!(spent.cache_misses.misses(), 1, "a full hit is not a miss");
+        assert_eq!(spent.requests, 2);
+    }
+
+    /// SESSION-41: the empty usage of a local tool call, which made no request, records no category.
+    /// `add_call` with `completed` false reaches `add_usage`, and recording there would count an
+    /// unstated request for every `read_file`.
+    #[test]
+    fn a_call_that_made_no_request_records_no_cache_figure() {
+        let mut spent = Spent::default();
+        spent.add_call(Usage::default(), false);
+        assert_eq!(spent.requests, 0);
+        assert_eq!(spent.cache_misses, CacheMissCounts::default());
+
+        spent.add_call(Usage::default(), true);
+        assert_eq!(spent.requests, 1);
+        assert_eq!(
+            spent.cache_misses.unstated, 1,
+            "a request that stated no figure is unstated"
+        );
+    }
+
+    /// SESSION-41: a processor's or a check's usage added by `add_unbudgeted_call` records its
+    /// request only where one completed, and `add_unbudgeted` records nothing, since it also takes
+    /// sums.
+    #[test]
+    fn a_completed_check_records_its_request_and_a_sum_records_nothing() {
+        let stated_zero = Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.add_unbudgeted_call(stated_zero, true);
+        assert_eq!(spent.cache_misses.stated_zero, 1);
+        spent.add_unbudgeted_call(stated_zero, false);
+        assert_eq!(
+            spent.cache_misses.stated_zero, 1,
+            "a check that did not complete was recorded"
+        );
+        spent.add_unbudgeted(stated_zero);
+        assert_eq!(
+            spent.cache_misses.stated_zero, 1,
+            "a usage added as a sum was recorded"
+        );
+    }
+
+    /// A completed request that stated a zero read at zero prompt tokens is still a stated-zero
+    /// miss, so a turn that fails after it keeps the miss.
+    #[test]
+    fn a_stated_zero_request_with_no_tokens_still_records_its_miss() {
+        let mut spent = Spent::default();
+        spent.add_request(Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        });
+        assert_eq!(spent.tokens, 0);
+        assert_eq!(spent.cache_misses.stated_zero, 1);
+    }
+
+    /// SESSION-41: a delegate's usage is a sum over its requests, and its counts were taken per
+    /// request. A stated zero and a full hit sum to a read of 1000 of 2000, which classified as one
+    /// request is a partial miss with no local cause. Adding the counts the delegate took keeps
+    /// the one stated-zero miss it really had, and classifying the sum again would count a
+    /// cause-not-determined miss that never happened.
+    #[test]
+    fn a_delegates_summed_usage_is_added_with_its_own_counts_and_not_classified_again() {
+        let mut delegate = Spent::default();
+        delegate.add_request(Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        });
+        delegate.add_request(Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 1000,
+                written_tokens: 0,
+                stated: true,
+            },
+        });
+        let summed = Usage {
+            prompt_tokens: 2000,
+            completion_tokens: 0,
+            cached: delegate.cached,
+        };
+        let mut parent = Spent::default();
+        parent.add_unbudgeted_counted(summed, delegate.cache_misses);
+        assert_eq!(parent.cache_misses, delegate.cache_misses);
+        assert_eq!(parent.cache_misses.stated_zero, 1);
+        assert_eq!(
+            parent.cache_misses.cause_not_determined, 0,
+            "the sum was classified as one request"
+        );
+        assert_eq!(parent.cached.read_tokens, 1000);
     }
 }
 

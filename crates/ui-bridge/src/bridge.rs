@@ -5459,6 +5459,16 @@ fn session_stats(request: &Request) -> Result<Value, Failure> {
             "older": totals.all.older_without_cache,
             "note": totals.all.without_cache_note(),
         },
+        "cacheMisses": {
+            "unstated": totals.all.split.cache_misses.unstated,
+            "statedZero": totals.all.split.cache_misses.stated_zero,
+            "causeNotDetermined": totals.all.split.cache_misses.cause_not_determined,
+            "misses": totals.all.split.cache_misses.misses(),
+            "uncachedTokens": totals.all.split.cache_misses.uncached_tokens(),
+            "unexplainedMisses": totals.all.split.cache_misses.unexplained_misses(),
+            "unexplainedUncachedTokens": totals.all.split.cache_misses.unexplained_uncached_tokens(),
+            "note": totals.all.unexplained_note(),
+        },
     }))
 }
 

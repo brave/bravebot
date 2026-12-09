@@ -16,7 +16,7 @@ use bravebot_aichat::anthropic::protocol::Failure;
 use bravebot_aichat::call::Conceded;
 use bravebot_aichat::generate_content::GenerateContentClient;
 use bravebot_aichat::ollama_chat::OllamaChatClient;
-use bravebot_aichat::protocol::{ChatRequest, Usage};
+use bravebot_aichat::protocol::{CacheMissCounts, ChatRequest, Usage};
 use bravebot_aichat::responses::ResponsesClient;
 use bravebot_aichat::{
     AccountFailure, AichatClient, ChatError, Completion, CutOff, Progress, RenewalFailure,
@@ -85,6 +85,9 @@ pub enum BackendError {
     Attempted {
         attempts: u32,
         usage: Option<Usage>,
+        /// The cache-miss counts of the attempts that completed, one request each. Kept beside
+        /// `usage`, which is their sum and is never classified as one request (SESSION-41).
+        cache_misses: Box<CacheMissCounts>,
         context_tokens: Option<u64>,
         /// The request fields the call left out after the service refused the request, in the
         /// order it gave them up ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -166,6 +169,7 @@ impl BackendError {
             Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -175,6 +179,7 @@ impl BackendError {
             } => Self::Attempted {
                 attempts: attempts.saturating_add(earlier),
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -196,6 +201,7 @@ impl BackendError {
         Self::Attempted {
             attempts,
             usage,
+            cache_misses: Box::default(),
             context_tokens,
             conceded: Conceded::default(),
             backend: None,
@@ -212,6 +218,7 @@ impl BackendError {
             Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 backend,
                 retry_setting,
@@ -221,6 +228,7 @@ impl BackendError {
             } => Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded: given_up,
                 backend,
@@ -239,6 +247,7 @@ impl BackendError {
             Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 cause,
@@ -248,6 +257,7 @@ impl BackendError {
             } => Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend: Some(kind),
@@ -267,6 +277,7 @@ impl BackendError {
             Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -276,6 +287,7 @@ impl BackendError {
             } => Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -295,6 +307,7 @@ impl BackendError {
             Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -304,6 +317,7 @@ impl BackendError {
             } => Self::Attempted {
                 attempts,
                 usage,
+                cache_misses,
                 context_tokens,
                 conceded,
                 backend,
@@ -312,6 +326,44 @@ impl BackendError {
                 cause,
             },
             other => other,
+        }
+    }
+
+    /// This failure with the cache-miss counts of the attempts that completed, each taken from
+    /// that attempt's own usage. A failure that counted no requests is returned as it was.
+    pub(crate) fn with_cache_misses(self, counts: CacheMissCounts) -> Self {
+        match self {
+            Self::Attempted {
+                attempts,
+                usage,
+                context_tokens,
+                conceded,
+                backend,
+                retry_setting,
+                idle_gap,
+                cause,
+                ..
+            } => Self::Attempted {
+                attempts,
+                usage,
+                cache_misses: Box::new(counts),
+                context_tokens,
+                conceded,
+                backend,
+                retry_setting,
+                idle_gap,
+                cause,
+            },
+            other => other,
+        }
+    }
+
+    /// The cache-miss counts of the attempts that completed, one request each, even when no reply
+    /// could be used. Not a classification of [`BackendError::completed_usage`], which is a sum.
+    pub fn completed_cache_misses(&self) -> CacheMissCounts {
+        match self {
+            Self::Attempted { cache_misses, .. } => **cache_misses,
+            _ => CacheMissCounts::default(),
         }
     }
 
@@ -1302,6 +1354,7 @@ fn counted_aichat(client: &AichatClient<'_>, error: ChatError) -> BackendError {
             client.completed_usage(),
             client.last_request_tokens(),
         )
+        .with_cache_misses(client.completed_cache_misses())
         .conceding(client.conceded())
         .sent_by(BackendKind::Aichat)
 }
@@ -1316,6 +1369,7 @@ macro_rules! counted {
                     $client.completed_usage(),
                     $client.last_request_tokens(),
                 )
+                .with_cache_misses($client.completed_cache_misses())
                 .conceding($client.conceded())
         })
     };
@@ -2212,6 +2266,52 @@ mod tests {
     use bravebot_aichat::responses::protocol::Refusal;
     use bravebot_config::DEFAULT_MODEL;
     use bravebot_config::env_var;
+
+    /// SESSION-41: the cache-miss counts of the attempts that completed stay with the failure
+    /// through every mark the callers add, beside the summed usage, and a failure that counted no
+    /// request has none. A stated zero then a full hit hold one stated-zero miss and none
+    /// unexplained, though their summed usage is a partial read.
+    ///
+    /// The faults this rejects: a mark that rebuilds the failure and resets the counts, and counts
+    /// taken by classifying the summed usage.
+    #[test]
+    fn a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark() {
+        let request = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut counts = CacheMissCounts::default();
+        counts.record(&request(0));
+        counts.record(&request(1000));
+        let mut summed = request(0);
+        summed.add(request(1000));
+
+        let failure = BackendError::from(ChatError::Cancelled)
+            .counted(2, Some(summed), None)
+            .with_cache_misses(counts)
+            .conceding(Conceded::default())
+            .sent_by(BackendKind::Aichat)
+            .with_retry_setting(RetrySetting::None)
+            .with_idle_gap(std::time::Duration::from_secs(1))
+            .after_earlier_attempts(1);
+        assert_eq!(failure.completed_cache_misses(), counts);
+        assert_eq!(failure.completed_cache_misses().stated_zero, 1);
+        assert_eq!(failure.completed_cache_misses().cause_not_determined, 0);
+        assert_eq!(failure.completed_usage(), Some(summed));
+
+        let none = BackendError::from(ChatError::Cancelled);
+        assert_eq!(none.completed_cache_misses(), CacheMissCounts::default());
+        assert_eq!(
+            none.with_cache_misses(counts).completed_cache_misses(),
+            CacheMissCounts::default(),
+            "a failure that counted no request has no attempt to count"
+        );
+    }
 
     fn aichat_only(key: &str) -> Option<String> {
         match key {
@@ -4850,6 +4950,8 @@ mod tests {
             r#""npm": "@ai-sdk/google-vertex","#
         } else if provider == "responses-gw" {
             r#""npm": "@ai-sdk/openai","#
+        } else if provider == "claude-proxy" {
+            r#""npm": "@ai-sdk/anthropic","#
         } else {
             ""
         };
@@ -5669,6 +5771,25 @@ mod tests {
                     "authorization",
                     "Bearer a-key",
                 ),
+                // BACKEND-57: an id of someone's choosing that names the Anthropic SDK is
+                // dispatched the same way the compiled-in `anthropic` id is, not read as the
+                // gateway client the `elsewhere` case above builds for an id naming no SDK.
+                (
+                    "claude-proxy",
+                    if streamed {
+                        ANTHROPIC_STREAM
+                    } else {
+                        ANTHROPIC_WHOLE
+                    },
+                    if streamed {
+                        "text/event-stream"
+                    } else {
+                        "application/json"
+                    },
+                    "POST /v1/messages HTTP/1.1",
+                    "x-api-key",
+                    "a-key",
+                ),
             ] {
                 let (outcome, received) = call_once(provider, reply, content_type, streamed);
 
@@ -5679,7 +5800,7 @@ mod tests {
                 if provider == "google-vertex" {
                     assert_eq!(header(&received, "authorization"), None, "{said}");
                 }
-                if provider == "anthropic" {
+                if provider == "anthropic" || provider == "claude-proxy" {
                     assert_eq!(header(&received, "authorization"), None, "{said}");
                     assert_eq!(
                         header(&received, "anthropic-version"),
@@ -5773,6 +5894,7 @@ mod tests {
             let BackendError::Attempted {
                 attempts,
                 usage,
+                cache_misses: _,
                 context_tokens,
                 conceded: _,
                 backend: _,
@@ -5821,6 +5943,7 @@ mod tests {
             let BackendError::Attempted {
                 attempts,
                 usage,
+                cache_misses: _,
                 context_tokens,
                 conceded: _,
                 backend: _,
@@ -5903,6 +6026,7 @@ mod tests {
             let BackendError::Attempted {
                 attempts,
                 usage,
+                cache_misses: _,
                 context_tokens,
                 conceded: _,
                 backend: _,

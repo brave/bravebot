@@ -112,7 +112,7 @@ const CODE_SELECTORS: [(&str, Names); 20] = [
     ("XDG_CONFIG_DIRS", Names::Directories),
     selectors::XDG_RUNTIME_DIR,
     selectors::DBUS_SESSION_BUS_ADDRESS,
-    ("APPDATA", Names::Directory),
+    ("APPDATA", Names::Home),
     ("COMSPEC", Names::File),
 ];
 
@@ -156,7 +156,7 @@ fn command_for(program: &Path, args: &[&str]) -> Option<Command> {
         program,
         args,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -166,7 +166,7 @@ fn command_for_with(
     program: &Path,
     args: &[&str],
     held: impl IntoIterator<Item = (OsString, OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> Option<Command> {
     let held: Vec<(OsString, OsString)> = held.into_iter().collect();
     let mut command = bravebot_sandbox::programs::start_against(
@@ -577,9 +577,7 @@ mod tests {
                     Path::new("/usr/bin/gcloud"),
                     args,
                     held.iter().cloned(),
-                    &|file: &Path| {
-                        bravebot_sandbox::programs::outside_stage_writable_with(file, rows, &[])
-                    },
+                    &bravebot_sandbox::programs::Judge::given(rows, &[]),
                 )
                 .expect("an absolute path")
             })
@@ -650,6 +648,31 @@ mod tests {
 
         assert!(turns_off_the_user_site(&home, &session));
         assert!(!turns_off_the_user_site(&safe, &session));
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging the user base only by whether it lies inside
+    /// a stage directory, so a session opened on `~/.local/lib/python3.14/site-packages` leaves
+    /// `PYTHONNOUSERSITE` unset and a `usercustomize.py` the stage wrote runs in the next `gcloud`
+    /// start, outside confinement, with the person's access to `~/.config/gcloud`.
+    #[test]
+    fn the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base() {
+        let home = scratch_dir("gcloud-user-site-inside-home");
+        std::fs::remove_dir_all(&home).unwrap_or_default();
+        let site = home
+            .join(".local")
+            .join("lib")
+            .join("python3.14")
+            .join("site-packages");
+        std::fs::create_dir_all(&site).unwrap();
+        let beside = home.join(".config");
+        std::fs::create_dir_all(&beside).unwrap();
+
+        assert!(turns_off_the_user_site(&home, &site));
+        assert!(turns_off_the_user_site(
+            &home,
+            &home.join(".local").join("lib")
+        ));
+        assert!(!turns_off_the_user_site(&home, &beside));
     }
 
     /// A file or directory a stage can plant, under a row it holds, and a genuine one beside it that

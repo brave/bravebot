@@ -9,6 +9,9 @@
 
 use std::net::SocketAddr;
 
+mod screens;
+pub use screens::*;
+
 use bravebot_session_client as core;
 use bravebot_session_client::link;
 use bravebot_session_client::pairing;

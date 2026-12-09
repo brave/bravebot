@@ -1,7 +1,7 @@
 //! What a turn ends with: the limit that stopped it, the error that failed it, and the outcome,
 //! wakeup and decisions it hands back.
 
-use bravebot_aichat::protocol::Cached;
+use bravebot_aichat::protocol::{CacheMissCounts, Cached};
 use bravebot_core::programs::TrustedPrograms;
 use bravebot_core::trust::TrustStore;
 use bravebot_core::value::Labelled;
@@ -340,6 +340,8 @@ pub struct Outcome {
     /// Both figures zero from a backend that reports nothing about a cache, which is the same thing
     /// this says about a turn whose cache missed.
     pub cached: Cached,
+    /// Cache-miss categories already counted for the requests in this turn.
+    pub cache_misses: CacheMissCounts,
     /// Whether this turn's requests went out on the premium tier.
     ///
     /// A fact about what happened rather than about the configuration. Every build that knows a
