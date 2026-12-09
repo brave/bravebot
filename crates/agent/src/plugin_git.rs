@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write() {
         let scratch = crate::testutil::scratch_dir("plugin-git-selector-holds-row");
-        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::remove_dir_all(&scratch).ok();
         let session = scratch.join("session");
         std::fs::create_dir_all(&session).unwrap();
         bravebot_sandbox::programs::keep_out(&session.canonicalize().unwrap());
