@@ -10638,20 +10638,29 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
     "model": "sonnet"
 }"#;
 
-/// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
 /// IMPORT-1: a first run in a terminal with Claude Code configured asks to import it directly
-/// before anything is drawn, and a start nobody answers is declined and refused as before.
+/// before anything is drawn, and a start where the import is declined and the welcome list is
+/// cancelled is refused as before.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interface that draws, whose start is the one most people meet.
-    let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
+    // The interface that draws, whose start is the one most people meet. The question is declined
+    // and the welcome list that follows is cancelled, so the refusal is reached by two answers.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "q"),
+        ],
+        false,
+    );
 
-    let (transcript, _) = said(&output);
-    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert_eq!(code, Some(3), "{transcript}");
     let question = transcript
         .find("Import this from Claude Code?")
         .unwrap_or_else(|| panic!("no import was offered: {transcript}"));
@@ -11039,7 +11048,7 @@ fn auth_login_gateway_interactive_selection_stores_key_under_selected_id() {
         &["auth", "login", "gateway"],
         &[
             ("Enter select", "j\r"),
-            ("api.openai.com", "sk-test-openai-key\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
         ],
         false,
     );
