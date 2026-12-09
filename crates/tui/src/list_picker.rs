@@ -745,8 +745,9 @@ mod tests {
 
     /// A picker with a scope hands the scope in force back with the row, so Enter takes both.
     ///
-    /// Rejects: a result that carries the scope the picker opened in and not the one Tab left it in,
-    /// and one that carries no scope for a picker that has one.
+    /// Rejects: a result that carries the scope the picker opened in and not the one Tab left it in
+    /// (after one Tab the project scope, after two the session-only one), and one that carries no
+    /// scope for a picker that has one.
     #[test]
     fn the_row_is_handed_back_with_the_scope_in_force() {
         let mut picker = open_on(0).starting_in(Scope::EverySession);
@@ -756,6 +757,11 @@ mod tests {
         );
         handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
         handle_key(&mut picker, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(
+            picked(&picker),
+            Some((Word("two", None), Some(Scope::ThisProject)))
+        );
+        handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
         assert_eq!(
             picked(&picker),
             Some((Word("two", None), Some(Scope::ThisSession)))

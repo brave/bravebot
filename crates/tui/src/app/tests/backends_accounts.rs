@@ -1205,9 +1205,11 @@ fn a_session_only_level_on_a_chatgpt_account_is_said_to_apply_from_clear_and_not
 }
 
 /// CHATGPT-10: a level recorded with `/effort <level>` is said to apply from the next session,
-/// also after a level was chosen for this session only, because the recorded pick is the level
-/// the next session opens on and ends the mark. The fault it rejects is a mark that outlives a
-/// recorded pick, which would say the session-only sentence of a level that is recorded.
+/// also after a level was chosen for this session only and cleared with `/effort session clear`,
+/// because the recorded pick is the level the next session opens on. A recorded pick cannot be
+/// made while the session-only level is set, which `/effort` refuses. The fault it rejects is a
+/// mark that outlives the clear, which would say the session-only sentence of a level that is
+/// recorded.
 #[test]
 fn a_recorded_level_on_a_chatgpt_account_is_said_to_apply_from_the_next_session_after_a_session_only_one()
  {
@@ -1224,6 +1226,7 @@ fn a_recorded_level_on_a_chatgpt_account_is_said_to_apply_from_the_next_session_
         last_note(&session)
     );
 
+    assert!(session.clear_effort_for_this_session());
     session.choose_effort(Some(Effort::Medium));
     say_if_kept_for_account(&mut session);
 

@@ -1850,16 +1850,34 @@ fn a_session_only_level_picked_mid_turn_applies_from_the_next_turn() {
     assert_eq!(session.transcript.len(), transcript + 1);
     assert!(!cancel.is_cancelled());
 
-    // A pick from the bare `/effort` picker mid-turn is recorded, and ends the mark.
+    // The bare `/effort` is refused under the session-only level, as at rest, and opens no picker.
     nothing_beside(|beside| {
         typed_during_a_turn(&mut session, "/effort", key(KeyCode::Enter), beside);
-        for code in [KeyCode::Char('j'), KeyCode::Enter] {
+    });
+    assert!(session.picking().is_none(), "the bare word opened a picker");
+    assert_eq!(session.effort(), Some(Effort::Medium));
+
+    // Clearing the session-only level mid-turn puts back the level held under it, and a pick from
+    // the bare `/effort` picker after that is recorded.
+    nothing_beside(|beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/effort session clear",
+            key(KeyCode::Enter),
+            beside,
+        );
+    });
+    assert!(!session.effort_is_for_this_session());
+    assert_eq!(session.effort(), None);
+    nothing_beside(|beside| {
+        typed_during_a_turn(&mut session, "/effort", key(KeyCode::Enter), beside);
+        for code in [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Enter] {
             turn_key(&mut session, key(code), &cancel, beside);
         }
     });
-    assert_eq!(session.effort(), Some(Effort::High));
+    assert_eq!(session.effort(), Some(Effort::Medium));
     assert!(!session.effort_is_for_this_session());
-    assert_eq!(bravebot_session::store::load_effort(), Some(Effort::High));
+    assert_eq!(bravebot_session::store::load_effort(), Some(Effort::Medium));
 }
 
 /// CMD-8, CMD-35. A level set while a turn runs, with the bare word's form or with
