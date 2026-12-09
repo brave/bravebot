@@ -260,8 +260,10 @@ of its commits unsigned than it has now.
    holds. Then post every drafted reply by step 7's routing, `reply --thread <id>` for a thread awaiting
    an answer and a pull request comment for a review with no thread. Answer a review with no thread
    once: `comments` prints the latest review of each reviewer until that reviewer writes another, and
-   does not read pull request comments, so note which reviews were answered in this run, by reviewer
-   and text, and draft nothing for them in a later round. Then run `... review <pr>`, since the push and the replies
+   does not read pull request comments, so note which reviews were answered in this run by the id
+   `comments` prints after `review`, and draft nothing for an id already answered in a later round. A new
+   review from the same reviewer has a new id and gets its own answer, even with the same words. Then run
+   `... review <pr>`, since the push and the replies
    leave the reviewer's earlier review on the old head, and wait again, whether or not the checks have
    finished. A wait that ends with exit 0, 1 or 2 may have ended before a reviewer wrote, so run
    `... comments <pr>` once more after the last wait and reply, by the same rule, to each thread whose
