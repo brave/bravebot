@@ -187,6 +187,120 @@ fn run_in(mode: PermissionMode, method: &str, params: &Value) -> Seen {
     }
 }
 
+/// One `method` request to `bridge`, and its answer.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn dispatched(bridge: &mut Bridge, method: &str, params: Value) -> Value {
+    let line = json!({"id": 1, "method": method, "params": params}).to_string();
+    bridge
+        .dispatch(&Request::parse(&line).unwrap())
+        .unwrap_or_else(|failure| panic!("{method}: {}", failure.message))
+}
+
+/// MODE-8, SERVERS-13: the window's session reads its live mode at each server's decision, not
+/// once when the turn starts its servers. A turn in a session in ask requests two declared
+/// servers; while the window is asked about the first, the session is put in bypass, and the
+/// question is answered no. The second server then starts with no question. The fault it rejects
+/// is the mode the turn started with standing for every decision, which asks about both.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the test stops listening once the turn has ended"
+)]
+fn a_mode_chosen_while_servers_start_decides_the_servers_after_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = test_profile::project("servers-mode-changed");
+    std::fs::create_dir_all(project.join(".bravebot")).unwrap();
+    std::fs::write(
+        project.join(".bravebot/settings.json"),
+        json!({"mcp": {"request": ["weather", "tide"]}}).to_string(),
+    )
+    .unwrap();
+    let (url, _methods) = weather_server();
+    let home = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("mcp.json"),
+        json!({"servers": {
+            "weather": {"transport": "http", "url": url},
+            "tide": {"transport": "http", "url": url},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let settings = test_profile::project("servers-mode-changed.json");
+    std::fs::write(
+        &settings,
+        json!({"model": "local/m", "provider": {"local": {
+            "options": {"baseURL": planner(), "maxRetries": 0}, "models": {"m": {}}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let (sender, events) = mpsc::channel();
+    let mut bridge = Bridge::new(Box::new(move |event| {
+        let _ = sender.send(event);
+    }))
+    .with_settings(Some(settings));
+    let opened = dispatched(&mut bridge, "session.new", json!({"directory": project}));
+    let session = opened["session"].clone();
+    let handle = session.as_str().unwrap().to_string();
+    bridge.open[&handle]
+        .permission_mode
+        .set(PermissionMode::Ask);
+    dispatched(
+        &mut bridge,
+        "trust.reply",
+        json!({"session": session, "trusted": true}),
+    );
+    let mut params = crate::message_ids::with_fresh(json!({"prompt": "say hello"}));
+    params["session"] = session.clone();
+    dispatched(&mut bridge, "turn.send", params);
+
+    let (mut asked, mut started) = (Vec::new(), Value::Null);
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let event = events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|_| panic!("the turn never ended"));
+        match event.name {
+            "mcp-server.request" => {
+                asked.push(event.data["alias"].clone());
+                bridge.open[&handle]
+                    .permission_mode
+                    .set(PermissionMode::Bypass);
+                dispatched(
+                    &mut bridge,
+                    "mcp-server.reply",
+                    json!({"session": session, "request": event.data["request"],
+                        "decision": "reject"}),
+                );
+            }
+            "mcp.started" => started = event.data["servers"].clone(),
+            "turn.done" | "turn.error" => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        asked.len(),
+        1,
+        "the window was not asked about one server: {asked:?}"
+    );
+    let other = if asked[0] == "weather" {
+        "tide"
+    } else {
+        "weather"
+    };
+    assert_eq!(
+        started,
+        json!([other]),
+        "the server decided after bypass was chosen did not start unasked"
+    );
+}
+
 /// Bypass starts the server with no question and keeps no answer, and every other mode asks and
 /// starts nothing on a no.
 fn the_mode_decides_who_answers(method: &str, params: &Value) {
