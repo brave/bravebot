@@ -257,8 +257,9 @@ of its commits unsigned than it has now.
    On 3, or whenever either line appears, run `... comments <pr>`, fix what it prints, and commit the
    fixes (steps 4 and 5). Push them and wait for the push to succeed (or print `nothing to push`)
    before posting any reply, since a reply that names a commit has to name one the pull request
-   holds. Then reply inline on each thread awaiting an answer, and wait again, whether or not the checks
-   have finished. A wait that ends with exit 0, 1 or 2 may have ended before a reviewer wrote, so run
+   holds. Then post every drafted reply by step 7's routing, `reply --thread <id>` for a thread awaiting
+   an answer and a pull request comment for a review with no thread, and wait again, whether or not the
+   checks have finished. A wait that ends with exit 0, 1 or 2 may have ended before a reviewer wrote, so run
    `... comments <pr>` once more after the last wait and reply, by the same rule, to each thread whose
    last comment was not written by `git config user.name`, including a thread the author answered
    earlier and the reviewer then wrote in again.
