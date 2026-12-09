@@ -1,10 +1,11 @@
 //! An inline interactive list selector drawn directly on stderr without taking an alternate screen.
 //!
 //! Used where a person chooses one option from a list before a session opens, such as `bravebot auth
-//! login`, `bravebot auth login gateway`, model selection at startup, and first-run onboarding. The
-//! selector moves the cursor with arrows or `j`/`k`, confirms with Enter, and cancels with Esc, `q`,
-//! Ctrl-C or Ctrl-D. When the terminal cannot enter raw mode or `TERM=dumb`, it returns
-//! [`SelectOutcome::Unavailable`] so the caller can fall back to line-based prompting.
+//! login`, `bravebot auth login gateway`, and first-run onboarding. The selector moves the cursor
+//! with arrows or `j`/`k`, confirms with Enter, and cancels with Esc, `q`, Ctrl-C or Ctrl-D. When
+//! the terminal cannot enter raw mode, `TERM=dumb`, or the terminal is too small to fit the
+//! highlighted entry, it returns [`SelectOutcome::Unavailable`] so the caller can fall back to
+//! line-based prompting.
 //!
 //! Nothing labelled is involved: options are fixed catalog strings, provider ids, or model names
 //! shown to the person at the terminal.
@@ -22,6 +23,9 @@ use std::io::{self, Write};
 use unicode_width::UnicodeWidthStr;
 
 use crate::wrap::wrap;
+
+/// Minimum terminal width required for the inline selector to render legibly.
+const MIN_WIDTH: usize = 12;
 
 /// One selectable entry in an inline list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +60,7 @@ pub enum SelectOutcome {
     Selected(usize),
     /// The person cancelled with Esc, `q`, Ctrl-C or Ctrl-D.
     Cancelled,
-    /// Raw mode could not be enabled, `TERM=dumb`, or the list was empty.
+    /// Raw mode could not be enabled, `TERM=dumb`, the terminal is too small, or the list is empty.
     Unavailable,
 }
 
@@ -73,8 +77,8 @@ pub(crate) enum Action {
     Ignore,
 }
 
-/// Navigation and viewport state for an inline list, kept independent of terminal I/O so tests can
-/// drive it directly.
+/// Navigation state for an inline list, kept independent of terminal I/O so tests can drive it
+/// directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InlineSelectState {
     selected: usize,
@@ -130,19 +134,67 @@ impl InlineSelectState {
         Action::Moved
     }
 
-    /// Keep the selected row inside `[scroll, scroll + visible)` and return the visible range.
-    pub(crate) fn window(&mut self, visible: usize) -> std::ops::Range<usize> {
-        let visible = visible.max(1).min(self.len);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + visible {
-            self.scroll = self.selected + 1 - visible;
+    /// Choose a contiguous slice of options containing `self.selected` whose physical rendered
+    /// height (including scroll hints) fits inside `available_rows`, updating `self.scroll`.
+    /// Returns `None` if even the highlighted option alone cannot fit.
+    pub(crate) fn fit_window(
+        &mut self,
+        option_heights: &[usize],
+        available_rows: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        let len = option_heights.len().min(self.len);
+        if len == 0 || self.selected >= len {
+            return None;
         }
-        let max_scroll = self.len.saturating_sub(visible);
-        if self.scroll > max_scroll {
-            self.scroll = max_scroll;
+        let selected_height = option_heights[self.selected];
+        let hint_for =
+            |start: usize, end: usize| -> usize { usize::from(start > 0) + usize::from(end < len) };
+        let min_hints = hint_for(self.selected, self.selected + 1);
+        if selected_height + min_hints > available_rows {
+            return None;
         }
-        self.scroll..(self.scroll + visible)
+
+        // Start from `self.scroll` clamped to `self.selected` so downward motion scrolls smoothly.
+        let mut start = self.scroll.min(self.selected);
+        let mut end = self.selected + 1;
+
+        // Shrink `start` forward until `start..end` (with its scroll hints) fits.
+        loop {
+            let body: usize = option_heights[start..end].iter().sum();
+            if body + hint_for(start, end) <= available_rows {
+                break;
+            }
+            if start < self.selected {
+                start += 1;
+            } else {
+                return None;
+            }
+        }
+
+        // Grow downward as far as physical rows allow.
+        while end < len {
+            let next_end = end + 1;
+            let body: usize = option_heights[start..next_end].iter().sum();
+            if body + hint_for(start, next_end) <= available_rows {
+                end = next_end;
+            } else {
+                break;
+            }
+        }
+
+        // Then fill any remaining space upward.
+        while start > 0 {
+            let prev_start = start - 1;
+            let body: usize = option_heights[prev_start..end].iter().sum();
+            if body + hint_for(prev_start, end) <= available_rows {
+                start = prev_start;
+            } else {
+                break;
+            }
+        }
+
+        self.scroll = start;
+        Some(start..end)
     }
 }
 
@@ -173,6 +225,11 @@ fn is_dumb_terminal() -> bool {
     std::env::var_os("TERM").is_some_and(|term| term == "dumb")
 }
 
+/// Whether the environment can run the inline selector before any expensive discovery work begins.
+pub fn is_available() -> bool {
+    !is_dumb_terminal()
+}
+
 /// Resolve terminal dimensions, falling back to 80x24 when the PTY reports 0x0 (e.g. unsized `script`).
 fn effective_size(reported: io::Result<(u16, u16)>) -> (u16, u16) {
     match reported {
@@ -182,11 +239,6 @@ fn effective_size(reported: io::Result<(u16, u16)>) -> (u16, u16) {
         ),
         Err(_) => (80, 24),
     }
-}
-
-/// Maximum number of option rows shown at once for a terminal of `rows` height.
-fn max_visible_options(rows: u16) -> usize {
-    usize::from(rows).saturating_sub(8).clamp(4, 14)
 }
 
 /// One pre-formatted visual line ready to be written to the terminal, with its style role.
@@ -224,17 +276,37 @@ impl RenderedLine {
     }
 }
 
-/// Build the exact visual lines for `prompt` at `width` columns and `visible_range`, so every line
-/// fits within `width` display columns and cursor-up math stays exact.
-pub(crate) fn layout_lines(
-    prompt: &SelectPrompt<'_>,
-    selected: usize,
-    visible_range: std::ops::Range<usize>,
+/// Column geometry shared across all options in a single layout pass.
+struct OptionLayout {
     width: usize,
-) -> Vec<RenderedLine> {
-    let width = width.max(20);
-    let mut lines = Vec::new();
+    max_label: usize,
+    inline_desc_col: usize,
+    can_inline_desc: bool,
+}
 
+impl OptionLayout {
+    fn for_prompt(prompt: &SelectPrompt<'_>, width: usize) -> Self {
+        let max_label = prompt
+            .options
+            .iter()
+            .map(|opt| opt.label.width())
+            .max()
+            .unwrap_or(0)
+            .min(26);
+        let prefix_width = 4usize;
+        let inline_desc_col = prefix_width + max_label + 2;
+        let can_inline_desc = width >= inline_desc_col + 18;
+        Self {
+            width,
+            max_label,
+            inline_desc_col,
+            can_inline_desc,
+        }
+    }
+}
+
+fn header_lines(prompt: &SelectPrompt<'_>, width: usize) -> Vec<RenderedLine> {
+    let mut lines = Vec::new();
     for row in wrap(prompt.title, width, 0).rows {
         lines.push(RenderedLine::simple(LineKind::Title, row));
     }
@@ -246,166 +318,241 @@ pub(crate) fn layout_lines(
         }
     }
     lines.push(RenderedLine::simple(LineKind::Blank, String::new()));
+    lines
+}
 
-    if visible_range.start > 0 {
-        lines.push(RenderedLine::simple(
-            LineKind::ScrollHint,
-            format!("    ↑ {} more", visible_range.start),
-        ));
-    }
-
-    let max_label = prompt
-        .options
-        .iter()
-        .map(|opt| opt.label.width())
-        .max()
-        .unwrap_or(0)
-        .min(26);
-    // Prefix is 4 columns: "  ▸ " or "    ". Gap after label is 2 columns.
-    let prefix_width = 4usize;
-    let inline_desc_col = prefix_width + max_label + 2;
-    let can_inline_desc = width >= inline_desc_col + 18;
-
-    for idx in visible_range.clone() {
-        let opt = &prompt.options[idx];
-        let is_selected = idx == selected;
-        let prefix = if is_selected { "  ▸ " } else { "    " };
-        let desc_with_badge = match &opt.badge {
-            Some(badge) if !badge.is_empty() => {
-                if opt.description.is_empty() {
-                    format!("({badge})")
-                } else {
-                    format!("{} ({badge})", opt.description)
-                }
-            }
-            _ => opt.description.clone(),
-        };
-
-        if opt.description.is_empty() && opt.badge.is_none() {
-            let text = format!("{prefix}{}", opt.label);
-            let wrapped = wrap(&text, width, 0).rows;
-            for (i, row) in wrapped.into_iter().enumerate() {
-                if i == 0 {
-                    lines.push(RenderedLine {
-                        kind: if is_selected {
-                            LineKind::SelectedOption
-                        } else {
-                            LineKind::Option
-                        },
-                        plain: row.clone(),
-                        label_part: Some(row),
-                        desc_part: None,
-                        badge_part: None,
-                    });
-                } else {
-                    lines.push(RenderedLine::simple(
-                        if is_selected {
-                            LineKind::SelectedContinuation
-                        } else {
-                            LineKind::Continuation
-                        },
-                        row,
-                    ));
-                }
-            }
-            continue;
-        }
-
-        if can_inline_desc && opt.label.width() <= max_label {
-            let pad = max_label.saturating_sub(opt.label.width()) + 2;
-            let label_part = format!("{prefix}{}{}", opt.label, " ".repeat(pad));
-            let desc_width = width.saturating_sub(inline_desc_col).max(10);
-            let wrapped_desc = wrap(&desc_with_badge, desc_width, 0).rows;
-            let badge_suffix = opt.badge.as_ref().filter(|b| !b.is_empty());
-
-            for (i, row) in wrapped_desc.iter().enumerate() {
-                if i == 0 {
-                    // Split badge out only if it sits cleanly at the end of this single-line row.
-                    let (desc_part, badge_part) =
-                        split_trailing_badge(row, badge_suffix, wrapped_desc.len() == 1);
-                    lines.push(RenderedLine {
-                        kind: if is_selected {
-                            LineKind::SelectedOption
-                        } else {
-                            LineKind::Option
-                        },
-                        plain: format!("{label_part}{row}"),
-                        label_part: Some(label_part.clone()),
-                        desc_part: Some(desc_part),
-                        badge_part,
-                    });
-                } else {
-                    let indent = " ".repeat(inline_desc_col);
-                    let is_last = i + 1 == wrapped_desc.len();
-                    let (desc_part, badge_part) = split_trailing_badge(row, badge_suffix, is_last);
-                    lines.push(RenderedLine {
-                        kind: if is_selected {
-                            LineKind::SelectedContinuation
-                        } else {
-                            LineKind::Continuation
-                        },
-                        plain: format!("{indent}{row}"),
-                        label_part: Some(indent),
-                        desc_part: Some(desc_part),
-                        badge_part,
-                    });
-                }
-            }
-        } else {
-            // Narrow terminal or long label: label on first line, wrapped description indented below.
-            let label_line = format!("{prefix}{}", opt.label);
-            for row in wrap(&label_line, width, 0).rows {
-                lines.push(RenderedLine {
-                    kind: if is_selected {
-                        LineKind::SelectedOption
-                    } else {
-                        LineKind::Option
-                    },
-                    plain: row.clone(),
-                    label_part: Some(row),
-                    desc_part: None,
-                    badge_part: None,
-                });
-            }
-            let indent = "      ";
-            let desc_width = width.saturating_sub(indent.len()).max(10);
-            let wrapped_desc = wrap(&desc_with_badge, desc_width, 0).rows;
-            let badge_suffix = opt.badge.as_ref().filter(|b| !b.is_empty());
-            for (i, row) in wrapped_desc.iter().enumerate() {
-                let is_last = i + 1 == wrapped_desc.len();
-                let (desc_part, badge_part) = split_trailing_badge(row, badge_suffix, is_last);
-                lines.push(RenderedLine {
-                    kind: if is_selected {
-                        LineKind::SelectedContinuation
-                    } else {
-                        LineKind::Continuation
-                    },
-                    plain: format!("{indent}{row}"),
-                    label_part: Some(indent.to_string()),
-                    desc_part: Some(desc_part),
-                    badge_part,
-                });
-            }
-        }
-    }
-
-    let remaining = prompt.options.len().saturating_sub(visible_range.end);
-    if remaining > 0 {
-        lines.push(RenderedLine::simple(
-            LineKind::ScrollHint,
-            format!("    ↓ {remaining} more"),
-        ));
-    }
-
-    lines.push(RenderedLine::simple(LineKind::Blank, String::new()));
+fn footer_lines(prompt: &SelectPrompt<'_>, width: usize) -> Vec<RenderedLine> {
+    let mut lines = vec![RenderedLine::simple(LineKind::Blank, String::new())];
     if !prompt.footer.is_empty() {
         let footer = format!("  {}", prompt.footer);
         for row in wrap(&footer, width, 0).rows {
             lines.push(RenderedLine::simple(LineKind::Footer, row));
         }
     }
-
     lines
+}
+
+fn format_desc_with_badge(opt: &SelectOption) -> String {
+    match &opt.badge {
+        Some(badge) if !badge.is_empty() => {
+            if opt.description.is_empty() {
+                format!("({badge})")
+            } else {
+                format!("{} ({badge})", opt.description)
+            }
+        }
+        _ => opt.description.clone(),
+    }
+}
+
+fn option_lines(opt: &SelectOption, is_selected: bool, layout: &OptionLayout) -> Vec<RenderedLine> {
+    let prefix = if is_selected { "  ▸ " } else { "    " };
+    if opt.description.is_empty() && opt.badge.is_none() {
+        return label_only_lines(opt, prefix, is_selected, layout.width);
+    }
+    let desc_with_badge = format_desc_with_badge(opt);
+    let badge_suffix = opt.badge.as_ref().filter(|b| !b.is_empty());
+    if layout.can_inline_desc && opt.label.width() <= layout.max_label {
+        inline_option_lines(
+            opt,
+            prefix,
+            is_selected,
+            &desc_with_badge,
+            badge_suffix,
+            layout,
+        )
+    } else {
+        stacked_option_lines(
+            opt,
+            prefix,
+            is_selected,
+            &desc_with_badge,
+            badge_suffix,
+            layout.width,
+        )
+    }
+}
+
+fn label_only_lines(
+    opt: &SelectOption,
+    prefix: &str,
+    is_selected: bool,
+    width: usize,
+) -> Vec<RenderedLine> {
+    let text = format!("{prefix}{}", opt.label);
+    let mut lines = Vec::new();
+    for (i, row) in wrap(&text, width, 0).rows.into_iter().enumerate() {
+        if i == 0 {
+            lines.push(RenderedLine {
+                kind: if is_selected {
+                    LineKind::SelectedOption
+                } else {
+                    LineKind::Option
+                },
+                plain: row.clone(),
+                label_part: Some(row),
+                desc_part: None,
+                badge_part: None,
+            });
+        } else {
+            lines.push(RenderedLine::simple(
+                if is_selected {
+                    LineKind::SelectedContinuation
+                } else {
+                    LineKind::Continuation
+                },
+                row,
+            ));
+        }
+    }
+    lines
+}
+
+fn inline_option_lines(
+    opt: &SelectOption,
+    prefix: &str,
+    is_selected: bool,
+    desc_with_badge: &str,
+    badge_suffix: Option<&String>,
+    layout: &OptionLayout,
+) -> Vec<RenderedLine> {
+    let pad = layout.max_label.saturating_sub(opt.label.width()) + 2;
+    let label_part = format!("{prefix}{}{}", opt.label, " ".repeat(pad));
+    let desc_width = layout.width.saturating_sub(layout.inline_desc_col).max(1);
+    let wrapped_desc = wrap(desc_with_badge, desc_width, 0).rows;
+    let mut lines = Vec::with_capacity(wrapped_desc.len());
+
+    for (i, row) in wrapped_desc.iter().enumerate() {
+        let is_last = i + 1 == wrapped_desc.len();
+        let (desc_part, badge_part) = split_trailing_badge(row, badge_suffix, is_last);
+        if i == 0 {
+            lines.push(RenderedLine {
+                kind: if is_selected {
+                    LineKind::SelectedOption
+                } else {
+                    LineKind::Option
+                },
+                plain: format!("{label_part}{row}"),
+                label_part: Some(label_part.clone()),
+                desc_part: Some(desc_part),
+                badge_part,
+            });
+        } else {
+            let indent = " ".repeat(layout.inline_desc_col);
+            lines.push(RenderedLine {
+                kind: if is_selected {
+                    LineKind::SelectedContinuation
+                } else {
+                    LineKind::Continuation
+                },
+                plain: format!("{indent}{row}"),
+                label_part: Some(indent),
+                desc_part: Some(desc_part),
+                badge_part,
+            });
+        }
+    }
+    lines
+}
+
+fn stacked_option_lines(
+    opt: &SelectOption,
+    prefix: &str,
+    is_selected: bool,
+    desc_with_badge: &str,
+    badge_suffix: Option<&String>,
+    width: usize,
+) -> Vec<RenderedLine> {
+    let mut lines = Vec::new();
+    let label_line = format!("{prefix}{}", opt.label);
+    for row in wrap(&label_line, width, 0).rows {
+        lines.push(RenderedLine {
+            kind: if is_selected {
+                LineKind::SelectedOption
+            } else {
+                LineKind::Option
+            },
+            plain: row.clone(),
+            label_part: Some(row),
+            desc_part: None,
+            badge_part: None,
+        });
+    }
+    let indent = if width > 10 { "      " } else { "  " };
+    let desc_width = width.saturating_sub(indent.len()).max(1);
+    let wrapped_desc = wrap(desc_with_badge, desc_width, 0).rows;
+    for (i, row) in wrapped_desc.iter().enumerate() {
+        let is_last = i + 1 == wrapped_desc.len();
+        let (desc_part, badge_part) = split_trailing_badge(row, badge_suffix, is_last);
+        lines.push(RenderedLine {
+            kind: if is_selected {
+                LineKind::SelectedContinuation
+            } else {
+                LineKind::Continuation
+            },
+            plain: format!("{indent}{row}"),
+            label_part: Some(indent.to_string()),
+            desc_part: Some(desc_part),
+            badge_part,
+        });
+    }
+    lines
+}
+
+/// Build the exact visual lines for `prompt` fitting inside `(width, height)`, or `None` when the
+/// terminal is too small to display the highlighted entry alongside the heading and footer.
+pub(crate) fn layout_for_viewport(
+    prompt: &SelectPrompt<'_>,
+    state: &mut InlineSelectState,
+    width: usize,
+    height: usize,
+) -> Option<Vec<RenderedLine>> {
+    if width < MIN_WIDTH || height == 0 || prompt.options.is_empty() {
+        return None;
+    }
+    let header = header_lines(prompt, width);
+    let footer = footer_lines(prompt, width);
+    let chrome_rows = header.len() + footer.len();
+    if chrome_rows >= height {
+        return None;
+    }
+    let available_rows = height - chrome_rows;
+    let layout = OptionLayout::for_prompt(prompt, width);
+
+    let per_option: Vec<Vec<RenderedLine>> = prompt
+        .options
+        .iter()
+        .enumerate()
+        .map(|(idx, opt)| option_lines(opt, idx == state.selected(), &layout))
+        .collect();
+    let heights: Vec<usize> = per_option.iter().map(Vec::len).collect();
+    let range = state.fit_window(&heights, available_rows)?;
+
+    let mut lines = header;
+    if range.start > 0 {
+        let hint = format!("    ↑ {} more", range.start);
+        for row in wrap(&hint, width, 0).rows {
+            lines.push(RenderedLine::simple(LineKind::ScrollHint, row));
+        }
+    }
+    for idx in range.clone() {
+        if let Some(opt_lines) = per_option.get(idx) {
+            lines.extend(opt_lines.iter().cloned());
+        }
+    }
+    let remaining = prompt.options.len().saturating_sub(range.end);
+    if remaining > 0 {
+        let hint = format!("    ↓ {remaining} more");
+        for row in wrap(&hint, width, 0).rows {
+            lines.push(RenderedLine::simple(LineKind::ScrollHint, row));
+        }
+    }
+    lines.extend(footer);
+
+    if lines.len() > height {
+        return None;
+    }
+    Some(lines)
 }
 
 /// If `is_last` and `row` ends with ` (<badge>)` or `(<badge>)`, split it out so the badge can be
@@ -541,12 +688,22 @@ fn clear_drawn(out: &mut impl Write, drawn_lines: u16) -> io::Result<()> {
 
 /// Run an inline interactive selector on stderr and return what the person chose.
 ///
-/// Returns [`SelectOutcome::Unavailable`] when `prompt.options` is empty, `TERM=dumb`, or raw mode
-/// cannot be entered, so callers can fall back to line-based prompting.
+/// Returns [`SelectOutcome::Unavailable`] when `prompt.options` is empty, `TERM=dumb`, raw mode
+/// cannot be entered, or the terminal is too small to display the highlighted entry, so callers
+/// can fall back to line-based prompting.
 pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
-    if prompt.options.is_empty() || is_dumb_terminal() {
+    if prompt.options.is_empty() || !is_available() {
         return SelectOutcome::Unavailable;
     }
+
+    let (mut cols, mut rows) = effective_size(terminal_size());
+    let mut state = InlineSelectState::new(prompt.options.len(), prompt.initial);
+    // Verify the initial viewport fits before entering raw mode so tiny panes fall back cleanly.
+    let Some(mut pending_lines) =
+        layout_for_viewport(prompt, &mut state, usize::from(cols), usize::from(rows))
+    else {
+        return SelectOutcome::Unavailable;
+    };
 
     let mut stderr = io::stderr();
     let Ok(_guard) = RawModeGuard::enter(&mut stderr) else {
@@ -554,10 +711,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
     };
 
     let color = !crate::asked_for(std::env::var_os("NO_COLOR").as_deref());
-    let mut state = InlineSelectState::new(prompt.options.len(), prompt.initial);
-    let (mut cols, mut rows) = effective_size(terminal_size());
     let mut drawn_lines = 0u16;
-
     let mut needs_redraw = true;
 
     loop {
@@ -565,10 +719,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
             if drawn_lines > 0 && clear_drawn(&mut stderr, drawn_lines).is_err() {
                 return SelectOutcome::Cancelled;
             }
-            let visible = max_visible_options(rows);
-            let range = state.window(visible);
-            let lines = layout_lines(prompt, state.selected(), range, usize::from(cols));
-            match draw_lines(&mut stderr, &lines, color) {
+            match draw_lines(&mut stderr, &pending_lines, color) {
                 Ok(n) => drawn_lines = n,
                 Err(_) => return SelectOutcome::Cancelled,
             }
@@ -588,23 +739,42 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
                 kind,
                 ..
             }) if kind != KeyEventKind::Release => match state.handle_key(code, modifiers) {
-                Action::Moved => needs_redraw = true,
+                Action::Moved => {
+                    match layout_for_viewport(
+                        prompt,
+                        &mut state,
+                        usize::from(cols),
+                        usize::from(rows),
+                    ) {
+                        Some(lines) => {
+                            pending_lines = lines;
+                            needs_redraw = true;
+                        }
+                        None => {
+                            let _ = clear_drawn(&mut stderr, drawn_lines);
+                            let _ = stderr.flush();
+                            return SelectOutcome::Unavailable;
+                        }
+                    }
+                }
                 Action::Ignore => {}
                 Action::Confirm(idx) => {
                     let _ = clear_drawn(&mut stderr, drawn_lines);
-                    let label = &prompt.options[idx].label;
-                    if color {
-                        let _ = queue!(
-                            stderr,
-                            SetForegroundColor(Color::Green),
-                            SetAttribute(Attribute::Bold)
-                        );
-                        let _ = stderr.write_all(b"  \xe2\x9c\x93 ");
-                        let _ = queue!(stderr, ResetColor, SetAttribute(Attribute::Reset));
-                        let _ = stderr.write_all(label.as_bytes());
-                        let _ = stderr.write_all(b"\r\n");
-                    } else {
-                        let _ = write!(stderr, "  > {label}\r\n");
+                    if let Some(option) = prompt.options.get(idx) {
+                        let label = &option.label;
+                        if color {
+                            let _ = queue!(
+                                stderr,
+                                SetForegroundColor(Color::Green),
+                                SetAttribute(Attribute::Bold)
+                            );
+                            let _ = stderr.write_all(b"  \xe2\x9c\x93 ");
+                            let _ = queue!(stderr, ResetColor, SetAttribute(Attribute::Reset));
+                            let _ = stderr.write_all(label.as_bytes());
+                            let _ = stderr.write_all(b"\r\n");
+                        } else {
+                            let _ = write!(stderr, "  > {label}\r\n");
+                        }
                     }
                     let _ = stderr.flush();
                     return SelectOutcome::Selected(idx);
@@ -617,7 +787,18 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
             },
             TermEvent::Resize(new_cols, new_rows) => {
                 (cols, rows) = effective_size(Ok((new_cols, new_rows)));
-                needs_redraw = true;
+                match layout_for_viewport(prompt, &mut state, usize::from(cols), usize::from(rows))
+                {
+                    Some(lines) => {
+                        pending_lines = lines;
+                        needs_redraw = true;
+                    }
+                    None => {
+                        let _ = clear_drawn(&mut stderr, drawn_lines);
+                        let _ = stderr.flush();
+                        return SelectOutcome::Unavailable;
+                    }
+                }
             }
             _ => {}
         }
@@ -653,14 +834,12 @@ mod tests {
         let mut state = InlineSelectState::new(3, 0);
         assert_eq!(state.selected(), 0);
 
-        // Moving up at the top stays at 0.
         assert_eq!(
             state.handle_key(KeyCode::Up, KeyModifiers::NONE),
             Action::Ignore
         );
         assert_eq!(state.selected(), 0);
 
-        // Down and j move down; k and Ctrl-P move up.
         assert_eq!(
             state.handle_key(KeyCode::Down, KeyModifiers::NONE),
             Action::Moved
@@ -672,7 +851,6 @@ mod tests {
         );
         assert_eq!(state.selected(), 2);
 
-        // Clamps at the last item.
         assert_eq!(
             state.handle_key(KeyCode::Down, KeyModifiers::NONE),
             Action::Ignore
@@ -690,7 +868,6 @@ mod tests {
         );
         assert_eq!(state.selected(), 0);
 
-        // End / Home jump to bounds.
         assert_eq!(
             state.handle_key(KeyCode::End, KeyModifiers::NONE),
             Action::Moved
@@ -725,18 +902,23 @@ mod tests {
     }
 
     #[test]
-    fn viewport_window_scrolls_to_keep_selection_visible() {
-        let mut state = InlineSelectState::new(10, 0);
-        assert_eq!(state.window(4), 0..4);
+    fn viewport_window_budgets_physical_rows_and_keeps_selected_visible() {
+        let mut state = InlineSelectState::new(5, 0);
+        // Multi-line options (3 physical rows each) in an 8-row body budget:
+        // at most 2 options fit (6 rows + 1 bottom hint = 7 <= 8).
+        let heights = [3, 3, 3, 3, 3];
+        assert_eq!(state.fit_window(&heights, 8), Some(0..2));
 
-        for _ in 0..5 {
-            state.handle_key(KeyCode::Down, KeyModifiers::NONE);
-        }
-        assert_eq!(state.selected(), 5);
-        assert_eq!(state.window(4), 2..6);
-
-        state.handle_key(KeyCode::Home, KeyModifiers::NONE);
-        assert_eq!(state.window(4), 0..4);
+        // Moving to index 2 scrolls so index 2 stays inside the physical budget
+        // (1 top hint + 3 + 3 + 1 bottom hint = 8 <= 8).
+        state.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        state.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        let range = state.fit_window(&heights, 8).expect("fits");
+        assert!(range.contains(&2), "{range:?}");
+        let total: usize = heights[range.clone()].iter().sum::<usize>()
+            + usize::from(range.start > 0)
+            + usize::from(range.end < heights.len());
+        assert!(total <= 8, "exceeded 8 physical rows: {total}");
     }
 
     #[test]
@@ -746,10 +928,12 @@ mod tests {
             title: "Ways to sign in",
             subtitle: Some("Choose an option below:"),
             options: &options,
-            initial: 0,
+            initial: 1,
             footer: "↑↓ choose · Enter select · Esc cancel",
         };
-        let lines = layout_lines(&prompt, 1, 0..3, 60);
+        let mut state = InlineSelectState::new(options.len(), 1);
+        let lines = layout_for_viewport(&prompt, &mut state, 60, 24).expect("fits");
+        assert!(lines.len() <= 24);
         for line in &lines {
             assert!(
                 line.plain.width() <= 60,
@@ -774,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_handles_narrow_terminal_without_overflow() {
+    fn layout_handles_narrow_terminal_without_overflow_and_caps_height() {
         let options = sample_options();
         let prompt = SelectPrompt {
             title: "Welcome to bravebot",
@@ -783,7 +967,9 @@ mod tests {
             initial: 0,
             footer: "↑↓ choose · Enter select · Esc cancel",
         };
-        let lines = layout_lines(&prompt, 0, 0..3, 28);
+        let mut state = InlineSelectState::new(options.len(), 0);
+        let lines = layout_for_viewport(&prompt, &mut state, 28, 16).expect("fits");
+        assert!(lines.len() <= 16, "exceeded height 16: {}", lines.len());
         for line in &lines {
             assert!(
                 line.plain.width() <= 28,
@@ -792,21 +978,27 @@ mod tests {
                 line.plain
             );
         }
+        assert!(
+            lines.iter().any(|l| l.kind == LineKind::SelectedOption),
+            "highlighted option was scrolled off screen"
+        );
     }
 
     #[test]
-    fn layout_shows_scroll_hints_when_window_is_subset() {
+    fn layout_returns_none_when_selected_entry_cannot_fit_in_short_or_tiny_pane() {
         let options = sample_options();
         let prompt = SelectPrompt {
-            title: "Pick one",
-            subtitle: None,
+            title: "Welcome to bravebot",
+            subtitle: Some("No model service is configured yet."),
             options: &options,
-            initial: 1,
-            footer: "Enter select",
+            initial: 0,
+            footer: "↑↓ choose · Enter select · Esc cancel",
         };
-        let lines = layout_lines(&prompt, 1, 1..2, 80);
-        assert!(lines.iter().any(|l| l.plain.contains("↑ 1 more")));
-        assert!(lines.iter().any(|l| l.plain.contains("↓ 1 more")));
+        let mut state = InlineSelectState::new(options.len(), 0);
+        // Too short for header + selected option + footer.
+        assert!(layout_for_viewport(&prompt, &mut state, 40, 4).is_none());
+        // Too narrow for the selector.
+        assert!(layout_for_viewport(&prompt, &mut state, 10, 24).is_none());
     }
 
     #[test]
