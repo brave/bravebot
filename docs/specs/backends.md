@@ -2898,7 +2898,6 @@ on a machine whose `.envrc` sets one. A name a machine-level file pinned is reso
 file and from none of these three, which is BACKEND-38.
 
 `verified-by: bravebot_config::lib::the_environment_outranks_the_settings_file`
-`verified-by: bravebot_config::settings::tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout`
 `verified-by: bravebot_config::lib::a_baked_in_value_outranks_the_settings_file`
 `verified-by: bravebot_config::lib::the_settings_file_applies_when_the_environment_is_silent`
 `verified-by: bravebot_config::lib::a_blank_variable_does_not_shadow_a_built_in_value`

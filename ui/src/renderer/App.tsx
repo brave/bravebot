@@ -205,6 +205,7 @@ export function App(): React.JSX.Element {
     }).catch(() => {})
   }, [])
   const turnOffTipOfTheDay = useCallback(() => {
+    setProblem(null)
     setTipReport((current) => {
       if (!current) return current
       void turnOffTip(
