@@ -113,6 +113,7 @@ fn run_tests() -> Value {
         "protected": false,
         "stdin": null,
         "releasesPrivate": false,
+        "privateValue": false,
         "requestedScopes": [],
         "canBeRemembered": true,
         "ambient": [],
@@ -138,6 +139,7 @@ fn fetch_notes() -> Value {
         "host": "releases.example.net",
         "redirectedFrom": null,
         "maySession": true,
+        "privateValue": false,
         "ambient": [],
         "summary": "Fetch one page to summarize it",
     })
@@ -326,6 +328,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         "ambient",
         "vouches",
         "releasesPrivate",
+        "privateValue",
         "canBeRemembered",
         "protected",
         "summary",
@@ -336,6 +339,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         );
     }
     assert!(card("fetch", &without(&fetch_notes(), "ambient")).is_none());
+    assert!(card("fetch", &without(&fetch_notes(), "privateValue")).is_none());
     assert!(card("confirm", &with(&changelog(), "intent", json!("delete"))).is_none());
     assert!(
         card(

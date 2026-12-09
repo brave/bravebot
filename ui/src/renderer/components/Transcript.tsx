@@ -2786,6 +2786,15 @@ function Card({
               </Alert>
             </div>
           )}
+          {request.privateValue && (
+            <div data-deciding="all">
+              <Alert type="warning" size="small" className="card-alert warn">
+                <Icon name="shield-alert" slot="icon" />
+                This line contains a value you registered as private. You are asked every time,
+                whatever you answered before.
+              </Alert>
+            </div>
+          )}
           {request.releasesPrivate && (
             <div data-deciding="all">
               <Alert type="warning" size="small" className="card-alert warn">
@@ -2918,6 +2927,16 @@ function Card({
           )}
 
           <AmbientNotice ambient={request.ambient} deciding />
+
+          {request.privateValue && (
+            <div data-deciding="all">
+              <Alert type="warning" size="small" className="card-alert warn">
+                <Icon name="shield-alert" slot="icon" />
+                This address contains a value you registered as private. You are asked every time,
+                whatever you answered before.
+              </Alert>
+            </div>
+          )}
 
           <p className="permission-scope">
             What comes back stays confined however you answer: the model can pass it to a

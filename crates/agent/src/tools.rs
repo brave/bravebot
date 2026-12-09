@@ -1551,6 +1551,7 @@ impl Jobs {
             &root,
             None,
             None,
+            &bravebot_config::scrub::withheld(),
             &bravebot_core::cancel::Cancel::new(),
             crate::exec::LIMIT,
         )
@@ -8770,7 +8771,12 @@ fn todo_write<S: Sink, R: Reporter>(
                 .and_then(Value::as_str)
                 .map(Status::parse)
                 .unwrap_or(Status::Pending);
-            Some(Item::new(content, status))
+            let delegate = entry
+                .get("delegate")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0);
+            Some(Item::new(content, status).with_delegate(delegate))
         })
         .collect();
 
@@ -11806,6 +11812,45 @@ struct Settled {
     lent_a_kept_scope: bool,
 }
 
+/// The names of the variables a `run` step inherits: this process's environment less `withheld`,
+/// the names every step of the line is started without, which is what `exec::command_for` hands
+/// it before the line's own assignments.
+fn inherited_variable_names(withheld: &[String]) -> Vec<String> {
+    names_inherited(std::env::vars_os().map(|(name, _)| name), withheld)
+}
+
+/// [`inherited_variable_names`] over the names `names` and the withheld names `withheld`.
+///
+/// A name that is not text is left out, and is never rendered with a replacement character: no
+/// entry of the audited table names one, and a lossy rendering would make a name that is not
+/// `GREP_OPTIONS` stand for it, or make a real one look withheld (PATH-003). A withheld name is
+/// taken out as [`bravebot_core::same_variable`] compares it on this host, the comparison a stage
+/// is started without it by, so a spelling a stage is not given is not one the policy is told of.
+fn names_inherited(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+) -> Vec<String> {
+    names_inherited_folding(names, withheld, cfg!(windows))
+}
+
+/// [`names_inherited`] with whether names are compared without regard to ASCII case said, so a
+/// test can ask both answers on one host.
+fn names_inherited_folding(
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    withheld: &[String],
+    fold_case: bool,
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .filter(|name| {
+            !withheld
+                .iter()
+                .any(|gone| bravebot_core::same_variable(gone, name, fold_case))
+        })
+        .collect()
+}
+
 /// The other names each file a `run` line's audited steps read has, by the operand as the line
 /// spelled it (TRUST-2, CMDLINE-8): what [`Policy::learn_operand_names`] is given.
 ///
@@ -12281,6 +12326,7 @@ fn consult_about_a_run<S: Sink>(
     protected: bool,
 ) -> crate::confirm::Classified {
     if unconfined
+        || policy.names_a_private_value(plan)
         || profile_of(confinement, plan) != Profile::Holding
         || tools.permission_mode.get() != crate::PermissionMode::Auto
     {
@@ -12328,7 +12374,9 @@ fn consult_about_a_fetch<S: Sink>(
     url: &str,
     host: &str,
 ) -> crate::confirm::Classified {
-    if tools.permission_mode.get() != crate::PermissionMode::Auto {
+    if tools.permission_mode.get() != crate::PermissionMode::Auto
+        || policy.fetch_names_a_private_value(url)
+    {
         return crate::confirm::Classified::NotAsked;
     }
     let Some(classifying) = tools.classifying.as_ref() else {
@@ -12375,6 +12423,9 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // argument list, so the order is a matter of reading rather than of correctness.
     let varied = policy.arguments_have_varied(plan);
     policy.asked_about(plan);
+    // Whether the line carries a value the person registered as private (CRED-27). Worked out
+    // from the compiled plan the prompt draws, so the question and the flag cannot disagree.
+    let private_value = policy.names_a_private_value(plan);
     // Whether a stage is lent a credential scope the person's own record holds, worked out from
     // the confinement the prompt is drawn from and the compiled steps, as the policy was told.
     let lent_a_kept_scope = is_lent_a_kept_scope(confinement.as_ref(), plan);
@@ -12434,19 +12485,23 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
             .map(|confinement| confinement.describe(&plan.steps())),
         // Offered only for a line that asked for something to remember, in a session with a
         // state directory, a session to key the answer to and a mode that may add to that
-        // directory. The path is what the prompt shows, for the reason `record` is.
+        // directory. The path is what the prompt shows, for the reason `record` is. Not for a
+        // line naming a registered private value: a grant copies the first argument of a stage
+        // as its operation, and that text may be the registered value.
         reach_record: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to())
+            .filter(|_| !requested.is_empty() && crate::reach::may_be_added_to() && !private_value)
             .map(|(home, _)| crate::reach::Store::new(home).path().to_path_buf()),
         unconfined,
         // Offered where the answer can be written down, for the reason `reach_record` is: a
-        // choice the next session forgets is a question asked again on every push.
+        // choice the next session forgets is a question asked again on every push. Not for a
+        // line naming a registered private value: the choice writes the destination's host and
+        // owner to the reach store, and that text may be the registered value.
         key_choice: tools
             .home
             .zip(tools.remembering)
-            .filter(|_| crate::reach::may_be_added_to())
+            .filter(|_| crate::reach::may_be_added_to() && !private_value)
             .zip(confinement.as_ref())
             .and_then(|((home, _), confinement)| {
                 confinement.key_choice(&plan.steps(), crate::reach::Store::new(home).path())
@@ -12455,6 +12510,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
         classified,
         protected,
         destinations,
+        private_value,
     };
     // Read before the question is put, for the reason a write's is.
     let mode = tools.permission_mode.get();
@@ -12489,6 +12545,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     // omission: an entry names the directory it was given in, so a line outside the workspace
     // root is one an entry can hold as written, and it grants there and nowhere else.
     if answer.remember
+        && !private_value
         && let Some(vouch) = plan.vouch(request.asked())
     {
         policy.remember_vouch(vouch);
@@ -12501,6 +12558,7 @@ fn ask_about_the_run<S: Sink, C: Confirmer>(
     if let (Some(lasting), Some(home), Some(session)) =
         (answer.remember_reach, tools.home, tools.remembering)
         && !requested.is_empty()
+        && !private_value
     {
         let scopes = request.requested_credential_scopes();
         crate::reach::keep_requested(
@@ -12633,40 +12691,39 @@ fn failed_line_text(
             format!("error: `{said}` stopped at a program that was not started: {error}.")
         }
     };
+    // A program that could not be confined is worded and counted the same way whether it is the
+    // whole of the line or found inside a `$(...)` it read, since either way the sandbox is what
+    // refused it and the one request for no sandbox is earned the same way (SANDBOX-29).
+    if let Some((before, network_closed)) = not_confined_within(error) {
+        let ran = ran(before);
+        let head = head(before);
+        let until = match unconfined_offered {
+            true => "until the person makes one of the changes that follow.",
+            false => "until the session's settings or the platform change.",
+        };
+        let routes = match unconfined_offered {
+            true => {
+                " The person can let it start: run the same line with 'unconfined': true and \
+                 say in 'why' that the sandbox could not confine it, and the person is asked \
+                 to approve that one line, every time, to run with no sandbox; or the person \
+                 can choose the sandbox mode off with /sandbox off or --sandbox off, where the \
+                 administrator allows it."
+            }
+            false => "",
+        };
+        let open = match (unconfined_offered, network_closed) {
+            (true, true) => {
+                " Either way the line runs with the network open, since only the sandbox \
+                 holds it closed."
+            }
+            _ => "",
+        };
+        return format!(
+            "{head} {ran} Running the same line again is refused the same way \
+             {until}{routes}{open}"
+        );
+    }
     match error {
-        crate::exec::ExecError::NotConfined {
-            before,
-            network_closed,
-            ..
-        } => {
-            let ran = ran(before);
-            let head = head(before);
-            let until = match unconfined_offered {
-                true => "until the person makes one of the changes that follow.",
-                false => "until the session's settings or the platform change.",
-            };
-            let routes = match unconfined_offered {
-                true => {
-                    " The person can let it start: run the same line with 'unconfined': true and \
-                     say in 'why' that the sandbox could not confine it, and the person is asked \
-                     to approve that one line, every time, to run with no sandbox; or the person \
-                     can choose the sandbox mode off with /sandbox off or --sandbox off, where the \
-                     administrator allows it."
-                }
-                false => "",
-            };
-            let open = match (unconfined_offered, network_closed) {
-                (true, true) => {
-                    " Either way the line runs with the network open, since only the sandbox \
-                     holds it closed."
-                }
-                _ => "",
-            };
-            format!(
-                "{head} {ran} Running the same line again is refused the same way \
-                 {until}{routes}{open}"
-            )
-        }
         crate::exec::ExecError::NotStarted { before, .. } => {
             format!("{} {}", head(before), ran(before))
         }
@@ -12681,10 +12738,35 @@ fn failed_line_text(
              exists with the 'directory' argument. A command earlier in the line may already \
              have run"
         ),
+
         _ => format!(
             "error: `{said}` may have run in part: {error}; check what it did before running it \
              again"
         ),
+    }
+}
+
+/// The `before` and `network_closed` of a [`crate::exec::ExecError::NotConfined`], read through
+/// any [`crate::exec::SubstitutionFailure::Inside`] wrapping it. A program that could not be
+/// confined is refused the same way whether it is the whole of the line or one a `$(...)` it
+/// read ran, so this is the one place that decides whether an error is that refusal, and
+/// [`failed_line_text`] and [`noted_failure_text`] both ask it instead of matching `NotConfined`
+/// on their own (SANDBOX-29).
+fn not_confined_within(
+    error: &crate::exec::ExecError,
+) -> Option<(&crate::exec::StartedBefore, bool)> {
+    use crate::exec::{ExecError, SubstitutionFailure};
+    match error {
+        ExecError::NotConfined {
+            before,
+            network_closed,
+            ..
+        } => Some((before, *network_closed)),
+        ExecError::Substitution {
+            failure: SubstitutionFailure::Inside(inner),
+            ..
+        } => not_confined_within(inner),
+        _ => None,
     }
 }
 
@@ -12698,7 +12780,7 @@ fn noted_failure_text<S: Sink>(
     said: &str,
     error: &crate::exec::ExecError,
 ) -> String {
-    if matches!(error, crate::exec::ExecError::NotConfined { .. }) {
+    if not_confined_within(error).is_some() {
         tools.confined_failures.note();
     }
     failed_line_text(said, error, unconfined_is_offered(policy, tools))
@@ -12956,6 +13038,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),
     };
+
+    // The names of the variables a step is started with, after what is withheld from every step,
+    // said before any road that proves a step reads them: an audited program that inherits one its
+    // entry names is not proven (CMDLINE-8). Names only; no value reaches the policy. What is
+    // withheld is read once, here, and the same list starts every step of the line below, so a
+    // settings file changed while the line is judged or run cannot start a step with a name the
+    // policy judged it without.
+    let withheld = bravebot_config::scrub::withheld();
+    policy.set_inherited_variables(inherited_variable_names(&withheld));
 
     // Asked of the plan with its patterns left as the line wrote them: the names a pattern took out
     // of a directory nobody may have vouched for do not decide it (CMDLINE-4). A plan that cannot
@@ -13227,6 +13318,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             &plan.directory,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
             tools.cancel,
             limit,
         ) {
@@ -13246,14 +13338,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 .having_run_a_program()
             }
             // A program refused for want of confinement is told as a foreground one is and earns
-            // the same request (SANDBOX-17, SANDBOX-29). Read off the error's kind, which the
-            // driver chose.
+            // the same request (SANDBOX-17, SANDBOX-29), whether it is the whole of the line or
+            // one a `$(...)` it read ran.
             Err(error) => {
-                let text = match &error {
-                    crate::exec::ExecError::NotConfined { .. } => {
-                        noted_failure_text(policy, tools, &said, &error)
-                    }
-                    _ => format!("error: `{said}` did not start: {error}"),
+                let text = match not_confined_within(&error) {
+                    Some(_) => noted_failure_text(policy, tools, &said, &error),
+                    None => format!("error: `{said}` did not start: {error}"),
                 };
                 failed_line_result(text, &error).having_started_a_program()
             }
@@ -13315,6 +13405,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             limit,
             tools.workspace.own_scratch(),
             confinement.as_ref(),
+            &withheld,
         ) {
             Ok(crate::exec::Waited::Moved(moved)) => {
                 // Everything the background branch above does once its line has started, at the
@@ -13356,6 +13447,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             tools.workspace.own_scratch(),
             supplied.as_ref().map(|(bytes, _)| bytes.as_str()),
             confinement.as_ref(),
+            &withheld,
             &mut |path| {
                 let mut asking = asked.borrow_mut();
                 let policy = &mut **asking;
@@ -13997,19 +14089,23 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     if !policy.fetch_needs_approval_keeping(url, &kept) {
         return None;
     }
+    let private_value = policy.fetch_names_a_private_value(url);
     let request = crate::confirm::FetchRequest {
         url: url.to_string(),
         host: host.to_string(),
         redirected_from: None,
         classified,
-        may_keep_host: keeping.is_some(),
+        may_keep_host: keeping.is_some() && !private_value,
+        private_value,
     };
     let crate::confirm::FetchDecision {
         decision: answer,
         keep_host,
     } = confirmer.confirm_fetch_for_the_session(&request);
     // A keep is taken only where the question offered it, whatever a front end sent back.
-    if let Some(workspace) = keeping.filter(|_| keep_host && answer == Decision::Approve) {
+    if let Some(workspace) =
+        keeping.filter(|_| keep_host && answer == Decision::Approve && !private_value)
+    {
         workspace.keep_fetch_host(host);
         policy.record_fetch_host_kept(host);
     }
@@ -14061,6 +14157,13 @@ fn fetch_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to fetch from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, since nobody can usefully approve a request the egress will not
+    // send. The egress checks the scheme again when the request goes out.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be fetched"
+        ));
+    }
 
     if let Some(refusal) = fetch_rules_refusal(policy, &url) {
         return refusal;
@@ -14173,6 +14276,7 @@ fn redirect_approved<S: Sink, C: Confirmer>(
         redirected_from: Some(approved.to_string()),
         classified: crate::confirm::Classified::NotAsked,
         may_keep_host: false,
+        private_value: policy.fetch_names_a_private_value(url),
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
         policy.refuse_unapproved_fetch(tool);
@@ -14317,6 +14421,12 @@ fn download_url<S: Sink, C: Confirmer>(
             "error: '{url}' names no host to download from; give an absolute http or https URL"
         ));
     };
+    // Before any rule or prompt, as in `fetch_url`; the egress checks the scheme again.
+    if !bravebot_core::url::is_http(&url) {
+        return Produced::problem(format!(
+            "error: '{url}' is not an http or https URL; only those can be downloaded"
+        ));
+    }
 
     // Before anybody is asked, for the reason it is in `fetch_url`: a rule is a statement that
     // something does not happen.
@@ -16507,7 +16617,16 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
             Ok(landed) => landed,
             Err(e) => return file_tool_problem(policy, "lsp", "path", &e, &named),
         };
-        (named, Some(landed))
+        // The server is given the landing as text, and the lossy rendering of a name that is not
+        // UTF-8 is the name of a different file (PATH-003), so such a landing is refused here
+        // and no server is asked about its lookalike.
+        let Some(text) = landed.to_str().map(str::to_owned) else {
+            return Produced::problem(format!(
+                "refused: {named} leads to a file whose name is not text, so a language server \
+                 cannot be asked about it."
+            ));
+        };
+        (named, Some((landed, text)))
     } else {
         (String::new(), None)
     };
@@ -16530,11 +16649,9 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
     // The server is given the path it can open, which is the one the workspace resolved. What the
     // planner is shown is rendered back against the root by the lsp module.
     let root = servers.root().to_path_buf();
-    let file = landed.unwrap_or_else(|| root.join(&relative));
-    let absolute = if relative.is_empty() {
-        String::new()
-    } else {
-        file.to_string_lossy().into_owned()
+    let (file, absolute) = match landed {
+        Some(landed) => landed,
+        None => (root.join(&relative), String::new()),
     };
 
     // A file that is not there has nothing to check, and the person should not be asked to start a
@@ -16561,7 +16678,20 @@ fn lsp<S: Sink, C: Confirmer + ?Sized>(
         Ok(answer) => answer,
         // LSP-6: every one of these says which failure it was, and none of them reads as a
         // statement about the code. A planner told "no references" deletes a function.
-        Err(error) => return Produced::problem(format!("refused: {error}")),
+        // The sentence is the driver's own words, so it names the path as the planner typed it.
+        // The server was given the landing of a link, which is a name whoever made the link chose
+        // (LABEL-3, LABEL-8). The only error that carries a file's path is `NoServerFor`, and it
+        // is built again from `relative`. No other variant holds one, so no error text is searched.
+        Err(error) => {
+            let said = match error {
+                bravebot_lsp::LspError::NoServerFor { .. } => bravebot_lsp::LspError::NoServerFor {
+                    path: relative.clone(),
+                }
+                .to_string(),
+                other => other.to_string(),
+            };
+            return Produced::problem(format!("refused: {said}"));
+        }
     };
 
     let answer = crate::lsp::without_denied(answer, &root, tools.workspace, policy);
@@ -17602,6 +17732,8 @@ mod tests {
     /// PANEL-16: the issues and pull requests the planner's own arguments name, read after the gate
     /// that reads them and only in a context that has met nothing untrusted.
     mod references;
+
+    mod private_values;
 
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;

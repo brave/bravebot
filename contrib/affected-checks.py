@@ -47,6 +47,7 @@ DECIDES_UNDER = (".github/workflows/",)
 READ_BY_THE_SEAM_GUARD = frozenset({
     "contrib/envrc.example",
     ".githooks/pre-commit",
+    ".githooks/pre-push-checks",
     "contrib/Dockerfile.cross",
     "agents/pr_worktree.py",
     "agents/pr_worktree_selftest.py",

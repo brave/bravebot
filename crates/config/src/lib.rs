@@ -47,6 +47,7 @@ pub mod mcp;
 mod named_reach;
 mod obfuscate;
 pub mod plugin;
+pub mod private_values;
 mod replace;
 mod run_network;
 pub mod sandbox;
@@ -59,6 +60,7 @@ mod testutil;
 pub mod time;
 pub mod usage_ping;
 pub mod web_search_key;
+pub mod withheld;
 
 pub use managed::{Managed, ModelRefusal, Models, Refusal, Rule, Server, managed_file};
 #[cfg(all(feature = "test-hosts", debug_assertions))]

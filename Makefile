@@ -86,7 +86,7 @@ help:
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"
 	@echo "  make locales               What each translation has, and what it is missing"
 	@echo "  make check-linux           The same checks on Linux, current stable toolchain"
-	@echo "  make review-ready          Open PRs that are mergeable, not draft, with passing checks, approved by the reviewer, longest waiting first; waits up to WAIT seconds for ones GitHub reports UNKNOWN [REPO=owner/name REVIEWER=login LIMIT=n WAIT=$(REVIEW_WAIT)] [ELIGIBLE_FILE=path] [ENQUEUE=1 to add the ones with two approvals and no unresolved thread to the merge queue]"
+	@echo "  make review-ready          Open PRs that are mergeable, not draft, with passing checks, approved by every reviewer, longest waiting first; waits up to WAIT seconds for ones GitHub reports UNKNOWN [REPO=owner/name REVIEWER=\"login ...\" LIMIT=n WAIT=$(REVIEW_WAIT)] [ELIGIBLE_FILE=path] [ENQUEUE=1 to add the ones with two approvals and no unresolved thread to the merge queue]"
 	@echo "  make implement-issues ISSUES=\"<issues or search>\"  Open the implement-issues skill in the terminal client, after refusing an issue assigned to someone else or developed only on another platform, assigning you, and labelling bot/in-progress for the session and telling the session when it did [NOTES=\"<instructions for the run>\"] [FORCE=1 to work issues assigned to someone else or labelled develop-on for another platform too] [BYPASS=1 to skip permission prompts and the sandbox] [BRAVEBOT=path]"
 	@echo "  make clean-worktrees       Remove every linked git worktree but the one this runs in, including ones with uncommitted changes; exits 1 if any is kept"
 	@echo "  make fmt                   Apply formatting"
@@ -317,7 +317,7 @@ check-maintenance: check-maintenance-selftest
 
 # The measurement half of the profile skill. It runs the real programs in a scratch home directory:
 # the tests, a cold start of each built binary, a cold release build with cargo's timings, the size
-# of each release binary, the scripts the commit hook and CI run, and a perf sample of the slow tests
+# of each release binary, the scripts CI runs, and a perf sample of the slow tests
 # and starts, which ranks the functions in them. It builds the workspace in release mode, so it takes as long as that does, and nothing runs it in CI. A candidate is a
 # measurement over a stated threshold or well over docs/profile-reviewed, which holds the value of
 # an earlier run; it prints them and exits zero. A lane whose tool is missing says so and has no
@@ -715,26 +715,27 @@ docs-updated-to-sha:
 	@python3 agents/skills/update-docs/docs-ref.py show
 
 # The pull requests a reviewer can pick up now: mergeable, not a draft, with every check passed
-# or skipped, whose latest review by REVIEWER is an approval, with no latest review by anyone that
-# requests changes, and that is not in the merge queue. REPO names another repository, REVIEWER
-# another account and LIMIT raises how many are read. GitHub reports mergeable as UNKNOWN for every
+# or skipped, whose latest review by each of REVIEWERS is an approval, with no latest review by
+# anyone that requests changes, and that is not in the merge queue. REPO names another repository,
+# REVIEWER other accounts (a space-separated list, each of which has to approve) and LIMIT raises how
+# many are read. GitHub reports mergeable as UNKNOWN for every
 # open pull request after main moves, until each has been read, so contrib/review-ready.py reads the
 # list again every few seconds while an approved, passing, non-draft pull request is UNKNOWN, for
 # WAIT seconds in total, and
 # names on stderr any still UNKNOWN at the end. The ready pull requests are printed after the last
 # read, the one that has waited longest first and the most recent last. A pull request waits from the
-# reviewer's latest approval, or from when it was opened if that has no time.
+# reviewers' last approval, or from when it was opened if that has no time.
 #
 # ELIGIBLE_FILE=path also writes the listed pull requests that have at least two approvals and no
 # unresolved review thread to that file. ENQUEUE=1 prints no list and adds each such pull request to the
 # merge queue, pinned to the head commit that was read.
 REVIEW_REPO = brave/bravebot
-REVIEW_REVIEWER = netzenbot-reviewer
+REVIEW_REVIEWERS = netzenbot-reviewer netzenbot-reviewer-2
 REVIEW_LIMIT = 500
 REVIEW_WAIT = 30
 .PHONY: review-ready
 review-ready:
-	@python3 contrib/review-ready.py --repo '$(or $(REPO),$(REVIEW_REPO))' --reviewer '$(or $(REVIEWER),$(REVIEW_REVIEWER))' \
+	@python3 contrib/review-ready.py --repo '$(or $(REPO),$(REVIEW_REPO))' $(foreach reviewer,$(or $(REVIEWER),$(REVIEW_REVIEWERS)),--reviewer '$(reviewer)') \
 	  --limit '$(or $(LIMIT),$(REVIEW_LIMIT))' --wait '$(or $(WAIT),$(REVIEW_WAIT))' \
 	  $(if $(ELIGIBLE_FILE),--eligible-file '$(ELIGIBLE_FILE)') $(if $(ENQUEUE),--enqueue)
 
@@ -1091,6 +1092,20 @@ app-bundle:
 # list too; the Linux packages then have a third spelling each, which
 # ui/scripts/linux-package.mjs holds.
 APP_ARCHES = arm64:arm64 amd64:x64
+
+# `make app-tars APP_DOWNLOADS=<dir>` builds the Mac app without network, from what
+# contrib/download-mac-app-dependencies.sh downloaded into <dir>. That script also writes
+# <dir>/env.mk, which tells corepack, pnpm and Electron's downloader where in <dir> it put their
+# files. The variables below keep the tools offline, so that anything missing is an error rather
+# than a download.
+ifdef APP_DOWNLOADS
+# make cannot handle spaces in these paths, and working around that would be hard.
+$(if $(word 2,$(APP_DOWNLOADS)),$(error APP_DOWNLOADS must not contain spaces))
+include $(APP_DOWNLOADS)/env.mk
+app-bundles: export COREPACK_ENABLE_NETWORK = 0
+app-bundles: export pnpm_config_offline = true
+app-bundles: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
+endif
 
 .PHONY: app-release
 app-release: app-bundles

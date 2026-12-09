@@ -513,7 +513,7 @@ fn slash_p_and_tab_still_give_the_panel() {
     for key_code in [KeyCode::Char('/'), KeyCode::Char('p'), KeyCode::Tab] {
         handle_key(&mut session, key(key_code));
     }
-    assert_eq!(session.input(), PANEL_COMMAND);
+    assert_eq!(session.input(), format!("{PANEL_COMMAND} "));
     assert!(
         completions("/p")
             .iter()
@@ -991,5 +991,414 @@ fn a_prompt_reported_as_hit_and_miss_counts_draws_an_eighty_percent_hit_rate() {
     assert_eq!(
         crate::render::cache_hit_rate(&session),
         Some(hit_rate(80, 0))
+    );
+}
+
+/// PANEL-6. `/panel width <cols>` sets the panel width clamped to the panel's bounds,
+/// `/panel width reset` restores the default width, invalid arguments leave a usage note and
+/// change nothing, and the command runs both at rest and while a turn is running.
+#[test]
+fn the_panel_width_command_resizes_clamps_resets_and_works_mid_turn() {
+    let mut session = Session::new("none");
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+
+    assert_eq!(
+        dispatch_command(&mut session, commanded("/panel width 44")),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), 44);
+
+    dispatch_command(&mut session, commanded("/panel width 10"));
+    assert_eq!(session.panel_columns(120), crate::panel::NARROWEST_PANEL);
+
+    dispatch_command(&mut session, commanded("/panel width 90"));
+    assert_eq!(session.panel_columns(120), crate::panel::clamped(90, 120));
+
+    dispatch_command(&mut session, commanded("/panel width reset"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+
+    let before = session.transcript.len();
+    dispatch_command(&mut session, commanded("/panel width nope"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+    assert_eq!(session.transcript.len(), before + 1);
+    assert!(
+        last_note(&session).contains(t!(panel_command_takes)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    let before = session.transcript.len();
+    dispatch_command(&mut session, commanded("/panel unknown"));
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+    assert_eq!(session.transcript.len(), before + 1);
+
+    // Unmeasured terminal (columns == 0) enforces the minimum panel width without upper-clamping.
+    let mut unmeasured = Session::new("none");
+    dispatch_command(&mut unmeasured, commanded("/panel width 10"));
+    assert_eq!(unmeasured.panel_columns(120), crate::panel::NARROWEST_PANEL);
+    dispatch_command(&mut unmeasured, commanded("/panel width 42"));
+    assert_eq!(unmeasured.panel_columns(120), 42);
+
+    // Measured narrow terminal (columns < panel::NARROWEST) clamps to that width's PANEL-6 bound.
+    let mut narrow = Session::new("none");
+    narrow.note_layout(crate::state::Laid {
+        columns: 90,
+        ..crate::state::Laid::default()
+    });
+    dispatch_command(&mut narrow, commanded("/panel width 80"));
+    assert_eq!(narrow.panel_columns(140), 26);
+
+    // Mid-turn: runs immediately without queueing behind the active turn.
+    type_line(&mut session, "start a turn");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert!(session.a_turn_is_running());
+    assert_eq!(
+        type_while_working(&mut session, "/panel width 48"),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), 48);
+    assert_eq!(
+        type_while_working(&mut session, "/panel width reset"),
+        Action::Redraw
+    );
+    assert_eq!(session.panel_columns(120), crate::panel::WIDTH);
+}
+
+/// PANEL-6. `/panel width <cols>` and `/panel width reset` persist the clamped width for future
+/// sessions, including when run on a measured narrow terminal.
+#[test]
+fn the_panel_width_command_persists_clamped_and_reset_widths() {
+    use bravebot_session::store;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+
+    let mut session = Session::new("none").with_stored_history();
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+
+    dispatch_command(&mut session, commanded("/panel width 90"));
+    assert_eq!(store::load_panel_width(), Some(56));
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), 56);
+
+    session.note_layout(crate::state::Laid {
+        columns: 90,
+        ..crate::state::Laid::default()
+    });
+    dispatch_command(&mut session, commanded("/panel width 80"));
+    assert_eq!(store::load_panel_width(), Some(26));
+    assert_eq!(session.panel_columns(140), 26);
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), 26);
+
+    dispatch_command(&mut session, commanded("/panel width reset"));
+    assert_eq!(store::load_panel_width(), Some(crate::panel::WIDTH));
+    let mut reopened = Session::new("none").with_stored_history();
+    reopened.adopt_panel();
+    assert_eq!(reopened.panel_columns(140), crate::panel::WIDTH);
+}
+
+/// MOUSE-32. `/panel task <n>` toggles the full words of finished task `n` (1-based) in the
+/// current plan, both at rest and while a turn runs, opens a closed panel when the terminal has
+/// room, and refuses missing plans, out-of-range numbers, and unfinished tasks with a localized
+/// note while leaving already-open task details untouched.
+#[test]
+fn the_panel_task_command_toggles_a_finished_task_and_refuses_others_at_rest_and_mid_turn() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    const FIRST_TASK: &str =
+        "First finished task with a long description that wraps past the panel width";
+    const SECOND_TASK: &str =
+        "Second finished task whose complete tail words appear only when expanded in the panel";
+
+    let note_count = |session: &Session| {
+        session
+            .transcript
+            .iter()
+            .filter(|entry| entry.speaker == crate::state::Speaker::System)
+            .count()
+    };
+
+    let mut session = Session::new("none");
+    let before = note_count(&session);
+    assert_eq!(
+        dispatch_command(&mut session, commanded("/panel task 1")),
+        Action::Redraw
+    );
+    assert!(session.plan_detail().is_empty());
+    assert_eq!(note_count(&session), before + 1);
+    assert!(
+        last_note(&session).contains(t!(panel_task_no_plan)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(FIRST_TASK, Status::Done),
+        Item::new(SECOND_TASK, Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+
+    dispatch_command(&mut session, commanded("/panel task 2"));
+    assert!(!session.plan_detail_open(0));
+    assert!(session.plan_detail_open(1));
+    let rendered: String = crate::panel::lines(&session, crate::panel::WIDTH, 30)
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("expanded in the panel"),
+        "task 2 was not expanded in the panel:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("past the panel width"),
+        "task 1 was expanded unexpectedly:\n{rendered}"
+    );
+
+    for (bad, expected_fragment) in [
+        ("/panel task 0", "out of range".to_string()),
+        ("/panel task 4", "out of range".to_string()),
+        ("/panel task nope", t!(panel_command_takes).to_string()),
+        ("/panel task 3", t!(panel_task_not_done, number = 3)),
+    ] {
+        let notes_before = note_count(&session);
+        dispatch_command(&mut session, commanded(bad));
+        assert!(
+            session.plan_detail_open(1),
+            "{bad} closed an already-open task"
+        );
+        assert!(!session.plan_detail_open(0), "{bad} opened task 1");
+        assert_eq!(
+            note_count(&session),
+            notes_before + 1,
+            "{bad} did not append a new note"
+        );
+        assert!(
+            last_note(&session).contains(&expected_fragment),
+            "{bad} note: {:?}",
+            last_note(&session)
+        );
+    }
+
+    dispatch_command(&mut session, commanded("/panel task 2"));
+    assert!(!session.plan_detail_open(1));
+
+    // Mid-turn: toggles immediately while a turn is running and has reported a plan.
+    type_line(&mut session, "keep working");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert!(session.a_turn_is_running());
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(FIRST_TASK, Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    assert_eq!(
+        type_while_working(&mut session, "/panel task 1"),
+        Action::Redraw
+    );
+    assert!(session.plan_detail_open(0));
+    assert_eq!(
+        type_while_working(&mut session, "/panel task 1"),
+        Action::Redraw
+    );
+    assert!(!session.plan_detail_open(0));
+}
+
+/// MOUSE-32. Opening a finished task with `/panel task <n>` while the panel is closed reveals
+/// the panel when the terminal is wide enough, so the expanded words are visible in one step.
+#[test]
+fn the_panel_task_command_opens_a_closed_panel_when_there_is_room() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut wide = Session::new("none");
+    wide.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+    wide.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    assert!(!wide.panel_open());
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(wide.panel_open(), "/panel task 1 did not open the panel");
+    assert!(wide.plan_detail_open(0));
+
+    // Already open: the command leaves the panel open and does not toggle it shut.
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(!wide.plan_detail_open(0));
+    assert!(wide.panel_open(), "closing the words closed the panel");
+    dispatch_command(&mut wide, commanded("/panel task 1"));
+    assert!(wide.plan_detail_open(0));
+    assert!(wide.panel_open(), "/panel task closed an open panel");
+}
+
+/// MOUSE-32. A terminal narrower than the panel needs is left without it, and the words are
+/// still opened for the transcript.
+#[test]
+fn the_panel_task_command_leaves_the_panel_closed_on_a_narrow_terminal() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut narrow = Session::new("none");
+    narrow.note_layout(crate::state::Laid {
+        columns: crate::panel::NARROWEST - 1,
+        ..crate::state::Laid::default()
+    });
+    narrow.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    dispatch_command(&mut narrow, commanded("/panel task 1"));
+    assert!(narrow.plan_detail_open(0));
+    assert!(
+        !narrow.panel_open(),
+        "/panel task opened the panel on a terminal too narrow for it"
+    );
+    // The gate is the command's own: a valid command on a narrow terminal leaves no note about the
+    // panel being too narrow, which `toggle_panel` would add if it were asked.
+    assert!(
+        !narrow.transcript.iter().any(|entry| entry
+            .text
+            .contains(&t!(panel_too_narrow, columns = crate::panel::NARROWEST))),
+        "/panel task asked the panel to open on a terminal too narrow for it"
+    );
+}
+
+/// MOUSE-32. Tab pressed three times after `/panel task ` goes through the real key handler and
+/// steps through the finished tasks, 1 then 3 then 1 again, skipping the unfinished task 2 and
+/// leaving the caret at the end ready for the next press.
+#[test]
+fn tab_after_panel_task_steps_through_the_finished_tasks_and_wraps() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = Session::new("none");
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+        Item::new("Third finished task", Status::Done),
+    ])));
+    type_line(&mut session, "/panel task ");
+    for expected in ["/panel task 1", "/panel task 3", "/panel task 1"] {
+        handle_key(&mut session, key(KeyCode::Tab));
+        assert_eq!(session.input(), expected);
+    }
+}
+
+/// MOUSE-32. Where tasks still to do fill the room the Plan section has, a finished task is not
+/// drawn at all, so `/panel task <n>` leaves it closed and says why, and a taller terminal draws the
+/// words it opens. The regression it rejects is a command that opens the words of a task the panel
+/// leaves out, which shows the person nothing and gives no reason.
+#[test]
+fn the_panel_task_command_refuses_a_finished_task_the_plan_section_has_no_room_to_draw() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    const WORDS: &str = "Finished task whose complete tail words appear only when it is opened";
+    let mut items = vec![Item::new(WORDS, Status::Done)];
+    items.extend((0..40).map(|n| Item::new(format!("Outstanding task {n}"), Status::Pending)));
+    let screen = |buffer: &ratatui::buffer::Buffer| -> String {
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let mut full = Session::new("none");
+    full.set_todos(bravebot_core::todo::rows(&List::new(items)));
+    drawn_at(&mut full, 120, 24);
+    full.toggle_panel();
+    drawn_at(&mut full, 120, 24);
+    assert!(full.panel_open());
+    dispatch_command(&mut full, commanded("/panel task 1"));
+    assert!(!full.plan_detail_open(0), "the task was opened unseen");
+    assert!(
+        last_note(&full).contains(&t!(panel_task_no_room, number = 1)),
+        "unexpected note: {:?}",
+        last_note(&full)
+    );
+    let buffer = drawn_at(&mut full, 120, 24);
+    assert!(
+        !screen(&buffer).contains("is opened"),
+        "the words were drawn"
+    );
+
+    let mut roomy = Session::new("none");
+    roomy.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new(WORDS, Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    drawn_at(&mut roomy, 120, 40);
+    roomy.toggle_panel();
+    drawn_at(&mut roomy, 120, 40);
+    dispatch_command(&mut roomy, commanded("/panel task 1"));
+    assert!(roomy.plan_detail_open(0));
+    let buffer = drawn_at(&mut roomy, 120, 40);
+    assert!(
+        screen(&buffer).contains("is opened"),
+        "the words were not drawn:\n{}",
+        screen(&buffer)
+    );
+}
+
+/// MOUSE-32. A `/panel task <n>` carried out while the files state is open over the panel, as a
+/// command queued behind `/diff` is, is judged by the ordinary Plan layout the panel returns to, so a
+/// finished task that layout leaves out is left closed and the note says why. The regression it
+/// rejects is a check that treats an open files state as having room, which leaves the task open and
+/// unseen once the state ends.
+#[test]
+fn the_panel_task_command_refuses_a_task_the_plan_has_no_room_for_while_the_files_state_is_open() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = super::popups::in_the_files_state();
+    let mut items = vec![Item::new("Finished task with words", Status::Done)];
+    items.extend((0..60).map(|n| Item::new(format!("Outstanding task {n}"), Status::Pending)));
+    session.set_todos(bravebot_core::todo::rows(&List::new(items)));
+    assert!(session.files_open());
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(!session.plan_detail_open(0), "the task was opened unseen");
+    assert!(
+        last_note(&session).contains(&t!(panel_task_no_room, number = 1)),
+        "unexpected note: {:?}",
+        last_note(&session)
+    );
+}
+
+/// MOUSE-32. With the Plan section turned off in `/sidebar` the command leaves the task closed,
+/// the panel as it was and the saved choice alone, and says why.
+#[test]
+fn the_panel_task_command_says_so_when_the_plan_section_is_turned_off() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut session = Session::new("none");
+    session.note_layout(crate::state::Laid {
+        columns: 120,
+        ..crate::state::Laid::default()
+    });
+    session.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("First finished task with long words", Status::Done),
+        Item::new("Still working on this task", Status::Active),
+    ])));
+    let hidden = crate::panel::Sections::default().toggled(crate::panel::Section::Plan);
+    session.set_panel_sections(hidden);
+    dispatch_command(&mut session, commanded("/panel task 1"));
+    assert!(!session.plan_detail_open(0), "the task was opened unseen");
+    assert!(!session.panel_open(), "the panel was opened for nothing");
+    assert_eq!(session.panel_sections(), hidden, "the choice was changed");
+    assert!(
+        last_note(&session).contains(t!(panel_task_plan_hidden)),
+        "unexpected note: {:?}",
+        last_note(&session)
     );
 }

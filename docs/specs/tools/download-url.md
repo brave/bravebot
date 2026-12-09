@@ -54,13 +54,15 @@ the end means a failed download cannot destroy a file a person approved replacin
 ### DOWNLOAD-2: the host is asked about as a fetch's is, and the destination every time
 
 The URL goes through [FETCH-2](fetch-url.md#FETCH-2): a `deny` rule refuses without asking, an
-`allow` rule answers the host question, and anything else is put to a person. Every hop is held to
-the host that was approved ([FETCH-4](fetch-url.md#FETCH-4)): a redirect within that host continues,
-and so does a redirect to a host an `allow` rule covers, with no question for either. A hop a `deny`
-rule covers is refused without asking, as the first URL would be. A hop stopped for no reason but
-leaving the approved host, on the first attempt, is put to the person as the same question
-`fetch_url` asks, naming the host it reached and the host that was approved. A yes starts the
-transfer again from the origin with that host allowed for it alone; a further hop that attempt
+`allow` rule answers the host question, and anything else is put to a person. A URL carrying a
+value the person registered as private is put to the person whatever an `allow` rule says, and a
+`deny` rule still refuses it first ([CRED-27](../credential-protection.md#CRED-27)). Every hop is
+held to the host that was approved ([FETCH-4](fetch-url.md#FETCH-4)): a redirect within that host
+continues, and so does a redirect to a host an `allow` rule covers, with no question for either. A
+hop a `deny` rule covers is refused without asking, as the first URL would be. A hop stopped for no
+reason but leaving the approved host, on the first attempt, is put to the person as the same
+question `fetch_url` asks, naming the host it reached and the host that was approved. A yes starts
+the transfer again from the origin with that host allowed for it alone; a further hop that attempt
 takes to another host nobody approved is refused without another question, and a no leaves the
 first hop refused. A name that resolves to a non-public address is refused
 ([FETCH-8](fetch-url.md#FETCH-8)). The request carries no `Accept` preference of its own, since

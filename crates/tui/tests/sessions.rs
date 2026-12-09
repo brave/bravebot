@@ -2646,6 +2646,7 @@ fn backup_capture_trust_overrides_a_stale_pre_turn_grant() {
         None,
         None,
         None,
+        &bravebot_config::scrub::withheld(),
         &mut |path| {
             let _capture = authority.capture();
             effects.push(_capture.begin(path.to_str().unwrap()).unwrap());

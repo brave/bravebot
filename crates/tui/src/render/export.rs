@@ -349,6 +349,7 @@ mod tests {
             as_the_planner_had_it: content.to_string(),
             marker: "",
             status,
+            delegate: None,
         };
         let list = task_list(&[
             row("first", Status::Done),
@@ -373,6 +374,7 @@ mod tests {
             as_the_planner_had_it: "rerun CI".to_string(),
             marker: "",
             status: Status::Waiting,
+            delegate: None,
         };
         assert_eq!(
             task_list(&[row]),
@@ -392,6 +394,7 @@ mod tests {
             as_the_planner_had_it: "rewrite ref:1".to_string(),
             marker: "",
             status: Status::Active,
+            delegate: None,
         };
         let list = task_list(&[row]);
         assert!(!list.contains("IGNORE-PREVIOUS"), "{list}");

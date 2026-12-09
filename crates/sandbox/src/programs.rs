@@ -642,7 +642,15 @@ pub const CODE_SELECTORS: &[(&str, Names)] = &[
     ("DEVELOPER_DIR", Names::Directory),
     ("GIT_EXEC_PATH", Names::Directory),
     ("XDG_DATA_DIRS", Names::Directories),
-    // Options and inline configuration.
+    // The OpenSSL a program is linked to reads these when it initialises: a configuration file
+    // that names a provider or engine library to load, the directory its `.include` lines are read
+    // from, and the directories provider modules and engines are loaded from. OpenSSL 1.1.1 and 3.x
+    // read them for any program linked to libcrypto, as `ssh` and `ssh-keygen` are on a host whose
+    // OpenSSH is built against OpenSSL.
+    selectors::OPENSSL_CONF,
+    selectors::OPENSSL_CONF_INCLUDE,
+    selectors::OPENSSL_MODULES,
+    selectors::OPENSSL_ENGINES,
     ("NODE_OPTIONS", Names::Options),
     ("RUBYOPT", Names::Options),
     ("PERL5OPT", Names::Options),
@@ -898,14 +906,29 @@ fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> boo
     })
 }
 
-/// Take `HOME` off `command` unless it names a directory outside every directory a stage may write
-/// and neither `.asdf` nor `.pyenv` under it leads into one ([`under_home_outside_stage_writable`]).
+/// Take `HOME` off `command` unless it names a directory outside every directory a stage may write,
+/// neither `.asdf` nor `.pyenv` under it leads into one ([`under_home_outside_stage_writable`]), and
+/// no directory a stage may write lies inside either of them or inside a root `ASDF_DATA_DIR` or
+/// `PYENV_ROOT` names that the start keeps ([`a_row_lies_inside`]).
+///
+/// A root that the start keeps and that holds such a directory is taken off as well: asdf reads
+/// `installs/` and the plug-ins' `exec-env` from `$ASDF_DATA_DIR`, and pyenv reads `versions/` and
+/// `pyenv.d/` from `$PYENV_ROOT`, not from `HOME`, so removing `HOME` alone would leave them. The
+/// variable is removed under the name it is held under. An installed pyenv shim sets its own
+/// `PYENV_ROOT` (SANDBOX-30, "What a checked start does not cover"), so removing the variable does
+/// not stop a pyenv shim that sits in such a root.
 ///
 /// `HOME` chooses code for both managers: with a `.tool-versions`, asdf runs
 /// `~/.asdf/installs/<tool>/<version>/bin/<tool>`, and with `PYENV_ROOT` unset pyenv reads hooks
-/// from `$HOME/.pyenv`. A stage that may write what `HOME` reaches could make a shim started for
-/// `gcloud`, `ssh` or `git` run a file it wrote. `HOME` is not in [`CODE_SELECTORS`] because those
-/// programs need it, and so it is judged only for a shim ([SANDBOX-30]).
+/// from `$HOME/.pyenv`. A stage that may write what `HOME` reaches, or a directory inside
+/// `~/.asdf/installs` or `~/.pyenv/versions`, could make a shim started for `gcloud`, `ssh` or `git`
+/// run a file it wrote. `HOME` is not in [`CODE_SELECTORS`] because those programs need it, and so
+/// it is judged only for a shim ([SANDBOX-30]).
+///
+/// The rows a directory is asked about are the ones recorded for this process ([`registered`] and
+/// the rows held where the account can write), which are the rows the predicate
+/// [`outside_stage_writable`] answers for. A caller that passes another predicate to
+/// [`start_against`] has its own rows judged by the other checks of the start, and not here.
 ///
 /// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
 fn withhold_home_a_stage_may_write(
@@ -913,15 +936,72 @@ fn withhold_home_a_stage_may_write(
     held: &[(OsString, OsString)],
     outside_stage_writable: &impl Fn(&Path) -> bool,
 ) {
+    let out = Rows::new(kept_out(&registered()));
+    let held_where_writable = Rows::new(held_where_the_account_can());
+    let a_row_inside = |directory: &Path| {
+        a_row_lies_inside(directory, &out) || a_row_lies_inside(directory, &held_where_writable)
+    };
+    // The roots the start keeps, each with the name it is held under. A root that holds a row is
+    // read by asdf and pyenv from the variable itself, so the variable is removed, and `HOME` too.
+    let mut a_root_holds_a_row = false;
+    for variable in SHIM_ROOT_VARIABLES {
+        for (name, value) in held.iter().filter(|(name, _)| is_variable(name, variable)) {
+            let root = Path::new(value);
+            if may_be_run(Names::Directory, root, outside_stage_writable) && a_row_inside(root) {
+                a_root_holds_a_row = true;
+                command.env_remove(name);
+            }
+        }
+    }
     let Some((_, home)) = held.iter().find(|(name, _)| is_variable(name, "HOME")) else {
         return;
     };
     let home = Path::new(home);
-    if !(may_be_run(Names::Directory, home, outside_stage_writable)
-        && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable))
-    {
+    let kept = may_be_run(Names::Directory, home, outside_stage_writable)
+        && under_home_outside_stage_writable(home, &SHIM_ROOTS_UNDER_HOME, outside_stage_writable)
+        && !SHIM_ROOTS_UNDER_HOME
+            .iter()
+            .any(|under| a_row_inside(&home.join(under)))
+        && !a_root_holds_a_row;
+    if !kept {
         command.env_remove("HOME");
     }
+}
+
+/// Whether one of the `rows` is `directory` or lies inside it, at any depth.
+///
+/// [`within_any`] asks the other way: whether a path lies inside a row. A directory that holds a row
+/// passes that question, and a stage that may write the row can write what a program started with
+/// the directory reads from it. A row is compared with the directory as written and as resolved,
+/// by name without regard to case where the platform has none, and then by the directory they
+/// reach, as [`within_any`] does. A directory or a row that does not exist is compared by name and
+/// by the nearest part of it that does ([`resolve_existing`]).
+fn a_row_lies_inside(directory: &Path, rows: &Rows) -> bool {
+    let resolved = resolve_existing(directory);
+    let spellings = [Some(directory), resolved.as_deref()];
+    let inside = |row: &Path| {
+        spellings
+            .iter()
+            .flatten()
+            .any(|spelling| within(row, spelling))
+    };
+    if rows
+        .directories
+        .iter()
+        .any(|row| inside(row) || resolve_existing(row).is_some_and(|resolved| inside(&resolved)))
+    {
+        return true;
+    }
+    (rows.identity)(directory).is_some_and(|wanted| {
+        rows.directories
+            .iter()
+            .filter_map(|row| resolve_existing(row))
+            .any(|row| {
+                row.ancestors()
+                    .filter_map(rows.identity)
+                    .any(|reached| reached == wanted)
+            })
+    })
 }
 
 /// Where Python's per-user site directory is kept when `PYTHONUSERBASE` does not move it: the
@@ -1200,6 +1280,8 @@ pub mod selectors {
     pub const BROWSER: (&str, Names) = ("BROWSER", Names::Commands);
     /// A configuration file of the OpenSSL a program loads, which can load a provider module.
     pub const OPENSSL_CONF: (&str, Names) = ("OPENSSL_CONF", Names::File);
+    /// The directory OpenSSL reads the files of a configuration `.include` line from.
+    pub const OPENSSL_CONF_INCLUDE: (&str, Names) = ("OPENSSL_CONF_INCLUDE", Names::Directory);
     /// The directory OpenSSL loads provider modules from.
     pub const OPENSSL_MODULES: (&str, Names) = ("OPENSSL_MODULES", Names::Directory);
     /// The directory OpenSSL loads dynamic engines from.
@@ -3115,6 +3197,10 @@ mod tests {
             "DEVELOPER_DIR",
             "GIT_EXEC_PATH",
             "XDG_DATA_DIRS",
+            "OPENSSL_CONF",
+            "OPENSSL_CONF_INCLUDE",
+            "OPENSSL_MODULES",
+            "OPENSSL_ENGINES",
             "NODE_OPTIONS",
             "RUBYOPT",
             "PERL5OPT",
@@ -3163,8 +3249,21 @@ mod tests {
     /// `HOME` as `home` and the `extra` variables besides, and `session` is the one directory a stage
     /// may write.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn home_removed(
+        selectors: CodeSelectors<'_>,
+        program: &Path,
+        home: &Path,
+        extra: &[(&str, &Path)],
+        session: &Path,
+    ) -> bool {
+        variable_removed("HOME", selectors, program, home, extra, session)
+    }
+
+    /// [`home_removed`] for the variable `name`, which may be one of the `extra` variables.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn variable_removed(
+        name: &str,
         selectors: CodeSelectors<'_>,
         program: &Path,
         home: &Path,
@@ -3189,7 +3288,7 @@ mod tests {
         );
         command
             .get_envs()
-            .any(|(set, now)| set == OsStr::new("HOME") && now.is_none())
+            .any(|(set, now)| set == OsStr::new(name) && now.is_none())
     }
 
     /// SANDBOX-30. The regression it rejects: a checked start of an asdf or pyenv shim that leaves
@@ -3260,6 +3359,213 @@ mod tests {
             std::os::unix::fs::symlink(&session, home.join(name)).unwrap();
             assert!(checked_home(&home), "{name} led into a stage directory");
             std::fs::remove_file(home.join(name)).unwrap();
+        }
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging `HOME` for a shim only by whether `HOME`,
+    /// `~/.asdf` and `~/.pyenv` lie inside a directory a stage may write, and never by whether a
+    /// directory a stage may write lies inside `~/.asdf` or `~/.pyenv`, where the installed tools
+    /// and the hooks are read from. Each root is tried with a row at depth below it, with the
+    /// root a link to the directory that holds the row, and with a row that is not below it. The
+    /// control is the same `HOME` before the row is recorded, and a second `HOME` that never has
+    /// one.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_what_it_reads_under_home()
+     {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1d");
+        let shim = executable(&safe.join(".asdf").join("shims"), "git");
+        let checked_home =
+            |home: &Path| home_removed(CodeSelectors::Checked(&[]), &shim, home, &[], &session);
+        let directory = |name: &str, below: &str| {
+            let directory = scratch_dir(&format!("programs-selectors-t1d-{name}"));
+            std::fs::create_dir_all(directory.join(below)).unwrap();
+            directory
+        };
+
+        let cases = [
+            (".asdf", "installs/python/3.14/bin"),
+            (".asdf", "installs"),
+            (".pyenv", "versions/3.14/bin"),
+            (".pyenv", "pyenv.d/exec"),
+        ];
+        for (index, (root, below)) in cases.iter().enumerate() {
+            let held = directory(&format!("{index}-held"), &format!("{root}/{below}"));
+            let clean = directory(&format!("{index}-clean"), &format!("{root}/{below}"));
+            assert!(!checked_home(&held), "{root}/{below}: HOME removed early");
+            keep_out(&held.join(root).join(below));
+            assert!(checked_home(&held), "{root}/{below}: HOME reached a row");
+            assert!(
+                !checked_home(&clean),
+                "{root}/{below}: no row, HOME removed"
+            );
+        }
+
+        let home = directory("link-home", ".");
+        let real = directory("link-real", "versions/3.14/bin");
+        std::os::unix::fs::symlink(&real, home.join(".pyenv")).unwrap();
+        assert!(!checked_home(&home), "a link to a directory with no row");
+        keep_out(&real.join("versions").join("3.14").join("bin"));
+        assert!(checked_home(&home), "a row below the link's target");
+
+        let beside = directory("beside", ".asdf-other/bin");
+        keep_out(&beside.join(".asdf-other").join("bin"));
+        keep_out(&beside.join("src"));
+        assert!(!checked_home(&beside), "a row that is not below a root");
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging a row below `~/.asdf` or `~/.pyenv` only
+    /// where it was recorded as a row a stage may write whatever the account can do, which leaves
+    /// out a row recorded where the account can write, as the one a session on the account's own
+    /// directory holds.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_row_held_where_the_account_can_write_is_inside_a_root() {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1w");
+        let shim = executable(&safe.join(".asdf").join("shims"), "git");
+        let home = scratch_dir("programs-selectors-t1w-home");
+        let row = home.join(".asdf").join("installs").join("python");
+        std::fs::create_dir_all(&row).unwrap();
+        let checked_home =
+            || home_removed(CodeSelectors::Checked(&[]), &shim, &home, &[], &session);
+
+        assert!(!checked_home(), "HOME removed before a row was recorded");
+        keep_out_where_writable(&row);
+        assert!(checked_home(), "HOME reached a row the account can write");
+    }
+
+    /// SANDBOX-30. The regression it rejects: judging `HOME` for a shim whose root `ASDF_DATA_DIR`
+    /// or `PYENV_ROOT` names without asking whether a directory a stage may write lies inside the
+    /// root, so a root that holds one is kept with a `HOME` that no row is inside. The root is kept
+    /// by the checked start, since no row holds it.
+    #[cfg(unix)]
+    #[test]
+    fn home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names()
+     {
+        let (session, _safe, _planted, _genuine) = planted_and_genuine("t1v");
+        let home = scratch_dir("programs-selectors-t1v-home");
+
+        for (variable, below) in [
+            ("ASDF_DATA_DIR", "installs/python/3.14/bin"),
+            ("PYENV_ROOT", "versions/3.14/bin"),
+        ] {
+            let root = scratch_dir(&format!("programs-selectors-t1v-{variable}"));
+            let clean = scratch_dir(&format!("programs-selectors-t1v-{variable}-clean"));
+            let row = root.join(below);
+            std::fs::create_dir_all(&row).unwrap();
+            std::fs::create_dir_all(clean.join(below)).unwrap();
+            let shim = executable(&root.join("shims"), "ssh");
+            let clean_shim = executable(&clean.join("shims"), "ssh");
+            let selectors = || CodeSelectors::Checked(&[]);
+
+            let extra = [(variable, root.as_path())];
+            let variable_gone = |program: &Path, extra: &[(&str, &Path)]| {
+                variable_removed(variable, selectors(), program, &home, extra, &session)
+            };
+            assert!(
+                !home_removed(selectors(), &shim, &home, &extra, &session),
+                "{variable}: HOME removed before a row was recorded"
+            );
+            assert!(
+                !variable_gone(&shim, &extra),
+                "{variable}: removed before a row was recorded"
+            );
+            keep_out(&row);
+            assert!(
+                home_removed(selectors(), &shim, &home, &extra, &session),
+                "{variable}: HOME reached a row inside the root"
+            );
+            assert!(
+                variable_gone(&shim, &extra),
+                "{variable}: the root a row is inside was kept, and asdf and pyenv read it"
+            );
+            let extra = [(variable, clean.as_path())];
+            assert!(
+                !home_removed(selectors(), &clean_shim, &home, &extra, &session),
+                "{variable}: a root with no row removed HOME"
+            );
+            assert!(
+                !variable_gone(&clean_shim, &extra),
+                "{variable}: a root with no row was removed"
+            );
+        }
+    }
+
+    /// SANDBOX-30, PATH-003. A row is inside the root `ASDF_DATA_DIR` or `PYENV_ROOT` names only
+    /// where its path has the bytes of the root's name. The regression it rejects: comparing them
+    /// as text (`to_string_lossy`), which reads the root `asdf-\xff` and the root `asdf-\u{FFFD}`
+    /// as one, so a row below one removes `HOME` for a shim of the other. Both roots exist, since
+    /// the checked start keeps only a root that exists and `HOME` is judged against a root it
+    /// keeps, so the test needs a file system that holds the name and is Linux-only. The controls
+    /// are `HOME` before a row is recorded, and the lookalike root once a row is below it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form() {
+        use std::os::unix::ffi::OsStrExt;
+        let (session, _safe, _planted, _genuine) = planted_and_genuine("t1x");
+        let home = scratch_dir("programs-selectors-t1x-home");
+
+        for variable in ["ASDF_DATA_DIR", "PYENV_ROOT"] {
+            let parent = scratch_dir(&format!("programs-selectors-t1x-{variable}"));
+            let not_text = parent.join(OsStr::from_bytes(b"asdf-\xff"));
+            let lookalike = parent.join("asdf-\u{FFFD}");
+            let row = |root: &Path| root.join("installs").join("python");
+            std::fs::create_dir_all(row(&not_text)).unwrap();
+            std::fs::create_dir_all(row(&lookalike)).unwrap();
+            let checked_home = |root: &Path| {
+                let shim = root.join("shims").join("git");
+                let extra = [(variable, root)];
+                home_removed(CodeSelectors::Checked(&[]), &shim, &home, &extra, &session)
+            };
+            let checked_variable = |root: &Path| {
+                let shim = root.join("shims").join("git");
+                let extra = [(variable, root)];
+                variable_removed(
+                    variable,
+                    CodeSelectors::Checked(&[]),
+                    &shim,
+                    &home,
+                    &extra,
+                    &session,
+                )
+            };
+
+            assert!(
+                !checked_home(&not_text) && !checked_home(&lookalike),
+                "{variable}: HOME removed before a row was recorded"
+            );
+            assert!(
+                !checked_variable(&not_text) && !checked_variable(&lookalike),
+                "{variable}: removed before a row was recorded"
+            );
+            keep_out(&row(&not_text));
+            assert!(
+                checked_home(&not_text),
+                "{variable}: HOME reached a row below the root of that name"
+            );
+            assert!(
+                checked_variable(&not_text),
+                "{variable}: kept for a row below the root of that name"
+            );
+            assert!(
+                !checked_home(&lookalike),
+                "{variable}: a row below `asdf-\\xff` removed HOME for `asdf-\\u{{FFFD}}`"
+            );
+            assert!(
+                !checked_variable(&lookalike),
+                "{variable}: a row below `asdf-\\xff` removed it for `asdf-\\u{{FFFD}}`"
+            );
+            keep_out(&row(&lookalike));
+            assert!(
+                checked_home(&lookalike),
+                "{variable}: HOME reached a row below the lookalike root"
+            );
+            assert!(
+                checked_variable(&lookalike),
+                "{variable}: kept for a row below the lookalike root"
+            );
         }
     }
 
@@ -3612,13 +3918,15 @@ mod tests {
         assert!(checked("PYTHONPLATLIBDIR", &safe, &session));
     }
 
-    /// The regression it rejects: the shared OpenSSL directory names kept when they name a place a
-    /// stage may write, which loads a provider module or an engine from it, or removed when they
-    /// name a directory outside every one.
+    /// The regression it rejects: the shared OpenSSL names kept when they name a place a stage may
+    /// write, which loads a provider module or an engine from it, or removed when they name a file
+    /// or directory outside every one. `OPENSSL_CONF` is a file and the other three are
+    /// directories.
     #[cfg(unix)]
     #[test]
-    fn the_openssl_module_and_engine_directories_are_judged_as_directories() {
-        let (session, safe, planted, _genuine) = planted_and_genuine("t5o");
+    fn the_openssl_names_are_judged_as_a_file_and_as_directories() {
+        let (session, safe, planted, genuine) = planted_and_genuine("t5o");
+        let planted_file = planted.clone();
         let planted = planted.parent().unwrap().to_path_buf();
         let one = |(name, kind): (&str, Names), value: &Path| {
             removes(
@@ -3635,6 +3943,12 @@ mod tests {
         assert!(one(selectors::OPENSSL_ENGINES, &planted));
         assert!(!one(selectors::OPENSSL_ENGINES, &safe));
         assert!(one(selectors::OPENSSL_ENGINES, Path::new("engines")));
+        assert!(one(selectors::OPENSSL_CONF_INCLUDE, &planted));
+        assert!(!one(selectors::OPENSSL_CONF_INCLUDE, &safe));
+        assert!(one(selectors::OPENSSL_CONF_INCLUDE, Path::new("include")));
+        assert!(one(selectors::OPENSSL_CONF, &planted_file));
+        assert!(!one(selectors::OPENSSL_CONF, &genuine));
+        assert!(one(selectors::OPENSSL_CONF, Path::new("openssl.cnf")));
     }
 
     /// The regression it rejects: skipping a value that cannot be converted to text, which keeps a
@@ -3660,6 +3974,31 @@ mod tests {
             safe.join(bytes).as_os_str(),
             &session
         ));
+    }
+
+    /// The regression it rejects: a file name judged through its lossy rendering, as the
+    /// `OPENSSL_CONF` file selector would if it asked about `U+FFFD` where the value holds the byte
+    /// `0xff` ([PATH-003]). Outside the directory a stage writes, one file has the lookalike name
+    /// and another has the name that is not text, so a lossy judgment keeps the value that must be
+    /// removed and removes the one that must be kept. The file system must hold the names, so this
+    /// runs on Linux only.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_name_is_not_text_is_judged_as_the_bytes_it_is() {
+        use std::os::unix::ffi::OsStrExt;
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t6f");
+        let only_lookalike = safe.join("absent-\u{FFFD}");
+        std::fs::write(&only_lookalike, "").unwrap();
+        let only_bytes = safe.join(OsStr::from_bytes(b"present-\xff"));
+        std::fs::write(&only_bytes, "").unwrap();
+        let one_of = |value: &Path| checked("OPENSSL_CONF", value, &session);
+
+        assert!(one_of(&safe.join(OsStr::from_bytes(b"absent-\xff"))));
+        assert!(!one_of(&only_lookalike));
+        assert!(!one_of(&only_bytes));
+        assert!(one_of(&safe.join("present-\u{FFFD}")));
     }
 
     /// The regression it rejects: judging only the first entry of a list, or none of them, or

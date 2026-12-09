@@ -77,6 +77,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
     );
 
     let confined = RunRequest {
+        private_value: false,
         reach_record: None,
         unconfined: false,
         key_choice: None,
@@ -126,6 +127,7 @@ fn the_writes_commands_fetches_and_questions_read_on_the_phone() {
         &wire::fetch_request(
             1,
             &FetchRequest {
+                private_value: false,
                 url: "https://example.com@evil.test/docs".into(),
                 host: "evil.test".into(),
                 redirected_from: Some("https://example.com/".into()),
@@ -360,6 +362,69 @@ fn the_questions_about_mcp_servers_read_on_the_phone() {
                 may_record: true,
             },
         ),
+    );
+}
+
+/// CRED-27: a run and a fetch the bridge marked as carrying a registered value read on the phone
+/// as cards that keep the mark, and the same requests unmarked read as cards that do not. The
+/// regression it rejects is a presenter that drops the field or reads it as false, which shows the
+/// phone a question about the person's address with no mention of it.
+#[test]
+fn a_marked_run_and_fetch_keep_the_mark_on_the_phone() {
+    use bravebot_session_presenter::questions::Question;
+
+    let pipeline = bravebot_core::command::Pipeline::new(vec![bravebot_core::command::Stage::new(
+        "git",
+        vec!["log".into()],
+    )]);
+    let run = |private_value: bool| {
+        let mut request = RunRequest::from_pipeline(&pipeline, &["/usr/bin/git".into()], "/w");
+        request.private_value = private_value;
+        match questions::asked("run", &wire::run_request(1, &request)) {
+            Asked::Card(question) => match *question {
+                Question::Run(card) => Some(card.private_value),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    assert_eq!(
+        run(true),
+        Some(true),
+        "a marked run lost the mark on the phone"
+    );
+    assert_eq!(
+        run(false),
+        Some(false),
+        "an unmarked run gained the mark on the phone, or did not read as a run card"
+    );
+
+    let fetch = |private_value: bool| {
+        let request = FetchRequest {
+            private_value,
+            url: "https://example.com/?e=a%40b.test".into(),
+            host: "example.com".into(),
+            redirected_from: None,
+            classified: Default::default(),
+            may_keep_host: false,
+        };
+        match questions::asked("fetch", &wire::fetch_request(1, &request)) {
+            Asked::Card(question) => match *question {
+                Question::Fetch(card) => Some(card.private_value),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    assert_eq!(
+        fetch(true),
+        Some(true),
+        "a marked fetch lost the mark on the phone"
+    );
+    assert_eq!(
+        fetch(false),
+        Some(false),
+        "an unmarked fetch gained the mark on the phone, or did not read as a fetch card"
     );
 }
 
