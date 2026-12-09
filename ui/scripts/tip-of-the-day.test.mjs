@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { loadComponents } from './render-support.mjs'
+import { loadHooked, mount } from './hook-support.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -71,6 +72,40 @@ test('starts from a nonzero bridge index, renders optional doc links, and wraps 
   }))
   assert.ok(withoutDoc.includes('Second tip'), withoutDoc)
   assert.ok(!withoutDoc.includes('data-test="tip-doc-link"'), withoutDoc)
+})
+
+test('pressing Next and Previous steps the displayed tip from the bridge index and wraps at both ends of the catalog', async () => {
+  const { TipOfTheDay } = await loadHooked('src/renderer/components/TipOfTheDay.tsx')
+  const shown = (card) => card.text('.tip-title')
+  const press = (card, control) => card.find(control).props.onClick()
+
+  // The bridge says today's tip is the last one: Next wraps to the first, and on to the second.
+  const fromLast = mount(() => React.createElement(TipOfTheDay, { report: reportAt(2), onTurnOff() {} }), ['TipOfTheDay'])
+  assert.equal(shown(fromLast), 'Third tip')
+  press(fromLast, 'tip-next')
+  assert.equal(shown(fromLast), 'First tip')
+  press(fromLast, 'tip-next')
+  assert.equal(shown(fromLast), 'Second tip')
+  press(fromLast, 'tip-prev')
+  press(fromLast, 'tip-prev')
+  assert.equal(shown(fromLast), 'Third tip', 'Previous undoes Next')
+  press(fromLast, 'tip-prev')
+  assert.equal(shown(fromLast), 'Second tip')
+
+  // Today's tip is the first one: Previous wraps to the last, and the optional link follows the tip.
+  const fromFirst = mount(() => React.createElement(TipOfTheDay, { report: reportAt(0), onTurnOff() {} }), ['TipOfTheDay'])
+  assert.equal(shown(fromFirst), 'First tip')
+  press(fromFirst, 'tip-prev')
+  assert.equal(shown(fromFirst), 'Third tip')
+  assert.equal(fromFirst.find('tip-doc-link').props.href, 'https://brave.github.io/bravebot/using/rewind')
+  press(fromFirst, 'tip-next')
+  press(fromFirst, 'tip-next')
+  assert.equal(shown(fromFirst), 'Second tip')
+  assert.equal(fromFirst.find('tip-doc-link'), undefined, 'a tip with no documentation draws no link')
+
+  // A full lap in either direction comes back to the starting tip.
+  for (let step = 0; step < SAMPLE_TIPS.length; step++) press(fromFirst, 'tip-next')
+  assert.equal(shown(fromFirst), 'Second tip')
 })
 
 test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hides on saved: true', async () => {
