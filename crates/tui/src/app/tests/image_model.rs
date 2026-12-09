@@ -82,7 +82,7 @@ fn image_model_picker_filters_to_image_capable_api_key_models() {
             &[],
             &["image"],
         ),
-        Model::automatic(),
+        candidate("bravebot", None, &[], &[]),
     ];
 
     let filtered = filter_image_models(&config, roster);
