@@ -54,7 +54,7 @@ guards:
       - crates/tui/src/editor.rs: 2
   - symbol: find_in_with
     sites:
-      - crates/sandbox/src/programs.rs: 14
+      - crates/sandbox/src/programs.rs: 17
       - crates/tui/src/clipboard.rs: 4
 documented-by:
   - docs/website/docs/security/security.md
@@ -4912,12 +4912,17 @@ file. A new spawn that looks a name up through
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
   An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
   does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
-  stage may write inside. That case is not closed by this start; it is left unfixed and tracked in
-  [#5028](https://github.com/brave/bravebot/issues/5028). The shim is a file in the root's
-  `shims` directory, and the lookup that found it leaves out a file or `PATH` entry that lies
-  within a directory a stage may write, and not one that only holds such a directory below it
-  (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
-  `<root>/shims` or a directory above it.
+  stage may write inside ([#5028](https://github.com/brave/bravebot/issues/5028)). The lookup
+  therefore does not search the `shims` directory of such a root: `is_searched` leaves out a
+  `PATH` entry that is a directory called `shims` directly in a directory called `.pyenv`, or
+  directly in the directory the `PYENV_ROOT` of the process names, when a directory a stage may
+  write lies inside that root, judged as the start judges the root a kept variable names (as
+  written and as resolved, and the rows held where the account can write count as well). The
+  started program's own `PATH` drops the entry for the same reason. A pyenv shim in such a root is
+  not found, so the program that is found is the next one on `PATH`. The cost is that a person
+  whose session directory is inside their pyenv root has no pyenv shim found, and runs the
+  program an entry later on `PATH` names. An asdf root is not left out of the lookup, because an
+  asdf shim reads `ASDF_DATA_DIR`, which the start removes.
 
   A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
   drive the program is on, on Windows; for a program path with no root, the root of the current
@@ -8033,6 +8038,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
 `verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
+`verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`

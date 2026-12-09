@@ -945,7 +945,7 @@ fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> boo
 /// `pyenv.d/` from `$PYENV_ROOT`, not from `HOME`, so removing `HOME` alone would leave them. The
 /// variable is removed under the name it is held under. An installed pyenv shim sets its own
 /// `PYENV_ROOT` (SANDBOX-30, "What a checked start does not cover"), so removing the variable does
-/// not stop a pyenv shim that sits in such a root.
+/// not stop a pyenv shim that sits in such a root. The lookup does not find one ([`is_searched`]).
 ///
 /// `HOME` chooses code for both managers: with a `.tool-versions`, asdf runs
 /// `~/.asdf/installs/<tool>/<version>/bin/<tool>`, and with `PYENV_ROOT` unset pyenv reads hooks
@@ -1718,8 +1718,71 @@ fn kept_out(writable: &[PathBuf]) -> Vec<PathBuf> {
 /// Whether a `PATH` entry is one the lookup searches. [`restrict_path`] keeps the same entries for a
 /// started program's own lookups, so the two cannot differ on which entries are left out. A `PATH`
 /// names directories, so the check on the file a lookup resolves to has no counterpart there.
+///
+/// The `shims` directory of a pyenv root that holds a row is not searched either
+/// ([`pyenv_shims_over_a_row`]). The root is the directory the process's `PYENV_ROOT` names, or one
+/// named `.pyenv`.
 fn is_searched(entry: &Path, out: &Rows, where_the_account_can: &Rows) -> bool {
-    entry.is_absolute() && !within_any(entry, out) && !planted(entry, where_the_account_can)
+    is_searched_with(
+        entry,
+        out,
+        where_the_account_can,
+        std::env::var_os("PYENV_ROOT").as_deref(),
+    )
+}
+
+/// [`is_searched`] with the `PYENV_ROOT` the process holds given, for a test that names its own.
+fn is_searched_with(
+    entry: &Path,
+    out: &Rows,
+    where_the_account_can: &Rows,
+    pyenv_root: Option<&OsStr>,
+) -> bool {
+    entry.is_absolute()
+        && !within_any(entry, out)
+        && !planted(entry, where_the_account_can)
+        && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_root)
+}
+
+/// Whether `entry`, as written or as resolved, is the `shims` directory of a pyenv root that holds a
+/// directory a stage may write.
+///
+/// An installed pyenv shim sets its own `PYENV_ROOT` and reads `versions/` and `pyenv.d/` from it
+/// (SANDBOX-30, "What a checked start does not cover"), so a checked start cannot stop it by
+/// removing the variable. A stage that may write a directory inside the root can make the shim run
+/// a file it wrote, so a shim in such a root is not one the lookup finds. [`within_any`] and
+/// [`planted`] ask whether the entry lies inside a row and cannot see a row below the root.
+///
+/// A root is pyenv's when `PYENV_ROOT` names it or it is called `.pyenv`, the two places
+/// [`is_version_manager_shim`] reads a pyenv shim from. An asdf root is not left out: the checked
+/// start removes `ASDF_DATA_DIR`, which an asdf shim reads and does not set.
+fn pyenv_shims_over_a_row(
+    entry: &Path,
+    out: &Rows,
+    where_the_account_can: &Rows,
+    pyenv_root: Option<&OsStr>,
+) -> bool {
+    let resolved = resolve_existing(entry);
+    [Some(entry), resolved.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|spelling| pyenv_root_of_shims(spelling, pyenv_root))
+        .any(|root| a_row_lies_inside(root, out) || a_row_lies_inside(root, where_the_account_can))
+}
+
+/// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
+/// `shims` that is `PYENV_ROOT` as `pyenv_root` gives it, or is called `.pyenv`. Names are compared
+/// without regard to case, as [`is_version_manager_shim`] compares them.
+fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_root: Option<&OsStr>) -> Option<&'a Path> {
+    let root = directory.parent()?;
+    if !directory.file_name()?.eq_ignore_ascii_case("shims") {
+        return None;
+    }
+    let is_pyenvs = root
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".pyenv"))
+        || pyenv_root.is_some_and(|named| Path::new(named) == root);
+    is_pyenvs.then_some(root)
 }
 
 /// Whether `candidate` lies within a row a stage holds where the account can write, and the account
@@ -2703,6 +2766,110 @@ mod tests {
             None
         );
         assert_eq!(searched_path(&path, &[], std::slice::from_ref(&row)), None);
+    }
+
+    /// SANDBOX-30. The regression it rejects: a lookup that leaves out a `PATH` entry only when it
+    /// lies inside a row, so the `shims` directory of a pyenv root that holds a row below it is
+    /// searched and its shim is found. An installed pyenv shim sets its own `PYENV_ROOT` and reads
+    /// `versions/` and `pyenv.d/` from the root, so a stage that may write either makes it run a file
+    /// it wrote. Both places pyenv reads code from are tried, and both kinds of row. The program
+    /// behind it in the search is the one found, which tells this apart from a lookup that finds
+    /// nothing, and the `PATH` a started program inherits drops the same entry. The controls are the
+    /// same shim with no row and with a row elsewhere, which are found.
+    #[cfg(unix)]
+    #[test]
+    fn a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found() {
+        let base = scratch_dir("programs-pyenv-shims-over-a-row");
+        let installed = executable(
+            &scratch_dir("programs-pyenv-shims-over-a-row-behind"),
+            "git",
+        );
+        let safe = installed.parent().unwrap();
+        let elsewhere = scratch_dir("programs-pyenv-shims-over-a-row-elsewhere");
+
+        for (case, below) in ["versions/3.14/bin", "pyenv.d/exec"]
+            .into_iter()
+            .enumerate()
+        {
+            let root = base.join(format!("case-{case}")).join(".pyenv");
+            let row = root.join(below);
+            std::fs::create_dir_all(&row).unwrap();
+            let shim = executable(&root.join("shims"), "git");
+            let path = path_of(&[shim.parent().unwrap(), safe]);
+
+            for (stage_rows, account_rows) in
+                [(vec![row.clone()], vec![]), (vec![], vec![row.clone()])]
+            {
+                assert_eq!(
+                    find_in_with(OsStr::new("git"), &path, &stage_rows, &account_rows),
+                    Some(installed.clone()),
+                    "{below}: the shim of a root that holds a row was found"
+                );
+                assert_eq!(
+                    searched_path(&path, &stage_rows, &account_rows).as_deref(),
+                    Some(safe.as_os_str()),
+                    "{below}: the started program's PATH kept the shims directory"
+                );
+            }
+            assert_eq!(
+                find_in_with(OsStr::new("git"), &path, &[], &[]),
+                Some(shim.clone()),
+                "{below}: a root that holds no row was not found"
+            );
+            assert_eq!(
+                find_in_with(
+                    OsStr::new("git"),
+                    &path,
+                    std::slice::from_ref(&elsewhere),
+                    &[]
+                ),
+                Some(shim.clone()),
+                "{below}: a row beside the root left the shim out"
+            );
+        }
+    }
+
+    /// SANDBOX-30. The regression it rejects: recognising a pyenv root only by the name `.pyenv`,
+    /// which leaves a root the `PYENV_ROOT` of this process names, wherever it is, searched with a row
+    /// below it. The control is the same `shims` directory when `PYENV_ROOT` names another
+    /// directory, and a `shims` directory in an asdf root, whose variable a checked start removes.
+    #[cfg(unix)]
+    #[test]
+    fn a_shims_directory_is_left_out_for_the_root_pyenv_root_names() {
+        let base = scratch_dir("programs-pyenv-root-variable");
+        let root = base.join("moved");
+        let row = root.join("versions").join("3.14").join("bin");
+        std::fs::create_dir_all(&row).unwrap();
+        let shims = executable(&root.join("shims"), "git")
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let asdf_shims = executable(&base.join(".asdf").join("shims"), "git")
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        std::fs::create_dir_all(base.join(".asdf").join("installs").join("python")).unwrap();
+        let out = Rows::new(kept_out(std::slice::from_ref(&row)));
+        let held = Rows::new(Vec::new());
+        let searched = |entry: &Path, pyenv_root: Option<&Path>| {
+            is_searched_with(entry, &out, &held, pyenv_root.map(Path::as_os_str))
+        };
+
+        assert!(!searched(&shims, Some(&root)), "PYENV_ROOT names the root");
+        assert!(
+            searched(&shims, None),
+            "a root nothing names is not pyenv's"
+        );
+        assert!(
+            searched(&shims, Some(&base.join("other"))),
+            "PYENV_ROOT names another directory"
+        );
+        let asdf_row = base.join(".asdf").join("installs").join("python");
+        let asdf_out = Rows::new(kept_out(std::slice::from_ref(&asdf_row)));
+        assert!(
+            is_searched_with(&asdf_shims, &asdf_out, &held, None),
+            "an asdf root was left out"
+        );
     }
 
     /// SANDBOX-30: a caller searching a `PATH` of its own gets the rows a stage given the whole
