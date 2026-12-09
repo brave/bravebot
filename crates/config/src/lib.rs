@@ -5903,7 +5903,7 @@ mod tests {
     /// stays refused.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn a_sent_id_that_differs_from_the_key_is_matched_by_either_qualified_spelling() {
+    fn a_deny_may_name_the_key_or_the_sent_id_and_an_allow_only_the_sent_id() {
         let settings = Settings::parse(
             r#"{"provider": {"openrouter": {"options": {"apiKey": "test-token"},
                 "models": {"mine": {"modelID": "gpt-4o"}, "other": {}}}}}"#,
@@ -6047,9 +6047,9 @@ mod tests {
     /// BACKEND-48: a managed entry written only as the gateway id joined to a Bedrock id answers for
     /// the gateway route.
     ///
-    /// The gateway entry names no sent id, so the qualified spelling is that join. Releases v0.17.0
-    /// through v0.25.0 compared the bare name with it. The bare name is the Bedrock request, and the
-    /// entry neither refuses it nor permits it. The qualified spelling is still that route.
+    /// The gateway entry names no sent id, so the qualified spelling is that join. Comparing the bare
+    /// Bedrock name with it would let the entry refuse or permit the Bedrock request. The entry does
+    /// neither. The qualified spelling is still that route.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_qualified_gateway_entry_does_not_decide_the_bedrock_name_it_overlaps() {
