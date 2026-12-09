@@ -1298,7 +1298,13 @@ mod no_session {
                 "a paste with the prompt focused went nowhere: {text}"
             );
         }
+    }
 
+    /// BOT-17. A line read from the clipboard takes a different entry from a string passed to
+    /// `handle_paste`.
+    #[test]
+    fn a_pasted_line_follows_the_prompt_when_the_list_gives_up_the_keys_and_stays_out_while_the_list_has_them()
+     {
         let mut session = without_a_session(three_bots(), 120);
         drawn(&mut session, 120, 30);
         take_from_clipboard(

@@ -91,3 +91,49 @@ test('a legacy bot is sent under the migrated definition, and only after the mig
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('a missing bridge sends no turn', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-bot-send-'))
+  const home = mkdtempSync(join(tmpdir(), 'bravebot-bot-home-'))
+  const file = fakeBots([botRow({ slug: 'custodian', name: 'Custodian', home, definition: 'custodian' })])
+  const main = load(profile, file)
+  const held = file.rows[0]
+  const sent = []
+  try {
+    const refusal = await main.sendBotTurn({ ...world(home, sent), request: null }, 'session-1', held, 'hello', {})
+    assert.equal(refusal.error?.code, 'no_bridge')
+    assert.deepEqual(sent, [])
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a carry-over check that throws sends no turn and does not migrate', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-bot-send-'))
+  const home = mkdtempSync(join(tmpdir(), 'bravebot-bot-home-'))
+  const file = fakeBots([botRow({ slug: 'custodian', name: 'Custodian', home, definition: null })])
+  const main = load(profile, file)
+  const held = { ...file.rows[0] }
+  const log = []
+  const sent = []
+  main.useBotsBridge(async (method, params) => {
+    log.push(method)
+    if (method === 'bot.owes_carry_over') throw new Error('the carry-over could not be read')
+    return file.request(method, params)
+  })
+  try {
+    const refusal = await main.sendBotTurn({
+      ...world(home, sent),
+      request: async (method, params) => { log.push(method); sent.push(params); return { accepted: true } },
+    }, 'session-1', held, 'hello', {})
+    assert.equal(refusal.error.code, 'internal')
+    assert.match(refusal.error.message, /the carry-over could not be read/)
+    assert.equal(log.includes('turn.send'), false)
+    assert.equal(log.includes('bot.migrate'), false)
+    assert.deepEqual(sent, [])
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})

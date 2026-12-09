@@ -44,11 +44,11 @@ impl Scratch {
         // SAFETY: this scratch holds the environment mutex until it drops, and every test in this
         // binary takes that mutex before it reads the variables, so no other test observes the
         // process-wide change.
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
+        unsafe { std::env::set_var("HOME", root.join("home")) };
         // SAFETY: this scratch holds the environment mutex until it drops, and every test in this
         // binary takes that mutex before it reads the variables, so no other test observes the
         // process-wide change.
-        unsafe { std::env::set_var("HOME", root.join("home")) };
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
         Self {
             root,
             saved,
