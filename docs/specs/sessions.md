@@ -1515,7 +1515,8 @@ nothing gives. A turn is charged when it ends, so asked while one runs
 ([commands.md](commands.md#CMD-8)), the answer adds what that turn has spent so far under its number.
 When the session's requests include cache misses, one more line follows the rows with the
 unexplained-share sentence of [SESSION-41](sessions.md#SESSION-41), and a session with no misses
-has no such line. The counts are of the turns that have ended, as the rows' totals are.
+has no such line, whatever the session's total is: a request that completed with no tokens still
+counted its miss. The counts are of the turns that have ended, as the rows' totals are.
 
 The figures are tokens. Nothing here states a price: no model listing carries one, and a prompt a
 service answered out of its own cache is billed at a fraction of a fresh one while the breakdown
@@ -1535,6 +1536,7 @@ what makes the second one visible without the reader dividing each row by the to
 `verified-by: bravebot_tui::app::tests::sessions_records::cost_asked_mid_turn_counts_what_the_running_turn_has_spent`
 `verified-by: bravebot_tui::state::tests::cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_cache_miss_sentence_or_null`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles, so ui/scripts/reports.test.mjs asserts that the cost notice lists the cache-miss sentence the bridge sent, keeps it where the session has misses and no spend rows, and has no such line where the bridge sent none; make check-ui runs it)`
 
 <a id="SESSION-28"></a>
 ### SESSION-28: a second front end reads and writes the same store, and adds only the question of which projects exist

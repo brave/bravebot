@@ -100,6 +100,8 @@ function table(rows: Row[]): string {
 export function costNotice(report: CostReport): ReportNotice {
   const title = 'Token spend'
   if (report.total === 0 && report.rows.length === 0) {
+    // A request that completed with no tokens still counted its miss (SESSION-41), so the sentence stays.
+    if (report.cacheMisses) return { title, body: `Nothing spent yet.\n${table([['Cache misses', report.cacheMisses]])}` }
     return { title, body: 'Nothing spent yet.' }
   }
   const rows: Row[] = [['This session', `${turns(report.turns)} · ${tokens(report.total)}`]]
