@@ -454,3 +454,24 @@ same way. An unreadable pattern must not come back looking like a fact about the
 `verified-by: bravebot_agent::tools::tests::editing::a_pattern_leaning_on_missing_syntax_is_named_even_when_directories_are_listed`
 `verified-by: bravebot_agent::tools::tests::editing::the_glob_arguments_say_matching_is_case_sensitive`
 `verified-by: bravebot_agent::turn::a_quarantined_listing_says_when_its_pattern_selected_no_file`
+
+<a id="LIST-8"></a>
+### LIST-8: a directory that matches nothing is listed as the one that differs from it in the kind of space
+
+`list_files` respells a typed `directory` the same way `read_file` respells a `path`
+([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing
+the candidates, and the same fixed sentence, naming neither spelling, added once a directory is
+listed under another spelling. Listing is read-only, so a directory never has `write_file`'s reason
+not to respell. The directory opened is gated as itself: a deny rule and confinement apply to it,
+exactly as they do for the directory as typed. Where no candidate is a directory either, and the
+last component of the typed name holds a space, the not-found error gets the hint `read_file` gives,
+worded for a directory in place of a file. The sentence a quarantined listing's references are
+described by ([LIST-2](#LIST-2)) is built from the name the planner typed, never the spelling
+opened: that name is not the planner's to be told any more than a file's is.
+
+**Why.** A directory named with a macOS screenshot's kind of space, or copied from a listing that
+holds one, fails the same way a file does, for the same reason [read-file.md](read-file.md) gives.
+
+`verified-by: bravebot_agent::turn::a_listing_finds_the_directory_whose_space_is_another_kind`
+`verified-by: bravebot_agent::turn::a_listing_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled`
+`verified-by: bravebot_agent::turn::a_quarantined_listing_of_a_respelled_directory_does_not_name_the_disk_spelling`

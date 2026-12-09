@@ -108,13 +108,13 @@ the routing-versus-content split they share.
 |---|---|---|---|
 | [tools/tool-surface.md](tools/tool-surface.md) | `TOOL` | 8 | the surface every tool shares |
 | [tools/read-file.md](tools/read-file.md) | `READ` | 11 | `read_file` |
-| [tools/list-files.md](tools/list-files.md) | `LIST` | 7 | `list_files` |
-| [tools/search.md](tools/search.md) | `SEARCH` | 14 | `search` |
+| [tools/list-files.md](tools/list-files.md) | `LIST` | 8 | `list_files` |
+| [tools/search.md](tools/search.md) | `SEARCH` | 15 | `search` |
 | [tools/repo-map.md](tools/repo-map.md) | `MAP` | 6 | `repo_map` |
 | [tools/read-git.md](tools/read-git.md) | `GIT` | 18 | `read_git` |
 | [tools/lsp.md](tools/lsp.md) | `LSP` | 14 | `lsp` |
 | [tools/write-file.md](tools/write-file.md) | `WRITE` | 9 | `write_file` |
-| [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 8 | `edit_file` |
+| [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 6 | `spawn_processor` |
 | [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 8 | `spawn_agent` |
 | [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |

@@ -594,3 +594,24 @@ result that found matches says the answer may be partial. `repo_map` does not re
 `verified-by: bravebot_agent::tools::tests::editing::a_search_counts_the_links_it_did_not_enter_and_does_not_name_them`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
 `verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`
+
+<a id="SEARCH-15"></a>
+### SEARCH-15: a directory that matches nothing is searched as the one that differs from it in the kind of space
+
+`search` respells a typed `directory` the same way `list_files` respells one
+([LIST-8](list-files.md#LIST-8)), which is the same way `read_file` respells a `path`
+([READ-11](read-file.md#READ-11)): the same three kinds of space, the same strategy for choosing
+the candidates, and the same fixed sentence, naming neither spelling, added once a directory is
+searched under another spelling. Searching is read-only, so a directory never has `write_file`'s
+reason not to respell. The directory opened is gated as itself: a deny rule and confinement apply
+to it, exactly as they do for the directory as typed. Where no candidate is a directory either, and
+the last component of the typed name holds a space, the not-found error gets the hint `read_file`
+gives, worded for a directory in place of a file. Where the result is quarantined, the reference it
+comes back as is described by the name the planner typed, never the spelling opened.
+
+**Why.** A directory named with a macOS screenshot's kind of space fails the same way a file does,
+for the same reason [read-file.md](read-file.md) gives.
+
+`verified-by: bravebot_agent::turn::a_search_finds_the_directory_whose_space_is_another_kind`
+`verified-by: bravebot_agent::turn::a_search_of_a_directory_that_is_there_or_matches_nothing_is_not_respelled`
+`verified-by: bravebot_agent::turn::a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling`

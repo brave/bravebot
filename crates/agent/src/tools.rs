@@ -4694,7 +4694,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
             // be told.
             shown: found.shown.clone(),
         };
-        respelled = Some(Respelled);
+        respelled = Some(Respelled::File);
     }
     // What the reference that comes back is said to be of. The planner's own path where it
     // typed one, and the reference's name where it did not: a read through a reference must not
@@ -5881,12 +5881,34 @@ fn file_tool_problem<S: Sink>(
     ))
 }
 
-/// [`file_tool_problem`] for `read_file`, which adds to a not-found on the name the planner typed
-/// that the file may be named with another kind of space (READ-11).
+/// [`file_tool_problem`] for a call on a name the planner typed, which adds to a not-found on it
+/// that the file may be named with another kind of space (READ-11). `read_file`'s and
+/// `edit_file`'s; [`directory_tool_problem`] is `list_files`'s and `search`'s, worded for a
+/// directory instead.
 ///
 /// The hint is decided from `typed` and not from `shown_path` or from any name read from disk, and
 /// it is added only where the destination is the named path: a name reached through a reference
 /// is an entry of a directory listing, which may not pick a sentence (LIST-2).
+fn named_path_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    tool: &str,
+    destination: Destination,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+    shown_path: &str,
+) -> Produced {
+    let hint = match destination {
+        Destination::Named => workspace.kind_of_space_hint(e, typed, "file"),
+        Destination::Reference => String::new(),
+    };
+    Produced::problem(format!(
+        "error: {}{hint}",
+        workspace_failure(policy, tool, path_field(destination), e, shown_path)
+    ))
+}
+
+/// [`named_path_problem`] for `read_file`.
 fn read_file_problem<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -5895,13 +5917,51 @@ fn read_file_problem<S: Sink>(
     e: &crate::workspace::WorkspaceError,
     shown_path: &str,
 ) -> Produced {
-    let hint = match destination {
-        Destination::Named => workspace.kind_of_space_hint(e, typed),
-        Destination::Reference => "",
-    };
+    named_path_problem(
+        policy,
+        workspace,
+        "read_file",
+        destination,
+        typed,
+        e,
+        shown_path,
+    )
+}
+
+/// [`named_path_problem`] for `edit_file`.
+fn edit_file_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    destination: Destination,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+    shown_path: &str,
+) -> Produced {
+    named_path_problem(
+        policy,
+        workspace,
+        "edit_file",
+        destination,
+        typed,
+        e,
+        shown_path,
+    )
+}
+
+/// [`file_tool_problem`] for `list_files` and `search`, which take a directory with no reference
+/// form, so the hint is decided from the directory as given with no `Destination` to test
+/// (READ-11, worded with `"directory"` in place of `"file"`).
+fn directory_tool_problem<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    tool: &str,
+    typed: &str,
+    e: &crate::workspace::WorkspaceError,
+) -> Produced {
+    let hint = workspace.kind_of_space_hint(e, typed, "directory");
     Produced::problem(format!(
         "error: {}{hint}",
-        workspace_failure(policy, "read_file", path_field(destination), e, shown_path)
+        workspace_failure(policy, tool, "directory", e, typed)
     ))
 }
 
@@ -6156,11 +6216,16 @@ struct PathArgument {
     released: String,
 }
 
-/// The fact that `read_file` read a file under another spelling of the name it was given, in the
-/// kind of space in the last component (READ-11). It carries no name: the turn's sentence about it
-/// is fixed words, so no filename is in a sentence the driver signs for.
+/// The fact that a call read or edited a file, or listed or searched a directory, under another
+/// spelling of the name it was given, in the kind of space in the last component (READ-11). It
+/// carries no name: the turn's sentence about it is fixed words, so no filename is in a sentence
+/// the driver signs for. `File` is `read_file`'s and `edit_file`'s; `Directory` is `list_files`'s
+/// and `search`'s, whose sentence says "directory" in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Respelled;
+pub enum Respelled {
+    File,
+    Directory,
+}
 
 /// Put the file a reference names into a line a person is about to read.
 ///
@@ -6298,7 +6363,7 @@ fn list_files<S: Sink>(
         )
     });
 
-    let directory = match policy.promote_confined_read("list_files", "directory", &proposed) {
+    let mut directory = match policy.promote_confined_read("list_files", "directory", &proposed) {
         Ok(d) => d,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
@@ -6312,14 +6377,36 @@ fn list_files<S: Sink>(
     if let Err(refusal) = refuse_denied_path(policy, workspace, Purpose::Read, &proposed_dir) {
         return Produced::problem(refusal);
     }
-    let proposed_dir = workspace.climbed_to(&proposed_dir).unwrap_or(proposed_dir);
+    // The name the planner typed, after a `..` is climbed: the only name shown back to it, and
+    // the only name a not-found hint may be about. The directory a respelling opens is chosen by
+    // the file system, never the planner's own words, so it does not replace this.
+    let typed_dir = workspace.climbed_to(&proposed_dir).unwrap_or(proposed_dir);
+
+    // A name that matches no directory but differs from one only in the kind of space in its
+    // last component is listed as that directory (READ-11, extended from `read_file` to
+    // `list_files`: a directory is only ever read here, never created, so there is no "create a
+    // new one" reading of a miss for this tool to lose). The candidates are made from the typed
+    // name and probed by path, so no directory is listed and nothing read decides it.
+    let mut respelled = None;
+    if let Some(other) = workspace.respelled_directory_when_missing(&typed_dir) {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Read, &other, &typed_dir)
+        {
+            return Produced::problem(refusal);
+        }
+        directory = Labelled::new(other, directory.label());
+        respelled = Some(Respelled::Directory);
+    }
+    // Applied to every result from here on, so a failure after the directory was found under
+    // another spelling still says so (READ-11).
+    let priced = |produced: Produced| produced.respelling(respelled);
 
     // A filter only narrows a confined, non-destructive read, so it is promotable on the
     // same terms as the directory itself.
     let pattern = match argument(arguments, "pattern") {
         Some(proposed) => match policy.promote_confined_read("list_files", "pattern", &proposed) {
             Ok(p) => Some(p),
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
         None => None,
     };
@@ -6331,7 +6418,7 @@ fn list_files<S: Sink>(
         .and_then(Value::as_u64)
         .map(|depth| depth.max(1).min(usize::MAX as u64) as usize);
 
-    match workspace.list(policy, &directory, pattern.as_ref(), depth) {
+    let listed = match workspace.list(policy, &directory, pattern.as_ref(), depth) {
         Ok(listing) => {
             let note = note_for(policy, "list_files", &listing, |listing| {
                 tally(
@@ -6439,22 +6526,27 @@ fn list_files<S: Sink>(
                 } else {
                     Labelled::trusted(String::new())
                 };
-                return Produced::new(text, proposed_dir.clone(), note)
-                    .of_content()
-                    .capped(incomplete)
-                    .timed_out(timed_out)
-                    .linked(links)
-                    // A listing that ran out of time did not look at the whole tree, so its empty
-                    // selection is not the pattern's doing and the time sentence says so instead.
-                    .unmatched((had_pattern && files == 0 && !timed_out).then_some(unmatched_note))
-                    .with_entries(Entries {
-                        origin: format!("an entry in \"{proposed_dir}\""),
-                        paths,
-                        count,
-                        directories,
-                        left_out,
-                        at_the_cap,
-                    });
+                return priced(
+                    Produced::new(text, typed_dir.clone(), note)
+                        .of_content()
+                        .capped(incomplete)
+                        .timed_out(timed_out)
+                        .linked(links)
+                        // A listing that ran out of time did not look at the whole tree, so its
+                        // empty selection is not the pattern's doing and the time sentence says
+                        // so instead.
+                        .unmatched(
+                            (had_pattern && files == 0 && !timed_out).then_some(unmatched_note),
+                        )
+                        .with_entries(Entries {
+                            origin: format!("an entry in \"{typed_dir}\""),
+                            paths,
+                            count,
+                            directories,
+                            left_out,
+                            at_the_cap,
+                        }),
+                );
             }
 
             let rendered = render_listing(policy, &listing, had_pattern, &unmatched_note);
@@ -6474,7 +6566,7 @@ fn list_files<S: Sink>(
             });
             Produced {
                 glimpsed: Some(glimpsed),
-                ..Produced::new(rendered, proposed_dir, note)
+                ..Produced::new(rendered, typed_dir, note)
                     .of_content()
                     .capped(incomplete)
                     .timed_out(timed_out)
@@ -6482,8 +6574,9 @@ fn list_files<S: Sink>(
             }
         }
         // Worded about the name typed. The error carries where it landed, which a link can choose.
-        Err(e) => file_tool_problem(policy, "list_files", "directory", &e, &proposed_dir),
-    }
+        Err(e) => directory_tool_problem(policy, workspace, "list_files", &typed_dir, &e),
+    };
+    priced(listed)
 }
 
 /// What a directory a per-directory cap cut left out, worded for the end of its line in a listing:
@@ -8242,7 +8335,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     if let Err(refused) = refuse_unless_writing_is_held(policy, "edit_file") {
         return Produced::problem(refused);
     }
-    let found = match path_argument(
+    let mut found = match path_argument(
         policy,
         workspace,
         "edit_file",
@@ -8253,11 +8346,42 @@ fn edit_file<S: Sink, C: Confirmer>(
         Ok(found) => found,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // The name the planner typed, which is the only name a not-found hint may be about.
+    let typed = found.released.clone();
+    // A name that matches no file but differs from one only in the kind of space in its last
+    // component is edited as that file (READ-11, extended from `read_file` to `edit_file`:
+    // both always read an existing file before they write, so there is no "create a new file"
+    // reading of a miss for either of them to lose). The candidates are made from the typed
+    // name and probed by path, so no directory is listed and nothing read decides it.
+    let mut respelled = None;
+    if found.destination == Destination::Named
+        && let Some(other) = workspace.respelled_when_missing(&found.released)
+    {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Effect, &other, &found.shown)
+        {
+            return Produced::problem(refusal);
+        }
+        found = PathArgument {
+            path: Labelled::new(other.clone(), found.path.label()),
+            destination: Destination::Named,
+            released: other,
+            // The name the planner typed, which is what a reference to the file is described by:
+            // the spelling on disk was chosen by the file system, so it is not the planner's to
+            // be told.
+            shown: found.shown.clone(),
+        };
+        respelled = Some(Respelled::File);
+    }
+    // Applied to every result from here on, so a failure after the file was found under another
+    // spelling still says so (READ-11): the planner is told it, exactly as a stop during
+    // `read_file`'s vouch check is.
+    let priced = |produced: Produced| produced.respelling(respelled);
     let (proposed, destination, shown_path, proposed_path) =
         (found.path, found.destination, found.shown, found.released);
     let cell_request = match cell_request(arguments) {
         Ok(request) => request,
-        Err(problem) => return Produced::problem(problem),
+        Err(problem) => return priced(Produced::problem(problem)),
     };
     let pairs = match &cell_request {
         // A cell edit carries its text in `new_text` alone and locates nothing by it.
@@ -8271,12 +8395,12 @@ fn edit_file<S: Sink, C: Confirmer>(
             if destination == Destination::Named
                 && !crate::notebook::is_notebook_path(&proposed_path) =>
         {
-            return Produced::problem(NOT_A_NOTEBOOK);
+            return priced(Produced::problem(NOT_A_NOTEBOOK));
         }
         Some(_) => Vec::new(),
         None => match edit_pairs(arguments) {
             Ok(pairs) => pairs,
-            Err(problem) => return Produced::problem(problem),
+            Err(problem) => return priced(Produced::problem(problem)),
         },
     };
     // Absent or non-boolean means the strict single-match behaviour, which is the safe
@@ -8298,11 +8422,11 @@ fn edit_file<S: Sink, C: Confirmer>(
     for (old_text, new_text) in &pairs {
         let old_text = match policy.read_planner_argument("edit_file", "old_text", old_text) {
             Ok(text) => text,
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         };
         let new_text = match policy.read_planner_argument("edit_file", "new_text", new_text) {
             Ok(text) => text,
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         };
         passages.push((old_text, new_text));
     }
@@ -8312,7 +8436,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             let source = match &request.new_text {
                 Some(text) => match policy.read_planner_argument("edit_file", "new_text", text) {
                     Ok(text) => text,
-                    Err(denial) => return Produced::problem(format!("refused: {denial}")),
+                    Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
                 },
                 None => String::new(),
             };
@@ -8336,7 +8460,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     // promoted here exactly as it is for read_file. The write below is what needs a person.
     let path = match policy.promote_confined_read("edit_file", "path", &proposed) {
         Ok(p) => p,
-        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+        Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
     };
 
     // Worded about `shown_path`, which is `ref:N` where the planner named a reference, and never
@@ -8352,13 +8476,14 @@ fn edit_file<S: Sink, C: Confirmer>(
     let (source, read_at) = match workspace.read_stamped(policy, &path) {
         Ok(read) => read,
         Err(e) => {
-            return file_tool_problem(
+            return priced(edit_file_problem(
                 policy,
-                "edit_file",
-                path_field(destination),
+                workspace,
+                destination,
+                &typed,
                 &e,
                 &shown_path,
-            );
+            ));
         }
     };
 
@@ -8398,7 +8523,11 @@ fn edit_file<S: Sink, C: Confirmer>(
         } else {
             ReadToVouch::Not
         };
-        return Produced::problem(closed_to_editing(policy, source.label(), read));
+        return priced(Produced::problem(closed_to_editing(
+            policy,
+            source.label(),
+            read,
+        )));
     };
 
     // The file is trusted, so a name a person vouched for may be tested. For a reference this is
@@ -8407,7 +8536,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         && destination == Destination::Reference
         && !crate::notebook::is_notebook_path(&proposed_path)
     {
-        return Produced::problem(NOT_A_NOTEBOOK);
+        return priced(Produced::problem(NOT_A_NOTEBOOK));
     }
 
     // In order, each on the text the one before it left (EDIT-6). Nothing is kept until every pair
@@ -8420,7 +8549,7 @@ fn edit_file<S: Sink, C: Confirmer>(
         // notebook it is: the file is trusted, as `read_trusted_content` above established.
         match crate::notebook::apply(&current, edit) {
             Ok(contents) => running = contents,
-            Err(e) => return Produced::problem(format!("error: {e}")),
+            Err(e) => return priced(Produced::problem(format!("error: {e}"))),
         }
         occurrences = 1;
     }
@@ -8431,24 +8560,24 @@ fn edit_file<S: Sink, C: Confirmer>(
                 occurrences += r.occurrences;
             }
             Err(e) if total == 1 => {
-                return Produced::problem(format!(
+                return priced(Produced::problem(format!(
                     "error: {}",
                     e.said(policy.writing_is_offered())
-                ));
+                )));
             }
             Err(e) => {
-                return Produced::problem(format!(
+                return priced(Produced::problem(format!(
                     "error: edit {} of {total}: {}. No edit in this call was applied",
                     at + 1,
                     e.said(policy.writing_is_offered())
-                ));
+                )));
             }
         }
     }
     if running == current {
-        return Produced::problem(
+        return priced(Produced::problem(
             "error: the edits together leave the file as it was, so this call would change nothing",
-        );
+        ));
     }
     let replaced = crate::replace::Replaced {
         contents: running,
@@ -8469,7 +8598,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     // And written down where a whole-file write's findings are, for the same reason (CRED-19).
     recording.record(workspace.root(), &scanned.all());
     if !scanned.refused().is_empty() {
-        return credential_refusal(&shown_path, &scanned, false);
+        return priced(credential_refusal(&shown_path, &scanned, false));
     }
 
     // As in a whole-file write: a guess is put to a person rather than deciding on its own, and
@@ -8543,13 +8672,13 @@ fn edit_file<S: Sink, C: Confirmer>(
             policy.refuse_unapproved_write("edit_file");
             let told = answer.note().is_some();
             if !scanned.to_approve().is_empty() {
-                return credential_aware_rejection(&shown_path, &scanned, told);
+                return priced(credential_aware_rejection(&shown_path, &scanned, told));
             }
-            return Produced::problem(format!(
+            return priced(Produced::problem(format!(
                 "refused: the user did not approve editing {shown_path}. Do not retry the \
                  same edit{}",
                 what_next(told)
-            ));
+            )));
         }
     }
 
@@ -8558,7 +8687,7 @@ fn edit_file<S: Sink, C: Confirmer>(
     let occurrences = replaced.occurrences;
     // The path as the planner gave it, not the copy promoted above for the read. A write routed
     // on a promoted value would be routed by the model's own proposal.
-    match workspace.write_endorsed_if_unchanged_reaching(
+    let edited = match workspace.write_endorsed_if_unchanged_reaching(
         policy,
         &proposed,
         &body,
@@ -8650,23 +8779,26 @@ fn edit_file<S: Sink, C: Confirmer>(
                         // The planner is told its edit landed and why the lines are missing, and
                         // nothing about what was found: a finding may not enter a model's context
                         // however the question was answered.
-                        return confirmed(
-                            format!(
-                                "{headline}. The lines around the change are not shown: \
-                                 {shown_path} holds what looks like a credential, and the user \
-                                 did not agree to you being shown it. Do not try to read it \
-                                 another way: work without them, or say in your reply what you \
-                                 needed from them."
-                            ),
-                            format!(
-                                "{note}; the lines around the change were not shown to the planner"
-                            ),
-                        )
-                        .with_changes(changes)
-                        .with_written(written)
-                        .with_texts(texts)
-                        .marked_untrusted(false)
-                        .having_changed_a_file_at(workspace, &landed);
+                        return priced(
+                            confirmed(
+                                format!(
+                                    "{headline}. The lines around the change are not shown: \
+                                     {shown_path} holds what looks like a credential, and the \
+                                     user did not agree to you being shown it. Do not try to \
+                                     read it another way: work without them, or say in your \
+                                     reply what you needed from them."
+                                ),
+                                format!(
+                                    "{note}; the lines around the change were not shown to the \
+                                     planner"
+                                ),
+                            )
+                            .with_changes(changes)
+                            .with_written(written)
+                            .with_texts(texts)
+                            .marked_untrusted(false)
+                            .having_changed_a_file_at(workspace, &landed),
+                        );
                     }
                     policy.allow_exposing_read(&keyed, answered_by);
                 }
@@ -8688,14 +8820,9 @@ fn edit_file<S: Sink, C: Confirmer>(
         }
         // As the read above: the name the planner is told is the one it asked with. `Stale` is the
         // arm that reaches here in practice, and it carries the path the write was routed on.
-        Err(e) => file_tool_problem(
-            policy,
-            "edit_file",
-            path_field(destination),
-            &e,
-            &shown_path,
-        ),
-    }
+        Err(e) => edit_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
+    };
+    priced(edited)
 }
 
 /// What an edit's result holds (EDIT-4 in docs/specs/tools/edit-file.md).
@@ -16817,7 +16944,7 @@ fn search<S: Sink>(
         )
     });
 
-    let directory = match policy.promote_confined_read("search", "directory", &proposed_dir) {
+    let mut directory = match policy.promote_confined_read("search", "directory", &proposed_dir) {
         Ok(d) => d,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
@@ -16831,14 +16958,36 @@ fn search<S: Sink>(
     if let Err(refusal) = refuse_denied_path(policy, workspace, Purpose::Read, &proposed_where) {
         return Produced::problem(refusal);
     }
-    let proposed_where = workspace
+    // The name the planner typed, after a `..` is climbed: the only name shown back to it, and
+    // the only name a not-found hint may be about. The directory a respelling opens is chosen by
+    // the file system, never the planner's own words, so it does not replace this.
+    let typed_where = workspace
         .climbed_to(&proposed_where)
         .unwrap_or(proposed_where);
+
+    // A name that matches no directory but differs from one only in the kind of space in its
+    // last component is searched as that directory (READ-11, extended from `read_file` to
+    // `search`: a directory is only ever read here, never created, so there is no "create a new
+    // one" reading of a miss for this tool to lose). The candidates are made from the typed name
+    // and probed by path, so no directory is listed and nothing read decides it.
+    let mut respelled = None;
+    if let Some(other) = workspace.respelled_directory_when_missing(&typed_where) {
+        if let Err(refusal) =
+            refuse_denied_path_as(policy, workspace, Purpose::Read, &other, &typed_where)
+        {
+            return Produced::problem(refusal);
+        }
+        directory = Labelled::new(other, directory.label());
+        respelled = Some(Respelled::Directory);
+    }
+    // Applied to every result from here on, so a failure after the directory was found under
+    // another spelling still says so (READ-11).
+    let priced = |produced: Produced| produced.respelling(respelled);
 
     let include = match argument(arguments, "include") {
         Some(proposed) => match policy.promote_confined_read("search", "include", &proposed) {
             Ok(p) => Some(p),
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
         None => None,
     };
@@ -16879,16 +17028,16 @@ fn search<S: Sink>(
             {
                 Some(output) => output,
                 None => {
-                    return Produced::problem(
+                    return priced(Produced::problem(
                         "error: 'output' must be one of lines, files or count",
-                    );
+                    ));
                 }
             },
-            Err(denial) => return Produced::problem(format!("refused: {denial}")),
+            Err(denial) => return priced(Produced::problem(format!("refused: {denial}"))),
         },
     };
 
-    match workspace.grep_shaped(
+    let searched = match workspace.grep_shaped(
         policy,
         &patterns,
         &directory,
@@ -17087,7 +17236,7 @@ fn search<S: Sink>(
             let glimpsed = policy.render_in_place("search", &found, |found| match_lines(&found));
             Produced {
                 glimpsed: Some(glimpsed),
-                ..Produced::new(rendered, proposed_where, note)
+                ..Produced::new(rendered, typed_where, note)
                     .of_content()
                     .capped(incomplete)
                     .linked(links)
@@ -17095,8 +17244,9 @@ fn search<S: Sink>(
             }
         }
         // Worded about the name typed. The error carries where it landed, which a link can choose.
-        Err(e) => file_tool_problem(policy, "search", "directory", &e, &proposed_where),
-    }
+        Err(e) => directory_tool_problem(policy, workspace, "search", &typed_where, &e),
+    };
+    priced(searched)
 }
 
 /// A `read_git` argument the planner wrote as text, promoted as routing: `None` when it was not

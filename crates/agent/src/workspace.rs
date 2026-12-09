@@ -1778,6 +1778,16 @@ impl Workspace {
             .is_some_and(|meta| meta.is_file())
     }
 
+    /// Whether the path names a directory, on the same footing as [`Workspace::names_a_file`]: from
+    /// the path and from `stat` alone, so this may gate a listing or a search the same way a file
+    /// tool's prompt is gated.
+    pub fn names_a_directory(&self, relative: &str) -> bool {
+        self.resolve(relative)
+            .ok()
+            .and_then(|resolved| std::fs::metadata(resolved).ok())
+            .is_some_and(|meta| meta.is_dir())
+    }
+
     /// The name of the file that `named` stands for, where nothing is at `named` and a file is at
     /// the same name spelled with another kind of space in its last component (U+0020, U+00A0 or
     /// U+202F).
@@ -1789,6 +1799,25 @@ impl Workspace {
     /// containment as any other name. `None` where `named` is there already, or no candidate is a
     /// file, or the caller has to keep the name it was given.
     pub(crate) fn respelled_when_missing(&self, named: &str) -> Option<String> {
+        self.respelled_entry_when_missing(named, Self::names_a_file)
+    }
+
+    /// [`Workspace::respelled_when_missing`] for a directory `list_files` or `search` is given,
+    /// probed with [`Workspace::names_a_directory`] in place of [`Workspace::names_a_file`]. The
+    /// candidates are made the same way and nothing read from the disk decides anything here
+    /// either.
+    pub(crate) fn respelled_directory_when_missing(&self, named: &str) -> Option<String> {
+        self.respelled_entry_when_missing(named, Self::names_a_directory)
+    }
+
+    /// The shared search behind [`Workspace::respelled_when_missing`] and
+    /// [`Workspace::respelled_directory_when_missing`]: the candidates are the same either way, and
+    /// only which kind of entry a candidate must be differs.
+    fn respelled_entry_when_missing(
+        &self,
+        named: &str,
+        is_the_kind: impl Fn(&Self, &str) -> bool,
+    ) -> Option<String> {
         // A name that resolves and is there is read as it is, whatever it is.
         let resolved = self.resolve(named).ok()?;
         if std::fs::symlink_metadata(resolved).is_ok() {
@@ -1796,18 +1825,23 @@ impl Workspace {
         }
         space_variants(named)
             .into_iter()
-            .find(|candidate| self.names_a_file(candidate))
+            .find(|candidate| is_the_kind(self, candidate))
     }
 
-    /// What `read_file` adds to a failure to read `typed`, a name the planner wrote (READ-11): the
-    /// file may be named with another kind of space than the one given. Empty unless `error` is a
-    /// path that is not there, nothing is at `typed`, and the last component of `typed` holds a
-    /// space.
+    /// What `read_file`, `edit_file`, `list_files` and `search` add to a failure on `typed`, a name
+    /// the planner wrote (READ-11): the `noun` (`"file"` or `"directory"`) may be named with
+    /// another kind of space than the one given. Empty unless `error` is a path that is not there,
+    /// nothing is at `typed`, and the last component of `typed` holds a space.
     ///
     /// Decided from the name the planner typed and from `stat` of it, never from a filename read
     /// from the disk. A caller that reads through a reference does not ask: the name it read is
     /// an entry of a directory listing, which may not pick a sentence (LIST-2).
-    pub(crate) fn kind_of_space_hint(&self, error: &WorkspaceError, typed: &str) -> &'static str {
+    pub(crate) fn kind_of_space_hint(
+        &self,
+        error: &WorkspaceError,
+        typed: &str,
+        noun: &str,
+    ) -> String {
         let last = typed
             .rsplit(|c| c == '/' || (BACKSLASH_SEPARATES && c == '\\'))
             .next()
@@ -1819,10 +1853,12 @@ impl Workspace {
             })
         };
         if matches!(error, WorkspaceError::Io { .. }) && holds_a_space && nothing_there() {
-            "; a space in a name can be U+0020, U+00A0 or U+202F, which look the same, so the \
-             file may be named with another kind of space than the one given"
+            format!(
+                "; a space in a name can be U+0020, U+00A0 or U+202F, which look the same, so \
+                 the {noun} may be named with another kind of space than the one given"
+            )
         } else {
-            ""
+            String::new()
         }
     }
 
@@ -7709,6 +7745,34 @@ mod tests {
         assert_eq!(workspace.respelled_when_missing("absent file.txt"), None);
     }
 
+    /// [`Workspace::respelled_directory_when_missing`] on the same terms as the file search, for
+    /// `list_files` and `search`: a directory, not a file, and a file at the other spelling does
+    /// not count.
+    #[test]
+    fn a_missing_directory_is_respelled_to_the_directory_that_differs_in_its_spaces() {
+        let root = crate::testutil::scratch_dir("respelled-directory-when-missing");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Screen Shots\u{202f}2026")).unwrap();
+        std::fs::write(root.join("Here today.txt"), b"x").unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+
+        assert_eq!(
+            workspace
+                .respelled_directory_when_missing("Screen Shots 2026")
+                .as_deref(),
+            Some("Screen Shots\u{202f}2026")
+        );
+        assert_eq!(
+            workspace.respelled_directory_when_missing("Here\u{a0}today.txt"),
+            None,
+            "a file is not a directory, so it is not offered as one"
+        );
+        assert_eq!(
+            workspace.respelled_directory_when_missing("absent directory"),
+            None
+        );
+    }
+
     /// A file in the project named the way a person types it on Windows, `C:\work\project\x`, is
     /// below the workspace root the platform resolved to `\\?\C:\work\project`, and its lookup of
     /// other names is made under the relative name `Workspace::resolve` accepts. Compared by
@@ -10610,8 +10674,9 @@ mod tests {
             "Shot\u{202f}PM.png",
         ] {
             let error = io_error(named);
-            let hint = workspace.kind_of_space_hint(&error, named);
+            let hint = workspace.kind_of_space_hint(&error, named, "file");
             assert!(hint.contains("another kind of space"), "{named}: {hint}");
+            assert!(hint.contains("the file may be"), "{named}: {hint}");
             assert!(!hint.contains("Shot"), "{named}: {hint}");
             assert!(
                 !error.describe(named).contains("kind of space"),
@@ -10620,7 +10685,7 @@ mod tests {
         }
         for named in ["todo.txt", "with space/todo.txt", "here today.txt"] {
             let error = io_error(named);
-            let hint = workspace.kind_of_space_hint(&error, named);
+            let hint = workspace.kind_of_space_hint(&error, named, "file");
             assert!(hint.is_empty(), "{named}: {hint}");
         }
         let denied = WorkspaceError::Unreadable {
@@ -10629,9 +10694,29 @@ mod tests {
         };
         assert!(
             workspace
-                .kind_of_space_hint(&denied, "Shot PM.png")
+                .kind_of_space_hint(&denied, "Shot PM.png", "file")
                 .is_empty()
         );
+    }
+
+    /// [`Workspace::kind_of_space_hint`] worded for a directory, as `list_files` and `search` give
+    /// it: the same hint, with `directory` in place of `file`.
+    #[test]
+    fn a_missing_typed_directory_with_a_space_says_the_kind_of_space_may_differ() {
+        let scratch = crate::testutil::scratch_dir("kind-of-space-hint-directory");
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("directory");
+        let workspace = Workspace::new(&scratch).expect("workspace");
+        let root = workspace.root().to_path_buf();
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        let named = "Screen Shots 2026";
+        let error = WorkspaceError::Io {
+            path: named.to_string(),
+            detail: io_detail(&missing, named, &root),
+        };
+        let hint = workspace.kind_of_space_hint(&error, named, "directory");
+        assert!(hint.contains("another kind of space"), "{hint}");
+        assert!(hint.contains("the directory may be"), "{hint}");
     }
 
     /// A `~` reference whose home directory is not text is refused. The directory its lossy

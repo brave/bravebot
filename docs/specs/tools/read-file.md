@@ -541,9 +541,12 @@ as well as a relative one. `read_file` adds it, and only for a `path` the planne
 space in its last component gets the error it got before. The touched-file list records the
 spelling that was opened.
 
-Only `read_file` respells. `edit_file` and `write_file` name a file to change and a name that
-matches no file there may be a new file, so a respelling would write somewhere other than the
-planner asked. `list_files`, `search` and `repo_map` take directories, which are not respelled.
+`edit_file` respells too ([EDIT-9](edit-file.md#EDIT-9)): it always reads a file that is already
+there before it writes one, so a miss is never read as the start of a new file the way it is for
+`write_file`. `list_files` and `search` respell the directory they are given
+([LIST-8](list-files.md#LIST-8), [SEARCH-15](search.md#SEARCH-15)). `write_file` does not: a name
+that matches no file there may be a new file, so a respelling would write somewhere other than the
+planner asked. `repo_map` takes a directory and is not respelled.
 
 **Why.** A model types the space it sees, and the file holds another. The failure was a bare "No
 such file or directory" for two names that look identical, followed by a search and a clarifying
