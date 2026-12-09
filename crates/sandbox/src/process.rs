@@ -896,11 +896,13 @@ mod tests {
     /// Bounded rather than polled forever once the pipe is closed, for the reason given above
     /// `wait`'s own test.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited() {
         use std::time::{Duration, Instant};
 
         let path = std::env::temp_dir().join(format!(
-            "bravebot-process-test-try-wait-{}",
+            "bravebot-process-test-try-wait-{}-{}",
+            std::process::id(),
             crate::private::random_name().expect("a random name")
         ));
         std::fs::write(&path, b"placeholder").expect("should write the fixture");

@@ -881,13 +881,13 @@ mod profile_file {
     /// its real one. Cleared when the returned guard is dropped.
     #[cfg(test)]
     pub(super) fn testing_in(directory: PathBuf) -> impl Drop {
-        TEST_DIRECTORY.with(|cell| *cell.borrow_mut() = Some(directory));
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
                 TEST_DIRECTORY.with(|cell| *cell.borrow_mut() = None);
             }
         }
+        TEST_DIRECTORY.with(|cell| *cell.borrow_mut() = Some(directory));
         Reset
     }
 
@@ -1096,7 +1096,7 @@ mod profile_file {
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn a_write_removes_what_is_older_than_the_retention_window_and_keeps_what_is_not() {
             let scratch = crate::testutil::scratch_dir("seatbelt-profile-retention");
-            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::remove_dir_all(&scratch).ok();
             std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
 
             // Confirmed right away, as `spawn()` would once its `ConfinedChild` reports the
@@ -1140,7 +1140,7 @@ mod profile_file {
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn a_pending_profile_outlives_the_ordinary_window_but_not_the_pending_one() {
             let scratch = crate::testutil::scratch_dir("seatbelt-profile-pending-retention");
-            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::remove_dir_all(&scratch).ok();
             std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
 
             let pending = write_in(&scratch, "still opening a redirection").expect("should write");
@@ -1711,9 +1711,10 @@ mod argument_tests {
     /// from the account's cache (PORT-001): the test needs no writable `HOME` and sweeps nothing
     /// a real write left there.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_profile_reaches_sandbox_exec_through_a_file_and_not_as_one_argument() {
         let scratch = crate::testutil::scratch_dir("seatbelt-profile-argv");
-        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::remove_dir_all(&scratch).ok();
         std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
         let _in_scratch = profile_file::testing_in(scratch.clone());
 
@@ -5158,6 +5159,7 @@ int main(int argc, char **argv) {
     /// the account, which #4025's own fix left as a known cost until this clause.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_spawned_processs_profile_file_is_removed_once_it_is_waited_for() {
         let (scratch, home, temporary) = a_home_and_a_temporary_directory(
             "bravebot-sandbox-seatbelt-profile-removed-after-wait",
@@ -5216,7 +5218,7 @@ int main(int argc, char **argv) {
         // loaded machine does not decide the result.
         let (reported, exited) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = reported.send(child.wait());
+            reported.send(child.wait()).ok();
         });
         match exited.recv_timeout(std::time::Duration::from_secs(30)) {
             Ok(status) => {
