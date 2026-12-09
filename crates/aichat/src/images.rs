@@ -18,6 +18,40 @@ use bravebot_core::value::Labelled;
 use bravebot_net::{Egress, EgressError, Request};
 use serde_json::Value;
 
+/// The last path segment of a model name, lowercased: the part a family is recognised by.
+fn slug_of(model: &str) -> String {
+    model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase()
+}
+
+/// Whether a request for this model has to ask for the image as base64 (`response_format`).
+///
+/// These families reply with a URL unless asked, and accept the parameter. The `gpt-image` family
+/// always replies with base64 and refuses the parameter, so it is not here.
+pub fn needs_b64_json_response_format(model: &str) -> bool {
+    let slug = slug_of(model);
+    slug.starts_with("dall-e")
+        || slug.starts_with("grok-imagine-image")
+        || (slug.starts_with("grok-") && slug.contains("-image"))
+}
+
+/// Whether `image_generate` gets the image as base64 from this model: the families that always
+/// reply with it, and the ones its request asks it of ([`needs_b64_json_response_format`]).
+///
+/// The one list the `/image-model` picker and the request builder both read, so a model is offered
+/// only where the request it is sent can be decoded. A family served by hosts that reply with a URL
+/// unless asked otherwise (FLUX, Imagen, Recraft, Ideogram, Stable Diffusion) is not on it: the host
+/// would bill the call and the reply would be unusable.
+pub fn returns_base64_image(model: &str) -> bool {
+    let slug = slug_of(model);
+    slug.starts_with("gpt-image")
+        || slug.starts_with("chatgpt-image")
+        || needs_b64_json_response_format(model)
+}
+
 /// Extra room above the base64-encoded image cap for the JSON envelope (`data`, `usage`, etc.).
 const JSON_ENVELOPE_OVERHEAD: usize = 64 * 1024;
 

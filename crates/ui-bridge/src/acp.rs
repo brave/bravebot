@@ -1786,6 +1786,54 @@ mod tests {
         );
     }
 
+    /// IMAGEGEN-6: the editor's text for a write that sends a request out holds where it goes and
+    /// every line of the prompt, past the forty-line preview, with a character that draws as nothing
+    /// written out. An implementation that drops the pass-through shows no prompt, one that caps it
+    /// at the preview approves the tail unseen, and one that does not spell it hides the character.
+    #[test]
+    fn a_write_that_sends_a_request_reaches_the_editor_with_every_line_of_the_prompt() {
+        use bravebot_agent::confirm::{Intent, Outgoing, WriteRequest};
+        use bravebot_agent::diff::Diff;
+
+        let mut prompt: String = (1..=47).map(|n| format!("prompt {n}\n")).collect();
+        prompt.push_str("last\u{202e}line");
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "gpt-image-1 @ api.example -> out.png".to_string(),
+            contents: String::new(),
+            existing: None,
+            diff: Diff::compute("", ""),
+            intent: Intent::Create,
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: Some(Outgoing {
+                to: "gpt-image-1 @ api.example".to_string(),
+                text: prompt,
+            }),
+        };
+        let text = write_text(&crate::wire::write_request(3, &request));
+        assert!(
+            text.contains(&bravebot_approval::outgoing_heading(
+                "gpt-image-1 @ api.example"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("prompt 47"),
+            "the tail of the prompt was cut: {text}"
+        );
+        assert!(
+            !text.contains(&bravebot_i18n::t!(transcript_more_lines, count = 8).to_string()),
+            "{text}"
+        );
+        assert!(text.contains("last\u{2039}U+202E\u{203a}line"), "{text}");
+    }
+
     /// PROMPT-1: the editor reads a file the line writes and a directory it is confined to as the
     /// terminal draws them, so a name that would draw as nothing, or as another name, is quoted
     /// and spelled and `note.md ` is not read as `note.md`.

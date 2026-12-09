@@ -2,7 +2,6 @@
 //! it reads effort or structured output.
 
 use super::*;
-use bravebot_config::Settings;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -951,9 +950,9 @@ pub(super) fn model_picked(
 }
 
 /// Filter a picker roster to models that can serve OpenAI-style `/images/generations` requests:
-/// image-capable (advertised `output_modalities` containing `"image"` or known image-model ID),
-/// not refused by machine settings, and served by a configured OpenAI-style API-key provider
-/// (excluding ChatGPT sign-in, xAI sign-in, Bedrock, and Anthropic-only routes).
+/// in a family the request gets a base64 image from, not refused by machine settings, and served by
+/// a configured OpenAI-style API-key provider (excluding ChatGPT sign-in, xAI sign-in, Bedrock, and
+/// Anthropic-only routes).
 pub(super) fn filter_image_models(
     config: &Config,
     models: Vec<bravebot_aichat::models::Model>,
@@ -1073,21 +1072,14 @@ pub(super) enum Applied {
     Masked { named: String },
 }
 
-/// The image model a file named with `--settings` sets, where it sets one other than `model`.
+/// The image model the file named with `--settings` sets, where it sets one other than `model`.
 ///
-/// The named file is read as the layer it is, so the answer is the one a restart with the same
-/// arguments gets for it. Anything that cannot be read names none.
-fn image_model_named_over(model: &str) -> Option<String> {
-    #[cfg(test)]
-    let named = scripted_image_settings::named();
-    #[cfg(not(test))]
-    let named = None;
-    let path =
-        named.or_else(|| bravebot_config::named_settings_file().map(std::path::PathBuf::from))?;
-    let text = std::fs::read_to_string(path).ok()?;
-    let settings = Settings::parse(&text);
-    settings
-        .image_model()
+/// The settings loader's own answer (`Config::named_image_model`), so the answer is the one a restart
+/// with the same arguments gets: a file the loader does not admit as a layer names none here.
+fn image_model_named_over(config: &Config, model: &str) -> Option<String> {
+    config
+        .named_image_model
+        .as_deref()
         .filter(|named| *named != model)
         .map(str::to_string)
 }
@@ -1120,7 +1112,7 @@ pub(super) fn apply_image_model(
             }
             // A named settings file outranks the home file the pick was saved in, so the
             // inherited default stays what it names.
-            if let Some(named) = image_model_named_over(model) {
+            if let Some(named) = image_model_named_over(config, model) {
                 return Ok(Applied::Masked { named });
             }
             config.image_model = Some(model.to_string());
@@ -1140,7 +1132,6 @@ pub(super) mod scripted_image_settings {
 
     thread_local! {
         static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-        static NAMED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn with_path<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
@@ -1155,25 +1146,8 @@ pub(super) mod scripted_image_settings {
         body()
     }
 
-    /// Run `body` with `path` standing for the file `--settings` named.
-    pub(crate) fn with_named<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                NAMED.with(|cell| *cell.borrow_mut() = None);
-            }
-        }
-        NAMED.with(|cell| *cell.borrow_mut() = Some(path));
-        let _reset = Reset;
-        body()
-    }
-
     pub(super) fn path() -> Option<PathBuf> {
         PATH.with(|cell| cell.borrow().clone())
-    }
-
-    pub(super) fn named() -> Option<PathBuf> {
-        NAMED.with(|cell| cell.borrow().clone())
     }
 }
 

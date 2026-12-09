@@ -130,35 +130,14 @@ pub struct Model {
 }
 
 impl Model {
-    /// Whether this model generates images, either because the service advertised `"image"` among
-    /// its output modalities or because its model slug matches an image-generation family whose
-    /// `/images/generations` reply carries the image as base64 on the request `image_generate`
-    /// sends.
+    /// Whether `image_generate` can use this model: its slug is in a family the request gets a
+    /// base64 image from ([`crate::images::returns_base64_image`]).
     ///
-    /// A family served by hosts that reply with a URL unless asked otherwise (FLUX, Imagen, Recraft,
-    /// Ideogram, Stable Diffusion) is left out, since offering it would end every approved call in
-    /// an unusable response after the host had billed it. The families that need `response_format`
-    /// are the ones `needs_b64_json_response_format` in the agent crate asks for it on.
+    /// What the service advertises as output modalities does not offer a model by itself. The
+    /// request asks for base64 only from those families, and a host that replies with a URL by
+    /// default would bill the call and leave an unusable response.
     pub fn supports_image_generation(&self) -> bool {
-        if self
-            .advertised
-            .output_modalities
-            .iter()
-            .any(|m| m.eq_ignore_ascii_case("image"))
-        {
-            return true;
-        }
-        let slug = self
-            .key
-            .rsplit('/')
-            .next()
-            .unwrap_or(&self.key)
-            .to_ascii_lowercase();
-        slug.starts_with("gpt-image")
-            || slug.starts_with("chatgpt-image")
-            || slug.starts_with("dall-e")
-            || slug.starts_with("grok-imagine-image")
-            || (slug.starts_with("grok-") && slug.contains("-image"))
+        crate::images::returns_base64_image(&self.key)
     }
 }
 
@@ -2755,13 +2734,14 @@ mod tests {
             },
         };
 
-        // Advertised image output modality matches any model ID.
+        // Advertised image output does not offer a model whose request is not asked for base64: the
+        // host may reply with a URL, which `image_generate` cannot save, after billing the call.
         assert!(
-            model_with("gateway/custom-artist", &["text"], &["text", "image"])
+            !model_with("gateway/custom-artist", &["text"], &["text", "image"])
                 .supports_image_generation()
         );
         assert!(
-            model_with("gateway/custom-artist", &["text"], &["IMAGE"]).supports_image_generation()
+            !model_with("gateway/custom-artist", &["text"], &["IMAGE"]).supports_image_generation()
         );
 
         // Vision input modality alone does not mean image generation.
@@ -2809,14 +2789,35 @@ mod tests {
                 "{key} must not be offered on its slug alone"
             );
         }
-        // A host that advertises image output for one of them still offers it.
+        // A host that advertises image output for one of them does not offer it either: the request
+        // `image_generate` builds for it carries no `response_format`.
         assert!(
-            model_with(
+            !model_with(
                 "together/black-forest-labs/FLUX.2-dev",
                 &["text"],
                 &["image"]
             )
             .supports_image_generation()
         );
+    }
+
+    /// The picker offers exactly the models the request builder gets base64 from: every slug the
+    /// picker offers either always replies with base64 or is one the request asks base64 of, so no
+    /// offered model ends in a billed, unusable reply.
+    #[test]
+    fn every_offered_image_family_is_one_the_request_gets_base64_from() {
+        use crate::images::{needs_b64_json_response_format, returns_base64_image};
+        for key in ["dall-e-3", "grok-imagine-image", "grok-2-image-1212"] {
+            assert!(needs_b64_json_response_format(key), "{key}");
+            assert!(returns_base64_image(key), "{key}");
+        }
+        // These reply with base64 without being asked, and refuse `response_format`.
+        for key in ["gpt-image-1", "openai/chatgpt-image-latest"] {
+            assert!(!needs_b64_json_response_format(key), "{key}");
+            assert!(returns_base64_image(key), "{key}");
+        }
+        for key in ["black-forest-labs/FLUX.2-dev", "gateway/custom-artist"] {
+            assert!(!returns_base64_image(key), "{key}");
+        }
     }
 }

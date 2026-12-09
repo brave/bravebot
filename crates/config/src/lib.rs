@@ -1422,6 +1422,13 @@ pub struct Config {
     ///
     /// `None` offers no `image_generate` tool.
     pub image_model: Option<String>,
+    /// The `imageModel` the file named with `--settings` states, where the settings loader admitted
+    /// that file as a layer, as the file spelled it.
+    ///
+    /// What a front end compares a saved choice with to say the named file outranks it. It is the
+    /// loader's own answer, so a file the loader ignores (too large, not a regular file) outranks
+    /// nothing here either.
+    pub named_image_model: Option<String>,
     /// The size in tokens above which a server's tools are offered by name only, from the
     /// `deferMcpToolsAbove` setting. `None` offers every tool in full (`mcp-servers.md`
     /// SERVERS-16).
@@ -1845,6 +1852,7 @@ impl Config {
         }
         config.advisor_model = settings.advisor_model().map(str::to_string);
         config.image_model = settings.image_model().map(str::to_string);
+        config.named_image_model = settings.named_image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
         config.fallback_model = settings.fallback_model().map(str::to_string);
@@ -1998,6 +2006,7 @@ impl Config {
             default_model,
             advisor_model: None,
             image_model: None,
+            named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
             fallback_model: None,

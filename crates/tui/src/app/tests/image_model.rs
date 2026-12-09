@@ -87,7 +87,8 @@ fn image_model_picker_filters_to_image_capable_api_key_models() {
 
     let filtered = filter_image_models(&config, roster);
     let keys: Vec<&str> = filtered.iter().map(|m| m.key.as_str()).collect();
-    assert_eq!(keys, vec!["openai/gpt-image-1", "openai/custom-artist"]);
+    // `custom-artist` advertises image output but is in no family the request gets base64 from.
+    assert_eq!(keys, vec!["openai/gpt-image-1"]);
 
     // Verify slash-command dispatch for `/image-model` and `/image-model session`.
     let mut session = Session::new("test");
@@ -346,21 +347,17 @@ fn image_model_pick_masked_by_a_named_settings_file_keeps_its_precedence_and_say
         r#"{"advisorModel": "anthropic/claude-opus-4-5"}"#,
     )
     .expect("seed home settings");
-    let named_path = dir.path().join("named.json");
-    std::fs::write(&named_path, r#"{"imageModel": "openai/custom-artist"}"#)
-        .expect("seed named settings");
 
     let mut config = test_config();
     config.image_model = Some("openai/custom-artist".to_string());
+    config.named_image_model = Some("openai/custom-artist".to_string());
     let mut session = Session::new("test").with_stored_history();
     let picked = crate::picking::Picked::ImageModel(
         candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
         crate::model_prompt::Scope::EverySession,
     );
     scripted_image_settings::with_path(home_path.clone(), || {
-        scripted_image_settings::with_named(named_path.clone(), || {
-            carry_out_pick(&mut session, &mut config, picked);
-        });
+        carry_out_pick(&mut session, &mut config, picked);
     });
     assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
     assert_eq!(
@@ -385,21 +382,37 @@ fn image_model_pick_masked_by_a_named_settings_file_keeps_its_precedence_and_say
     );
 
     // A named file that names the same model masks nothing: the pick is the inherited default.
-    let same_path = dir.path().join("same.json");
-    std::fs::write(&same_path, r#"{"imageModel": "openai/gpt-image-1"}"#).expect("seed same");
     let mut config = test_config();
     config.image_model = None;
+    config.named_image_model = Some("openai/gpt-image-1".to_string());
+    let mut session = Session::new("test").with_stored_history();
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    scripted_image_settings::with_path(home_path.clone(), || {
+        carry_out_pick(&mut session, &mut config, picked);
+    });
+    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+
+    // A named file the settings loader did not admit (none, so `named_image_model` is `None`)
+    // masks nothing, whatever the path holds: the pick is the inherited default, as a restart reads.
+    let mut config = test_config();
+    config.image_model = Some("openai/custom-artist".to_string());
+    config.named_image_model = None;
     let mut session = Session::new("test").with_stored_history();
     let picked = crate::picking::Picked::ImageModel(
         candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
         crate::model_prompt::Scope::EverySession,
     );
     scripted_image_settings::with_path(home_path, || {
-        scripted_image_settings::with_named(same_path, || {
-            carry_out_pick(&mut session, &mut config, picked);
-        });
+        carry_out_pick(&mut session, &mut config, picked);
     });
-    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(
+        config.image_model(),
+        Some("openai/gpt-image-1"),
+        "an inadmissible named file was treated as outranking the saved choice"
+    );
 }
 
 /// The typed command saves through the same operation the picker does: with stored history it

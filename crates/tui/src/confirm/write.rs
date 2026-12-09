@@ -386,8 +386,10 @@ pub(super) fn draw_saying(
 
     // What approving sends out. The person answers for the request that leaves the machine as much
     // as for the file it is saved to, and the text is the model's, so it is drawn in full behind the
-    // margin like other content and not as the interface's own words. Unbounded on purpose: a yes
-    // sends all of it, and the keys are not taken until everything above the diff has been drawn.
+    // margin like other content and not as the interface's own words, with the characters that draw
+    // as nothing written out. Unbounded on purpose: a yes sends all of it, and the keys are not
+    // taken until everything above the diff has been drawn, which `pinned::draw` refuses to count
+    // for a question with more rows than it can number.
     if let Some(outgoing) = &request.outgoing {
         lines.extend(marked_rows(
             &margin,
@@ -963,16 +965,10 @@ mod tests {
         );
     }
 
-    /// An approval that sends a request out puts the destination and the whole text on the screen
-    /// the person answers from. The text is long enough to need more rows than a fixed cap would
-    /// keep, and its last line is asserted, so a draw that clips it fails.
-    #[test]
-    fn an_approval_that_sends_a_request_shows_where_and_every_line_of_it() {
-        let text = (0..12)
-            .map(|n| format!("prompt line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let request = WriteRequest {
+    /// A write request that sends `text` to an image service, for the tests of what that approval
+    /// shows.
+    fn a_request_sending(text: String) -> WriteRequest {
+        WriteRequest {
             written_since_checkout: false,
             path: "gpt-image-1 @ api.example -> out.png".into(),
             diff: Diff::compute("", ""),
@@ -990,7 +986,22 @@ mod tests {
                 to: "gpt-image-1 @ api.example".into(),
                 text,
             }),
-        };
+        }
+    }
+
+    /// An approval that sends a request out puts the destination and the whole text on the screen
+    /// the person answers from, under the heading that names the file and before the body. The text
+    /// is long enough to need more rows than a fixed cap would keep, its last line is asserted so a
+    /// draw that clips it fails, and a character that draws as nothing in it is written out, since
+    /// the person reads this text before it is sent as it is.
+    #[test]
+    fn an_approval_that_sends_a_request_shows_where_and_every_line_of_it() {
+        let mut text = (0..12)
+            .map(|n| format!("prompt line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push_str("\nhidden\u{202e}tail");
+        let request = a_request_sending(text);
         // Tall enough to hold the whole text, which the question otherwise makes the person scroll
         // through before a yes is taken.
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("terminal");
@@ -1015,6 +1026,49 @@ mod tests {
             output.contains("prompt line 11"),
             "the end of the outgoing text was clipped: {output}"
         );
+        assert!(
+            output.contains("hidden\u{2039}U+202E\u{203a}tail"),
+            "a bidirectional control in the outgoing text was drawn as it is: {output}"
+        );
+        let heading = output.find("out.png").expect("the file heading");
+        let destination = output
+            .find("sends this request to")
+            .expect("the destination");
+        let first_line = output.find("prompt line 0").expect("the text");
+        assert!(
+            heading < destination && destination < first_line,
+            "the heading, the destination and the text are not in that order: {output}"
+        );
+    }
+
+    /// A text with more rows than the layout can count takes no yes. The row counts are 16-bit and
+    /// saturate, so every row the layout can number could be drawn and the rows past it never would
+    /// be, which a yes would then send unseen.
+    #[test]
+    fn an_outgoing_text_too_long_to_count_its_rows_is_never_answerable() {
+        let text = (0..70_000).map(|_| "x").collect::<Vec<_>>().join("\n");
+        let request = a_request_sending(text);
+        let mut terminal = Terminal::new(TestBackend::new(80, 1000)).expect("terminal");
+        let mut seen = Seen::default();
+        let mut scroll = 0u16;
+        let mut reached_the_end = false;
+        for _ in 0..200 {
+            let mut drawn = Drawn::default();
+            terminal
+                .draw(|frame| drawn = draw(frame, &request, scroll, &mut seen))
+                .expect("draw");
+            assert!(
+                !drawn.answerable(),
+                "a yes was taken for a text whose rows cannot all be reached (scroll {scroll})"
+            );
+            let next = drawn.moved(scroll, drawn.page());
+            reached_the_end = next == scroll;
+            if reached_the_end {
+                break;
+            }
+            scroll = next;
+        }
+        assert!(reached_the_end, "the scroll never reached the end");
     }
 
     #[test]

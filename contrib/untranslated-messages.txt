@@ -655,3 +655,4 @@ fr:verb-web-search
 fr:watching-back
 fr:watching-outputs-title
 fr:write-outgoing
+fr:write-outgoing-attribution

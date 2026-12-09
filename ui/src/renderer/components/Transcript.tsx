@@ -2640,9 +2640,9 @@ function Card({
           </>}
         >
           {/* The request the answer sends out, above everything about the file: the person answers for it. */}
-          {request.outgoing && <div className="processor-remark" data-test="outgoing-request" data-deciding="all"><strong>Approving sends this request to {request.outgoing.to}</strong>
+          {request.outgoing && <div className="processor-remark" data-test="outgoing-request" data-deciding="all"><strong>{request.outgoing.heading}</strong>
             <pre>{request.outgoing.text}</pre>
-            <small>This text is the model’s own and is sent as it is.</small>
+            <small>{request.outgoing.attribution}</small>
           </div>}
           {request.untrusted && (
             <p className="warn" data-deciding="all">

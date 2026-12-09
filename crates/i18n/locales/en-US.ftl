@@ -2889,6 +2889,8 @@ write-hidden-characters = { $count ->
 write-untrusted = untrusted: nobody has read this, and the model never saw it
 write-outgoing =
     approving sends this request to { $to }. The text below is what is sent, and it is the model's own
+write-outgoing-attribution =
+    This text is the model's own and is sent as it is.
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =

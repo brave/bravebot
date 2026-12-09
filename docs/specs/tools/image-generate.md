@@ -113,6 +113,12 @@ request and leaves the destination untouched.
 `verified-by: bravebot_agent::tools::image_generate::image_generate_checks_reach_prompts_with_model_host_path_and_respects_decline`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_asks_person_in_accept_edits_auto_and_accept_runs`
 `verified-by: bravebot_tui::confirm::write::an_approval_that_sends_a_request_shows_where_and_every_line_of_it`
+`verified-by: bravebot_tui::confirm::write::an_outgoing_text_too_long_to_count_its_rows_is_never_answerable`
+`verified-by: bravebot_approval::lib::a_write_that_sends_a_request_draws_where_and_all_of_what_it_sends_before_the_change`
+`verified-by: bravebot_ui_bridge::answering_tests::an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it`
+`verified-by: bravebot_ui_bridge::wire::a_write_request_carries_the_outgoing_request_spelled_for_a_person`
+`verified-by: bravebot_ui_bridge::acp::a_write_that_sends_a_request_reaches_the_editor_with_every_line_of_the_prompt`
+`verified-by: bravebot_cli::plain::the_plain_write_question_draws_the_whole_prompt_it_sends`
 
 <a id="IMAGEGEN-7"></a>
 ### IMAGEGEN-7: POST to `/images/generations` through egress and atomic staged write bounded by cap
@@ -155,9 +161,12 @@ turn's total usage.
 <a id="IMAGEGEN-10"></a>
 ### IMAGEGEN-10: `/image-model` slash command and image-filtered model picker
 
-In the TUI, `/image-model` opens a model picker filtered to image-capable models (those whose
-advertised `output_modalities` includes `"image"` or whose model ID matches a known image-generation
-family) served by an allowed OpenAI-style API-key provider, excluding sign-in and Bedrock routes.
+In the TUI, `/image-model` opens a model picker filtered to models whose ID matches an
+image-generation family that `image_generate` gets a base64 image from (`gpt-image`,
+`chatgpt-image`, `dall-e` and the `grok` image models), served by an allowed OpenAI-style API-key
+provider, excluding sign-in and Bedrock routes. A listing that advertises image output does not
+offer a model outside those families, because the request asks for base64 only from them and a host
+that replies with a URL would bill the call and leave an unusable response.
 Selecting a model in `Scope::EverySession` (the default) persists `"imageModel"` to
 `~/.bravebot/settings.json` while preserving all other keys when the session persists.
 `/image-model session` (or toggling scope with Tab) applies the pick to the current session only
@@ -169,6 +178,8 @@ a pick applies to the session only and changes no inherited default
 `/image-model off` disables `image_generate` for the current session.
 
 `verified-by: bravebot_aichat::models::supports_image_generation_checks_output_modalities_and_known_ids`
+`verified-by: bravebot_aichat::models::every_offered_image_family_is_one_the_request_gets_base64_from`
+`verified-by: bravebot_config::settings::the_named_layers_image_model_is_what_the_loader_admitted_of_it`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_picker_filters_to_image_capable_api_key_models`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_pick_persists_every_session_and_preserves_other_keys`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_session_scope_does_not_write_settings`

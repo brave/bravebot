@@ -4,7 +4,7 @@
 //! only "approve" approves, and the one that says the prose is not the contract. Both
 //! guard against a change that would look like a tidy-up.
 
-use bravebot_agent::confirm::{Decision, Intent, WriteRequest};
+use bravebot_agent::confirm::{Decision, Intent, Outgoing, WriteRequest};
 use bravebot_agent::conversation::{Composed, Said};
 use bravebot_agent::diff::{Change, Diff};
 use bravebot_agent::report::{Activity, Landing, Phase, Reach, Shown};
@@ -894,6 +894,54 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
     let plain = wire::write_request(1, &request(Diff::compute("mine\n", "theirs\n").spelled()));
     assert_eq!(plain["hidden"], json!(0));
     assert_eq!(plain["hiddenNote"], json!(null));
+}
+
+/// IMAGEGEN-6: the desktop is handed where an approval sends a request and the text it sends, with
+/// the sentences around the text in the catalog's words and the text spelled for a person, and null
+/// where the write sends nothing. The request's own text is not what is spelled.
+#[test]
+fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
+    let request = |outgoing: Option<Outgoing>| WriteRequest {
+        written_since_checkout: false,
+        path: "gpt-image-1 @ api.example -> out.png".into(),
+        contents: String::new(),
+        existing: None,
+        diff: Diff::compute("", ""),
+        intent: Intent::Create,
+        untrusted: true,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+        outgoing,
+    };
+    let sent = Outgoing {
+        to: "gpt-image-1 @ api.example".into(),
+        text: "first line\nsecond\u{202e}line".into(),
+    };
+    let value = wire::write_request(1, &request(Some(sent)));
+    assert_eq!(value["outgoing"]["to"], json!("gpt-image-1 @ api.example"));
+    assert_eq!(
+        value["outgoing"]["heading"],
+        json!(bravebot_approval::outgoing_heading(
+            "gpt-image-1 @ api.example"
+        ))
+    );
+    assert_eq!(
+        value["outgoing"]["attribution"],
+        json!(bravebot_approval::outgoing_attribution())
+    );
+    assert_eq!(
+        value["outgoing"]["text"],
+        json!("first line\nsecond\u{2039}U+202E\u{203a}line"),
+        "the text was not carried whole and spelled"
+    );
+    assert_eq!(
+        wire::write_request(1, &request(None))["outgoing"],
+        json!(null)
+    );
 }
 
 /// PROMPT-1: the desktop is handed the name of a write and of a credential read already spelled,

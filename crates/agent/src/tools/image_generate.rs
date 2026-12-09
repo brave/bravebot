@@ -14,7 +14,9 @@ use super::{
 };
 use crate::confirm::{Confirmer, Intent, WriteRequest};
 use crate::diff::Diff;
-use bravebot_aichat::images::{ImageError, generate as generate_image};
+use bravebot_aichat::images::{
+    ImageError, generate as generate_image, needs_b64_json_response_format,
+};
 use bravebot_config::provider::Credential;
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
@@ -162,17 +164,6 @@ fn resolve_image_endpoint_with(
         auth_header,
         extra_headers,
     })
-}
-
-fn needs_b64_json_response_format(wire_model: &str) -> bool {
-    let slug = wire_model
-        .rsplit('/')
-        .next()
-        .unwrap_or(wire_model)
-        .to_ascii_lowercase();
-    slug.starts_with("dall-e")
-        || slug.starts_with("grok-imagine-image")
-        || (slug.starts_with("grok-") && slug.contains("-image"))
 }
 
 fn build_image_request(
@@ -2341,6 +2332,24 @@ mod tests {
         .ok()
         .expect("an unset variable only omits the header");
         assert!(unset.extra_headers.is_empty());
+
+        // The text that U+FFFD makes of those bytes is valid text, so it is not refused as the
+        // bytes are. A header value carries ASCII only, so the provider omits it as it omits any
+        // non-ASCII value: the refusal tells the invalid bytes from their lossy lookalike, and the
+        // lookalike is never sent as if it were the value.
+        let lookalike = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |name| {
+            if name == "GW_ROUTE" {
+                Ok("f\u{fffd}o".to_string())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        })
+        .ok()
+        .expect("a value that is valid text is not refused as a value that is not text");
+        assert!(
+            lookalike.extra_headers.is_empty(),
+            "the lossy rendering of invalid bytes was sent as a header value"
+        );
     }
 
     #[test]
