@@ -18,7 +18,6 @@ import type {
   RunRecord,
   SessionSettled,
   SessionSummary,
-  TipOfTheDayReport,
 } from '../shared/protocol'
 import { nextPermissionMode } from '../shared/protocol'
 import { Sidebar } from './components/Sidebar'
@@ -35,9 +34,7 @@ import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Noti
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
 import { About, type AboutInfo } from './components/About'
-import { TipOfTheDay, turnOffTip } from './components/TipOfTheDay'
-import { t as i18n } from './i18n'
-import type { Switch } from './usage-ping'
+import { useTipOfTheDay } from './use-tip-of-the-day'
 import { BugReport } from './components/BugReport'
 import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
@@ -198,34 +195,7 @@ export function App(): React.JSX.Element {
     }).catch(() => {})
   }, [])
   /** Daily feature tip shown on the welcome screen when `tipOfTheDay` is enabled (default on). */
-  const [tipReport, setTipReport] = useState<TipOfTheDayReport | null>(null)
-  useEffect(() => {
-    void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
-      if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
-    }).catch(() => {})
-  }, [])
-  const turnOffTipOfTheDay = useCallback(() => {
-    setProblem(null)
-    setTipReport((current) => {
-      if (!current) return current
-      void turnOffTip(
-        (enabled) => window.bravebot.request<Switch<null> & { saved: boolean }>('tip_of_the_day.set', { enabled }),
-        current,
-      ).then(({ report, unsaved }) => {
-        setTipReport(report)
-        if (unsaved) setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
-      })
-      return { ...current, enabled: false }
-    })
-  }, [])
-  const handleTipOfTheDayChanged = useCallback((enabled: boolean) => {
-    setTipReport((old) => old ? { ...old, enabled } : old)
-    if (enabled) {
-      void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
-        if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
-      }).catch(() => {})
-    }
-  }, [])
+  const { tipOfTheDayCard, onTipOfTheDayChanged } = useTipOfTheDay(setProblem)
   // The composer's text lives here rather than in `Transcript` because the Send menu item
   // has to be grey when there is nothing to send, and only this component talks to the menu.
   const draftKey = live ? liveKey(live) : ''
@@ -1193,9 +1163,6 @@ export function App(): React.JSX.Element {
   const startupNotices = useMemo(() => usagePingNotice || crashReportsNotice
     ? <>{usagePingNotice}{crashReportsNotice}</>
     : null, [usagePingNotice, crashReportsNotice])
-  const tipOfTheDayCard = useMemo(() => tipReport?.enabled
-    ? <TipOfTheDay report={tipReport} onTurnOff={turnOffTipOfTheDay} />
-    : null, [tipReport, turnOffTipOfTheDay])
 
   useCommandRouter({
     create: (directory) => { void (directory ? create(directory) : newChat()) },
@@ -1523,7 +1490,7 @@ export function App(): React.JSX.Element {
           chosen={chosen}
           running={live?.running ?? false}
           onAppearance={writeAppearance}
-          onTipOfTheDayChanged={handleTipOfTheDayChanged}
+          onTipOfTheDayChanged={onTipOfTheDayChanged}
           onChanged={() => { void checkBackend() }}
         />
       )}
