@@ -57,8 +57,8 @@ try {
     const rows = ['A', 'B'].map((id) => ({ id, directory, title: `Conversation ${id}`,
       project: 'model-picker-project', branch: null, updated: 1, bytes: 1 }))
     // `picked` is the model `model.set` recorded, which a new chat opens on (BACKEND-11), and
-    // `picks` each name it was sent.
-    globalThis.modelTest = { sent: [], fail: false, loading: false, effort: null, efforts: [], picked: null, picks: [] }
+    // `picks` each name it was sent. `statuses` holds the params of each `session.report.status`.
+    globalThis.modelTest = { sent: [], fail: false, loading: false, effort: null, efforts: [], picked: null, picks: [], statuses: [] }
     // The native picker opens a project; it is answered here rather than through the channel.
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
     ipcMain.removeHandler('bravebot:request')
@@ -110,6 +110,15 @@ try {
         globalThis.modelTest.sent.push(params)
         return { ok: { turn: 1 } }
       }
+      // The desktop's /status names the model it was asked about, as the bridge does where the
+      // window names one (BACKEND-11).
+      if (method === 'session.report.status') {
+        globalThis.modelTest.statuses.push(params)
+        return { ok: { project: directory, folders: [directory], model: params?.model ?? globalThis.modelTest.picked ?? defaultModel,
+          definition: null, definitionSource: null, permissionMode: 'ask', sandboxMode: 'workspace-write', sessionId: null,
+          title: null, turns: 0, tokens: 0, rulesHeldByTurn: false, rules: { paths: [], commands: [] } } }
+      }
+      if (method === 'loops.list') return { ok: { loops: [], soonest: null } }
       if (method === 'agent.info') return { ok: { build: 'fixture', version: '1', home: null } }
       if (method === 'trust.reply') return { ok: {} }
       if (method === 'mentions.named') return { ok: { files: [] } }
@@ -539,6 +548,17 @@ try {
   await search.press('Escape')
   await page.locator('.model-popover').waitFor({ state: 'hidden' })
   assert.deepEqual(await app.evaluate(() => globalThis.modelTest.picks), [], 'a second conversation-only pick records nothing either')
+  // Session Status asks about the model this chat sends on, the chat-only pick, and not the
+  // configured default a new chat would open on.
+  await app.evaluate(() => { globalThis.modelTest.statuses = [] })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:command', 'session.status', null))
+  const statusDialog = page.getByRole('dialog', { name: 'Session status', exact: true })
+  await statusDialog.waitFor()
+  assert.deepEqual((await app.evaluate(() => globalThis.modelTest.statuses)).map((params) => params?.model), ['openrouter/anthropic/claude-sonnet-4.5'], 'Session Status asks about the chat-only pick')
+  assert.match(await statusDialog.innerText(), /claude-sonnet-4\.5/)
+  await page.keyboard.press('Escape')
+  await statusDialog.waitFor({ state: 'hidden' })
+  console.log('PASS: Session Status asks about the chat-only pick the chat sends on')
   await startNewChat()
   await triggerSays(/haiku/)
   // Another chat opens the picker with the switch on.
