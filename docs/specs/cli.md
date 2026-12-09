@@ -1515,6 +1515,9 @@ and was told of none.
 `verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
 `verified-by: bravebot_tui::inline_select::navigation_moves_clamps_and_confirms`
+`verified-by: bravebot_cli::running::auth_login_interactive_selection_dispatches_nondefault_way`
+`verified-by: bravebot_cli::running::auth_login_gateway_interactive_selection_stores_key_under_selected_id`
+`verified-by: bravebot_cli::running::auth_login_gateway_cancel_in_interactive_list_writes_nothing`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/key-entry.test.mjs drives its own key gate with a stand-in bridge and key window: an ask is dropped for a way that takes no key, a foreign sender, an unfocused window, a row the bridge does not mark as taking a key, a second ask while a key window is open and in the seconds after a cancel; the bridge is asked before anything is typed; whether to replace comes from the bridge and not the page; the key goes to the bridge alone and the page is told only how the key window ended; a refusal keeps the key window open; and closing it, the main window closing or quitting stores nothing; make check-ui runs the test)`
 
 <a id="CLI-19"></a>
