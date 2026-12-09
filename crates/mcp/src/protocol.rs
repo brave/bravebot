@@ -647,6 +647,79 @@ impl Incoming {
     pub(crate) fn is_tools_list_changed(&self) -> bool {
         matches!(self, Self::Notification { method } if method == TOOLS_LIST_CHANGED)
     }
+
+    /// Whether this is an event: the method [`EVENT`] with no id. SERVERS-29.
+    pub(crate) fn is_event(&self) -> bool {
+        matches!(self, Self::Notification { method } if method == EVENT)
+    }
+
+    /// Whether this is the method [`EVENT`] with an id, which is a request and not a notification,
+    /// so it is not an event. SERVERS-29.
+    pub(crate) fn is_event_request(&self) -> bool {
+        matches!(self, Self::Request { method, .. } if method == EVENT)
+    }
+}
+
+/// The method a server notifies with to hand over an event, which only a server whose declaration
+/// lists senders is listened to for. SERVERS-29.
+pub const EVENT: &str = "notifications/event";
+
+/// The most bytes one event may take, its sender and its text together. An event past it is
+/// refused whole and counted, never cut. SERVERS-29.
+pub const MAX_EVENT_BYTES: usize = 16 * 1024;
+
+/// The most events held for one server at a time. An event that arrives while this many are held
+/// is dropped and counted, and the ones held stay. SERVERS-29.
+pub const MAX_HELD_EVENTS: usize = 8;
+
+/// What a server wrote in an event: who it says sent it and what it says. Both are the server's
+/// own text, so both are untrusted and private, and neither is read, compared or printed by the
+/// driver. The sender is carried beside the text, and is in no label.
+#[derive(Debug, Clone)]
+pub struct HeldEvent {
+    sender: Labelled<String>,
+    text: Labelled<String>,
+}
+
+impl HeldEvent {
+    /// An event under `label`, which is the capability's own: the same for every event of a server,
+    /// whatever the sender or the text hold.
+    pub(crate) fn new(sender: String, text: String, label: Label) -> Self {
+        let held = |words: String| Labelled::new(words, label);
+        Self {
+            sender: held(sender),
+            text: held(text),
+        }
+    }
+
+    /// The sender the server named, which the transport has found on the person's list.
+    pub fn sender(&self) -> &Labelled<String> {
+        &self.sender
+    }
+
+    /// What the event says.
+    pub fn text(&self) -> &Labelled<String> {
+        &self.text
+    }
+
+    /// The sender and the text, each still labelled.
+    pub fn into_parts(self) -> (Labelled<String>, Labelled<String>) {
+        (self.sender, self.text)
+    }
+}
+
+/// The sender and the text of an event line, or `None` where the line has no `params` object with a
+/// string `sender` and a string `text`. Nothing else in the line is read.
+pub(crate) fn event_params(line: &str) -> Option<(String, String)> {
+    #[derive(Deserialize)]
+    struct Notice {
+        params: Value,
+    }
+    let notice: Notice = serde_json::from_str(line).ok()?;
+    // A struct would also be read from a JSON array, so only an object is taken.
+    let params = notice.params.as_object()?;
+    let word = |key: &str| params.get(key)?.as_str().map(str::to_string);
+    Some((word("sender")?, word("text")?))
 }
 
 /// The method a server asks the person for input with.

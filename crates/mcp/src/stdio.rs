@@ -11,13 +11,15 @@
 //! on, which the tests do to read it.
 
 use crate::protocol::{
-    ELICITATION_CREATE, ElicitationHandler, ElicitationReply, ElicitationRequest, Incoming,
-    Listing, PromptListing, PromptResult, RpcId, RpcNotification, RpcReply, RpcRequest,
-    RpcResponse, ToolOutput, ToolResult, call_params, classify, declares_prompts,
-    declares_tools_list_changed, get_prompt_params, initialize_params, paged, paged_prompts,
+    ELICITATION_CREATE, ElicitationHandler, ElicitationReply, ElicitationRequest, HeldEvent,
+    Incoming, Listing, MAX_EVENT_BYTES, MAX_HELD_EVENTS, PromptListing, PromptResult, RpcId,
+    RpcNotification, RpcReply, RpcRequest, RpcResponse, ToolOutput, ToolResult, call_params,
+    classify, declares_prompts, declares_tools_list_changed, event_params, get_prompt_params,
+    initialize_params, paged, paged_prompts,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::event::{NullSink, Sink};
+use bravebot_core::label::Label;
 use bravebot_core::policy::{NobodyToAsk, Policy};
 use bravebot_core::value::Labelled;
 use bravebot_sandbox::policy::SandboxPolicy;
@@ -25,6 +27,7 @@ use bravebot_sandbox::{
     ConfinedChild, ConfinedStdin, Environment, Sandbox, SandboxError, Stream, Streams, Variables,
 };
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -61,6 +64,15 @@ pub struct StdioServer {
     /// and the server is told `cancel` (SERVERS-28). The call's own bound does not run while they
     /// do, and the server is not stopped for it.
     elicitation_limit: Duration,
+    /// The senders whose events the person's declaration lets this server hand over (SERVERS-29).
+    /// Empty, which is the default, listens for no event at all.
+    event_senders: Vec<String>,
+    /// The events held and not yet taken, at most [`MAX_HELD_EVENTS`].
+    events: VecDeque<HeldEvent>,
+    /// How many events were dropped since the count was last taken: a sender not on the list, a
+    /// line that was not an event, one past [`MAX_EVENT_BYTES`] and one that arrived with
+    /// [`MAX_HELD_EVENTS`] held. A number, and nothing of what was dropped.
+    events_dropped: u64,
 }
 
 /// A server in the middle of a call asks the person for input and waits for the answer. The most it
@@ -235,7 +247,83 @@ impl StdioServer {
             tools_changed: false,
             elicitation: false,
             elicitation_limit: ELICITATION_WAIT,
+            event_senders: Vec::new(),
+            events: VecDeque::new(),
+            events_dropped: 0,
         })
+    }
+
+    /// Listen for events from `senders` and from no other sender (SERVERS-29). The caller gives the
+    /// list its declaration holds and nothing else, so a server whose declaration lists none is
+    /// never listened to. A second call replaces the list and drops what was held.
+    pub fn set_event_senders(&mut self, senders: Vec<String>) {
+        self.event_senders = senders;
+        self.events.clear();
+    }
+
+    /// Take the events held for this server, oldest first, each still labelled untrusted and
+    /// private, and the count of those dropped since the last call. What the server wrote between
+    /// requests is read here, as [`StdioServer::take_tools_changed`] does, so no request is made
+    /// for it (SERVERS-29).
+    pub fn take_events(&mut self) -> (Vec<HeldEvent>, u64) {
+        self.read_idle_lines();
+        (
+            self.events.drain(..).collect(),
+            std::mem::take(&mut self.events_dropped),
+        )
+    }
+
+    /// Note what a line the server wrote says that this process keeps: that its tools changed, and
+    /// an event it handed over. Decided from the method and the id, then from the sender (SERVERS-29).
+    fn note(&mut self, incoming: &Incoming, line: &str) {
+        self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
+        if self.event_senders.is_empty() {
+            return;
+        }
+        // The method with an id is a request, and is answered as one. It is not an event.
+        if incoming.is_event_request() {
+            self.events_dropped = self.events_dropped.saturating_add(1);
+        }
+        if !incoming.is_event() {
+            return;
+        }
+        let kept = event_params(line).and_then(|(sender, text)| {
+            // The comparison with the person's list is the one decision taken from the server's
+            // own words here, and it is taken in this crate and not in the driver. A sender is
+            // compared whole and byte for byte, with no case folding and no trimming.
+            let listed = self.event_senders.contains(&sender);
+            let fits = sender.len().saturating_add(text.len()) <= MAX_EVENT_BYTES;
+            let room = self.events.len() < MAX_HELD_EVENTS;
+            (listed && fits && room).then_some((sender, text))
+        });
+        match kept {
+            Some((sender, text)) => {
+                // The capability's own label, the same for every event of this server.
+                let label = self
+                    .capability()
+                    .output_label()
+                    .unwrap_or_else(Label::untrusted_private);
+                self.events.push_back(HeldEvent::new(sender, text, label));
+            }
+            None => self.events_dropped = self.events_dropped.saturating_add(1),
+        }
+    }
+
+    /// Read what the server wrote while nothing of this process was waiting for a reply. A request
+    /// the server made is refused, since nobody can be asked, and the server is not left waiting on
+    /// it. A reply that cannot be written is the server's own closed pipe, which the next request
+    /// reports.
+    fn read_idle_lines(&mut self) {
+        while let Ok(line) = self.lines.try_recv() {
+            if let Ok(line) = line {
+                let incoming = classify(&line);
+                self.note(&incoming, &line);
+                if let Incoming::Request { id, method } = incoming {
+                    self.answer_request::<NullSink>(id, &method, &line, None)
+                        .ok();
+                }
+            }
+        }
     }
 
     /// Give a question the server asks the person `limit` and no longer, in place of
@@ -398,7 +486,7 @@ impl StdioServer {
                 continue;
             }
             let incoming = classify(&line);
-            self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
+            self.note(&incoming, &line);
 
             // A request the server makes is answered here, on the pipe, while this one waits. Its
             // id is the server's own and says nothing about this request's.
@@ -500,19 +588,7 @@ impl StdioServer {
     /// What the server has written while nothing was waiting for a reply is read here, so an
     /// announcement made between two turns is found without a request being made.
     pub fn take_tools_changed(&mut self) -> bool {
-        while let Ok(line) = self.lines.try_recv() {
-            if let Ok(line) = line {
-                let incoming = classify(&line);
-                self.tools_changed |= self.announces_tools && incoming.is_tools_list_changed();
-                // No request of this process is waiting, so nobody can be asked: a request the
-                // server made is refused here, and the server is not left waiting on it. A reply
-                // that cannot be written is the server's own closed pipe, which the next request
-                // reports.
-                if let Incoming::Request { id, method } = incoming {
-                    let _ = self.answer_request::<NullSink>(id, &method, &line, None);
-                }
-            }
-        }
+        self.read_idle_lines();
         std::mem::take(&mut self.tools_changed)
     }
 

@@ -1598,6 +1598,7 @@ pub(super) fn the_turn_task(
         task = task.keeping_jobs(kept);
     }
     task = with_mcp_prompt(task, session, prompt, wrote);
+    task = with_event_read(task, session);
     task = with_submitted_attachments(task, session);
     task = with_session_advisor(task, session);
     task = with_session_image_model(task, session);
@@ -1730,6 +1731,13 @@ pub(super) fn definitions_offered(
         bravebot_mentions::definition_entry(definition.name(), definition.description())
     })
     .collect()
+}
+
+/// Carry the event read the person asked for with `/event` into the turn starting now, taken so
+/// no later turn inherits it (SERVERS-29). The request is the person's own typed words, parsed by
+/// the shared parser, so it is the same for every turn that carries one and names no event byte.
+pub(super) fn with_event_read(task: Task, session: &mut Session) -> Task {
+    task.with_event_read(session.take_event_read())
 }
 
 /// Carry the prompt of an MCP server a line runs, which the turn fetches (CMD-26).

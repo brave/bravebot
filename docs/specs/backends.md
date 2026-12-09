@@ -5756,7 +5756,7 @@ what `decode` in `crates/agent/src/gcloud.rs` checks, and that one bit chooses b
 login, and a fixed failure sentence. The bytes are cleared, never shown, never sent to a model and never
 used to choose anything else, and the exit status is the other input. This is a branch on bytes a program
 wrote, in `bravebot-agent`, that [reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) does
-not list among its eleven exceptions, and it has the shape of the check [BACKEND-65](#BACKEND-65) already
+not list among its twelve exceptions, and it has the shape of the check [BACKEND-65](#BACKEND-65) already
 makes on the same output before a request.
 
 `verified-by: bravebot_cli::auth::the_google_way_is_listed_by_number_and_word_and_names_gemini_and_the_cli`

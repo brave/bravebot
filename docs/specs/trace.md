@@ -168,6 +168,19 @@ server's own words are never written ([TRACE-2](#TRACE-2)).
 `verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
 `verified-by: bravebot_agent::mcp::a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose`
 
+An event an MCP server left ([MCP-17](mcp.md#MCP-17), [SERVERS-29](mcp-servers.md#SERVERS-29)) is
+recorded as a pass under `server_event`, naming the alias the person gave the server. An event that
+was held says its label and its length in bytes, and nothing else of it. A look that dropped events
+gives the number dropped and no sender, no cause and no word of any event. An event taken to be read
+says which of two fixed phrases applies: a person asked, or a rule the person wrote names the server
+([PERM-1](permissions.md#PERM-1)). The entry is the same words for two events of one label and
+length, and holds no sender and no text ([TRACE-2](#TRACE-2)). A rule or a person's request that
+decides a read is recorded under `event`, and the question's name is the only thing of it written.
+
+`verified-by: bravebot_core::policy::a_servers_event_is_recorded_as_its_alias_its_label_its_length_and_the_counts`
+`verified-by: bravebot_core::policy::the_trail_says_who_asked_for_an_event_and_nothing_the_event_holds`
+`verified-by: bravebot_agent::mcp::no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file`
+
 **Why.** A trail that logged only what happened would not answer "why did it not do the thing I
 asked", which is most of what anyone asks it.
 

@@ -293,6 +293,7 @@ fn resolve(
         Declaration::Stdio { .. } => kept
             .hosting(existing.allowed_hosts().map(<[String]>::to_vec))
             .and_then(|kept| kept.choosing(existing.choice_arguments().clone()))
+            .and_then(|kept| kept.handing_over_events_from(existing.event_senders().to_vec()))
             .map_err(refused),
         Declaration::Http { .. } => kept
             .heading(

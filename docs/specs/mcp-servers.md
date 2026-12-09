@@ -23,6 +23,8 @@ governs:
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
   - crates/agent/src/mcp.rs
+  - crates/agent/src/server_events.rs
+  - crates/tui/src/render/hint.rs
   - crates/agent/src/permission_mode.rs
   - crates/cli/src/plain.rs
   - crates/cli/src/main.rs
@@ -95,7 +97,9 @@ records neither ([SERVERS-13](#SERVERS-13)). A declaration can say that every ca
 asked about whatever a rule, an earlier answer or the mode says, and that no answer to one lasts
 ([SERVERS-21](#SERVERS-21)). A stdio server the person approved may also ask the person for input
 while a call waits, as a form the person fills or dismisses, in the terminal clients
-([SERVERS-28](#SERVERS-28)).
+([SERVERS-28](#SERVERS-28)). A stdio server whose declaration lists senders may also leave events,
+which are held as quarantined text, said to the person as an alias and a count and read only when
+they ask or a rule they wrote names the server and a fixed question ([SERVERS-29](#SERVERS-29)).
 
 The desktop application starts a session's servers on its first turn or its first plan run
 ([MANIFEST-15](manifest.md#MANIFEST-15)), whichever comes first and after the person has said
@@ -189,7 +193,7 @@ machine asks again, and a deliberate `rm -rf` of the workspace no longer forgets
 ## The command line
 
 ```
-bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--choice <tool>:<argument>]... [--stdio] -- <program> [args...]
+bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--choice <tool>:<argument>]... [--event-sender <name>]... [--stdio] -- <program> [args...]
 bravebot mcp add <alias> [-s <scope>] [--startup-timeout <seconds>] [--tool-timeout <seconds>] [--ask-every-call] [--bearer-env <name>] [--header-env <header>=<name>...] --http <url>
 bravebot mcp get <alias>
 bravebot mcp list
@@ -230,6 +234,8 @@ either transport ([SERVERS-15](#SERVERS-15)). `--ask-every-call` takes no value 
 to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--choice
 <tool>:<argument>` names an argument of one tool that a choice may fill, is given once for each
 pair, and takes a program that is also given `--ask-every-call` ([SERVERS-22](#SERVERS-22)).
+`--event-sender <name>` names a sender whose events the server may leave, is given once for each
+sender, and takes a program ([SERVERS-29](#SERVERS-29)).
 
 `forget` takes one path at most, and the current directory without one. The path is read with its
 links followed, as answer 2 recorded it, and one that no longer resolves, a deleted checkout's, is
@@ -258,7 +264,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 
 | What | Where | Scope | Lifetime |
 |---|---|---|---|
-| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
+| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
 | An approval of a server, one digest and the alias it was given about per line, and a `changed` line per alias whose approved declaration changed since | `~/.bravebot/mcp-approved` | the person's own directory | until the declaration changes |
 | An approval of a plugin's server, a `plugin` line holding the digest, the plugin's name and the alias the plugin gave. The digest covers the plugin's name, its install directory, the tree digest recorded at install and the expanded declaration ([SERVERS-27](#SERVERS-27)) | `~/.bravebot/mcp-approved` | the person's own directory | until the plugin's tree or install directory changes, or the plugin is removed |
 | A plugin's servers, `{ "servers": { ... } }` in the format of `mcp.json` | the file the plugin's `plugin.toml` names, inside `~/.bravebot/plugins/<name>` | the plugin's own directory | until the plugin is removed |
@@ -269,6 +275,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 | What may start, `"mcp": { "allow": [{ "host": "*.corp.example" }], "deny": [{ "command": ["/opt/weather-mcp"] }] }` | the managed layer | the machine | as long as it is pinned |
 | A declaration, an argv, a url, or a variable's value | `.bravebot/settings.json` or `.bravebot/settings.local.json` | **nothing.** [SERVERS-1](#SERVERS-1) | n/a |
 | A variable's value given at `add` as `-e NAME=value` | `~/.bravebot/mcp.json`, under `env` | the person's own directory | until they change it |
+| A server's events | nowhere. Held in memory until the process ends ([SERVERS-29](#SERVERS-29)) | n/a | n/a |
 | A variable's value given by name, or an HTTP header variable | nowhere. The value is the person's own environment at launch | n/a | n/a |
 
 `~/.bravebot` is the state directory, which on Unix is readable only by the user
@@ -2197,6 +2204,12 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [vetting.md](vetting.md) | [CHECK-10](vetting.md#CHECK-10), a check before every prompt that would promote quarantined content | Extended by a fourth prompt, a server's tool list, whose check reads the whole list as it is drawn. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in | Extended by two rows: a server's tool list a person vouched for, or the mode that answers for them, is trusted and public, and so is where a server's reply pointed once a person says it moved there. **Applied**. |
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
+| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises nothing but the one opt-in, and a notification is ignored | Extended. A notification with the method `notifications/event` is an event ([MCP-17](mcp.md#MCP-17)) from a server whose declaration lists senders, and nothing more is advertised for it. **Applied**. |
+| [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12)'s known cost, that a remote server has nowhere to receive a notice | Extended to events, which a remote server cannot leave either. **Applied**. |
+| [permissions.md](permissions.md) | [PERM-1](permissions.md#PERM-1), a rule names a family, and five families exist | Extended. A sixth family, `Event`, written `Event(weather:actionable)`, names a server and one of three fixed questions about its events. An `allow` rule must name the question. **Applied**. |
+| [processors.md](processors.md) | [PROC-16](processors.md#PROC-16), a processor may be asked for one number | Extended by [PROC-17](processors.md#PROC-17), three fixed questions about an event, read by the same reader. **Applied**. |
+| [trust-map.md](trust-map.md) | the issue's wording that the sender list is kept in the trust map | Answered by a recorded decision: the list is a field of the declaration in `mcp.json` and the trust map holds paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
+| [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for an event's text and sender, and by the twelfth Known cost, the comparison of a sender with the person's list. **Applied**. |
 
 ## What is deliberately not adopted
 
@@ -3240,3 +3253,127 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_agent::mcp::what_a_server_asked_and_was_not_answered_is_told_in_the_catalogs_words_with_its_reason`
 `verified-by: bravebot_cli::plain::a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining`
 `verified-by: bravebot_ui_bridge::answering_tests::the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked`
+
+<a id="SERVERS-29"></a>
+### SERVERS-29: a declaration may list the senders a local server may leave events from, and what it leaves is held, counted and read only when a person asks
+
+`bravebot mcp add` takes `--event-sender <name>` for a stdio server, once for each sender, written
+spaced or as `--event-sender=<name>`, and the declaration then holds `"event_senders": ["alice"]`. A
+name is 1 to 128 bytes with no control character, at most 32 are listed, and one given twice is
+kept once. A remote declaration that lists senders is a problem of that entry, and so is a
+declaration for a server in an OpenShell sandbox: no event reaches a session from either. A
+declaration that lists none leaves no event, and nothing it writes is held or counted.
+
+The list is in the declaration and nowhere else, so a settings layer, a checkout and the managed
+layer cannot widen it ([SERVERS-1](#SERVERS-1)). **Recorded decision.** The issue that asked for
+events says the sender list is kept in the trust map. The trust map holds the paths a person vouched
+for ([trust-map.md](trust-map.md)), and a server's declaration is already kept in the person's own
+directory with a digest an approval is bound to ([SERVERS-5](#SERVERS-5)), so the list is a field of
+the declaration and trust-map.md carries a cross-reference. A person changes it only by editing
+`mcp.json` or by adding the server again.
+
+The list is part of the declaration's digest only where it is not empty, as a set, so a declaration
+without it digests as it did before and the approval given it stands. Adding or changing it asks
+[SERVERS-4](#SERVERS-4)'s question again and names `event_senders` among the fields that changed.
+That question and `get` say, under the declaration, `may leave events waiting for a session, from
+these senders only: alice, bob`, and `list` and `doctor` say it under the row of that server and of
+no other ([SERVERS-14](#SERVERS-14)).
+
+**What an event is and where it is held.** The wire form, the bounds, the label and the counting are
+[MCP-17](mcp.md#MCP-17)'s. The session holds at most 8 events for each server, applying the same
+bound as the transport, each text in a quarantined slot of its own named `event:N` and the sender
+beside it. The label is the one a tool's result has ([MCP-1](mcp.md#MCP-1)). It names the server's
+alias and not the sender: the sender is content, carried beside the slot, and is in no label and no
+sentence the driver writes. Nothing is written to the session's record or to the state directory, and
+what is held is lost when the process ends. A delegate and a plan run read no event. A person's
+request is read in any other turn, an incognito session and a resumed one included, and a rule's
+reading needs a turn that is not bypassing, not incognito and where a question can be put, as
+[PROC-17](processors.md#PROC-17) says. Where a read is not made the event stays held. No event is
+processed unasked.
+
+**What the person is told.** A look at the servers' pipes says one of two fixed sentences for what it
+took in: `<alias> left an event waiting` or `<alias> left <n> events waiting`, and `<alias> sent an
+event that was dropped: its sender is not on the list, or it was too large or arrived with the queue
+full`, with a number where there is more than one. Each is built from the alias the person gave the
+server and a count. The sentence is the same for two events with different senders, words and
+lengths. No event starts a turn, adds text to a conversation or is sent to the planner. The terminal
+client says the same on its hint line while an event waits ([LOOP-13](loop.md#LOOP-13),
+[WATCH-11](watching.md#WATCH-11)) and looks at the servers' pipes at most once a second while the
+box is at rest, so an event that arrives between turns is on the line within about a second, with
+nothing typed. The look takes events in and starts nothing. `/event` lists what waits as an alias and
+a count, on the terminal client and in the plain interface, where it is the one line that interface
+takes that is not a prompt ([CLI-14](cli.md#CLI-14)).
+
+**Who reads an event.** A person types `/event <server> <question>` with the question one of
+`actionable`, `urgency` and `kind`, or a rule the person wrote reads the oldest event of a server
+for each question it names: `Event(weather:actionable)` ([PERM-1](permissions.md#PERM-1)). The oldest
+event of that server is read in the next turn by a processor with that fixed question and no
+capability, and the planner is told one sentence whatever the answer was
+([PROC-17](processors.md#PROC-17)). A rule's reading happens only where a person could be asked: not
+in bypass, not in an incognito session, not in a delegate, not in a plan run and not where no
+question can be put. Where it cannot, the event stays held and is read by no one.
+
+**A reply** to whoever sent an event is an ordinary call to a tool of the same server, put to the
+person as any call is ([SERVERS-7](#SERVERS-7)). Its routing field is the alias and the tool, and no
+destination is a routing field. An `Event` rule answers no call and an `Mcp` rule answers no read.
+
+**The trail** records, for each look, the alias, the label and the length in bytes of what was held,
+the number dropped, and, for a read, who asked and the question, and no word of an event or sender
+([TRACE-1](trace.md#TRACE-1)).
+
+**Why.** A server writes when it likes, and what it passes on is another party's text, written to be
+read as an instruction if it is read at all. Listing the senders in the declaration the person
+approved means a server has no way to widen who may reach it, and counting what is refused tells the
+person that something was dropped without saying what. The words go to a processor with one of three
+fixed questions and come back as one number, so the planner and the screen get an alias and a count.
+No event wakes a session because a wake would start a turn from content the person has not seen.
+The person decides when an event is read, with a command or a rule they wrote.
+
+**Known costs.**
+
+- **A remote server and a server in an OpenShell sandbox never leave events.** A remote server’s
+  requests are one POST each with no stream between them ([MCP-12](mcp.md#MCP-12)), and a sandboxed
+  server is offered to plan runs only ([SERVERS-24](#SERVERS-24)). Neither is listened to, and a
+  declaration that lists senders for either is refused.
+- **The desktop window and the editor hold events and give no way to read one.** Neither shows a hint
+  line or takes `/event`: the editor's command list is closed ([ACP-13](acp.md#ACP-13)) and the
+  window does not read a slash word from a prompt. A rule's reading needs a front end that can put a
+  question, which neither can ([SERVERS-28](#SERVERS-28)), so an event there stays held. The terminal
+  client and the plain interface are where a person reads one.
+- **The plain interface has no hint line.** An event is said where a call to that server or a turn
+  looks, and by `/event`. It is not said between prompts without one of those.
+- **An event is seen only when the pipe is read.** That is while a call to the server waits, at the
+  start of a turn, and each second the terminal client's box is at rest. A server that writes a burst
+  of more than 16 lines faster than they are read waits on its own pipe.
+- **A sender's name is the server's claim.** A server may name any sender in the list. The list says
+  which names this person trusts the server to use, and the server is still the one that writes them.
+- **What an event says is lost with the process.** Nothing is kept, so a person who is away when the
+  session ends loses the events held for it.
+
+`verified-by: bravebot_config::mcp::an_event_sender_list_holds_plain_names_and_belongs_to_a_local_server`
+`verified-by: bravebot_config::mcp::the_other_builders_keep_the_event_sender_list`
+`verified-by: bravebot_config::mcp::an_event_sender_list_is_part_of_the_digest_and_an_empty_one_is_not_one`
+`verified-by: bravebot_config::mcp::an_event_sender_list_names_the_field_that_changed_and_survives_the_file`
+`verified-by: bravebot_cli::mcp::the_event_sender_flag_lists_each_sender_once_and_takes_one_word`
+`verified-by: bravebot_cli::mcp::add_writes_the_event_senders_and_the_question_get_and_list_say_them`
+`verified-by: bravebot_agent::servers::the_senders_a_declaration_lists_reach_its_plan_and_a_sandboxed_server_may_list_none`
+`verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says`
+`verified-by: bravebot_agent::mcp::no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file`
+`verified-by: bravebot_agent::mcp::a_run_that_may_not_call_the_server_takes_no_event_and_leaves_it_waiting`
+`verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
+`verified-by: bravebot_agent::mcp::a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_told_one_sentence`
+`verified-by: bravebot_agent::mcp::a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_somebody_can_be_asked`
+`verified-by: bravebot_agent::mcp::a_delegate_reads_no_event_whatever_it_is_given`
+`verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`
+`verified-by: bravebot_core::policy::a_servers_event_is_recorded_as_its_alias_its_label_its_length_and_the_counts`
+`verified-by: bravebot_tui::render::tests::the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count`
+`verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
+`verified-by: bravebot_tui::render::tests::the_idle_look_for_events_is_spaced_and_reports_only_a_change_of_the_hint`
+`verified-by: bravebot_tui::app::tests::commands_words::the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word`
+`verified-by: bravebot_tui::app::tests::commands_words::the_event_command_refuses_words_that_are_not_a_server_and_a_fixed_question`
+`verified-by: bravebot_tui::app::tests::commands_words::the_bare_event_command_says_that_nothing_waits_where_nothing_does`
+`verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
+`verified-by: bravebot_cli::plain::a_bare_event_line_lists_what_waits_and_sends_nothing`
+`verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
+`verified-by: bravebot_agent::mcp::the_cost_of_a_processor_request_that_completed_is_charged_though_a_later_one_failed`
+`verified-by: bravebot_ui_bridge::acp::the_editor_and_the_desktop_have_no_event_command`

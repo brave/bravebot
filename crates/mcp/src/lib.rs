@@ -23,11 +23,11 @@ pub mod stdio;
 
 pub use http::HttpServer;
 pub use protocol::{
-    Answer, AnswerError, Content, DrawnArgument, DrawnPrompt, ElicitationField, ElicitationHandler,
-    ElicitationReply, ElicitationRequest, FieldDefault, FieldKind, Listing,
-    MAX_ELICITATION_CHOICES, MAX_ELICITATION_FIELDS, MAX_ELICITATION_TEXT, MAX_PICTURE_BYTES,
-    MAX_WIRE, PICTURE_MEDIA, Picture, PromptListing, PromptResult, ToolOutput, ToolResult,
-    drawn_prompts, listed_or_none, wire_name,
+    Answer, AnswerError, Content, DrawnArgument, DrawnPrompt, EVENT, ElicitationField,
+    ElicitationHandler, ElicitationReply, ElicitationRequest, FieldDefault, FieldKind, HeldEvent,
+    Listing, MAX_ELICITATION_CHOICES, MAX_ELICITATION_FIELDS, MAX_ELICITATION_TEXT,
+    MAX_EVENT_BYTES, MAX_HELD_EVENTS, MAX_PICTURE_BYTES, MAX_WIRE, PICTURE_MEDIA, Picture,
+    PromptListing, PromptResult, ToolOutput, ToolResult, drawn_prompts, listed_or_none, wire_name,
 };
 pub use stdio::{ELICITATION_WAIT, StdioServer};
 

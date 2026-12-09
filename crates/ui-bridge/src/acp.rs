@@ -3686,4 +3686,28 @@ mod tests {
             "{not_permitted}"
         );
     }
+
+    /// SERVERS-29, F6e: the editor and the desktop have no event surface. The editor's closed list
+    /// holds no `event`, so `/event` and `/event weather any` read as text for the model, the
+    /// ordinary answer to a word that is no command (CMD-2), and the methods a window may call
+    /// include none about events, so nothing there reads a held event.
+    ///
+    /// Rejects: an `event` command added to the table, which would let a person's line in an
+    /// editor start the read of an event, and a method offered to the window or the host for it.
+    #[test]
+    fn the_editor_and_the_desktop_have_no_event_command() {
+        for line in ["/event", "/event weather any", "/event weather"] {
+            let blocks = json!([{"type": "text", "text": line}]);
+            assert!(slash_command(Some(&blocks)).is_none(), "{line}");
+        }
+        let names: Vec<&str> = SLASH_COMMANDS.iter().map(|command| command.name).collect();
+        assert_eq!(names, ["compact", "status"]);
+        for method in crate::allowlist::OFFERED
+            .iter()
+            .map(|operation| operation.method)
+            .chain(crate::allowlist::DENIED.iter().copied())
+        {
+            assert!(!method.contains("event"), "{method}");
+        }
+    }
 }

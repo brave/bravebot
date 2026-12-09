@@ -91,7 +91,8 @@ that arrives with no request outstanding, from a server not offered it, or with 
 `cancel` and is never handed on. A `ping` is answered with an empty result, and every other method
 (sampling, roots, one this client does not know) with the error for a method not found (-32601),
 without its parameters being read, so a server does not wait on a client that skipped its request. A
-notification other than the tool-list notice ([MCP-12](#MCP-12)) is ignored.
+notification other than the tool-list notice ([MCP-12](#MCP-12)) and an event ([MCP-17](#MCP-17)) is
+ignored.
 
 An `elicitation/create` request is read as a form, inside `bravebot-mcp`, before any handler sees it.
 It is a form only where its schema is a flat object of properties, at most 16 of them, each a
@@ -425,7 +426,8 @@ none of the server's tools. A server that did not declare it is not read as havi
 change, whatever it writes.
 
 The notice's parameters are not read. The one bit taken from it is that the method was named, which
-only ever brings forward a question the person would be asked about a new server anyway.
+only ever brings forward a question the person would be asked about a new server anyway. An event
+notification ([MCP-17](#MCP-17)) is a different method and is not this notice.
 
 **Why.** What a person vouched for was a list as it stood, and a changed list is a different one. A
 tool a server added or redescribed after the vouch must not reach the planner under it. The earlier
@@ -434,7 +436,8 @@ taken from the server's bytes ([LABEL-8](labels.md#LABEL-8)).
 
 **A known cost.** A remote server is not read this way. Its requests are one POST each and no
 stream is held open between them, so a notice has nowhere to arrive, and for the same reason a remote
-server cannot ask the person for input ([SERVERS-28](mcp-servers.md#SERVERS-28)). A prompt a server adds after it
+server cannot ask the person for input ([SERVERS-28](mcp-servers.md#SERVERS-28)) or leave an event
+([SERVERS-29](mcp-servers.md#SERVERS-29)). A prompt a server adds after it
 starts is not offered until it starts again, whether or not it announces the change. It is started
 holding the declaration's filters as a local one is, so a list read again for it would be held to
 them.
@@ -584,3 +587,81 @@ server, and an argument the server defined must not be taken from it. The manife
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the_server_is_called`
 `verified-by: bravebot_agent::mcp::a_servers_failed_result_called_with_read_in_bypass_is_answered_in_the_same_result`
 `verified-by: bravebot_agent::mcp::a_turn_without_vet_content_is_offered_no_read_on_a_servers_tool`
+
+<a id="MCP-17"></a>
+### MCP-17: a local server that a person listed senders for may leave events, which are held as quarantined text and start nothing
+
+A stdio server whose declaration lists senders ([SERVERS-29](mcp-servers.md#SERVERS-29)) may write a
+notification with the method `notifications/event` and no id at any time, while a request of this
+process waits or between two requests. Its `params` are an object holding a string `sender` and a
+string `text`. The handshake advertises nothing for it ([MCP-4](#MCP-4)): the declaration is where
+the person said the server may.
+
+The line is classified by its method and its id and by nothing else in it, as every line is
+([MCP-4](#MCP-4)). The same method with an id is a request, is answered as an unknown method is, and
+is counted dropped. An event is taken only from a stdio server whose declaration lists at least one
+sender, only after its handshake, and only while this process has that server running. A server that
+lists no sender is not listened to: nothing it writes is held or counted. A remote server is never
+listened to, and a server in an OpenShell sandbox is refused a declaration that lists senders, so an
+event comes only from a local server this process started itself.
+
+An event is held only where its sender equals a listed sender, whole, byte for byte and with case
+kept, and where it is within the bounds. Each of these is an event this process drops and counts as
+one integer, and the count names no sender and holds no byte of the event:
+
+- the sender is not on the list;
+- the sender and the text together are more than 16 KiB (16384 bytes). The event is refused whole
+  and is not cut. One of exactly 16 KiB is held;
+- 8 events are already held for that server. The oldest are kept and the new one is dropped;
+- the params are not an object holding a string `sender` and a string `text`.
+
+The comparison and the two bounds are made in `StdioServer::note` in the transport crate, which
+holds no `declassify` and is not the driver. That is the twelfth entry of the Known costs in
+[labels.md](labels.md). What the driver does with an event depends on the server's alias and on the
+counts alone.
+
+An event is held as two `Labelled` strings, the sender and the text, both under the label the
+capability gives a result ([MCP-1](#MCP-1)): untrusted and private. The sender is the server's word
+and is carried beside the text. It is in no label and in no sentence this process writes. The agent
+keeps each event's text in a quarantined slot of its own and the sender beside it, in memory only.
+Nothing is written to the session's record or to the state directory, and what is held is lost when
+the process ends.
+
+No event starts a turn and none is added to a conversation. A person is told one fixed sentence per
+look that names the alias the person gave the server and a number, and the hint line says the same
+([SERVERS-29](mcp-servers.md#SERVERS-29), [LOOP-13](loop.md#LOOP-13)). Two events of one server with
+different words, senders and lengths give the same sentence. An event is read only when a person asks
+with `/event <server> <question>`, or where a rule the person wrote names the server and the question
+([PERM-1](permissions.md#PERM-1)). The reading is a processor over that event's slot, with a fixed
+question from a closed set and no capability ([PROC-17](processors.md#PROC-17)), and the planner is
+told only the same sentence whatever the answer was. Replying through the server is an ordinary call
+to one of its tools, put to the person under [SERVERS-7](mcp-servers.md#SERVERS-7): its routing field
+is the alias and the tool, and no destination is a routing field.
+
+**Why.** A server writes when it likes, and text another party wrote to a server is the kind of
+content written to be read as instructions. Holding it in a slot, counting what is refused, and
+letting the screen and the planner receive an alias and a number keeps its words from either, as a
+tool result's are ([MCP-1](#MCP-1)). Deciding what to hold from a list the person wrote, in the
+transport crate and by an exact comparison, takes no decision from the server's words into the
+driver. A bound of 8 events and 16 KiB each keeps a server that floods its pipe from growing memory,
+and a count of what was dropped tells the person that something was refused without saying what.
+
+**Known costs.** A remote server and a server in an OpenShell sandbox never leave events, for the
+reason [MCP-12](#MCP-12) gives for notices. An event is seen only when the pipe is read: while a
+call to that server waits, at the start of a turn's reading of its servers, and where the terminal
+client looks between turns ([SERVERS-29](mcp-servers.md#SERVERS-29)). The reader holds 16 lines
+ahead of this process, so a server that writes faster than that waits on its own pipe, as it did
+before.
+
+`verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls`
+`verified-by: bravebot_mcp::stdio::a_server_whose_declaration_lists_no_sender_has_no_event_held_or_counted`
+`verified-by: bravebot_mcp::stdio::a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_counted`
+`verified-by: bravebot_mcp::stdio::an_event_from_a_sender_that_is_not_listed_is_dropped_and_counted_and_nothing_else_is_kept`
+`verified-by: bravebot_mcp::stdio::an_event_past_the_size_bound_is_refused_whole_and_one_at_it_is_kept_whole`
+`verified-by: bravebot_mcp::stdio::events_past_the_depth_are_dropped_and_counted_and_a_flood_does_not_stall_the_call`
+`verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says`
+`verified-by: bravebot_agent::mcp::no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file`
+`verified-by: bravebot_agent::mcp::events_past_eight_waiting_are_dropped_and_counted_and_the_queue_does_not_grow`
+`verified-by: bravebot_agent::mcp::an_event_written_between_calls_is_found_without_a_call`
+`verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
+`verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`

@@ -76,6 +76,11 @@ const THINKING_KEPT: usize = 4096;
 /// review, since that is more than the box shows (LINK-4).
 pub(crate) const LONG_LINK_PROMPT: usize = 1000;
 
+/// How often the loop at rest looks at the servers' pipes for events (SERVERS-29). A look reads
+/// what the servers wrote and holds it, so it is spaced well apart; the figure it gives the hint
+/// line is at most this old.
+pub(crate) const EVENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// How many of the last lines a running command printed are kept to draw, and how many bytes of them.
 ///
 /// A frame draws all of what is kept, and a command can print without end, or print one line that
@@ -1086,6 +1091,17 @@ pub struct Session {
     /// Set when `/init`, `/review` or `/help` hands back its prompt, so the turn that sends it says
     /// the driver wrote it.
     driver_prompt_pending: bool,
+    /// The server and the fixed question the person asked, with `/event`, to have the oldest event
+    /// of that server read in the next turn (SERVERS-29). Typed by the person, so it is theirs;
+    /// taken once by the turn that carries it.
+    event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
+    /// Which servers have events waiting and how many, as the idle loop last read them from the
+    /// servers: an alias and a number each, never a sender and never a word of an event (SERVERS-29).
+    /// What the hint line draws.
+    events_waiting: Vec<(String, usize)>,
+    /// When the idle loop last looked at the servers' pipes, so that it looks at most once in
+    /// [`EVENT_LOOK_EVERY`].
+    events_looked_at: Option<std::time::Instant>,
     /// The resolved words of the prompts in `queued`, for the turn in flight to take between rounds.
     ///
     /// Shared with the worker rather than sent down a channel, because a queued prompt can be
@@ -1573,6 +1589,9 @@ impl Session {
             schedule: bravebot_schedule::in_session,
             schedule_runs: Vec::new(),
             driver_prompt_pending: false,
+            event_read: None,
+            events_waiting: Vec::new(),
+            events_looked_at: None,
             goal: None,
             work: bravebot_agent::Work::default(),
             written_before: Vec::new(),
@@ -3792,6 +3811,74 @@ impl Session {
     /// Taken once.
     pub fn take_driver_prompt(&mut self) -> bool {
         std::mem::take(&mut self.driver_prompt_pending)
+    }
+
+    /// Carry out `/event` with the words after it, which the person typed (SERVERS-29): with none,
+    /// say which servers left events waiting, as an alias and a count each; with a server and one
+    /// of the fixed questions, ask for the oldest event of that server to be read in the next turn;
+    /// with anything else, say what the command takes. Nothing an event holds is read or shown.
+    pub fn ask_about_events(&mut self, argument: &str) {
+        use bravebot_agent::server_events::{Asked, listing, parse_command};
+        match parse_command(argument) {
+            Asked::List => {
+                for line in listing(self.servers.session.as_ref()) {
+                    self.note(line);
+                }
+            }
+            Asked::Read(alias, question) => {
+                self.note(t!(
+                    event_command_asked,
+                    alias = alias.as_str(),
+                    question = question.name()
+                ));
+                self.event_read = Some((alias, question));
+            }
+            Asked::Refused(said) => self.note(said),
+        }
+    }
+
+    /// Which servers have events waiting and how many each, for the hint line (SERVERS-29). An alias
+    /// and a number, as the servers' session counted them.
+    pub fn events_waiting(&self) -> &[(String, usize)] {
+        &self.events_waiting
+    }
+
+    /// Record which servers have events waiting, and whether that differs from what was recorded.
+    /// The one place the figure is written, whether it comes from a look at the servers or from a
+    /// test.
+    pub(crate) fn note_events_waiting(&mut self, waiting: Vec<(String, usize)>) -> bool {
+        let changed = self.events_waiting != waiting;
+        self.events_waiting = waiting;
+        changed
+    }
+
+    /// Look at the servers' pipes for events, where the last look was at least [`EVENT_LOOK_EVERY`]
+    /// ago, and record how many wait for each server. Whether what the hint line says changed.
+    ///
+    /// Called by the loop at rest only, so no turn is calling a server while this reads one. It
+    /// starts nothing: an event is a count here, and what it holds is neither read nor kept (the
+    /// servers' session holds it, in a quarantined slot). What the look would say is not said here,
+    /// because the hint line says the same and `/event` lists it.
+    pub fn look_for_events(&mut self, now: std::time::Instant) -> bool {
+        let due = self
+            .events_looked_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= EVENT_LOOK_EVERY);
+        if !due {
+            return false;
+        }
+        self.events_looked_at = Some(now);
+        let Some(servers) = self.servers.session.as_ref() else {
+            return self.note_events_waiting(Vec::new());
+        };
+        drop(servers.look_for_events());
+        let waiting = servers.events_waiting();
+        self.note_events_waiting(waiting)
+    }
+
+    /// The event read the person asked for with `/event`, for the turn starting now to carry.
+    /// Taken once, so no later turn inherits it.
+    pub fn take_event_read(&mut self) -> Option<(String, bravebot_core::processor::EventQuestion)> {
+        self.event_read.take()
     }
 
     /// The definition the turn starting now was addressed to, taken so no later turn inherits it.

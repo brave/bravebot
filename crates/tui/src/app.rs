@@ -616,6 +616,12 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     if let Some(argument) = argument_to(line, PLUGIN_COMMAND) {
         return Action::Plugin(argument.to_string());
     }
+    // The words the person typed, read by the shared parser. Nothing is sent: it says what waits
+    // or sets what the next turn reads (SERVERS-29).
+    if let Some(argument) = argument_to(line, EVENT_COMMAND) {
+        session.ask_about_events(argument);
+        return Action::Redraw;
+    }
     // A bare word opens the list of modes, at rest and while a turn runs, and says nothing: the
     // picker is a mode of the session, and the choice goes through `sandbox_command::run` as the
     // word does. A word after it is carried whole to the loop, unchanged (SANDBOX-22).
@@ -3445,6 +3451,12 @@ fn next_idle_action(
         }
     }
     if a_session_is_owed_a_frame(session, drawn_at.elapsed()) {
+        *needs_draw = true;
+    }
+    // Servers that left events are looked at here, between turns, because a server writes when it
+    // likes and nobody presses a key for that. The look holds what arrived as a count the hint line
+    // says and starts nothing: no event begins a turn (SERVERS-29).
+    if session.look_for_events(Instant::now()) {
         *needs_draw = true;
     }
     // The face on the opening screen blinks and glances without a key, and is

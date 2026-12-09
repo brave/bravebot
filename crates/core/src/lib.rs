@@ -94,7 +94,7 @@ pub use policy::{
     Declassification, Denial, PathObserved, PathsObserved, PlanLabelled, Policy, ReleasePlan,
     Routing,
 };
-pub use processor::ProcessorSpec;
+pub use processor::{EventQuestion, ProcessorSpec};
 pub use programs::TrustedPrograms;
 pub use pure::Filter;
 pub use reference::{Presentation, Reference};

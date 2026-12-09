@@ -849,6 +849,7 @@ fn begin(
             .as_ref()
             .map(|record| record.injected_facts.clone())
             .unwrap_or_default(),
+        event_read: None,
         kept,
         mcp: reached.session(),
         beside: beside_turns,
@@ -936,6 +937,32 @@ fn lines<R: BufRead + Send, W: Write + Send, T: Turns<Prompting<R, W>>>(
             continue;
         }
 
+        // The one word this mode takes besides a prompt: the person typed it, so it is theirs, and
+        // it is read whole by the parser the terminal reads it with (CLI-14, SERVERS-29). Nothing
+        // is sent to the planner by it.
+        if let Some(argument) =
+            bravebot_core::slash_word::argument_to(&prompt, bravebot_agent::server_events::COMMAND)
+        {
+            use bravebot_agent::server_events::{Asked, parse_command};
+            let said = match parse_command(argument) {
+                Asked::List => turns.events_said(),
+                Asked::Read(alias, question) => {
+                    let said = t!(
+                        event_command_asked,
+                        alias = alias.as_str(),
+                        question = question.name()
+                    );
+                    turns.ask_for_an_event(alias, question);
+                    vec![said]
+                }
+                Asked::Refused(said) => vec![said],
+            };
+            for line in said {
+                writeln!(beside, "{}", crate::progress::printable_lines(&line)).ok();
+            }
+            continue;
+        }
+
         let said = turns.take(&prompt, asking);
 
         // A turn that could not run is said beside rather than on the reply stream, which carries
@@ -1000,6 +1027,18 @@ struct Said {
 /// what the person types is the thing that asks them questions, and there is exactly one of it.
 trait Turns<C: Confirmer + Send> {
     fn take(&mut self, prompt: &str, asking: &mut C) -> Said;
+
+    /// What `/event` with no words says: which servers left events waiting, as an alias and a
+    /// count (SERVERS-29).
+    fn events_said(&mut self) -> Vec<String>;
+
+    /// Have the next turn read the oldest event of a server for one of the fixed questions, as the
+    /// person asked with `/event` (SERVERS-29).
+    fn ask_for_an_event(
+        &mut self,
+        alias: String,
+        question: bravebot_core::processor::EventQuestion,
+    );
 }
 
 /// A session's turns, against the configured backend.
@@ -1102,6 +1141,9 @@ struct Running<'a> {
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The server and the fixed question the person asked, with `/event`, to have the oldest event
+    /// of that server read in the next turn (SERVERS-29). Taken once by the turn that carries it.
+    event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
 }
 
 /// The record of a background session, written down after each turn that ended.
@@ -1301,11 +1343,29 @@ impl Running<'_> {
             .addressing(self.agent.as_ref().map(|agent| agent.name.clone()))
             .addressing_standing(true)
     }
+
+    /// The task the next prompt runs as: the session's own, carrying the read the person asked for
+    /// with `/event` and clearing it, so it is read in one turn only (SERVERS-29).
+    fn next_task(&mut self, prompt: &str) -> Task {
+        self.task(prompt).with_event_read(self.event_read.take())
+    }
 }
 
 impl<C: Confirmer + Send> Turns<C> for Running<'_> {
+    fn events_said(&mut self) -> Vec<String> {
+        bravebot_agent::server_events::listing(self.mcp.as_ref())
+    }
+
+    fn ask_for_an_event(
+        &mut self,
+        alias: String,
+        question: bravebot_core::processor::EventQuestion,
+    ) {
+        self.event_read = Some((alias, question));
+    }
+
     fn take(&mut self, prompt: &str, asking: &mut C) -> Said {
-        let task = self.task(prompt);
+        let task = self.next_task(prompt);
 
         // The mode as the session holds it. The confirmer below is what enforces it, and the task
         // above is the half the planner is told about; both are set from the one value, and
@@ -2377,6 +2437,7 @@ mod tests {
     }
 
     use super::*;
+    use bravebot_core::processor::EventQuestion;
 
     #[test]
     fn each_verdict_word_reads_back_as_the_check_it_names() {
@@ -2451,10 +2512,27 @@ mod tests {
     /// A confirmer that needs no backend: it answers with what the test wrote for it.
     struct Canned {
         said: Vec<Said>,
+        /// The prompts the loop sent to a turn.
+        prompts: Vec<String>,
+        /// The event reads the person asked for.
+        asked: Vec<(String, bravebot_core::processor::EventQuestion)>,
     }
 
     impl<C: Confirmer + Send> Turns<C> for Canned {
-        fn take(&mut self, _prompt: &str, _asking: &mut C) -> Said {
+        fn events_said(&mut self) -> Vec<String> {
+            vec!["listed".to_string()]
+        }
+
+        fn ask_for_an_event(
+            &mut self,
+            alias: String,
+            question: bravebot_core::processor::EventQuestion,
+        ) {
+            self.asked.push((alias, question));
+        }
+
+        fn take(&mut self, prompt: &str, _asking: &mut C) -> Said {
+            self.prompts.push(prompt.to_string());
             match self.said.is_empty() {
                 true => Said::default(),
                 false => self.said.remove(0),
@@ -2888,7 +2966,11 @@ mod tests {
         let (ended, ends) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut asking = Prompting::watched(hosting.input, Vec::new(), hosting.watch);
-            let mut turns = Canned { said: Vec::new() };
+            let mut turns = Canned {
+                said: Vec::new(),
+                prompts: Vec::new(),
+                asked: Vec::new(),
+            };
             lines(&mut asking, &mut Vec::new(), &mut turns, &mut Vec::new());
             let _ = ended.send(());
         });
@@ -2908,7 +2990,11 @@ mod tests {
             std::io::BufReader::new(std::io::Cursor::new(script.as_bytes().to_vec())),
             Vec::new(),
         );
-        let mut turns = Canned { said };
+        let mut turns = Canned {
+            said,
+            prompts: Vec::new(),
+            asked: Vec::new(),
+        };
         lines(&mut asking, &mut reply, &mut turns, &mut beside);
 
         let mut aside = String::from_utf8(asking.output).expect("what was written is text");
@@ -2917,6 +3003,79 @@ mod tests {
             String::from_utf8(reply).expect("what was written is text"),
             aside,
         )
+    }
+
+    /// A session over `script` as [`session_over`] drives it, with what the loop gave the turns: the
+    /// prompts it sent, the event reads the person asked for, and what was said beside the reply.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn session_with_events(script: &str) -> (Vec<String>, Vec<(String, EventQuestion)>, String) {
+        let mut reply = Vec::new();
+        let mut beside = Vec::new();
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(script.as_bytes().to_vec())),
+            Vec::new(),
+        );
+        let mut turns = Canned {
+            said: Vec::new(),
+            prompts: Vec::new(),
+            asked: Vec::new(),
+        };
+        lines(&mut asking, &mut reply, &mut turns, &mut beside);
+        let mut aside = String::from_utf8(asking.output).expect("text");
+        aside.push_str(&String::from_utf8(beside).expect("text"));
+        (turns.prompts, turns.asked, aside)
+    }
+
+    /// SERVERS-29, CLI-14: a line `/event <server> <question>` typed in a session in lines is the
+    /// person's own request. It sets the event read the next turn carries and is not sent to the
+    /// planner as a prompt; a longer word, a sentence that mentions it and words that are not a
+    /// server and a fixed question are not a read, and a longer word or a sentence goes on as the
+    /// prompt it is.
+    ///
+    /// The wrong implementations it rejects: a line sent to the planner as well as read as the
+    /// command, one that sets no read, one read inside a sentence or as the prefix of another word,
+    /// one that takes a word outside the closed set as a question, and one that says nothing.
+    #[test]
+    fn an_event_line_sets_the_next_turns_read_and_is_not_a_prompt() {
+        let (prompts, asked, beside) = session_with_events(
+            "/event weather kind\n/events weather kind\nmention /event weather kind\n\
+             /event weather summarise\n/event weather KIND\n/event weather\n",
+        );
+        assert_eq!(asked, [("weather".to_string(), EventQuestion::Kind)]);
+        assert_eq!(
+            prompts,
+            ["/events weather kind", "mention /event weather kind"],
+            "only the lines that are not the command are sent as prompts"
+        );
+        assert!(
+            beside.contains(&t!(
+                event_command_asked,
+                alias = "weather",
+                question = "kind"
+            )),
+            "{beside}"
+        );
+        assert_eq!(
+            beside.matches(&*t!(event_command_takes)).count(),
+            1,
+            "the bare server with no question is the one line the command refuses by its usage: {beside}"
+        );
+        assert!(
+            beside.contains("is not a question about an event"),
+            "{beside}"
+        );
+    }
+
+    /// SERVERS-29: a bare `/event` is answered from the held events, an alias and a count, and sets
+    /// no read.
+    ///
+    /// The wrong implementation it rejects: a bare `/event` that is sent to the planner.
+    #[test]
+    fn a_bare_event_line_lists_what_waits_and_sends_nothing() {
+        let (prompts, asked, beside) = session_with_events("/event\n");
+        assert!(prompts.is_empty(), "{prompts:?}");
+        assert!(asked.is_empty());
+        assert!(beside.contains("listed"), "{beside}");
     }
 
     /// LAYER-3: a turn that could not run is said beside the reply with a path, a tool or a provider's
@@ -6459,6 +6618,7 @@ mod tests {
     /// an empty line takes the default of a field that has one, and sending is told from declining.
     /// Rejects: the default ignored, a choice read as text, and a decline read as a send.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere() {
         let mut asking = Prompting::new("\n2\n1\n1\n1\n2\n".as_bytes(), Vec::new());
         let sent = asking.ask_user(&a_servers_form());
@@ -6491,6 +6651,7 @@ mod tests {
     /// Rejects: a server's message written as the program's own line, an escape sequence reaching
     /// the terminal, and a required field an empty line skips.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining() {
         let mut form = a_servers_form();
         if let Some(server) = form.server.as_mut() {

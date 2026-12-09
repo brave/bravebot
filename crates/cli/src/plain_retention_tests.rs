@@ -53,6 +53,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         auto_vetting: false,
         kept: None,
         injected_facts: Default::default(),
+        event_read: None,
     }
 }
 
@@ -154,6 +155,42 @@ fn a_session_in_lines_that_asks_releases_a_vetted_file_only_with_the_vet_flag_an
         );
         assert_eq!(sent[2].contains(WORDS), released, "{case}: {}", sent[2]);
     }
+}
+
+/// SERVERS-29, I6: the read a person asked for with `/event` is carried by the next prompt's task and
+/// by no later one. A prompt typed before the request carries none.
+///
+/// The wrong implementations it rejects: a task built without the stored read (the request is
+/// accepted and never acted on), and one that copies it instead of taking it (every later prompt
+/// reads another event).
+#[test]
+fn the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one() {
+    use bravebot_core::processor::EventQuestion;
+    let directory = Scratch::new("plain-event-read");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let config = Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+        _ => None,
+    })
+    .unwrap();
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    assert_eq!(session.next_task("before").event_read, None);
+    <Running<'_> as Turns<bravebot_agent::confirm::Unattended>>::ask_for_an_event(
+        &mut session,
+        "weather".to_string(),
+        EventQuestion::Kind,
+    );
+    assert_eq!(
+        session.next_task("asks").event_read,
+        Some(("weather".to_string(), EventQuestion::Kind))
+    );
+    assert_eq!(
+        session.next_task("after").event_read,
+        None,
+        "the read was kept for a later prompt"
+    );
 }
 
 /// CLI-15: under bypass the flag is what lets a check refuse. The planner runs `cat notes.txt` and

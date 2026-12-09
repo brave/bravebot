@@ -1779,6 +1779,7 @@ mod tests {
             backend: bravebot_config::mcp::Backend::Native,
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut deciding = vec!["/opt/tool/serve".to_string()];
         deciding.extend(reads);

@@ -89,6 +89,7 @@ argument, and a flag of bravebot's own among them, such as `--settings`, is the 
 | `--tools <list>` | offer only these tools of the server; names separated by commas, or by spaces up to the next flag. `--tools=a,b` also works |
 | `--exclude-tools <list>` | never offer these tools, written the same way |
 | `--ask-every-call` | put every call to this server to you, whatever a rule, an earlier answer or `--dangerously-skip-permissions` says, and keep no answer to one; see [Servers that ask every call](#servers-that-ask-every-call) |
+| `--event-sender <name>` | with a program: a sender whose events this server may leave for a session; repeatable, one name to each flag; see [When a server leaves events](#when-a-server-leaves-events) |
 | `--choice <tool>:<argument>` | with `--ask-every-call` and a program: name an argument of one of the server's tools that a choice may fill; repeatable, one pair to each flag; see [Arguments that take a choice](#arguments-that-take-a-choice) |
 | `--apply <tool>:<argument>=<kind>` | with a program: name an argument of one of the server's tools that a row of a [plan-first run's](../using/manifest-mode.md#making-many-calls-from-a-list) `apply` step may fill; the kind is `entry`, `entries`, `new` or `row`, joined with commas where an argument may take more than one; repeatable, one triple to each flag |
 | `--plan-covers <tool>` | with a program: mark a tool that has an `--apply` argument as one your approval of a plan may cover, so the plan's `apply` step makes its calls without putting the list to you; repeatable |
@@ -129,7 +130,65 @@ again, and the question shows it as `may reach only:` followed by the hosts, or 
 for an empty list in `mcp.json`. A platform that cannot hold a program to the proxy does not start
 the server, and the note names `allowed_hosts`.
 
-### Running a server in an OpenShell sandbox
+### When a server asks you a question
+
+A local program server you approved may need something only you know while a call is running, such as
+which account to use. It then asks, and the terminal shows a form: one question for each field the
+server asked for, then a last question that sends your answers or declines. A required field is
+marked, a default is filled in, and a field's description is shown.
+
+The server's message, titles, descriptions, defaults and choices are the server's words, so they are
+drawn behind the same `┃` margin as everything else a server says. What you type goes to that server
+alone and nothing you type goes to the model. It is not kept, so the same form is asked again each
+time, and it is not in the transcript.
+
+- Esc, Ctrl-C or the end of the input cancels the form, and nothing half-filled is sent.
+- The decline row on the last question tells the server no. The send row sends your answers.
+- The form closes after 5 minutes and the server is told cancel. The call goes on, and the time you
+  took does not count against the call's time limit.
+
+The server is answered cancel without asking you, and a notice says why, when
+`--dangerously-skip-permissions` is on, when a delegate or a plan-first run called the server, when
+there is no terminal (a one-shot run, `--input-format lines` or JSON), in the desktop application and
+an editor over ACP for now, and when the request is not a plain form of text, number, yes or no, and
+choice fields (at most 16 fields). Only a local program server can ask. A server reached with
+`--http` and one in an OpenShell sandbox cannot.
+
+## When a server leaves events
+
+A local program server may write a message of its own while you are not asking it anything, such as a
+chat message or a build result. Nothing is kept of one unless you listed its sender when you added the
+server:
+
+```
+bravebot mcp add chat --event-sender alice --event-sender build-bot -- /path/to/program mcp
+```
+
+The list is part of the declaration, so it is in the approval question and in `get`, `list` and
+`doctor`, and changing it asks again. An event is kept only where its sender is exactly one of the
+names you listed, it is at most 16 KiB, and fewer than 8 events from that server wait. Anything else is
+dropped and counted, and the count says nothing of what was dropped. Events are kept in memory only,
+so they are gone when the session ends.
+
+An event never starts a turn and is never shown to the model. The session says that a server left
+events, as its name and a number, in a note and on the hint line under the box:
+`chat: 2 events waiting  ·  /event`. The terminal looks about once a second while the box is at rest.
+No sender and no word of an event is in either.
+
+To have one read, type `/event chat actionable`, `/event chat urgency` or `/event chat kind` (see
+[`/event`](../reference/commands.md#event-server-question)). A processor reads the oldest event with that
+fixed question and the model is told that a read happened, in the same words whatever the answer was.
+You can instead write a rule that names the server and the question, such as `Event(chat:kind)` in
+`permissions.allow`. A rule reads events only where you could be asked: not with
+`--dangerously-skip-permissions`, not in an incognito session, not in a delegate, a plan-first run or a
+one-shot run. A `deny` rule such as `Event(chat)` stops every read. Replying to a sender is an ordinary
+call to one of the server's tools, and you are asked about it as about any call.
+
+Only a local program server can leave events. A server reached with `--http` and one in an OpenShell
+sandbox cannot, and listing senders for either is refused. The desktop application and an editor over
+ACP keep the events and have no hint line and no `/event`, so an event there is not read.
+
+## Running a server in an OpenShell sandbox
 
 `--openshell <image>` runs a local server inside an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell)
 sandbox made from a container image, so the server's filesystem is the image and nothing of your
@@ -575,30 +634,6 @@ to a server you already approved asks the approval question again, with `choice_
 the field that changed. The desktop application's connector page keeps the pairs when you edit the
 connector. `bravebot-browser install --groups input` prints the declaration of the browser's `input`
 group with a pair for each of its tools that takes the number of an element.
-
-### When a server asks you a question
-
-A local program server you approved may need something only you know while a call is running, such as
-which account to use. It then asks, and the terminal shows a form: one question for each field the
-server asked for, then a last question that sends your answers or declines. A required field is
-marked, a default is filled in, and a field's description is shown.
-
-The server's message, titles, descriptions, defaults and choices are the server's words, so they are
-drawn behind the same `┃` margin as everything else a server says. What you type goes to that server
-alone and nothing you type goes to the model. It is not kept, so the same form is asked again each
-time, and it is not in the transcript.
-
-- Esc, Ctrl-C or the end of the input cancels the form, and nothing half-filled is sent.
-- The decline row on the last question tells the server no. The send row sends your answers.
-- The form closes after 5 minutes and the server is told cancel. The call goes on, and the time you
-  took does not count against the call's time limit.
-
-The server is answered cancel without asking you, and a notice says why, when
-`--dangerously-skip-permissions` is on, when a delegate or a plan-first run called the server, when
-there is no terminal (a one-shot run, `--input-format lines` or JSON), in the desktop application and
-an editor over ACP for now, and when the request is not a plain form of text, number, yes or no, and
-choice fields (at most 16 fields). Only a local program server can ask. A server reached with
-`--http` and one in an OpenShell sandbox cannot.
 
 ### When a call fails
 

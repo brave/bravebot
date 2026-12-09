@@ -2144,3 +2144,102 @@ fn a_longer_word_starting_with_hunks_is_a_prompt() {
         Action::Submit("/hunksaw the plank".to_string())
     );
 }
+
+/// The system notes the session has drawn, oldest first.
+fn system_notes(session: &Session) -> Vec<String> {
+    session
+        .transcript
+        .iter()
+        .filter(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.clone())
+        .collect()
+}
+
+/// SERVERS-29, CMD-1, CMD-2: `/event <server> <question>` typed in the box sets the event read the
+/// next turn carries, once, and says so; a longer word or a sentence that mentions it is a prompt
+/// and sets nothing. A turn built after it carries the read and the turn after that carries none.
+///
+/// The wrong implementations it rejects: a command that sets no read (the turn would carry none),
+/// one that leaves the read set for every later turn, one read as a command inside a sentence or as
+/// the prefix of another word, and one that names a different server or question than was typed.
+#[test]
+fn the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word() {
+    use bravebot_core::processor::EventQuestion;
+    let mut session = Session::new("none");
+    type_line(&mut session, "/event weather kind");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(
+        system_notes(&session),
+        [t!(event_command_asked, alias = "weather", question = "kind").to_string()]
+    );
+    let first = with_event_read(Task::new("p"), &mut session);
+    assert_eq!(
+        first.event_read,
+        Some(("weather".to_string(), EventQuestion::Kind))
+    );
+    let second = with_event_read(Task::new("p"), &mut session);
+    assert_eq!(
+        second.event_read, None,
+        "the read was kept for a later turn"
+    );
+
+    for line in ["/events weather kind", "does /event weather kind work"] {
+        let mut session = Session::new("none");
+        type_line(&mut session, line);
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Enter)),
+            Action::Submit(line.to_string()),
+            "{line}"
+        );
+        assert_eq!(session.take_event_read(), None, "{line}");
+    }
+}
+
+/// SERVERS-29: words that are not a server and one question of the closed set set no read and are
+/// answered in the driver's words: a question outside the set, a missing question and a third
+/// word. The question is compared whole and as typed, so another case is no question.
+///
+/// The wrong implementations it rejects: a read set for any word, a case-folded or trimmed
+/// question, and a refusal that stays silent.
+#[test]
+fn the_event_command_refuses_words_that_are_not_a_server_and_a_fixed_question() {
+    for line in [
+        "/event weather summarise",
+        "/event weather KIND",
+        "/event weather",
+        "/event weather kind now",
+    ] {
+        let mut session = Session::new("none");
+        type_line(&mut session, line);
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Enter)),
+            Action::Redraw,
+            "{line}"
+        );
+        assert_eq!(session.take_event_read(), None, "{line} set a read");
+        assert_eq!(system_notes(&session).len(), 1, "{line} said nothing");
+    }
+}
+
+/// SERVERS-29: `/event` alone, with no server holding an event, says that none waits and sets no
+/// read. It lists an alias and a count and nothing else, which the agent's `listing` tests pin for
+/// a server that does hold events.
+///
+/// The wrong implementation it rejects: a bare `/event` that sets a read or says nothing.
+#[test]
+fn the_bare_event_command_says_that_nothing_waits_where_nothing_does() {
+    let mut session = Session::new("none");
+    type_line(&mut session, "/event");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(
+        system_notes(&session),
+        [t!(event_command_nothing_waiting).to_string()]
+    );
+    assert_eq!(session.take_event_read(), None);
+}

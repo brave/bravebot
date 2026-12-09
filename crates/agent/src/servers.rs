@@ -982,6 +982,9 @@ enum Plan {
         apply_arguments: bravebot_config::mcp::ApplyArguments,
         /// The tools its declaration marks plan-covered in an `apply` step.
         covered_tools: bravebot_config::mcp::CoveredTools,
+        /// The senders whose events its declaration lets it hand over (SERVERS-29). A server in an
+        /// OpenShell sandbox has no such field in its plan: no event reaches this process from one.
+        event_senders: Vec<String>,
     },
     /// A local server that runs in an NVIDIA OpenShell sandbox, offered to manifest runs only.
     OpenShell {
@@ -1905,8 +1908,17 @@ pub fn shared_with_openshell(declaration: &Declaration) -> Result<(), String> {
             env,
             reads,
             directory,
+            event_senders,
             ..
-        } => shares_nothing(variables, env, reads, directory.as_deref()),
+        } => {
+            shares_nothing(variables, env, reads, directory.as_deref())?;
+            // No event reaches this process from a server in a sandbox (SERVERS-29), so a list of
+            // senders for one would be a promise nothing keeps.
+            match event_senders.is_empty() {
+                true => Ok(()),
+                false => Err(t!(servers_openshell_no_events).to_string()),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -1941,6 +1953,9 @@ fn planned_in_openshell(declaration: &Declaration, image: &str) -> Result<Plan, 
         return Err(problem(&mcp::Problem::Remote("backend")));
     };
     shares_nothing(variables, env, reads, directory.as_deref())?;
+    if !declaration.event_senders().is_empty() {
+        return Err(t!(servers_openshell_no_events).to_string());
+    }
     // An approval covers the reference as written, so one that names no digest, a tag or a path
     // whose contents can change, would cover whatever it names later. Only `mcp add` pins one.
     if !crate::images::Reference::parse(image).is_some_and(|reference| reference.digest.is_some()) {
@@ -2004,6 +2019,32 @@ fn openshell_hosts(
         .collect()
 }
 
+/// The headers an HTTP declaration sends, read from this process's environment: the bearer token
+/// first, then each named header whose variable is set.
+fn http_headers(
+    bearer_env: Option<&str>,
+    env_http_headers: &std::collections::BTreeMap<String, String>,
+    environment: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut headers = Vec::new();
+    let bearer = bearer_env.and_then(|var| environment(var).map(|token| (var, token)));
+    if let Some((var, token)) = bearer {
+        let token_str = token
+            .to_str()
+            .ok_or_else(|| problem(&Problem::Value(var.to_string())))?;
+        headers.push(("Authorization".to_string(), format!("Bearer {token_str}")));
+    }
+    for (header, var) in env_http_headers {
+        if let Some(val) = environment(var) {
+            let val_str = val
+                .to_str()
+                .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
+            headers.push((header.clone(), val_str.to_string()));
+        }
+    }
+    Ok(headers)
+}
+
 /// What a declaration starts, read against this process's environment for the variables it names
 /// and with the value it stores for each of the others.
 ///
@@ -2027,24 +2068,7 @@ fn planned(
             exclude_tools,
             ask_every_call,
         } => {
-            let mut headers = Vec::new();
-            let bearer = bearer_env
-                .as_ref()
-                .and_then(|var| environment(var).map(|token| (var, token)));
-            if let Some((var, token)) = bearer {
-                let token_str = token
-                    .to_str()
-                    .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
-                headers.push(("Authorization".to_string(), format!("Bearer {token_str}")));
-            }
-            for (header, var) in env_http_headers {
-                if let Some(val) = environment(var) {
-                    let val_str = val
-                        .to_str()
-                        .ok_or_else(|| problem(&Problem::Value(var.clone())))?;
-                    headers.push((header.clone(), val_str.to_string()));
-                }
-            }
+            let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
                 url: url.clone(),
                 headers,
@@ -2115,6 +2139,7 @@ fn planned(
         choice_arguments: declaration.choice_arguments().clone(),
         apply_arguments: declaration.apply_arguments().clone(),
         covered_tools: declaration.covered_tools().clone(),
+        event_senders: declaration.event_senders().to_vec(),
     })
 }
 
@@ -2725,19 +2750,7 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
             t!(mcp_directory, path = shown(directory))
         ));
     }
-    let mut header_items: Vec<String> = Vec::new();
-    if let Some(bearer) = declaration.bearer_env() {
-        header_items.push(format!("Authorization: Bearer ${bearer}"));
-    }
-    for (header, var) in declaration.env_http_headers() {
-        header_items.push(format!("{header}: ${var}"));
-    }
-    if !header_items.is_empty() {
-        lines.push(format!(
-            "{indent}{}",
-            t!(mcp_headers, headers = header_items.join(", "))
-        ));
-    }
+    lines.extend(headers_line(declaration).map(|line| format!("{indent}{line}")));
     let timeouts = declaration.timeouts();
     if !timeouts.is_default() {
         lines.push(format!(
@@ -2785,8 +2798,22 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
     lines.extend(choices_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.extend(event_senders_line(declaration).map(|line| format!("{indent}{line}")));
     lines.push(format!("{indent}{}", t!(mcp_digest, digest = digest)));
     lines
+}
+
+/// The line that names the headers an HTTP declaration sends, each as the variable it reads, or
+/// nothing where it sends none.
+fn headers_line(declaration: &Declaration) -> Option<String> {
+    let mut header_items: Vec<String> = Vec::new();
+    if let Some(bearer) = declaration.bearer_env() {
+        header_items.push(format!("Authorization: Bearer ${bearer}"));
+    }
+    for (header, var) in declaration.env_http_headers() {
+        header_items.push(format!("{header}: ${var}"));
+    }
+    (!header_items.is_empty()).then(|| t!(mcp_headers, headers = header_items.join(", ")))
 }
 
 /// The line that says which arguments of a server's tools take a choice, each as `tool:argument`
@@ -2830,6 +2857,18 @@ pub fn covered_line(declaration: &Declaration) -> Option<String> {
     (!named.is_empty()).then(|| t!(mcp_declaration_covered_tools, named = named.join(", ")))
 }
 
+/// The senders whose events a declaration lets the server hand over, or nothing where it lists
+/// none (SERVERS-29). Shown in the question a person approves under, since an approval of the
+/// server is an approval of what it may leave waiting for a session.
+pub fn event_senders_line(declaration: &Declaration) -> Option<String> {
+    let named: Vec<String> = declaration
+        .event_senders()
+        .iter()
+        .map(|sender| shown(sender))
+        .collect();
+    (!named.is_empty()).then(|| t!(mcp_declaration_event_senders, senders = named.join(", ")))
+}
+
 /// The margin the lines under a declaration's first one start at.
 pub fn indent(alias: &str) -> String {
     " ".repeat(2 + shown(alias).chars().count() + 3)
@@ -2870,6 +2909,7 @@ pub fn problem(found: &Problem) -> String {
         Problem::Apply => t!(mcp_problem_apply).to_string(),
         Problem::ApplyWhileAsking => t!(mcp_problem_apply_while_asking).to_string(),
         Problem::PlanCovers => t!(mcp_problem_plan_covers).to_string(),
+        Problem::EventSenders => t!(mcp_problem_event_senders).to_string(),
     }
 }
 
@@ -3764,6 +3804,7 @@ fn start_under_offering(
                 choice_arguments,
                 apply_arguments,
                 covered_tools,
+                event_senders,
             } => {
                 reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
                 let launched = launch_stdio(
@@ -3804,6 +3845,7 @@ fn start_under_offering(
                         &tools,
                         &exclude_tools,
                         elicitation,
+                        event_senders,
                     )
                     .map(|reached| match throwaway {
                         Some(throwaway) => reached.holding(throwaway),
@@ -3876,6 +3918,9 @@ fn start_under_offering(
                                 &tools,
                                 &exclude_tools,
                                 false,
+                                // Nothing an OpenShell server writes between requests is read for
+                                // an event, so its declaration's senders are not passed on.
+                                Vec::new(),
                             )
                             .map(|reached| {
                                 reached
@@ -4131,6 +4176,10 @@ fn wait_for(alias: &str, timeouts: Timeouts) -> (String, Instant, u64) {
 /// A request that is not answered in time stops the process. Once the handshake is done the server
 /// is held to its call bound instead. `elicitation` tells the server it may ask the person for input
 /// (MCP-4) and is set from the decision that approved and started it, never from the server.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the handshake's own bounds and filters, what it offers the server, and the senders its declaration lists; it has two callers"
+)]
 fn handshake_local(
     mut server: StdioServer,
     declared: Digest,
@@ -4139,9 +4188,13 @@ fn handshake_local(
     tools: &[String],
     exclude_tools: &[String],
     elicitation: bool,
+    event_senders: Vec<String>,
 ) -> McpResult<crate::mcp::Reached> {
     server.set_bound(timeouts.startup());
     server.initialize_offering("bravebot", env!("CARGO_PKG_VERSION"), elicitation)?;
+    // Listened for from here on and not before: nothing the server wrote during its handshake is an
+    // event (SERVERS-29).
+    server.set_event_senders(event_senders);
     let alias = server.name().to_string();
     let listing =
         bravebot_mcp::listed_or_none(&alias, server.list_tools())?.filtered(tools, exclude_tools);
@@ -4591,6 +4644,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -4685,6 +4739,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -5938,6 +5993,7 @@ mod tests {
                 choice_arguments: ChoiceArguments::new(),
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             start_under(
@@ -7691,6 +7747,7 @@ mod tests {
     /// cannot name were taken out, and with the rows the declaration made.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_started_servers_view_is_the_policy_it_was_launched_with() {
         let root = scratch("cli-servers-launch-view")
             .canonicalize()
@@ -7738,6 +7795,7 @@ mod tests {
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let granting = Capabilities {
             network_denial_enforced: true,
@@ -8556,6 +8614,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         Some(start(
             vec![("weather".to_string(), plan)],
@@ -8721,6 +8780,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -9968,6 +10028,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -10064,6 +10125,7 @@ while {answering}"#
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -10152,6 +10214,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let home = Home {
             directory: Some(state),
@@ -10625,6 +10688,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -10746,6 +10810,43 @@ done
         };
         assert_eq!(apply_arguments, applies);
         assert_eq!(covered_tools, covered);
+    }
+
+    /// SERVERS-29, I2, D2: the senders a declaration lists reach the plan a local server is
+    /// started from, and a declaration for a server in an OpenShell sandbox that lists any is
+    /// refused before anything starts, since no event reaches a session from one.
+    ///
+    /// The regressions it rejects are a plan that drops the list (the server is then never listened
+    /// to) and a sandboxed server accepted with a list nothing will keep.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_senders_a_declaration_lists_reach_its_plan_and_a_sandboxed_server_may_list_none() {
+        let listing = Declaration::stdio(vec!["/bin/sh".to_string()], Vec::new(), None)
+            .expect("a declaration")
+            .handing_over_events_from(vec!["alice".to_string(), "bob".to_string()])
+            .expect("senders");
+        let environment = |name: &str| match name {
+            "PATH" => Some(OsString::from("/usr/bin:/bin")),
+            _ => None,
+        };
+        let Ok(Plan::Stdio { event_senders, .. }) = planned(&listing, &environment) else {
+            panic!("a local declaration was not planned as a local server");
+        };
+        assert_eq!(event_senders, ["alice", "bob"]);
+
+        let sandboxed = in_openshell(&["server"])
+            .handing_over_events_from(vec!["alice".to_string()])
+            .expect("senders");
+        let refused = t!(servers_openshell_no_events).to_string();
+        assert_eq!(shared_with_openshell(&sandboxed), Err(refused.clone()));
+        assert_eq!(
+            planned(&sandboxed, &|_| None).err(),
+            Some(refused),
+            "a plan was made for a sandboxed server that lists senders"
+        );
+        assert_eq!(shared_with_openshell(&in_openshell(&["server"])), Ok(()));
     }
 
     /// Nothing of this machine's environment or files is passed into a sandbox yet, so a
@@ -11116,6 +11217,7 @@ for line in sys.stdin:
                 choice_arguments: ChoiceArguments::new(),
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11170,6 +11272,7 @@ for line in sys.stdin:
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 
@@ -11262,6 +11365,7 @@ for line in sys.stdin:
                 choice_arguments: choices,
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
+                event_senders: Vec::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11647,6 +11751,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -11918,6 +12023,7 @@ done
                     choice_arguments: ChoiceArguments::new(),
                     apply_arguments: Default::default(),
                     covered_tools: Default::default(),
+                    event_senders: Vec::new(),
                 },
             )]
         };
@@ -11988,6 +12094,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let hosts = listing(Some(&["mine.example"]), &[]);
         let mut notes = Vec::new();
@@ -12056,6 +12163,7 @@ done
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
+            event_senders: Vec::new(),
         };
         let mut notes = Vec::new();
 

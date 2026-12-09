@@ -40,6 +40,7 @@ fr:cli-usage-trigger-list
 fr:cli-usage-trigger-pending
 fr:cli-usage-trigger-remove
 fr:cli-usage-trigger-serve
+fr:command-event
 fr:command-lsp
 fr:command-outputs
 fr:command-plugin
@@ -115,6 +116,11 @@ fr:doctor-web-search-variable
 fr:doctor-web-search-variables-empty
 fr:editor-file-exited-badly
 fr:editor-file-was-stopped
+fr:event-command-asked
+fr:event-command-nothing-waiting
+fr:event-command-takes
+fr:events-hint
+fr:events-hint-several
 fr:failure-transport-begin
 fr:failure-transport-connection
 fr:failure-transport-connection-entry-next
@@ -146,6 +152,7 @@ fr:mcp-call-also
 fr:mcp-call-asked-for-private-arguments
 fr:mcp-call-cannot-stand-private-arguments
 fr:mcp-command-plugin-off
+fr:mcp-declaration-event-senders
 fr:mcp-elicit-decline-row
 fr:mcp-elicit-default
 fr:mcp-elicit-no
@@ -164,6 +171,12 @@ fr:mcp-elicit-why-no-grant
 fr:mcp-elicit-why-not-a-form
 fr:mcp-elicit-why-plan
 fr:mcp-elicit-yes
+fr:mcp-event-nothing-waiting
+fr:mcp-event-read-told
+fr:mcp-event-sender-needs-a-name
+fr:mcp-event-unknown-question
+fr:mcp-events-dropped
+fr:mcp-events-waiting
 fr:mcp-image-not-a-reference
 fr:mcp-image-pinned
 fr:mcp-image-pinning
@@ -180,6 +193,7 @@ fr:mcp-plugin-turned-off
 fr:mcp-plugin-withheld
 fr:mcp-problem-backend
 fr:mcp-problem-backend-image
+fr:mcp-problem-event-senders
 fr:mcp-unapproved-plugin
 fr:memory-fact
 fr:memory-label-private
@@ -248,6 +262,7 @@ fr:peek-keys
 fr:peek-lines
 fr:peek-too-narrow
 fr:permission-rule-not-a-search-rule
+fr:permission-rule-not-an-event-rule
 fr:plugin-add-refused
 fr:plugin-added
 fr:plugin-command-needs-an-argument
@@ -407,6 +422,7 @@ fr:schedule-state-active
 fr:schedule-state-paused
 fr:schedule-stopped-at-question
 fr:servers-carried-by
+fr:servers-openshell-no-events
 fr:servers-openshell-no-files
 fr:servers-openshell-no-variables
 fr:servers-openshell-removed

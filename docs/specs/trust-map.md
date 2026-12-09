@@ -78,6 +78,12 @@ it, and how long an answer lasts. It does not cover what a label means once assi
 [labels.md](labels.md), nor what may be released to whom, which is [routing.md](routing.md), nor
 `~/.bravebot`, which the map does not govern (TRUST-11).
 
+The senders a person lists for an MCP server's events are not in the map. The list is a field of that
+server's declaration in `~/.bravebot/mcp.json`, bound to the approval by the declaration's digest, and
+the map holds paths only ([SERVERS-29](mcp-servers.md#SERVERS-29), which records that decision). A
+sender's name vouches for no path, and an event's text is untrusted whoever sent it
+([MCP-17](mcp.md#MCP-17)).
+
 ## The record
 
 <a id="TRUST-1"></a>
