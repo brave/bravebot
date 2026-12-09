@@ -6883,6 +6883,9 @@ ui-unconfigured-details = Technical details
 ui-pick-account-model-title = Choose a model
 ui-pick-account-model-use = Use
 ui-pick-account-model-not-now = Not now
+# The button beside the composer's model picker that opens that question; it does not open by itself.
+ui-pick-account-model-open = Choose a model
+ui-pick-account-model-open-hint = Nothing configured serves this conversation's model. Choose one of your accounts' models.
 # The toast's title where no account offered a model to choose; its line says why.
 ui-pick-account-model-none-title = No model to choose
 # The toast's title and line after a pick in that dialog. The name is the model's.

@@ -3579,14 +3579,17 @@ listing found ended is said to have ended, with the routes, and is not said to b
 configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
 in it, and none recorded by its session other than the configured default, which a session that ran on the
 default records without a model being named), the window lists the rows above, from the same test, in the same
-order and under the same heading, in a dialog with no row chosen. An account that offered none is said in the
+order and under the same heading, in a dialog with no row chosen. The dialog does not open by itself: the
+question is offered by a button beside the conversation's model picker, and the dialog opens when that is
+pressed, so an answer that comes while the person types takes no focus from the composer. An account that offered none is said in the
 window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
 back to the compiled names is said as one that could not be read. Where no account offered a row, nothing
 is asked: the window says those sentences once after the accounts change, in a notice that needs no
 answer, and its model picker goes on saying them, with its way to sign in again, until the accounts
 change, beside what its own listing says and without repeating a sentence that says. It asks when such a
 conversation opens and again after a sign-in is stored or the accounts change in Settings. It does not ask in
-a bot's conversation, whose model the bot names, or while a turn runs. Use applies the chosen row to that
+a bot's conversation, whose model the bot names, or while a turn runs; a turn sent while the dialog is open
+closes it, and the question is offered again, unanswered, once the turn ends. Use applies the chosen row to that
 conversation, as a pick in its model picker does, and the window says the conversation will use it. The pick
 is the conversation's and is not recorded as the CLI's `/model` pick, so another conversation on the same
 default is asked again. Not now and Escape decline and record nothing, and that

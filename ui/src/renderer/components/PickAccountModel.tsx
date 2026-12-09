@@ -11,8 +11,10 @@ import { ModelWarnings } from './ModelWarnings'
  * its model and the person picked none (CHATGPT-16, BACKEND-39). The rows are the ones the
  * accounts' listings offered, as `models.startOn` gave them.
  *
- * Nothing is selected when the dialog opens, and only Use picks, so the window never chooses a
- * model for the person and no single key press does. Not now and Escape decline.
+ * It opens only from the button the composer shows beside its model picker, never by itself, so it
+ * takes focus only when the person asks for it (UI-003). Nothing is selected when it opens, and only
+ * Use picks, so the window never chooses a model for the person and no single key press does. Not
+ * now and Escape decline.
  */
 export function PickAccountModel({ heading, rows, warnings, warningCommands, session, onUse, onDecline }: {
   heading: string

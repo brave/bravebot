@@ -32,7 +32,7 @@ import { FolderPrompt, RulesPrompt } from './components/ProjectQuestions'
 import { Unconfigured } from './components/Unconfigured'
 import { PickAccountModel } from './components/PickAccountModel'
 import { Declined, parseStartOn, shouldAsk } from './account-model-ask'
-import { setAccountModelUnserved } from './account-model-offer'
+import { setAccountModelOffer, setAccountModelUnserved } from './account-model-offer'
 import { t as words } from './i18n'
 import { visibleFormatting } from './visible-text'
 import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Notice'
@@ -644,6 +644,25 @@ export function App(): React.JSX.Element {
     if (accountModelAsk) declinedAccountModel.current.add(accountsRevision, accountModelAsk.keys)
     setAccountModelAsk(null)
   }, [accountModelAsk, accountsRevision])
+  /**
+   * The conversation whose question is out, which the composer offers beside its model picker. The
+   * chooser opens only when the person presses that, so a reply that comes while they type does not
+   * take the composer's focus (UI-003).
+   */
+  const offeredAccountModel = accountModelAsk && live?.handle === accountModelAsk.handle && !settings && mayAskNow(live)
+    ? accountModelAsk.handle : null
+  /** The conversation whose chooser the person opened. */
+  const [accountModelOpened, setAccountModelOpened] = useState<string | null>(null)
+  useEffect(() => {
+    // A chooser hidden by a turn sent from the Chat menu stays closed when the turn ends, and the
+    // offer comes back beside the model picker instead.
+    if (offeredAccountModel === null) setAccountModelOpened(null)
+    setAccountModelOffer(offeredAccountModel === null ? null : {
+      handle: offeredAccountModel,
+      open: () => setAccountModelOpened(offeredAccountModel),
+    })
+  }, [offeredAccountModel])
+  useEffect(() => () => setAccountModelOffer(null), [])
 
   // Allowed while a turn runs: the running turn follows the mode chosen last (MODE-8). What the bridge answered is what is drawn.
   const chooseMode = useCallback(async (mode: PermissionMode) => {
@@ -1588,7 +1607,7 @@ export function App(): React.JSX.Element {
       {keepAwake.asking && (
         <CaffeinateConfirm onCancel={() => setKeepAwake(KEPT_OFF)} onEnable={() => void enableCaffeinate()} />
       )}
-      {accountModelAsk && live?.handle === accountModelAsk.handle && !settings && mayAskNow(live) && (
+      {accountModelAsk && offeredAccountModel === accountModelAsk.handle && accountModelOpened === offeredAccountModel && (
         <PickAccountModel heading={accountModelAsk.heading} rows={accountModelAsk.rows} warnings={accountModelAsk.warnings}
           warningCommands={accountModelAsk.warningCommands} session={accountModelAsk.handle}
           onUse={pickAccountModel} onDecline={declineAccountModel} />

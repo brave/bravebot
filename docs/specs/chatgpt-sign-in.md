@@ -1741,7 +1741,9 @@ with `bravebot_agent::backend::accounts_to_ask`, the test the command's start us
 `to_start_on` in `crates/ui-bridge/src/models.rs`: only the models a stored account's listing offers, without
 a refused one, and the sentence for an account that offered none. The renderer asks it when a conversation
 opens with no model picked and after Settings changes the accounts (`ui/src/renderer/account-model-ask.ts`),
-and shows the rows in `ui/src/renderer/components/PickAccountModel.tsx` with no row chosen. A pick goes to
+offers the question by a button beside the composer's model picker (`ui/src/renderer/account-model-offer.ts`),
+and shows the rows in `ui/src/renderer/components/PickAccountModel.tsx` with no row chosen once that button is
+pressed. A pick goes to
 the conversation's model picker, and Not now leaves the conversation as it was until the accounts change.
 
 ## Decisions left open

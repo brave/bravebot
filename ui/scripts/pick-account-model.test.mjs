@@ -118,10 +118,17 @@ test('an answer that does not ask but says why an account offered nothing is sai
 })
 
 // A turn sent from the Chat menu while the dialog is out makes the conversation one that is not
-// asked: the dialog is hidden, and Use then keeps the question rather than drop it.
+// asked: the dialog is hidden, and Use then keeps the question rather than drop it. The question is
+// offered beside the model picker and the dialog opens only once the person presses that (UI-003).
 test('the question is shown and answered only while its conversation may be asked', () => {
   const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
-  assert.match(app, /accountModelAsk && live\?\.handle === accountModelAsk\.handle && !settings && mayAskNow\(live\) && \(/)
+  assert.match(app, /const offeredAccountModel = accountModelAsk && live\?\.handle === accountModelAsk\.handle && !settings && mayAskNow\(live\)\n/)
+  assert.match(app, /accountModelAsk && offeredAccountModel === accountModelAsk\.handle && accountModelOpened === offeredAccountModel && \(/)
+  assert.match(app, /if \(offeredAccountModel === null\) setAccountModelOpened\(null\)/, 'a hidden dialog opens again by itself')
+  assert.equal((app.match(/setAccountModelOpened\(offeredAccountModel\)/g) ?? []).length, 1, 'the dialog opens other than from the offer')
+  const composer = readFileSync(new URL('../src/renderer/components/Composer.tsx', import.meta.url), 'utf8')
+  assert.match(composer, /accountModel\.offer\?\.handle === session && !running && \(/)
+  assert.match(composer, /onClick=\{accountModel\.offer\.open\}/)
   const pick = app.match(/const pickAccountModel = useCallback\([\s\S]*?\n {2}\}, \[/)?.[0] ?? ''
   assert.ok(pick.indexOf('if (!mayAskNow(now)) return') >= 0, 'Use does not recheck the conversation')
   assert.ok(pick.indexOf('if (!mayAskNow(now)) return') < pick.lastIndexOf('setAccountModelAsk(null)'),

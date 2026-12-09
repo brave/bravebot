@@ -1,5 +1,5 @@
-// CHATGPT-16, BACKEND-39: after a ChatGPT sign-in, a conversation whose model nothing serves asks
-// which of the account's models it uses. Drives the real window with deterministic bridge replies;
+// CHATGPT-16, BACKEND-39: after a ChatGPT sign-in, a conversation whose model nothing serves offers,
+// beside its model picker, to choose which of the account's models it uses. Drives the real window with deterministic bridge replies;
 // no account is signed in and no inference is paid for. Screenshots go to bravebot-ui/ in the
 // system's temporary directory.
 import assert from 'node:assert/strict'
@@ -94,6 +94,17 @@ try {
   }
   /** Waits out the toast's and the dialog's entrance before a screenshot. */
   const settled = () => page.waitForTimeout(400)
+  // The question is offered beside the model picker and opens only when that is pressed (UI-003).
+  const offerButton = page.locator('[data-test="pick-account-model-open"]')
+  /** Waits for the offer, checks the chooser did not open by itself, then opens it. */
+  const openOffer = async () => {
+    await offerButton.waitFor()
+    // No dialog is the signal here; this waits longer than one takes to open, then checks none did.
+    await page.waitForTimeout(300)
+    assert.equal(await dialogBox.count(), 0, 'the chooser opened by itself')
+    await offerButton.click()
+    await dialogBox.waitFor()
+  }
 
   // With no sign-in, opening a conversation asks the bridge, which answers that it does not ask.
   // The trust question is asked first, and the bridge is not asked while it is out.
@@ -110,6 +121,7 @@ try {
   // longer than the reply takes to be handled, then checks no dialog came.
   await page.waitForTimeout(300)
   assert.equal(await dialogBox.count(), 0, 'nothing is shown where the bridge does not ask')
+  assert.equal(await offerButton.count(), 0, 'nothing is offered where the bridge does not ask')
   const unpicked = await current.innerText()
   console.log('PASS: a conversation opened with no sign-in waits for the trust question, asks the bridge and shows nothing')
 
@@ -129,9 +141,12 @@ try {
     await settings.locator('[data-test="settings-back"]').click()
   }
 
-  // Signing in from Settings > Accounts and returning to the conversation asks.
+  // Signing in from Settings > Accounts and returning to the conversation offers the question.
   await signIn()
-  await dialogBox.waitFor()
+  await offerButton.waitFor()
+  await settled()
+  await page.screenshot({ path: join(output, 'pick-account-model-offered-light.png') })
+  await openOffer()
   assert.equal(await startOn(), 2)
   assert.deepEqual(await rowsShown.evaluateAll((all) => all.map((row) => row.getAttribute('value'))), ['chatgpt/gpt-5.1-codex', 'chatgpt/codex-mini'])
   assert.equal(await rowsShown.evaluateAll((all) => all.filter((row) => row.getAttribute('aria-selected') === 'true').length), 0, 'nothing is preselected')
@@ -158,13 +173,14 @@ try {
   // this waits longer than an ask and its reply take, then checks neither happened.
   await page.waitForTimeout(500)
   assert.equal(await dialogBox.count(), 0, 'a declined conversation is not asked again without a sign-in')
+  assert.equal(await offerButton.count(), 0, 'nor is the question offered again')
   assert.equal(await startOn(), 2, 'nor is the bridge asked again')
   console.log('PASS: Use waits for a row; Escape leaves the model unchanged and does not ask again until the next sign-in')
 
   // The next sign-in asks again; a pick changes the picker's button and the next turn's model.
   await page.emulateMedia({ colorScheme: 'dark' })
   await signIn()
-  await dialogBox.waitFor()
+  await openOffer()
   assert.equal(await startOn(), 3)
   await rowsShown.nth(1).click()
   await settled()
@@ -195,15 +211,21 @@ try {
   // an ask and its reply take, then checks neither happened.
   await page.waitForTimeout(500)
   assert.equal(await dialogBox.count(), 0)
+  assert.equal(await offerButton.count(), 0)
   assert.equal(await startOn(), 3, 'a picked conversation does not ask the bridge')
   console.log('PASS: a conversation with a picked model is not asked again')
 
-  // Further conversations, each opened on the answer `variant` names, shot in light and dark.
-  const openAsking = async (variant) => {
+  // Further conversations, each opened on the answer `variant` names, shot in light and dark. The
+  // draft is typed while the answer may still be coming, and the offer leaves the composer focused.
+  const openAsking = async (variant, draft = '') => {
     await app.evaluate((_, variant) => { globalThis.askTest.variant = variant }, variant)
     await page.locator('[data-test="new-project"]').click()
     await page.getByRole('button', { name: "Don't trust", exact: true }).click()
-    await dialogBox.waitFor()
+    const entry = page.locator(COMPOSER_INPUT)
+    await entry.fill(draft)
+    await offerButton.waitFor()
+    assert.ok(await entry.evaluate((element) => element === document.activeElement), 'the offer took the composer\'s focus')
+    await openOffer()
   }
   const shootBoth = async (name) => {
     await settled()
@@ -216,6 +238,7 @@ try {
   const decline = async () => {
     await page.locator('[data-test="pick-account-model-not-now"]').click()
     await dialogBox.waitFor({ state: 'detached' })
+    await offerButton.waitFor({ state: 'detached' })
   }
 
   // An account that offered nothing says why above the other's rows.
@@ -225,14 +248,14 @@ try {
   await decline()
   console.log('PASS: a warning shows above the rows')
 
-  // A turn sent from the Chat menu while the question is out hides it, and the question is kept:
-  // it comes back once the turn ends, without the bridge being asked again.
-  await openAsking('one')
+  // A turn sent from the Chat menu while the chooser is open hides it, and the question is kept: it
+  // is offered again once the turn ends, without opening by itself or the bridge being asked again.
+  // The draft is typed before the chooser opens, since the open chooser makes the composer inert.
+  await openAsking('one', 'Sent from the menu')
   const opened = await app.evaluate(() => globalThis.askTest.opened)
   const session = opened === 1 ? 's-new' : `s-new-${opened}`
   const asksWithDialog = await startOn()
   await rowsShown.nth(0).click()
-  await page.locator(COMPOSER_INPUT).fill('Sent from the menu')
   const sentBefore = await app.evaluate(() => globalThis.askTest.sent.length)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:command', 'turn.send', null))
   await until('the menu\'s turn to be sent', async () => (await app.evaluate(() => globalThis.askTest.sent.length)) > sentBefore)
@@ -241,10 +264,10 @@ try {
   await app.evaluate(({ BrowserWindow }, session) => BrowserWindow.getAllWindows()[0].webContents.send('bravebot:event', {
     event: 'turn.done', session, data: { id: 'B', turn: 1, reply: 'Done', archived: 0 },
   }), session)
-  await dialogBox.waitFor()
+  await openOffer()
   assert.equal(await startOn(), asksWithDialog, 'the kept question asked the bridge again')
   await decline()
-  console.log('PASS: a turn sent while the question is out hides it, and it comes back unanswered when the turn ends')
+  console.log('PASS: a turn sent while the chooser is open hides it, and the question is offered again unanswered when the turn ends')
 
   // Where no account offered a row, the window says why in a toast and opens no dialog, and says
   // it once for these accounts, not again for the next conversation.
@@ -259,6 +282,7 @@ try {
   await openOnNone()
   await noneToast.waitFor()
   assert.equal(await dialogBox.count(), 0, 'a dialog opened with nothing to choose')
+  assert.equal(await offerButton.count(), 0, 'a question was offered with nothing to choose')
   await shootBoth('pick-account-model-none')
   await noneToast.waitFor({ state: 'detached', timeout: 10000 })
   await openOnNone()
