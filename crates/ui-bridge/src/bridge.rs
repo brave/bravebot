@@ -6725,6 +6725,12 @@ fn end_the_session(state: &Mutex<State>) {
 /// The one place the desktop starts them, so a turn and a plan run start them the same way and the
 /// second of the two finds them started. A start stopped part way leaves the session unstarted, and
 /// the next turn or run asks again. Returns `None` where no server is held.
+///
+/// A session that already started them first settles each server of a plugin that the Plugins page
+/// replaced since (PLUGIN-7, PLUGIN-9): see [`settle_replaced_plugin_servers`]. It is done here and
+/// not when the page changes the plugin, because a turn holds the session's state for as long as it
+/// runs and the page must not wait for it, and because here the turn can put the question the new
+/// tree is owed.
 pub(crate) fn session_servers(
     state: &mut State,
     emitter: &Emitter,
@@ -6734,15 +6740,98 @@ pub(crate) fn session_servers(
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<bravebot_agent::mcp::Session> {
-    if matches!(state.mcp, Mcp::Unstarted)
-        && let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel)
-    {
-        state.mcp = Mcp::Started(started);
+    if matches!(state.mcp, Mcp::Unstarted) {
+        if let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel) {
+            state.mcp = Mcp::Started(started);
+        }
+    } else {
+        settle_replaced_plugin_servers(state, emitter, session, project, confirmer, cancel);
     }
     match &state.mcp {
         Mcp::Started(started) => started.clone(),
         Mcp::Unstarted => None,
     }
+}
+
+/// Drop from the session's started servers each one of a plugin that the Plugins page replaced
+/// since the server was reached, and reach again the ones the plugin still carries (PLUGIN-7,
+/// PLUGIN-9), so the question about the plugin's tree as it is now is put to the window before the
+/// turn or run calls anything.
+///
+/// Called at the start of each turn and plan run rather than when the page changes a plugin. A
+/// running turn holds the session's state for its whole length, so the page cannot take it without
+/// waiting for the turn, and a try-lock would skip exactly the sessions that are running. Until the
+/// next turn starts the stale server is refused by [`bravebot_agent::mcp::Session`] itself, which
+/// holds each server to the digest it was reached over, so nothing reaches it in between. Nothing
+/// is asked or contacted by the drop: it compares the plugin's record with the digest each server
+/// carries. A plugin only turned off or on keeps its record and digest, so its servers stay
+/// (PLUGIN-11).
+///
+/// A turn or run stopped while the question waits leaves the session as it was, so the next one
+/// settles again, as an unfinished first start does.
+fn settle_replaced_plugin_servers(
+    state: &mut State,
+    emitter: &Emitter,
+    session: &str,
+    project: &Path,
+    confirmer: &mut BridgeConfirmer,
+    cancel: &Cancel,
+) {
+    let Mcp::Started(Some(started)) = &state.mcp else {
+        return;
+    };
+    let remaining = started.without_replaced_plugin_servers();
+    if remaining.replaced.is_empty() {
+        return;
+    }
+    let machine = bravebot_agent::servers::Machine::current();
+    let again = bravebot_agent::servers::carried_now_on(&machine, &remaining.replaced);
+    let gone: Vec<&str> = remaining
+        .replaced
+        .iter()
+        .filter(|alias| !again.contains(alias))
+        .map(String::as_str)
+        .collect();
+    let mut notes = Vec::new();
+    if !gone.is_empty() {
+        notes.push(bravebot_i18n::t!(plugin_servers_gone, aliases = gone.join(", ")).to_string());
+    }
+    let mut now = remaining.session;
+    let mut confined = false;
+    let mut reached_names = Vec::new();
+    if !again.is_empty() {
+        emitter.send(Event::new(
+            "mcp.starting",
+            session,
+            json!({ "servers": again }),
+        ));
+        let reached = bravebot_agent::servers::reach_plugin_servers_on(
+            &machine,
+            project,
+            &again,
+            bravebot_agent::servers::Asking::Person,
+            confirmer,
+            bravebot_sandbox::Stream::Null,
+        );
+        if cancel.is_cancelled() {
+            return;
+        }
+        confined = reached.confined();
+        reached_names = reached.aliases();
+        notes.extend(reached.notes.iter().cloned());
+        if let Some(reached) = reached.session() {
+            now = Some(match now {
+                Some(kept) => kept.joined_by(&reached),
+                None => reached,
+            });
+        }
+    }
+    state.mcp = Mcp::Started(now);
+    emitter.send(Event::new(
+        "mcp.started",
+        session,
+        json!({ "servers": reached_names, "confined": confined, "notes": notes }),
+    ));
 }
 
 /// Start the MCP servers `requested` names, putting the questions about them to the window.
@@ -9447,3 +9536,8 @@ mod project_questions_tests;
 #[cfg(test)]
 #[path = "memory_list_tests.rs"]
 mod memory_list_tests;
+
+// What a session does with a plugin's server once the Plugins page has changed the plugin.
+#[cfg(test)]
+#[path = "plugin_servers_tests.rs"]
+mod plugin_servers_tests;

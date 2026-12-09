@@ -231,6 +231,76 @@ pub struct Machine {
     pub managed: Managed,
 }
 
+/// The aliases among `aliases` that the installed, enabled plugins carry now, which a front end
+/// reaches again after [`Session::without_replaced_plugin_servers`] dropped the ones a plugin change
+/// replaced (PLUGIN-9). An alias whose plugin was removed or turned off is not among them.
+pub fn carried_now(aliases: &[String]) -> Vec<String> {
+    carried_now_on(&Machine::current(), aliases)
+}
+
+/// As [`carried_now`], on the state directory `machine` names.
+pub fn carried_now_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    plugin_requests(&machine.home, aliases)
+        .into_iter()
+        .map(|(_, alias)| alias)
+        .collect()
+}
+
+/// Reach the servers called `aliases` among those the installed, enabled plugins carry, by the road
+/// a session takes as it opens (SERVERS-4): each is resolved against what the plugin declares now,
+/// and the question is put where no answer covers the declaration of the plugin's tree as it is
+/// (PLUGIN-7, PLUGIN-9). What is reached is a session of its own for
+/// [`Session::joined_by`]. The same road as `/mcp reconnect` takes, for a plugin's server alone, so a
+/// front end that dropped a replaced server settles it again with the question the person is owed.
+pub fn reach_plugin_servers<A: Asker + ?Sized>(
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    reach_plugin_servers_on(
+        &Machine::current(),
+        root,
+        aliases,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// As [`reach_plugin_servers`], on the state directory and managed settings `machine` names.
+pub fn reach_plugin_servers_on<A: Asker + ?Sized>(
+    machine: &Machine,
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    reach(
+        &plugin_requests(&machine.home, aliases),
+        &project,
+        &machine.home,
+        &machine.managed,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// The requests for the servers called `aliases` that the installed, enabled plugins carry. None in a
+/// safe session, which reads no declaration, and where there is no state directory.
+fn plugin_requests(home: &Home, aliases: &[String]) -> Vec<(PathBuf, String)> {
+    match home.directory.as_deref() {
+        Some(directory) if !bravebot_core::safe::engaged() => {
+            only_named(PluginServers::requests(directory, &[]), aliases)
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Machine {
     /// The person's own state directory and this machine's managed settings.
     pub fn current() -> Self {
@@ -429,7 +499,7 @@ pub fn reach<A: Asker + ?Sized>(
     }
     // Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's
     // directory again before it offers the server and before a call reaches it (PLUGIN-7).
-    let started = held_as_their_plugins(started, &from_plugins);
+    let started = held_as_their_plugins(started, &from_plugins, &carried, &mut notes);
     let session = (!started.is_empty()).then(|| {
         Session::new(
             started,
@@ -470,20 +540,40 @@ fn still_matching_their_plugin(
 }
 
 /// Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's directory
-/// again before it offers the server and before a call reaches it (PLUGIN-7).
+/// again before it offers the server and before a call reaches it (PLUGIN-7), and bound to the tree
+/// digest `carried` read it at, which the approval was over (PLUGIN-9): a record that holds another
+/// digest later, as after an accepted update, stops the server in this session.
+///
+/// A server of a plugin with no tree digest among those `carried` read is dropped with the note for a
+/// plugin that no longer matches its record, since there is no digest to hold it to. `from_plugins`
+/// is built from `carried`, so this is not reached today; it keeps a later change from leaving such
+/// a server reachable with no digest bound to it.
 fn held_as_their_plugins(
     started: Vec<crate::mcp::Reached>,
     from_plugins: &[(String, String)],
+    carried: &PluginServers,
+    notes: &mut Vec<String>,
 ) -> Vec<crate::mcp::Reached> {
     started
         .into_iter()
-        .map(|server| {
-            match from_plugins
+        .filter_map(|server| {
+            let Some((_, plugin)) = from_plugins
                 .iter()
                 .find(|(alias, _)| alias == server.alias())
-            {
-                Some((_, plugin)) => server.of_plugin(plugin),
-                None => server,
+            else {
+                return Some(server);
+            };
+            let tree = carried
+                .servers()
+                .iter()
+                .find(|read| read.alias == server.alias())
+                .map(plugin_servers::Server::tree);
+            match tree {
+                Some(tree) => Some(server.of_plugin(plugin, tree)),
+                None => {
+                    notes.push(stopped_note(Stop::Changed, server.alias(), plugin));
+                    None
+                }
             }
         })
         .collect()
@@ -1011,6 +1101,12 @@ pub fn stopped_note(stop: Stop, alias: &str, plugin: &str) -> String {
         .to_string(),
         Stop::Changed => t!(
             servers_plugin_changed,
+            alias = shown(alias),
+            plugin = plugin
+        )
+        .to_string(),
+        Stop::Updated => t!(
+            servers_plugin_updated,
             alias = shown(alias),
             plugin = plugin
         )

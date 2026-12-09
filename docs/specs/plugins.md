@@ -391,8 +391,8 @@ server without a question, and a notice names the plugin once in the session as 
 Every hook of a plugin, and every server, is a question again after an update the person accepted,
 whether or not its own declaration changed, because the digest of a hook's approval and of a server's
 approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). The recorded digest is
-replaced by the update, so the directory matches its record afterwards and the hook and the server are
-not stopped as changed. A hook is stopped, with no question and no notice, where the digest in the record
+replaced by the update, so the directory matches its record afterwards and neither is stopped as
+changed. A hook is stopped, with no question and no notice, where the digest in the record
 is not the one it was read at, so a hook read before an update, or before a remove and an add of the
 same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
 read again from the plugin's current files at the next change of its watched file, and is asked about as
@@ -400,6 +400,22 @@ the first time, whether the plugin was updated by a `/plugin` command in the ses
 terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
 turn, so they are asked about at the next turn. A `session-ended` hook is read when the session begins
 and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#HOOK-11)).
+
+A server that a live session has already reached is held to the digest of the plugin's tree that its
+approval was over. Where the plugin's record holds another digest, as after an update the person
+accepted, the session stops the server as updated, with no question: each call and prompt to it is
+refused, a turn leaves its tools out, and a turn that finds it in that state names the plugin once in
+the session as a plain sentence. The server is dropped from the session where the interface changed
+the plugin itself. The terminal client drops it after the `/plugin` command that replaced or removed
+the plugin and says which aliases it dropped, and the desktop drops it at the start of the next turn
+or plan run, whichever way the record changed. A server the plugin still carries is then
+asked about again against the tree as it is now: the desktop puts the question at the start of that
+turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
+changed in another terminal leaves the server held and stopped in the session, and `/mcp reconnect`
+answers that the server is already running. `/mcp disable <alias>` followed by `/mcp reconnect
+<alias>` drops it and asks about the server against the tree as it is now, and a new session asks as
+well. An enable and a disable keep the plugin's record and digest, so they drop nothing and ask
+nothing ([PLUGIN-11](#PLUGIN-11), [SERVERS-27](mcp-servers.md#SERVERS-27)).
 
 **Why.** The install is one yes to a list. Running a program the first time is a decision about that
 program, and it is asked about where it runs, in a session the person is watching. A hook is usually an
@@ -439,6 +455,11 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
+`verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace
@@ -479,7 +500,9 @@ old plugin in place. All of them are withdrawn and not only those of changed par
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
 again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
 where the interface keeps them, after an add, an update that replaced the plugin, a remove, an
-enable and a disable. In the
+enable and a disable. The servers the live session has reached are held to the tree digest their
+approval was over, so an update that replaced the plugin, or a remove, stops each server of the plugin
+in the session and drops it, and every server asks again ([PLUGIN-7](#PLUGIN-7)). In the
 full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
 at once. An update made by another means is found at the next change of a watched file, which reads the
 plugin's entries again and asks about them as the first time ([HOOK-11](hooks.md#HOOK-11)). The
@@ -562,6 +585,15 @@ nobody saw.
 `verified-by: bravebot_ui_bridge::plugins::a_bad_or_missing_name_is_refused_in_a_sentence`
 `verified-by: bravebot_ui_bridge::plugins::an_update_asks_only_when_the_source_changed_and_only_a_yes_replaces`
 `verified-by: bravebot_ui_bridge::plugins::listing::the_update_view_pairs_a_change_and_reports_an_unreadable_before`
+`verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`
+`verified-by: bravebot_agent::mcp::a_removal_drops_the_plugins_server_from_a_session`
+`verified-by: bravebot_agent::mcp::a_session_with_no_state_directory_drops_nothing`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 
 <a id="PLUGIN-10"></a>
 ### PLUGIN-10: a plugin's text reaches a turn only as the part it is
@@ -593,7 +625,10 @@ and a hook the session answered no are asked about again once the plugin is enab
 in one place, `Answers::after_plugin_change` in the agent: an add, an update that replaced the
 plugin, a remove, an enable and a disable drop the answers about the plugin, and an update that
 found nothing to replace keeps them. An enable and a disable drop nothing from the watcher: the
-`file-changed` entries of a plugin that is disabled stay silent and are not read again.
+`file-changed` entries of a plugin that is disabled stay silent and are not read again. They keep the
+plugin's record and its tree digest too, so no server a session reached is dropped from it and none is
+asked about again for them: a turned-off plugin's server is refused at each call, and a turned-on one
+whose directory still matches is used as before.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -610,6 +645,9 @@ every question again.
 `verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_drop_the_answers_the_session_gave`
 `verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_drop_the_plugins_answers_and_no_others`
 `verified-by: bravebot_ui_bridge::plugins::disabling_then_enabling_flips_only_enabled`
+`verified-by: bravebot_agent::mcp::turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 
 <a id="PLUGIN-12"></a>
 ### PLUGIN-12: a plugin's skills and definitions rank last, and two plugins never offer the same name
@@ -737,6 +775,20 @@ work lands, in the same commit as the code.
 - An update replaces the directory with two renames, so a crash between them leaves the old copy under
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
+- A server a live session reached is stopped as updated where its plugin's record holds another tree
+  digest, but the list of a session's servers (`Session::offering`, which the terminal client's status
+  line reads) reports the tools it was offered until the terminal client's `/plugin` command or the
+  desktop's next turn drops the server. `Session::offer` leaves its tools out and each call is refused
+  in the meantime, so the status line can say a server offers tools that the model is not offered.
+- A delegate holds the same server objects as the session that started it, and a replacement makes a
+  new session, so a running delegate keeps the earlier session and its connection to a replaced server
+  until it ends. The refusal at each call and prompt and the tools left out by `Session::offer` are
+  what keep it from the earlier server ([PLUGIN-7](#PLUGIN-7)).
+- The sentence for a server stopped as updated tells the person to start a new session, because
+  `/mcp reconnect` refuses a server the session still holds. It is shown for a plugin changed in
+  another terminal, which no `/plugin` command of this session dropped, and the person is not asked
+  about the new tree until a new session starts, or until `/mcp disable <alias>` and then
+  `/mcp reconnect <alias>` drop the server and start it again.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
   a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
   host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on

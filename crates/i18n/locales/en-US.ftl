@@ -2139,6 +2139,13 @@ servers-plugin-changed =
 servers-plugin-shadowed =
     { $alias } is declared in mcp.json, so the server the plugin { $plugin } carries under that
     name is not used
+servers-plugin-updated =
+    { $alias } was stopped: the plugin { $plugin } was updated after the server was started, and you
+    have not been asked about the server it now carries. Start a new session to be asked
+servers-plugin-stopped-updated =
+    A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
+    started, and you have not been asked about the server it now carries. Start a new session to be
+    asked.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files
@@ -2444,6 +2451,10 @@ plugin-list-disabled = disabled
 plugin-removed = Removed { $name }
 plugin-enabled = Turned { $name } on
 plugin-disabled = Turned { $name } off
+# After a /plugin command that replaced or removed a plugin, in the same session: the servers of that plugin the session was
+# running that it stopped, as aliases. The first is for servers the plugin still carries, the second for ones it does not.
+plugin-servers-stopped = Stopped in this session: { $aliases }. The plugin was changed after the server started, so what you approved is not what it carries now. /mcp reconnect asks about it again and starts it
+plugin-servers-gone = Stopped in this session: { $aliases }. The plugin was removed or no longer carries the server
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed
 plugin-manage-failed = { $name } could not be changed

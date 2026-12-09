@@ -11670,3 +11670,218 @@ fn a_plugins_server_is_stopped_by_a_changed_tree_and_the_plugin_is_named_once() 
     assert!(!without.contains("demo_weather"), "{without}");
     assert!(!still_without.contains("demo_weather"), "{still_without}");
 }
+
+/// An asker for `/plugin update` that says yes to the difference and has no host to ask about.
+struct UpdateYes;
+
+impl bravebot_agent::plugins::Asker for UpdateYes {
+    fn anybody_there(&self) -> bool {
+        true
+    }
+
+    fn confirm_fetch_host(&mut self, _request: &bravebot_agent::confirm::FetchRequest) -> bool {
+        false
+    }
+
+    fn confirm_install(&mut self, _staged: &bravebot_agent::plugins::Staged) -> bool {
+        false
+    }
+
+    fn confirm_update(
+        &mut self,
+        _staged: &bravebot_agent::plugins::Staged,
+        _installed: &bravebot_agent::plugins::Installed,
+        _before: &bravebot_agent::plugins::Before,
+    ) -> bool {
+        true
+    }
+}
+
+/// Points the source the plugin `demo` was installed from at `url` and updates it, as
+/// `/plugin update demo` does once the person says yes.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn update_the_plugin_to_the_server_at(scratch: &Scratch, url: &str) {
+    std::fs::write(
+        scratch.path.join("plugin-source").join("servers.json"),
+        format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}"}}}}}}"#),
+    )
+    .expect("servers");
+    assert_eq!(
+        bravebot_agent::plugins::update_typed("demo", &scratch.state(), &mut UpdateYes),
+        Ok(bravebot_agent::plugins::Updated::Replaced)
+    );
+    assert!(bravebot_agent::plugins::tree_matches_record(&scratch.state(), "demo").is_ok());
+}
+
+/// A session that reached the server of the installed plugin `demo`, the person saying yes to the
+/// server question, and what the person was shown.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn reach_the_plugins_server(scratch: &Scratch) -> (Session, String) {
+    let state = scratch.state();
+    let home = bravebot_agent::servers::Home {
+        directory: Some(state.clone()),
+        writable: true,
+    };
+    let requested = bravebot_agent::plugin_servers::PluginServers::requests(&state, &[]);
+    let mut person = bravebot_agent::servers::Person {
+        answers: &b"1\n"[..],
+        screen: Vec::new(),
+        present: true,
+    };
+    let reached = bravebot_agent::servers::reach(
+        &requested,
+        &scratch.project(),
+        &home,
+        &Managed::default(),
+        bravebot_agent::servers::Asking::Person,
+        &mut person,
+        bravebot_sandbox::Stream::Null,
+    );
+    assert!(
+        reached.session().is_some(),
+        "the plugin's server was not reached: {:?}",
+        reached.notes
+    );
+    let session = reached.session().expect("a session");
+    (session, String::from_utf8(person.screen).expect("screen"))
+}
+
+/// PLUGIN-7, PLUGIN-9, SERVERS-27: one session keeps the connection it made to a plugin's server
+/// before `/plugin update`. After the update the record holds the new tree, so the directory matches
+/// it again, and the server the person approved over the old tree is not the one the plugin now
+/// declares. The next turn offers none of its tools and no call reaches it.
+///
+/// Rejects: a call-time check that compares the directory with the record alone, which the update
+/// has just rewritten, so the earlier server is called with no question.
+#[test]
+fn a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated() {
+    let scratch = Scratch::new("plugin-server-updated");
+    let (url, first_server) = serve_two_tools();
+    let (second_url, second_server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let (session, _) = reach_the_plugins_server(&scratch);
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("one"),
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("two"),
+    ]);
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let turn = |confirmer: &mut Answering| {
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the weather")
+                .with_mcp(Some(session.clone()))
+                .in_account_session(account.clone()),
+            confirmer,
+        )
+    };
+
+    let mut before = Answering::new(Decision::Approve, CallDecision::approve());
+    turn(&mut before);
+    assert_eq!(
+        methods(&first_server)
+            .iter()
+            .filter(|method| *method == "tools/call")
+            .count(),
+        1,
+        "control: the first call reached the server before the update"
+    );
+
+    update_the_plugin_to_the_server_at(&scratch, &format!("{second_url}/mcp"));
+    let _ = methods(&second_server);
+    let mut after = Answering::new(Decision::Approve, CallDecision::approve());
+    turn(&mut after);
+
+    let reached_again = methods(&first_server);
+    assert!(
+        reached_again.iter().all(|method| method != "tools/call"),
+        "the earlier server was called after the update: {reached_again:?}"
+    );
+    assert!(
+        methods(&second_server).is_empty(),
+        "the session reached the new declaration without a question"
+    );
+    let sent = rounds(&chat);
+    assert!(sent.len() >= 3, "a round for each turn: {}", sent.len());
+    assert!(
+        offered_names(&sent[2])
+            .iter()
+            .all(|name| !name.contains("demo_weather")),
+        "the earlier server's tools were still offered: {:?}",
+        offered_names(&sent[2])
+    );
+}
+
+/// PLUGIN-7, PLUGIN-9, SERVERS-27, control for the session that keeps its earlier server: a session
+/// reached after the update asks the server question again, although the first session was given a
+/// yes for the same alias and declaration text, and its call reaches the server the plugin now
+/// declares and not the earlier one.
+///
+/// Rejects: a refusal bound to the plugin by name alone, which would stop the new session too, and
+/// a reach that honours the yes the earlier tree was given.
+#[test]
+fn a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration() {
+    let scratch = Scratch::new("plugin-server-updated-reach");
+    let (url, first_server) = serve_two_tools();
+    let (second_url, second_server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let (_earlier, first_screen) = reach_the_plugins_server(&scratch);
+    assert!(
+        first_screen.contains("demo_weather"),
+        "control: the first reach asks: {first_screen}"
+    );
+
+    update_the_plugin_to_the_server_at(&scratch, &format!("{second_url}/mcp"));
+    let _ = methods(&first_server);
+    let _ = methods(&second_server);
+    let (session, screen) = reach_the_plugins_server(&scratch);
+    assert!(
+        screen.contains("demo_weather"),
+        "the server was not asked about again after the update: {screen}"
+    );
+    let _ = methods(&first_server);
+    let _ = methods(&second_server);
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the weather")
+            .with_mcp(Some(session))
+            .in_account_session(account),
+        &mut confirmer,
+    );
+
+    let calls = |server: &mpsc::Receiver<String>| {
+        methods(server)
+            .iter()
+            .filter(|method| *method == "tools/call")
+            .count()
+    };
+    assert_eq!(
+        calls(&second_server),
+        1,
+        "the new declaration was not called"
+    );
+    assert_eq!(
+        calls(&first_server),
+        0,
+        "the earlier declaration was called"
+    );
+    let sent = rounds(&chat);
+    assert!(
+        offered_names(&sent[0])
+            .iter()
+            .any(|name| name.contains("demo_weather")),
+        "the new session did not offer the plugin server tools: {:?}",
+        offered_names(&sent[0])
+    );
+}

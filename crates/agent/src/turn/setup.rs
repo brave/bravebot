@@ -586,6 +586,11 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
                 reporter.notice(said.clone());
                 notices.push(crate::skills::Notice::from_message(said));
             }
+            for plugin in answers.take_updated_servers() {
+                let said = t!(servers_plugin_stopped_updated, plugin = plugin);
+                reporter.notice(said.clone());
+                notices.push(crate::skills::Notice::from_message(said));
+            }
             held
         }
         None => holding,

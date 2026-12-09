@@ -2946,7 +2946,18 @@ each call and prompt, the plugin's directory is hashed again and compared with t
 install. A directory that differs, cannot be read or has lost its record, and a plugin turned off,
 start nothing and stop a running server: nothing is asked and the plugin is named once in the session,
 with a note, for a changed directory. A turned-off plugin's answers stay in `mcp-approved`, and turning
-it on again asks nothing for a directory that still matches. The alias a plugin's file chose is drawn in
+it on again asks nothing for a directory that still matches.
+
+A server a session has reached is held to the digest of the plugin's tree that its approval was over.
+At each turn that offers its tools and each call and prompt, a record that holds another digest, as
+after an accepted update or a removal and a new install, stops the running server as updated: nothing
+is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
+session with a note. The terminal client drops the stopped server from the session after the `/plugin`
+command that replaced or removed the plugin and says which aliases it dropped, and `/mcp reconnect`
+then asks about a server the plugin still carries against the new tree. The desktop drops it at the
+start of the next turn or plan run and puts that question to the window there. A plugin turned off and
+on again keeps its record and digest, so nothing is dropped and nothing is asked. The alias a plugin's
+file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
 out of `mcp-approved` before the directory is deleted, and a remove that cannot rewrite the file stops
@@ -3025,4 +3036,19 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_plugins_local_server_is_unconfined_where_this_host_has_no_confinement_and_asked_about_where_it_has`
 `verified-by: bravebot_cli::mcp::a_joined_alias_at_the_longest_length_lists_as_usable_and_one_more_lists_as_too_long`
 `verified-by: bravebot_cli::mcp::a_plugins_server_no_session_here_starts_says_why_and_fails_nothing`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
+`verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
+`verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`
+`verified-by: bravebot_agent::mcp::a_removal_drops_the_plugins_server_from_a_session`
+`verified-by: bravebot_agent::mcp::turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session`
+`verified-by: bravebot_agent::mcp::a_session_with_no_state_directory_drops_nothing`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: by-construction (a session started with --safe reads no plugin server because the reader in crates/agent/src/plugin_servers.rs returns none while the safe flag is engaged, and a plugin server is moved by nothing because the move paths in crates/agent/src/servers.rs and crates/agent/src/mcp.rs decline a plugin's server)`

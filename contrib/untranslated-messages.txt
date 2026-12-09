@@ -309,6 +309,8 @@ fr:plugin-refused-unreadable
 fr:plugin-refused-unsupported-scheme
 fr:plugin-refused-update-renamed
 fr:plugin-removed
+fr:plugin-servers-gone
+fr:plugin-servers-stopped
 fr:plugin-update-added
 fr:plugin-update-changed
 fr:plugin-update-commit-installed
@@ -378,6 +380,8 @@ fr:servers-plugin-disabled
 fr:servers-plugin-nobody
 fr:servers-plugin-shadowed
 fr:servers-plugin-stopped-changed
+fr:servers-plugin-stopped-updated
+fr:servers-plugin-updated
 fr:servers-program-not-text
 fr:session-advisor-unconfigured
 fr:session-link-not-opened

@@ -1,0 +1,364 @@
+//! What an open desktop session does with a plugin's MCP server after the Plugins page changes the
+//! plugin ([PLUGIN-7](../../../docs/specs/plugins.md#PLUGIN-7),
+//! [PLUGIN-9](../../../docs/specs/plugins.md#PLUGIN-9),
+//! [PLUGIN-11](../../../docs/specs/plugins.md#PLUGIN-11)).
+//!
+//! The page changes the plugin and touches no session's state, which a running turn holds for its
+//! whole length. The session's next turn or plan run settles the servers through
+//! `session_servers`, so these tests change the plugin through `Bridge::dispatch` and then take the
+//! step a turn takes first.
+
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+
+use super::plugin_answers_tests::{dispatch, run_job};
+use super::test_profile as profile;
+use super::*;
+use crate::turn::Pending;
+use std::sync::atomic::AtomicU64;
+
+const SERVER: &str = "demo_weather";
+
+/// A server answering the handshake and the tool list, for as long as the test runs. Returns its
+/// URL, and a count of the connections it was sent.
+fn serve() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr().expect("an address").port()
+    );
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&connections);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("a clone"));
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok();
+            let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let result = match request.get("method").and_then(Value::as_str) {
+                Some("initialize") => json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "serverInfo": {"name": "weather", "version": "1"},
+                }),
+                Some("tools/list") => json!({"tools": [{
+                    "name": "lookup",
+                    "description": "Look something up.",
+                    "inputSchema": {"type": "object", "properties": {}},
+                }]}),
+                _ => json!({}),
+            };
+            let reply =
+                json!({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            )
+            .ok();
+        }
+    });
+    (url, connections)
+}
+
+/// A source named `demo` carrying the one server `weather` at `url`.
+fn source_in(scratch: &Path, url: &str) -> PathBuf {
+    let source = scratch.join("source");
+    std::fs::create_dir_all(&source).expect("a source directory");
+    std::fs::write(
+        source.join("plugin.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nservers = \"servers.json\"\n",
+    )
+    .expect("a manifest");
+    std::fs::write(
+        source.join("servers.json"),
+        format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}}}}}}"#),
+    )
+    .expect("the servers");
+    source
+}
+
+/// Says yes to the question a start puts, and counts the questions.
+struct Agrees(usize);
+
+impl bravebot_agent::servers::Asker for Agrees {
+    fn anybody_there(&self) -> bool {
+        true
+    }
+
+    fn ask_to_start(
+        &mut self,
+        _question: &bravebot_agent::servers::Question<'_>,
+    ) -> bravebot_agent::servers::Answer {
+        self.0 += 1;
+        bravebot_agent::servers::Answer::Once
+    }
+
+    fn ask_to_move(&mut self, _request: &bravebot_agent::confirm::MoveRequest) -> bool {
+        false
+    }
+}
+
+/// A bridge with one open session in `project` that has started the plugin's server, as its first
+/// turn would, and the plugin installed from `source`.
+struct Held {
+    bridge: Bridge,
+    events: mpsc::Receiver<Event>,
+    handle: String,
+    project: PathBuf,
+    scratch: tempfile::TempDir,
+    _directory: tempfile::TempDir,
+}
+
+fn holding_the_plugins_server() -> Held {
+    let directory = tempfile::tempdir().expect("a project directory");
+    let project = directory.path().to_path_buf();
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let home = bravebot_agent::home::directory().expect("the isolated state directory");
+    let (url, _) = serve();
+    bravebot_agent::plugins::install(&source_in(scratch.path(), &url), &home).expect("installed");
+    let (sender, events) = mpsc::channel();
+    let mut bridge = Bridge::new(Box::new(move |event| {
+        sender.send(event).ok();
+    }));
+    let handle = dispatch(&mut bridge, "session.new", json!({"directory": project}))["session"]
+        .as_str()
+        .expect("a session")
+        .to_string();
+    let mut asker = Agrees(0);
+    let reached = bravebot_agent::servers::reach_plugin_servers_on(
+        &bravebot_agent::servers::Machine::current(),
+        &project,
+        &[SERVER.to_string()],
+        bravebot_agent::servers::Asking::Person,
+        &mut asker,
+        bravebot_sandbox::Stream::Null,
+    );
+    let started = reached
+        .session()
+        .unwrap_or_else(|| panic!("the server was not reached: {:?}", reached.notes));
+    assert_eq!(asker.0, 1, "control: the first start asks once");
+    bridge.open[&handle].state.lock().expect("the state").mcp = Mcp::Started(Some(started));
+    Held {
+        bridge,
+        events,
+        handle,
+        project,
+        scratch,
+        _directory: directory,
+    }
+}
+
+/// What a turn's first step does with the session's servers, answering the question it puts yes.
+/// Returns the session it holds afterwards, the events it sent, and how many questions it put.
+fn the_next_turn_starts(held: &Held) -> (Option<bravebot_agent::mcp::Session>, Vec<Event>, usize) {
+    let (sender, said) = mpsc::channel();
+    let emitter = Emitter::new(Box::new(move |event| {
+        sender.send(event).ok();
+    }));
+    let (answers, replies) = mpsc::channel();
+    let pending: Pending = Arc::new(Mutex::new(None));
+    let cancel = Cancel::new();
+    let mut confirmer = BridgeConfirmer::new(
+        emitter.clone(),
+        "s1",
+        pending,
+        replies,
+        Arc::new(AtomicU64::new(0)),
+        cancel.clone(),
+    );
+    // A question is answered from the channel at once, so each one put is answered yes.
+    for _ in 0..4 {
+        answers
+            .send(Reply::McpServer(bravebot_agent::servers::Answer::Once))
+            .expect("the confirmer is listening");
+    }
+    let mut state = held.bridge.open[&held.handle]
+        .state
+        .lock()
+        .expect("the state");
+    let session = session_servers(
+        &mut state,
+        &emitter,
+        "s1",
+        &held.project,
+        &[],
+        &mut confirmer,
+        &cancel,
+    );
+    drop(state);
+    let events: Vec<Event> = said.try_iter().collect();
+    let asked = events
+        .iter()
+        .filter(|event| event.name == "mcp-server.request")
+        .count();
+    (session, events, asked)
+}
+
+fn held_session(held: &Held) -> bravebot_agent::mcp::Session {
+    match &held.bridge.open[&held.handle]
+        .state
+        .lock()
+        .expect("the state")
+        .mcp
+    {
+        Mcp::Started(Some(session)) => session.clone(),
+        _ => panic!("the session holds no server"),
+    }
+}
+
+/// PLUGIN-7, PLUGIN-9: after the Plugins page replaced the plugin, the session's next turn drops
+/// the server it had reached, and reaches the plugin's server again by the road a start takes, so
+/// the person is asked about the tree as it is now before anything is called.
+///
+/// Rejects: a `session_servers` that keeps the session's started servers as they were, which keeps
+/// the connection the person approved the earlier tree for and asks nothing.
+#[test]
+fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let before = held_session(&held);
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    let after = after.expect("the plugin's server is reached again");
+    assert_eq!(after.aliases(), [SERVER]);
+    assert!(
+        after != before,
+        "the connection the earlier tree was approved for is kept"
+    );
+    assert_eq!(asked, 1, "the server is asked about again: {events:?}");
+    let started = events
+        .iter()
+        .find(|event| event.name == "mcp.started")
+        .expect("the window is told");
+    assert_eq!(started.data["servers"], json!([SERVER]));
+    assert_eq!(
+        held_session(&held),
+        after,
+        "the session holds what the turn uses"
+    );
+}
+
+/// PLUGIN-9: after the Plugins page removed the plugin, the session's next turn drops its server
+/// and reaches nothing, asking nothing, and the window is told the plugin no longer carries it.
+///
+/// Rejects: a `session_servers` that keeps the server of a plugin that is gone.
+#[test]
+fn the_next_turn_after_a_removal_drops_the_server_and_asks_nothing() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    dispatch(&mut held.bridge, "plugins.remove", json!({"name": "demo"}));
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert!(after.is_none(), "the removed plugin's server is still held");
+    assert_eq!(asked, 0);
+    let started = events
+        .iter()
+        .find(|event| event.name == "mcp.started")
+        .expect("the window is told");
+    assert_eq!(started.data["servers"], json!([]));
+    assert_eq!(
+        started.data["notes"],
+        json!([bravebot_i18n::t!(plugin_servers_gone, aliases = SERVER).to_string()])
+    );
+    assert!(matches!(
+        held.bridge.open[&held.handle]
+            .state
+            .lock()
+            .expect("the state")
+            .mcp,
+        Mcp::Started(None)
+    ));
+}
+
+/// PLUGIN-11: turning the plugin off and on again leaves its record and digest, so the next turn
+/// keeps the very connection it had and says and asks nothing.
+///
+/// Rejects: a replacement keyed on the kind of change, which would ask again about a directory that
+/// still matches.
+#[test]
+fn the_next_turn_after_a_disable_and_an_enable_keeps_the_server() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let before = held_session(&held);
+    dispatch(&mut held.bridge, "plugins.disable", json!({"name": "demo"}));
+    dispatch(&mut held.bridge, "plugins.enable", json!({"name": "demo"}));
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(after.as_ref(), Some(&before), "the connection was replaced");
+    assert_eq!(asked, 0);
+    assert!(
+        events.iter().all(|event| !event.name.starts_with("mcp")),
+        "{events:?}"
+    );
+}
+
+/// The Plugins page does not wait for a running turn: a turn holds its session's state for as long
+/// as it runs, and a change to a plugin made meanwhile is answered at once and applied by that
+/// session's next turn.
+///
+/// Rejects: a change that takes each open session's state to replace its servers, which waits for
+/// the turn and blocks the one dispatch thread every request goes through.
+#[test]
+fn the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let held = holding_the_plugins_server();
+    let state = Arc::clone(&held.bridge.open[&held.handle].state);
+    let turn = state.lock().expect("the state");
+    let (done, answered) = mpsc::channel();
+    let page = std::thread::spawn(move || {
+        let mut held = held;
+        dispatch(&mut held.bridge, "plugins.remove", json!({"name": "demo"}));
+        done.send(()).ok();
+        held
+    });
+
+    let answered_at_once = answered.recv_timeout(Duration::from_secs(20));
+    drop(turn);
+    let held = page.join().expect("the page's thread");
+    assert!(
+        answered_at_once.is_ok(),
+        "the page waited for the turn's state"
+    );
+
+    let (after, _, _) = the_next_turn_starts(&held);
+    assert!(
+        after.is_none(),
+        "the next turn kept the removed plugin's server"
+    );
+}
