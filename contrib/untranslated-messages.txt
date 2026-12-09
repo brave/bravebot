@@ -25,6 +25,7 @@ fr:backend-no-gateway-key-file
 fr:bots-archive-question
 fr:bots-bg-refused
 fr:bots-choose-a-bot-first
+fr:bots-conversation-gone
 fr:bots-conversations
 fr:bots-definition-missing
 fr:bots-delete-only-archived

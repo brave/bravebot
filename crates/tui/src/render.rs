@@ -1204,8 +1204,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     let input_height = input_height(session, body.width, body.height);
     let offered = session.offered();
     let room = body.height.saturating_sub(input_height + 1);
-    let beneath =
-        lines_beneath_the_box(session, body.width, usize::from(room), &offered, columns);
+    let beneath = lines_beneath_the_box(session, body.width, usize::from(room), &offered, columns);
     let offered_height = u16::try_from(beneath.len()).unwrap_or(room).min(room);
     let [list, input, offered_area] = Layout::default()
         .direction(Direction::Vertical)
