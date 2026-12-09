@@ -618,6 +618,35 @@ fn picking_tip_of_the_day_in_config_updates_session_and_opening_screen() {
     );
 }
 
+/// INPUT-55: when saving `tipOfTheDay` fails in `/config`, the session still applies the choice
+/// for the current session, hides the tip on the opening screen, and notes that it was not saved.
+#[test]
+fn picking_tip_of_the_day_when_save_fails_notes_session_only_and_hides_tip() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bravebot_config::user_settings_file(dir.path());
+    std::fs::create_dir_all(&file).unwrap();
+
+    let mut session = Session::new("kernel-enforced");
+    assert!(session.tip_of_the_day());
+
+    crate::app::session_commands::tip_of_the_day_picked_in(&mut session, false, dir.path());
+    assert!(!session.tip_of_the_day());
+
+    let screen: String = drawn(&mut session)
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        !screen.contains(bravebot_i18n::t!(opening_tip_of_the_day)),
+        "tip heading still drawn after failed save: {screen}"
+    );
+    assert!(
+        screen.contains(bravebot_i18n::t!(session_tip_of_the_day_unsaved_off)),
+        "session-only unsaved note missing: {screen}"
+    );
+}
+
 /// MOUSE-45, MOUSE-47. Rejects: the release of the press that closed a picker, which the session
 /// reads after the picker's own loop has returned, being completed as a click on the row of the
 /// info panel it landed on, so that clicking the model row to leave a picker opened by clicking it

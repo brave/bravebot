@@ -193,7 +193,22 @@ fn usage_ping_picked(session: &mut Session, on: bool) {
 
 /// Keep whether the person wants Tip of the Day shown on the opening screen, and say so.
 fn tip_of_the_day_picked(session: &mut Session, on: bool) {
-    match session.choose_tip_of_the_day(on) {
+    let saved = session.choose_tip_of_the_day(on);
+    note_tip_of_the_day_pick(session, on, saved);
+}
+
+#[cfg(test)]
+pub(crate) fn tip_of_the_day_picked_in(session: &mut Session, on: bool, state: &std::path::Path) {
+    let saved = session.choose_tip_of_the_day_in(on, state);
+    note_tip_of_the_day_pick(session, on, saved);
+}
+
+fn note_tip_of_the_day_pick(
+    session: &mut Session,
+    on: bool,
+    saved: Result<(), bravebot_agent::accounts::TipOfTheDayNotSaved>,
+) {
+    match saved {
         Ok(()) => session.note(if on {
             t!(session_tip_of_the_day_on)
         } else {

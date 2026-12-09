@@ -3567,6 +3567,7 @@ the change applies only to the current session and the desktop bridge reports `s
 `verified-by: bravebot_tui::logo::tip_of_the_day_renders_title_body_and_optional_doc_url`
 `verified-by: bravebot_tui::render::transcript::the_opening_screen_shows_tip_of_the_day_when_on_and_omits_it_when_off`
 `verified-by: bravebot_tui::app::tests::pickers::picking_tip_of_the_day_in_config_updates_session_and_opening_screen`
+`verified-by: bravebot_tui::app::tests::pickers::picking_tip_of_the_day_when_save_fails_notes_session_only_and_hides_tip`
 `verified-by: bravebot_ui_bridge::tip_of_the_day::defaults_to_enabled_with_catalog_and_persists_toggle`
 `verified-by: bravebot_ui_bridge::tip_of_the_day::pre_upgrade_settings_default_to_enabled_and_preserve_existing_keys`
 `verified-by: bravebot_ui_bridge::tip_of_the_day::unwritable_settings_file_reports_unsaved`

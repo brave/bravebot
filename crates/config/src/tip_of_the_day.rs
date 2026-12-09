@@ -193,7 +193,8 @@ mod tests {
 
     #[test]
     fn daily_rotation_advances_once_per_utc_day_and_wraps() {
-        let count = u64::try_from(all().len()).expect("catalog fits in u64");
+        let count = u64::try_from(all().len()).unwrap_or(0);
+        assert!(count > 0);
         assert_ne!(for_day(0).id, for_day(1).id);
         assert_eq!(for_day(0).id, for_day(count).id);
 

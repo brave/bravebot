@@ -73,18 +73,45 @@ test('starts from a nonzero bridge index, renders optional doc links, and wraps 
   assert.ok(!withoutDoc.includes('data-test="tip-doc-link"'), withoutDoc)
 })
 
-test('welcome turn-off checks saved and General Settings switch syncs the welcome card', () => {
+test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hides on saved: true', async () => {
+  const { turnOffTip } = await loadComponents('src/renderer/components/TipOfTheDay.tsx')
+  const before = reportAt(1, true)
+
+  // Bridge resolves with saved: false -> card stays enabled and unsaved is true.
+  const unsaved = await turnOffTip(
+    async () => ({ ok: { enabled: true, changeable: true, reason: null, saved: false } }),
+    before,
+  )
+  assert.equal(unsaved.report.enabled, true)
+  assert.equal(unsaved.unsaved, true)
+
+  // Bridge request rejects -> card reverts to enabled and unsaved is true.
+  const rejected = await turnOffTip(
+    async () => { throw new Error('bridge unavailable') },
+    before,
+  )
+  assert.equal(rejected.report.enabled, true)
+  assert.equal(rejected.unsaved, true)
+
+  // Bridge resolves with saved: true -> card hides and unsaved is false.
+  const saved = await turnOffTip(
+    async () => ({ ok: { enabled: false, changeable: true, reason: null, saved: true } }),
+    before,
+  )
+  assert.equal(saved.report.enabled, false)
+  assert.equal(saved.unsaved, false)
+})
+
+test('welcome turn-off uses turnOffTip and General Settings switch syncs the welcome card', () => {
   const app = readFileSync('src/renderer/App.tsx', 'utf8')
   const general = readFileSync('src/renderer/components/GeneralSettings.tsx', 'utf8')
   const settingsView = readFileSync('src/renderer/components/SettingsView.tsx', 'utf8')
   const main = readFileSync('src/main/index.ts', 'utf8')
 
-  // Welcome card turn-off verifies `saved === true` and reverts + surfaces an error otherwise.
   const turnOffBlock = app.slice(app.indexOf('const turnOffTipOfTheDay'), app.indexOf('const handleTipOfTheDayChanged'))
+  assert.match(turnOffBlock, /turnOffTip\(/, 'turn-off reuses turnOffTip / changeUsagePing')
   assert.match(turnOffBlock, /'tip_of_the_day\.set'/, 'turn-off sends tip_of_the_day.set')
-  assert.match(turnOffBlock, /answer\?\.saved === true/, 'turn-off verifies saved === true')
-  assert.match(turnOffBlock, /enabled: true/, 'turn-off reverts enabled when not saved')
-  assert.match(turnOffBlock, /uiSettingsTipOfTheDayUnsaved/, 'turn-off surfaces save failure')
+  assert.match(turnOffBlock, /if \(unsaved\) setProblem\(i18n\.uiSettingsTipOfTheDayUnsaved\(\)\)/, 'turn-off surfaces save failure')
 
   // General Settings toggle forwards `onSaved` -> `SettingsView` -> `App.handleTipOfTheDayChanged`.
   assert.match(general, /id="tip-of-the-day"\s+method="tip_of_the_day"[\s\S]*?onSaved=\{onTipOfTheDayChanged\}/)

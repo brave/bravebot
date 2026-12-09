@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn defaults_to_enabled_with_catalog_and_persists_toggle() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::tempdir().unwrap();
         let initial = get_in(dir.path());
         assert_eq!(initial["enabled"], json!(true));
         assert_eq!(initial["changeable"], json!(true));
@@ -121,12 +121,12 @@ mod tests {
         );
         assert!(initial["tips"].as_array().is_some_and(|a| !a.is_empty()));
 
-        let off = set_in(&req(json!({ "enabled": false })), dir.path()).expect("set off");
+        let off = set_in(&req(json!({ "enabled": false })), dir.path()).unwrap();
         assert_eq!(off["enabled"], json!(false));
         assert_eq!(off["saved"], json!(true));
         assert_eq!(get_in(dir.path())["enabled"], json!(false));
 
-        let on = set_in(&req(json!({ "enabled": true })), dir.path()).expect("set on");
+        let on = set_in(&req(json!({ "enabled": true })), dir.path()).unwrap();
         assert_eq!(on["enabled"], json!(true));
         assert_eq!(on["saved"], json!(true));
         assert_eq!(get_in(dir.path())["enabled"], json!(true));
@@ -134,30 +134,28 @@ mod tests {
 
     #[test]
     fn pre_upgrade_settings_default_to_enabled_and_preserve_existing_keys() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::tempdir().unwrap();
         let file = bravebot_config::user_settings_file(dir.path());
-        std::fs::write(&file, r#"{"terminalTitle": false}"#).expect("seed settings");
+        std::fs::write(&file, r#"{"terminalTitle": false}"#).unwrap();
 
         assert_eq!(get_in(dir.path())["enabled"], json!(true));
 
-        let off = set_in(&req(json!({ "enabled": false })), dir.path()).expect("set off");
+        let off = set_in(&req(json!({ "enabled": false })), dir.path()).unwrap();
         assert_eq!(off["enabled"], json!(false));
         assert_eq!(off["saved"], json!(true));
 
-        let raw: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).expect("read settings"))
-                .expect("valid json");
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(raw["terminalTitle"], json!(false));
         assert_eq!(raw["tipOfTheDay"], json!(false));
     }
 
     #[test]
     fn unwritable_settings_file_reports_unsaved() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::tempdir().unwrap();
         let file = bravebot_config::user_settings_file(dir.path());
-        std::fs::create_dir_all(&file).expect("settings.json as directory");
+        std::fs::create_dir_all(&file).unwrap();
 
-        let answer = set_in(&req(json!({ "enabled": false })), dir.path()).expect("set");
+        let answer = set_in(&req(json!({ "enabled": false })), dir.path()).unwrap();
         assert_eq!(answer["saved"], json!(false));
         assert_eq!(answer["unsaved"], json!("unwritable"));
         assert_eq!(answer["enabled"], json!(true));
@@ -165,7 +163,7 @@ mod tests {
 
     #[test]
     fn non_boolean_enabled_is_refused() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::tempdir().unwrap();
         let err = set_in(&req(json!({ "enabled": "false" })), dir.path()).unwrap_err();
         assert!(err.message.contains("enabled"), "{}", err.message);
     }

@@ -1196,6 +1196,18 @@ impl Session {
         }
     }
 
+    /// As [`Self::choose_tip_of_the_day`], writing to a named state directory so tests can verify
+    /// save-failure handling without touching the ambient home directory.
+    #[cfg(test)]
+    pub(crate) fn choose_tip_of_the_day_in(
+        &mut self,
+        on: bool,
+        state: &std::path::Path,
+    ) -> Result<(), bravebot_agent::accounts::TipOfTheDayNotSaved> {
+        self.tip_of_the_day = on;
+        bravebot_agent::accounts::save_tip_of_the_day_in(state, on)
+    }
+
     /// Open the info panel where it was left open last time, at the width and with the sections
     /// it was left with.
     ///
