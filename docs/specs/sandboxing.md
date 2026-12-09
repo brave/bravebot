@@ -8008,7 +8008,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
 `verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_only_where_it_can`
 `verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_when_an_entry_inside_it_is_writable`
-`verified-by: bravebot_agent::plugin_git::tests::the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write`
+`verified-by: bravebot_agent::plugin_git::the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write`
 `verified-by: bravebot_sandbox::programs::the_user_site_is_writable_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
