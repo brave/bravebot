@@ -304,12 +304,12 @@ fn as_sse(reply: &str) -> String {
 fn as_sse_costing(reply: &str, (prompt, completion): (u64, u64)) -> String {
     as_sse_with_usage(
         reply,
-        json!({"prompt_tokens": prompt, "completion_tokens": completion}),
+        &json!({"prompt_tokens": prompt, "completion_tokens": completion}),
     )
 }
 
 /// [`as_sse`], the stream ending in the usage object `usage`, so a test can state a cache figure.
-fn as_sse_with_usage(reply: &str, usage: Value) -> String {
+fn as_sse_with_usage(reply: &str, usage: &Value) -> String {
     let parsed: Value = serde_json::from_str(reply).expect("a valid reply");
     let mut frames = String::new();
     let mut frame = |value: Value| frames.push_str(&format!("data: {value}\n\n"));
@@ -11126,7 +11126,7 @@ fn serve_checks_stating_cache_by_alias() -> (String, mpsc::Receiver<String>) {
                     let said = r#"{\"verdict\": \"safe\", \"reason\": \"what the check said\"}"#;
                     as_sse_with_usage(
                         &reply_with(said),
-                        json!({
+                        &json!({
                             "prompt_tokens": 1000,
                             "completion_tokens": 5,
                             "prompt_tokens_details": {"cached_tokens": read},

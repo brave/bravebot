@@ -560,11 +560,11 @@ struct Walk<'a> {
 
 fn walk(walk: Walk<'_>) -> Ran {
     let (endpoint, chat) = serve_chat(walk.replies.clone());
-    walk_against(walk, endpoint, chat)
+    walk_against(walk, &endpoint, &chat)
 }
 
 /// [`walk`] against a chat server the test started, whose replies `walk.replies` does not name.
-fn walk_against(walk: Walk<'_>, endpoint: String, chat: mpsc::Receiver<String>) -> Ran {
+fn walk_against(walk: Walk<'_>, endpoint: &str, chat: &mpsc::Receiver<String>) -> Ran {
     let Walk {
         session,
         mode,
@@ -593,7 +593,7 @@ fn walk_against(walk: Walk<'_>, endpoint: String, chat: mpsc::Receiver<String>) 
         task = task.with_servers(grants);
     }
     let outcome = bravebot_agent::manifest::run(
-        &config_for(&endpoint),
+        &config_for(endpoint),
         &Egress::new(),
         &workspace,
         &task,
@@ -1584,6 +1584,7 @@ fn a_plan_started_in_a_fresh_session_puts_the_lists_to_the_person_before_it_plan
 /// A mock chat server for a manifest run over two servers. The check of the list of `brave` states
 /// a cache read of zero of 1000 prompt tokens and the check of `other` a full hit of 1000, whichever
 /// order the two checks arrive in. The planner's requests are answered with `replies` in order.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn serve_two_checks_stating_cache(replies: Vec<String>) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
@@ -1595,7 +1596,7 @@ fn serve_two_checks_stating_cache(replies: Vec<String>) -> (String, mpsc::Receiv
             let replies = replies.clone();
             thread::spawn(move || {
                 let body = body_of(&stream);
-                let _ = sender.send(body.clone());
+                sender.send(body.clone()).ok();
                 let (reply, usage) = if body.contains("prompt-injection classifier") {
                     let read = if body.contains("MCP server brave listed") {
                         0
@@ -1619,8 +1620,8 @@ fn serve_two_checks_stating_cache(replies: Vec<String>) -> (String, mpsc::Receiv
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
                     frames.len()
                 );
-                let _ = stream.write_all(response.as_bytes());
-                let _ = stream.flush();
+                stream.write_all(response.as_bytes()).ok();
+                stream.flush().ok();
             });
         }
     });
@@ -1634,6 +1635,7 @@ fn serve_two_checks_stating_cache(replies: Vec<String>) -> (String, mpsc::Receiv
 /// Rejects a run that adds the checks' sum and classifies it, and one that adds the sum and drops
 /// the counts the checks took.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each() {
     let scratch = Scratch::new("checks-counted");
     let (url, mcp) = serve_browser();
@@ -1663,8 +1665,8 @@ fn the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each()
                 .answering_lists(Decision::Approve),
             grants: None,
         },
-        endpoint,
-        chat,
+        &endpoint,
+        &chat,
     );
     let outcome = ran.outcome.expect("the run");
     assert_eq!(ran.asked.lists.len(), 2, "{:?}", ran.asked.lists);
