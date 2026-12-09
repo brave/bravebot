@@ -139,6 +139,9 @@ pub struct Stopped {
     pub attempts: Option<u32>,
     /// What the attempts that completed cost.
     pub usage: Usage,
+    /// The cache-miss counts of those attempts, each taken from its own usage. `usage` is their
+    /// sum and is never classified as one request (SESSION-41).
+    pub cache_misses: bravebot_aichat::protocol::CacheMissCounts,
 }
 
 /// Run one check to completion, or until the person stops the turn.
@@ -214,6 +217,7 @@ pub fn run<S: Sink, R: crate::report::Reporter>(
             return Err(Stopped {
                 attempts: error.diagnosis().attempts,
                 usage: error.completed_usage().unwrap_or_default(),
+                cache_misses: error.completed_cache_misses(),
             });
         }
         Err(_) => {

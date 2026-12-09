@@ -2361,9 +2361,12 @@ and the uncached prompt tokens of the misses. A request is classified from its o
 `cache_miss_category`, at the point where that request completes, and not from a summed cache
 total. A sum of a full hit and a stated zero looks like a partial miss, so every usage that is a
 sum is added with the counts taken for its requests and is not classified again: a delegate's
-total, and the checks of the servers' lists, each of which is counted as its own request. A call
+total, and the checks of the servers' lists, each of which is counted as its own request. A check
+the person stopped after its request completed carries the counts of the attempts that completed
+beside their summed usage, so a stop does not drop a category or classify the sum. A call
 that made no request, such as a local tool, records nothing, and a request that completed with
-no tokens still records its category, so a turn that fails after one keeps it.
+no tokens still records its category, so a turn that fails after one keeps it. The desktop cost
+report keeps the sentence for a session whose misses spent no tokens.
 
 An unstated figure is its own category and is not a miss. [BACKEND-31](backends.md#BACKEND-31)
 still calls a missing figure silence, and this clause does not change that presentation. A stated
@@ -2389,6 +2392,11 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_agent::outcome::a_completed_check_records_its_request_and_a_sum_records_nothing`
 `verified-by: bravebot_agent::outcome::a_stated_zero_request_with_no_tokens_still_records_its_miss`
 `verified-by: bravebot_agent::mcp::each_check_of_a_servers_list_is_counted_as_its_own_request`
+`verified-by: bravebot_agent::mcp::a_stopped_check_adds_the_counts_of_its_completed_requests_and_does_not_classify_the_sum`
+`verified-by: bravebot_agent::backend::a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark`
+`verified-by: bravebot_aichat::call::the_counts_are_one_request_each_and_not_taken_from_the_summed_usage`
+`verified-by: bravebot_agent::mcp::the_checks_of_two_lists_reach_the_turn_outcome_as_one_request_each`
+`verified-by: bravebot_agent::manifest_server_calls::the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each`
 `verified-by: bravebot_session::sessions::a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted`
 `verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
 `verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`

@@ -5632,6 +5632,7 @@ mod tests {
             let error = BackendError::Attempted {
                 attempts,
                 usage: None,
+                cache_misses: Default::default(),
                 context_tokens: None,
                 conceded: Default::default(),
                 backend: None,

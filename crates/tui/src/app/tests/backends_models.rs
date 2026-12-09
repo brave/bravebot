@@ -2223,6 +2223,7 @@ fn a_rejected_request_is_said_with_the_configured_model_in_the_transcript() {
     session.submit().unwrap();
     let error = bravebot_agent::backend::BackendError::Attempted {
         usage: None,
+        cache_misses: Default::default(),
         context_tokens: None,
         conceded: Default::default(),
         backend: None,

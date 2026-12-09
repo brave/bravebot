@@ -511,11 +511,11 @@ impl Settled {
         }
     }
 
-    /// Add what the completed attempts of a check the person stopped cost. The attempts are summed
-    /// in the stop and their own figures are not kept, so the sum is added and no category is
-    /// recorded for it.
-    fn add_stopped(&mut self, usage: Usage) {
-        self.usage.add(usage);
+    /// Add what the completed attempts of a check the person stopped cost, with the counts taken
+    /// for each of those attempts. The usage is their sum, so it is added and never classified.
+    fn add_stopped(&mut self, stopped: &crate::vet::Stopped) {
+        self.usage.add(stopped.usage);
+        self.cache_misses.add(stopped.cache_misses);
     }
 }
 
@@ -939,7 +939,7 @@ impl Session {
                         policy.rejoin(record);
                         match checked {
                             Ok(checked) => settled.add_check(checked.usage, checked.completed),
-                            Err(stopped) => settled.add_stopped(stopped.usage),
+                            Err(stopped) => settled.add_stopped(&stopped),
                         }
                     }
                     *held(&server.state) = State::Unasked(listing);
@@ -977,7 +977,7 @@ impl Session {
                         let checked = match checked {
                             Ok(checked) => checked,
                             Err(stopped) => {
-                                settled.add_stopped(stopped.usage);
+                                settled.add_stopped(&stopped);
                                 *held(&server.state) = State::Unasked(listing);
                                 continue;
                             }
@@ -2784,6 +2784,43 @@ mod tests {
         );
         assert_eq!(settled.cache_misses.unstated, 1);
         assert_eq!(settled.cost().cache_misses, settled.cache_misses);
+    }
+
+    /// SESSION-41: a check the person stopped after its request completed keeps that request's
+    /// own category, and the sum of its usage with another check's is not classified. A stated zero
+    /// stopped, then a full hit, count one stated-zero miss and no cause-not-determined miss.
+    ///
+    /// The faults this rejects: dropping a stopped check's counts, and classifying the sum.
+    #[test]
+    fn a_stopped_check_adds_the_counts_of_its_completed_requests_and_does_not_classify_the_sum() {
+        let request = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut counts = bravebot_aichat::protocol::CacheMissCounts::default();
+        counts.record(&request(0));
+        let mut summed = request(0);
+        summed.add(request(1000));
+        let mut counted_twice = counts;
+        counted_twice.record(&request(1000));
+        let stopped = crate::vet::Stopped {
+            attempts: Some(2),
+            usage: summed,
+            cache_misses: counted_twice,
+        };
+        let mut settled = Settled::default();
+        settled.add_stopped(&stopped);
+        assert_eq!(settled.usage.prompt_tokens, 2000);
+        assert_eq!(settled.cache_misses.stated_zero, 1);
+        assert_eq!(
+            settled.cache_misses.cause_not_determined, 0,
+            "the stopped check's sum was classified as one request"
+        );
     }
 
     /// SERVERS-8: the values an argument takes are the server's strings, so they are kept one to a

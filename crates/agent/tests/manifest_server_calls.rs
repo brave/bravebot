@@ -77,6 +77,12 @@ fn body_of(stream: &std::net::TcpStream) -> String {
 
 /// A mock chat server: every request gets the next reply, and every body is reported.
 fn serve_chat(replies: Vec<String>) -> (String, mpsc::Receiver<String>) {
+    serve_chat_stating(replies.into_iter().map(|reply| (reply, None)).collect())
+}
+
+/// [`serve_chat`], where a reply that comes with a usage object ends its stream with it, so a test
+/// can state a cache figure.
+fn serve_chat_stating(replies: Vec<(String, Option<Value>)>) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let (sender, receiver) = mpsc::channel();
@@ -85,13 +91,13 @@ fn serve_chat(replies: Vec<String>) -> (String, mpsc::Receiver<String>) {
         while let Ok((mut stream, _)) = listener.accept() {
             let body = body_of(&stream);
             let _ = sender.send(body);
-            let Some(reply) = replies.next() else {
+            let Some((reply, usage)) = replies.next() else {
                 let refusal =
                     "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 let _ = stream.write_all(refusal.as_bytes());
                 continue;
             };
-            let frames = as_sse(&reply);
+            let frames = as_sse(&reply, usage);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
                 frames.len()
@@ -103,17 +109,21 @@ fn serve_chat(replies: Vec<String>) -> (String, mpsc::Receiver<String>) {
     (format!("http://127.0.0.1:{port}"), receiver)
 }
 
-fn as_sse(reply: &str) -> String {
+fn as_sse(reply: &str, usage: Option<Value>) -> String {
     let parsed: Value = serde_json::from_str(reply).expect("a valid reply");
     let content = parsed
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let mut finish = json!({"choices": [{"finish_reason": "stop"}]});
+    if let Some(usage) = usage {
+        finish["usage"] = usage;
+    }
     let mut frames = String::new();
     for frame in [
         json!({"model": "test-model", "choices": [{"delta": {"role": "assistant"}}]}),
         json!({"choices": [{"delta": {"content": content}}]}),
-        json!({"choices": [{"finish_reason": "stop"}]}),
+        finish,
     ] {
         frames.push_str(&format!("data: {frame}\n\n"));
     }
@@ -549,16 +559,21 @@ struct Walk<'a> {
 }
 
 fn walk(walk: Walk<'_>) -> Ran {
+    let (endpoint, chat) = serve_chat(walk.replies.clone());
+    walk_against(walk, endpoint, chat)
+}
+
+/// [`walk`] against a chat server the test started, whose replies `walk.replies` does not name.
+fn walk_against(walk: Walk<'_>, endpoint: String, chat: mpsc::Receiver<String>) -> Ran {
     let Walk {
         session,
         mode,
         task,
-        replies,
+        replies: _,
         mcp,
         mut confirmer,
         grants,
     } = walk;
-    let (endpoint, chat) = serve_chat(replies);
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let scratch = Scratch::new(&format!(
         "walk-{}",
@@ -1564,6 +1579,101 @@ fn a_plan_started_in_a_fresh_session_puts_the_lists_to_the_person_before_it_plan
         steps,
     );
     assert_eq!(fresh.asked.plans, earlier.asked.plans);
+}
+
+/// A mock chat server for a manifest run over two servers. The check of the list of `brave` states
+/// a cache read of zero of 1000 prompt tokens and the check of `other` a full hit of 1000, whichever
+/// order the two checks arrive in. The planner's requests are answered with `replies` in order.
+fn serve_two_checks_stating_cache(replies: Vec<String>) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let (sender, receiver) = mpsc::channel();
+    let replies = std::sync::Arc::new(std::sync::Mutex::new(replies.into_iter()));
+    thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let sender = sender.clone();
+            let replies = replies.clone();
+            thread::spawn(move || {
+                let body = body_of(&stream);
+                let _ = sender.send(body.clone());
+                let (reply, usage) = if body.contains("prompt-injection classifier") {
+                    let read = if body.contains("MCP server brave listed") {
+                        0
+                    } else {
+                        1000
+                    };
+                    (
+                        safe(),
+                        Some(json!({
+                            "prompt_tokens": 1000,
+                            "completion_tokens": 5,
+                            "prompt_tokens_details": {"cached_tokens": read},
+                        })),
+                    )
+                } else {
+                    let next = replies.lock().expect("the replies").next();
+                    (next.unwrap_or_else(|| says("done")), None)
+                };
+                let frames = as_sse(&reply, usage);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
+                    frames.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), receiver)
+}
+
+/// SESSION-41: the checks of two servers' lists at the start of a plan run reach its outcome as one
+/// request each. A stated zero and a full hit sum to a read of 1000 of 2000, which the outcome must
+/// not classify as one miss with no local cause: it holds one stated-zero miss and none unexplained.
+///
+/// Rejects a run that adds the checks' sum and classifies it, and one that adds the sum and drops
+/// the counts the checks took.
+#[test]
+fn the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each() {
+    let scratch = Scratch::new("checks-counted");
+    let (url, mcp) = serve_browser();
+    let (other_url, _other) = serve_browser();
+    let session = Session::new(
+        vec![reach(&url, false), reach_as("other", &other_url, false)],
+        scratch.project(),
+        Some(scratch.path.join("state")),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_two_checks_stating_cache(vec![
+        shape(),
+        plan(vec![call(
+            "open_tab",
+            json!({"url": "https://example.com"}),
+        )]),
+    ]);
+    let ran = walk_against(
+        Walk {
+            session,
+            mode: PermissionMode::Ask,
+            task: Task::new("open the page"),
+            replies: Vec::new(),
+            mcp: &mcp,
+            confirmer: Calls::answering(vec![CallDecision::approve()])
+                .answering_lists(Decision::Approve),
+            grants: None,
+        },
+        endpoint,
+        chat,
+    );
+    let outcome = ran.outcome.expect("the run");
+    assert_eq!(ran.asked.lists.len(), 2, "{:?}", ran.asked.lists);
+    assert_eq!(outcome.cache_misses.stated_zero, 1, "{outcome:?}");
+    assert_eq!(
+        outcome.cache_misses.cause_not_determined, 0,
+        "the sum of the checks was classified as one request"
+    );
+    assert_eq!(outcome.cache_misses.misses(), 1);
 }
 
 /// The time a person takes to answer a list at the start of a plan run is time spent waiting on
