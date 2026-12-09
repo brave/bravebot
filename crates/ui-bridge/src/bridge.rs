@@ -7708,6 +7708,44 @@ mod coverage_tests {
         );
     }
 
+    /// SESSION-19: an undo asks again about the trust map, as the terminal's `/undo` and `/rewind`
+    /// do (PROMPT-11, "a kept answer to the startup question" and "the trust map", /undo and
+    /// /rewind). A rewind point holds none of it to put back, so the map is reset rather than
+    /// restored.
+    #[test]
+    fn an_undo_asks_again_about_the_trust_map_the_turn_was_given() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("rewind-trust-map");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut state = State::fresh(TrustStore::new(&directory));
+        let workspace = Workspace::new(&directory).unwrap();
+        // The point is opened before the turn trusts anything, as a turn opens one before it
+        // runs, so the trust the turn itself gave is what the undo takes back.
+        open_rewind_point(&mut state, &workspace, "read the notes");
+        state.answers.trust.trust("notes.md");
+        assert!(
+            state.answers.trust.is_trusted("notes.md"),
+            "the fixture must hold the trust map before the change"
+        );
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let handle = bridge.mint(Open::opened(directory.clone(), state, true, None, false));
+
+        let line = json!({"id": 1, "method": "session.rewind", "params": {
+            "session": handle, "steps": 1
+        }})
+        .to_string();
+        bridge.dispatch(&Request::parse(&line).unwrap()).unwrap();
+
+        let open = bridge.open.get(&handle).unwrap();
+        let state = open.state.lock().unwrap();
+        assert!(
+            !state.answers.trust.is_trusted("notes.md"),
+            "the undo kept a trust map the turn it took back was given"
+        );
+    }
+
     /// A fork opens from what the record keeps: the map, the programs vouched for and the rules.
     /// A server approved, a run prompt drawn and a file agreed to be shown or to hold a secret were
     /// answers given to the parent, so the fork is asked again about each and the parent keeps

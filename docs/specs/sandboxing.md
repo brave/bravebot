@@ -4891,12 +4891,30 @@ file. A new spawn that looks a name up through
   `ASDF_DATA_DIR` or `PYENV_ROOT` names in the environment being checked (a directory name is
   compared without regard to case). The shim is recognised by the path the lookup returned, and
   nothing is read from the file. For such a program `HOME` is removed unless it is an existing
-  absolute directory outside every directory a stage may write and neither `.asdf` nor `.pyenv`
-  under it leads into one; one that does not exist is judged by the nearest existing directory above
-  it below `HOME`, as the browser opener judges its own paths. A kept start is not judged. The cost
-  is that a shim whose `HOME` is a directory a stage may write runs with no `HOME`, so the program
-  it stands for finds no configuration there. A shim found outside those directories, or one
+  absolute directory outside every directory a stage may write, neither `.asdf` nor `.pyenv`
+  under it leads into one, and no directory a stage may write lies inside `.asdf` or `.pyenv`
+  under it, at any depth, or inside the directory `ASDF_DATA_DIR` or `PYENV_ROOT` names when the
+  checked start keeps that variable. When a directory a stage may write lies inside the root a
+  kept `ASDF_DATA_DIR` or `PYENV_ROOT` names, that variable is removed as well as `HOME`, because
+  asdf reads `installs/` and the plug-ins' `exec-env` from `$ASDF_DATA_DIR`, and pyenv reads
+  `versions/` and `pyenv.d/` from `$PYENV_ROOT`, and neither reads them from `HOME`. A row lies
+  inside a directory when it is the directory or lies below it, compared as written and as
+  resolved and by the directory each reaches, and the rows held where the account can write count
+  as well. A `.asdf` or `.pyenv` that does not exist is judged by the nearest existing
+  directory above it below `HOME`, as the browser opener judges its own paths. A kept start is not
+  judged. The cost is that a shim whose `HOME` is a directory a stage may write, or holds a
+  directory a stage may write below its `.asdf` or `.pyenv` or below the root a kept variable
+  names, runs with no `HOME`, and with no such variable in the second case, so the program it
+  stands for finds no configuration there. A shim found outside those directories, or one
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
+  An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
+  does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
+  stage may write inside. That case is not closed by this start; it is left unfixed and tracked in
+  [#5028](https://github.com/brave/bravebot/issues/5028). The shim is a file in the root's
+  `shims` directory, and the lookup that found it leaves out a file or `PATH` entry that lies
+  within a directory a stage may write, and not one that only holds such a directory below it
+  (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
+  `<root>/shims` or a directory above it.
 
   A value is kept when `may_be_run` accepts it for what the variable names, as the last bullet of
   this list states. A list of commands, which `BROWSER` is (`Names::Commands`), is accepted when it
@@ -6050,7 +6068,7 @@ shown by running the program, or not entirely:
     `$PYENV_ROOT/versions/../../../evil/bin/python3`, which ran; an absolute path did not).
     `HOME` selects `$HOME/.pyenv` when `PYENV_ROOT` is unset, and a hook under it ran with
     `pyenv exec`. A checked start of a pyenv shim removes `HOME` when a stage may write what it
-    reaches (the paragraph after the generic table). Nothing ran under `PYENV_DIR`, `_PYENV_SHIM_PATH`, `PYENV_NATIVE_EXT` or
+    reaches or a directory inside it (the paragraph after the generic table). Nothing ran under `PYENV_DIR`, `_PYENV_SHIM_PATH`, `PYENV_NATIVE_EXT` or
     `PYTHONPATH` (the planted Python never
     started). `PYENV_DEBUG` was run only together with a `PS4` that holds a command substitution,
     which ran it, as the `PS4` row above does. A plug-in under
@@ -7963,6 +7981,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_bash_script_runs_the_code_in_shellopts_ps4_and_an_exported_function`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_an_asdf_or_pyenv_shim_when_a_stage_may_write_it`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_what_it_reads_under_home_leads_into_a_stage_directory`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_what_it_reads_under_home`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_row_held_where_the_account_can_write_is_inside_a_root`
+`verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_may_write_a_directory_inside_the_root_a_variable_names`
+`verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
 `verified-by: bravebot_bedrock::credentials::a_pager_the_cli_runs_for_its_help_is_kept_only_when_it_is_an_installed_program`
 `verified-by: bravebot_bedrock::credentials::a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_configuration_from`
