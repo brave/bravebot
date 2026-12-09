@@ -5795,24 +5795,28 @@ mod tests {
             ],
         );
 
-        result.expect("the request without the cache fields answers");
-        let last = sent.last().expect("a request was sent");
         assert!(
-            !cached(last),
+            result.is_ok(),
+            "the request without the cache fields did not answer: {result:?}"
+        );
+        assert!(!sent.is_empty(), "no request was sent");
+        let last = sent.last().cloned().unwrap_or_default();
+        assert!(
+            !cached(&last),
             "the answered request kept a breakpoint: {last}"
         );
         assert!(
-            !lasting(last),
+            !lasting(&last),
             "the answered request kept a lifetime: {last}"
         );
         assert!(
             sent.iter().any(lasting),
             "no request carried the lifetime the config asked for"
         );
-        let first_without_lifetime = sent.iter().position(|body| !lasting(body)).unwrap();
-        let first_without_breakpoint = sent.iter().position(|body| !cached(body)).unwrap();
+        let first_without_lifetime = sent.iter().position(|body| !lasting(body));
+        let first_without_breakpoint = sent.iter().position(|body| !cached(body));
         assert!(
-            first_without_lifetime <= first_without_breakpoint,
+            first_without_lifetime.is_some() && first_without_lifetime <= first_without_breakpoint,
             "the breakpoints were given up before the lifetime"
         );
     }
