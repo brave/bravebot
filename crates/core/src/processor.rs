@@ -26,6 +26,9 @@ use crate::label::Label;
 use crate::policy::SpecAuthority;
 use crate::slot::SlotId;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// One piece of a processor's input.
 ///
 /// A picture cannot be concatenated into a body, so an input is a sequence rather than a string:
@@ -70,6 +73,7 @@ impl Piece {
 ///
 /// [PROC-16]: ../../../docs/specs/processors.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum EventQuestion {
     /// Does the event ask somebody to do something? 1 yes, 2 no.
     Actionable,

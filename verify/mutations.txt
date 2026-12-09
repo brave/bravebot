@@ -710,6 +710,10 @@ mutation: before_mcp_call_rules lets a denied call through
 file: crates/core/src/policy.rs
 replace: self.refuse_if_denied("mcp_call", decision, &call) => Ok(())
 
+mutation: may_read_an_event lets a read by a rule through without an allow rule
+file: crates/core/src/policy.rs
+replace: && decision != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow) => && false
+
 mutation: before_read lets a denied read through
 file: crates/core/src/policy.rs
 replace: self.refuse_if_denied("read", decision, path) => Ok(())

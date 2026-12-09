@@ -348,6 +348,11 @@ pub uninterp spec fn spec_rules_for_mcp<'sink, S: Sink>(
     alias: Seq<char>,
     tool: Seq<char>,
 ) -> crate::permissions::Decision;
+pub uninterp spec fn spec_rules_for_event<'sink, S: Sink>(
+    policy: Policy<'sink, S>,
+    alias: Seq<char>,
+    question: crate::processor::EventQuestion,
+) -> crate::permissions::Decision;
 pub uninterp spec fn spec_rules_for_read<'sink, S: Sink>(policy: Policy<'sink, S>, path: Seq<char>)
     -> crate::permissions::Decision;
 pub uninterp spec fn spec_rules_for_edit<'sink, S: Sink>(policy: Policy<'sink, S>, path: Seq<char>)
@@ -1043,6 +1048,12 @@ fn no_label(message: &'static str) -> Denial {
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 fn server_call(alias: &str, tool: &str) -> String {
     format!("{alias}:{tool}")
+}
+
+/// How a refusal names reading an event of the server declared as `alias` for `question`.
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+fn event_read(alias: &str, question: crate::processor::EventQuestion) -> String {
+    format!("reading an event of {alias} for {}", question.name())
 }
 
 /// Which question decided whether a fetch is put to a person.
@@ -2687,6 +2698,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ))]
     fn rules_for_mcp(&self, alias: &str, tool: &str) -> crate::permissions::Decision {
         self.permissions.for_mcp(alias, tool)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == spec_rules_for_event(*self, alias@, question),
+    ))]
+    fn rules_for_event(
+        &self,
+        alias: &str,
+        question: crate::processor::EventQuestion,
+    ) -> crate::permissions::Decision {
+        self.permissions.for_event(alias, question.name())
     }
 
     /// Whether a person has to approve calling `tool` of the server declared as `alias`.
@@ -6524,27 +6548,46 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// where an `allow` rule the person wrote names this server and this question: an `ask` rule or
     /// no rule at all refuses, since nothing then stands for the person's word. A rule that names
     /// another server or another question is not matched and does nothing.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Err <==> (spec_rules_for_event(*old(self), alias@, question)
+                == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny)
+                || (by_rule && spec_rules_for_event(*old(self), alias@, question)
+                    != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
+    ))]
     pub fn may_read_an_event(
         &mut self,
         alias: &str,
         question: crate::processor::EventQuestion,
         by_rule: bool,
     ) -> Gated<()> {
-        let decision = self.permissions.for_event(alias, question.name());
-        let what = format!("reading an event of {alias} for {}", question.name());
+        let decision = self.rules_for_event(alias, question);
+        let what = event_read(alias, question);
         self.refuse_if_denied("event", decision, &what)?;
         if by_rule
             && decision != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow)
         {
-            return Err(self.deny(
-                "event",
-                Principle::Capability,
-                format!(
-                    "no rule the person wrote allows {what}, and nobody was asked, so it is not \
-                     read"
-                ),
-            ));
+            return Err(self.refuse_an_event_no_rule_allows(&what));
         }
+        self.allow_an_event_read(&what, by_rule);
+        Ok(())
+    }
+
+    /// The refusal for reading an event by a rule where no `allow` rule names it, naming `what`.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn refuse_an_event_no_rule_allows(&mut self, what: &str) -> Denial {
+        self.deny(
+            "event",
+            Principle::Capability,
+            format!(
+                "no rule the person wrote allows {what}, and nobody was asked, so it is not read"
+            ),
+        )
+    }
+
+    /// Record that reading an event, named by `what`, was allowed.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_an_event_read(&mut self, what: &str, by_rule: bool) {
         self.allow(
             "event",
             format!(
@@ -6556,7 +6599,6 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 }
             ),
         );
-        Ok(())
     }
 
     /// Whether an `allow` rule the person wrote names the server `alias` and `question`, and no

@@ -3678,4 +3678,101 @@ mod tests {
         let moved = rows_after(&optional, &[KeyCode::Enter], 80, 24).join("\n");
         assert!(moved.contains("Send them"), "{moved}");
     }
+
+    /// A server's form whose first question is a list of three options, as the agent puts a field
+    /// the server gave an enum for. The list has no free-text row, and the second question is the
+    /// program's own, which sends or declines.
+    fn a_servers_list(required: bool) -> Asking {
+        let mut form = a_servers_form(required, None);
+        form.prompts[0].rows = (0..3)
+            .map(|index| Row {
+                index,
+                label: format!("option {index}"),
+                detail: None,
+            })
+            .collect();
+        form
+    }
+
+    /// SERVERS-28: Delete and Backspace leave a list question empty only where the server did not
+    /// require it, and then the question is a skipped one. Rejects: dropping the `required` guard,
+    /// so a required list is skipped by Delete or Backspace and the form reaches the send question
+    /// with nothing chosen for it.
+    #[test]
+    fn delete_and_backspace_skip_a_servers_list_only_where_it_is_not_required() {
+        let required = a_servers_list(true);
+        for key in [KeyCode::Delete, KeyCode::Backspace] {
+            let mut picker = Picker::new(&required);
+            assert!(matches!(picker.press(key), Step::Waiting), "{key:?}");
+            assert_eq!(picker.at, 0, "{key:?} left a required list");
+            assert!(picker.answers.is_empty(), "{key:?} settled a required list");
+            // The list is still the question on screen, so Enter takes its first option.
+            assert_eq!(
+                answers(&required, &[key, KeyCode::Enter, KeyCode::Enter]),
+                Some(vec![Answer::Chosen(vec![0]), Answer::Chosen(vec![0])]),
+                "{key:?}"
+            );
+        }
+
+        let optional = a_servers_list(false);
+        for key in [KeyCode::Delete, KeyCode::Backspace] {
+            assert_eq!(
+                answers(&optional, &[key, KeyCode::Enter]),
+                Some(vec![Answer::Declined, Answer::Chosen(vec![0])]),
+                "{key:?}"
+            );
+        }
+    }
+
+    /// SERVERS-28: a list the server offered has no free-text row, so `o` does not open one, on the
+    /// first option or the last, and Space marks the option under the cursor instead of opening one.
+    /// Rejects: dropping the `is_a_servers_form` guard on the key that opens the field, which lets
+    /// a person type an answer the server did not offer.
+    #[test]
+    fn space_and_o_do_not_open_a_free_text_row_on_a_servers_list() {
+        for required in [true, false] {
+            let form = a_servers_list(required);
+            let mut picker = Picker::new(&form);
+            assert!(picker.here.typed.is_none());
+            picker.press(KeyCode::Char('o'));
+            assert!(picker.here.typed.is_none(), "o opened a field");
+            for _ in 0..10 {
+                picker.press(KeyCode::Down);
+            }
+            picker.press(KeyCode::Char('o'));
+            assert!(
+                picker.here.typed.is_none(),
+                "o opened a field on the last option"
+            );
+            picker.press(KeyCode::Char(' '));
+            assert!(picker.here.typed.is_none(), "Space opened a field");
+            assert_eq!(picker.here.chosen, vec![2], "Space marks the last option");
+        }
+    }
+
+    /// SERVERS-28: Down stops on the last option the server offered, since nothing sits past it.
+    /// Rejects: dropping the `last_stop` bound, which lets the cursor pass the list, so Enter finds
+    /// no option and does nothing.
+    #[test]
+    fn down_stops_on_the_last_option_of_a_servers_list() {
+        for required in [true, false] {
+            let form = a_servers_list(required);
+            let mut picker = Picker::new(&form);
+            for key in [KeyCode::Down, KeyCode::Char('j')].repeat(5) {
+                picker.press(key);
+            }
+            assert_eq!(picker.here.cursor, 2, "the cursor left the list");
+            assert_eq!(
+                answers(
+                    &form,
+                    &[KeyCode::Down; 10]
+                        .iter()
+                        .copied()
+                        .chain([KeyCode::Enter, KeyCode::Enter])
+                        .collect::<Vec<_>>()
+                ),
+                Some(vec![Answer::Chosen(vec![2]), Answer::Chosen(vec![0])])
+            );
+        }
+    }
 }
