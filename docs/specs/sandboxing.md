@@ -4924,7 +4924,9 @@ file. A new spawn that looks a name up through
   followed, because a program started with it reads what a stage wrote below it: the standard
   library under `PYTHONHOME`, a package directory under a `PYTHONPATH` entry, the helpers under
   `GIT_EXEC_PATH`. A row held where the account can write counts only where the account can write
-  it, as it does for a path inside one. The system temporary directory is a row, so a base that
+  the row or something inside it, as it does for a path inside one: the row is walked, since the
+  account may own a part of a directory it cannot write as a whole, and a row that cannot be listed
+  or holds more than 10,000 entries counts. The system temporary directory is a row, so a base that
   holds it, such as `/`, is removed. The check is one judgment in `crates/sandbox/src/programs.rs`
   (`Judge::holds_no_row`), which `may_be_run`, the paths under `HOME` for a shim, the Python user
   site and the browser opener's reads under `HOME` use. A file, a program and a socket cannot hold
@@ -8005,6 +8007,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
 `verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_only_where_it_can`
+`verified-by: bravebot_sandbox::programs::a_row_held_where_the_account_can_write_counts_when_an_entry_inside_it_is_writable`
+`verified-by: bravebot_agent::plugin_git::tests::the_launcher_removes_a_directory_variable_that_holds_a_directory_a_stage_may_write`
 `verified-by: bravebot_sandbox::programs::the_user_site_is_writable_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`

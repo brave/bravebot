@@ -1206,8 +1206,10 @@ impl Judge {
 
     /// Whether `directory` is outside every row and no row lies inside it, links followed.
     ///
-    /// A row held where the account can write counts only where the account can write it, as it does
-    /// for a path inside one ([`planted`]). A path that is not a directory holds nothing, so for it
+    /// A row held where the account can write counts only where the account can write the row or
+    /// something inside it, as it does for a path inside one ([`planted`]). The row is walked, since
+    /// an unwritable root says nothing about its entries, and a row too large to walk counts
+    /// ([`ROW_WALK_LIMIT`]). A path that is not a directory holds nothing, so for it
     /// this is [`Judge::outside`]. The system temporary directory is a row, so a directory that
     /// holds it, such as `/`, is not accepted.
     #[must_use]
@@ -1223,8 +1225,10 @@ impl Judge {
             return false;
         };
         !resolved.is_dir()
-            || !(holds_any(directory, &resolved, &self.out, |_| true)
-                || holds_any(directory, &resolved, &self.held, self.writes))
+            || !(holds_any(directory, &resolved, &self.out, &|_| true)
+                || holds_any(directory, &resolved, &self.held, &|row| {
+                    a_part_of_a_row_may_be_written(row, self.writes, ROW_WALK_LIMIT)
+                }))
     }
 }
 
@@ -1270,25 +1274,73 @@ impl StageWritable for Judge {
 /// directory holds a row under the spelling `directory` was given, so the directories above each
 /// row, as it was recorded and as it resolves, are compared by identity as well ([`within_any`]
 /// does the same for the other direction).
-fn holds_any(directory: &Path, resolved: &Path, rows: &Rows, counts: fn(&Path) -> bool) -> bool {
+fn holds_any(
+    directory: &Path,
+    resolved: &Path,
+    rows: &Rows,
+    counts: &dyn Fn(&Path) -> bool,
+) -> bool {
     let reached = (rows.identity)(resolved);
-    rows.directories
-        .iter()
-        .filter(|row| counts(row))
-        .any(|row| {
-            let followed = resolve_existing(row);
-            [directory, resolved].into_iter().any(|spelling| {
-                within(row, spelling)
-                    || followed
-                        .as_deref()
-                        .is_some_and(|followed| within(followed, spelling))
-            }) || reached.is_some_and(|reached| {
-                row.ancestors()
-                    .chain(followed.as_deref().into_iter().flat_map(Path::ancestors))
-                    .filter_map(rows.identity)
-                    .any(|above| above == reached)
-            })
-        })
+    rows.directories.iter().any(|row| {
+        let followed = resolve_existing(row);
+        let inside = [directory, resolved].into_iter().any(|spelling| {
+            within(row, spelling)
+                || followed
+                    .as_deref()
+                    .is_some_and(|followed| within(followed, spelling))
+        }) || reached.is_some_and(|reached| {
+            row.ancestors()
+                .chain(followed.as_deref().into_iter().flat_map(Path::ancestors))
+                .filter_map(rows.identity)
+                .any(|above| above == reached)
+        });
+        // Whether the row counts is asked only of a row inside the directory, since that can
+        // list the row's entries.
+        inside && counts(row)
+    })
+}
+
+/// The most entries [`a_part_of_a_row_may_be_written`] lists in one row before it stops looking.
+const ROW_WALK_LIMIT: usize = 10_000;
+
+/// Whether the account can write the `row` or something inside it, or whether that cannot be ruled
+/// out: an entry that cannot be listed or typed, or more than `limit` entries.
+///
+/// A row held where the account can write is a whole directory such as `/usr`, which the account
+/// cannot write as a whole but may own parts of (`/usr/local` under a Homebrew prefix). Whether it
+/// can write the root therefore does not say whether a stage may plant something below it. Links
+/// are not followed, so a link is asked about as a path, and a row that is a file, a link or does
+/// not exist has no entries.
+fn a_part_of_a_row_may_be_written(row: &Path, writes: fn(&Path) -> bool, limit: usize) -> bool {
+    if writes(row) {
+        return true;
+    }
+    if !row.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+        return false;
+    }
+    let mut pending = vec![row.to_path_buf()];
+    let mut listed = 0_usize;
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            return true;
+        };
+        for entry in entries {
+            listed += 1;
+            let Ok(entry) = entry else {
+                return true;
+            };
+            let Ok(kind) = entry.file_type() else {
+                return true;
+            };
+            if listed > limit || writes(&entry.path()) {
+                return true;
+            }
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 /// What a variable that selects code to run names.
@@ -3259,6 +3311,45 @@ mod tests {
         );
         let judge = Judge::given_where(&[], std::slice::from_ref(&own), |_| true);
         assert!(!judge.holds_no_row(&directory));
+    }
+
+    /// SANDBOX-30. The regression it rejects: a row held where the account can write that counted
+    /// by the answer for its root alone, so a directory that holds such a row was kept when the
+    /// account cannot write the root but can write an entry inside it, as with `/usr` and a
+    /// Homebrew prefix's `/usr/local`. The answer is given by name so the host's permissions do not
+    /// decide it. The controls are a row with nothing writable in it, which does not count, and a
+    /// row whose entries are too many to list, which does.
+    #[cfg(unix)]
+    #[test]
+    fn a_row_held_where_the_account_can_write_counts_when_an_entry_inside_it_is_writable() {
+        let parent = scratch_dir("programs-holds-row-entry");
+        let directory = parent.join("tree");
+        let machine = directory.join("machine");
+        let deep = machine.join("one").join("two");
+        std::fs::create_dir_all(&deep).unwrap();
+        let rows = std::slice::from_ref(&machine);
+        let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
+
+        let judge = Judge::given_where(&[], rows, only_mine);
+        assert!(
+            judge.holds_no_row(&directory),
+            "a row with nothing the account can write was counted"
+        );
+        std::fs::write(deep.join("mine"), "").unwrap();
+        assert!(
+            !judge.holds_no_row(&directory),
+            "a writable entry two levels below an unwritable row root was missed"
+        );
+        std::fs::remove_file(deep.join("mine")).unwrap();
+        assert!(
+            judge.holds_no_row(&directory),
+            "the control after the entry was removed"
+        );
+        assert!(
+            a_part_of_a_row_may_be_written(&machine, |_| false, 1),
+            "a row with more entries than the limit was taken to hold nothing writable"
+        );
+        assert!(!a_part_of_a_row_may_be_written(&machine, |_| false, 10));
     }
 
     /// SANDBOX-30. The regression it rejects: a row compared only with the spelling the directory
