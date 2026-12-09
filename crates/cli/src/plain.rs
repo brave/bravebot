@@ -6615,6 +6615,24 @@ mod tests {
         }
     }
 
+    /// SERVERS-28, E27: an empty line at an optional question that has no default is that question
+    /// declined and the form goes on to the next one. The first empty line takes the default of the
+    /// text field, the second leaves the optional list empty, and `1` sends. Rejects: an optional
+    /// question asked again until it is answered, the whole form cancelled by the empty line, and
+    /// the empty line sent as typed text.
+    #[test]
+    fn a_servers_form_declines_an_optional_question_left_empty_and_goes_on() {
+        let mut asking = Prompting::new("\n\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("alice".into()),
+                Answer::Declined,
+                Answer::Chosen(vec![0])
+            ]
+        );
+    }
+
     /// SERVERS-28, E27, E34: a typed field, a numbered choice and the last question answer as typed,
     /// an empty line takes the default of a field that has one, and sending is told from declining.
     /// Rejects: the default ignored, a choice read as text, and a decline read as a send.
