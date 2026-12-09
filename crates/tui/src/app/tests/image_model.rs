@@ -645,8 +645,13 @@ fn an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_eac
 
     assert!(settle_picking_during_a_turn(&mut session));
     assert!(!session.picking_is_loading());
-    let Some(Picking::ImageModel(picker)) = session.picking() else {
-        panic!("the image picker closed on arrival");
+    let rows = match session.picking() {
+        Some(Picking::ImageModel(picker)) => Some(picker.matching().len()),
+        _ => None,
     };
-    assert_eq!(picker.matching().len(), 1);
+    assert_eq!(
+        rows,
+        Some(1),
+        "the image picker closed or did not take its rows"
+    );
 }
