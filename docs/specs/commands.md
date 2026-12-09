@@ -57,7 +57,7 @@ and starts no turn, which is CMD-28. `/request` shows the request a turn built, 
 the keyboard's way to what a click on a link in a reply does, and what it lists is CMD-30. `/issues` and `/prs` list the issues and pull requests the session has met,
 which is CMD-31. `/sidebar` opens the checklist that turns the sections of the info panel on or off, and
 starts no turn, which is CMD-32. The desktop window's menu items that stand in for `/compact`,
-`/handoff`, `/bg`, `/clear`, `/branch` and `/resume` are CMD-34.
+`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34.
 
 **Skills are offered here, and are never commands.** A slash word is offered the skills a turn
 starting now would advertise to the planner, beneath the commands at the start of a line and alone
@@ -2281,6 +2281,14 @@ shortcut.
   process holds, stops that session as `bravebot sessions stop` does, through
   `session.background.stop`, without asking to confirm, and keeps the record
   ([BG-11](background-sessions.md#BG-11)). The chat then opens again from the list.
+- **Rename Chat…**, and Rename… on a chat's right-click menu and Rename conversation… on its row
+  in the list, ask for a name and rename the chat as `/rename` does, through `session.rename`.
+  Unlike the items above, Rename Chat… is not held back while a turn runs: a chat the window has
+  open, a fresh one with no record yet included, is renamed through its handle, and a name typed
+  while a turn runs is written when that turn saves, as the mid-turn table above has it
+  ([SESSION-19](sessions.md#SESSION-19)). A chat the window does not have open is renamed by its
+  directory and id, and is refused, with a sentence saying why and nothing written, while another
+  process holds its record. A name that trims to nothing renames nothing.
 
 Three terminal commands already have a desktop equivalent, and the desktop adds no item for them.
 New Chat stands in for `/clear`. Fork From Here… on an entry of the transcript stands in for
@@ -2308,6 +2316,11 @@ code the terminal calls, so both front ends send the same requests and refuse th
 `verified-by: bravebot_ui_bridge::background::each_refusal_of_bg_is_made_from_what_the_bridge_holds`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_runs_there_and_is_refused_when_opened`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_is_stopped_from_the_window_and_keeps_its_record`
+`verified-by: bravebot_ui_bridge::renaming::an_open_chat_is_renamed_at_once`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_before_its_first_turn_keeps_the_name`
+`verified-by: bravebot_ui_bridge::renaming::a_stored_chat_not_open_here_is_renamed`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_this_window_holds_is_not_renamed_by_id`
+`verified-by: bravebot_ui_bridge::renaming::an_empty_name_renames_nothing_and_keeps_the_rewind_points`
 `verified-by: by-construction (the desktop menu and router are not a crate this workspace compiles, so ui/scripts/commands.test.mjs asserts the Compact Conversation…, Hand Off to New Chat… and Continue in Background… rows, that each requires an open idle chat and that the router handles each, that a chat a background process holds offers Stop Background Session and not Open and that the router sends its id to stopBackground, and ui/scripts/compacting.test.mjs asserts the notice each ending of a compaction gives; make check-ui runs both)`
 
 ## Setting the effort level for one session
