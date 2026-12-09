@@ -146,7 +146,11 @@ positions against the choices, or send a typed answer, so the command line enfor
 and reports a refused answer as an `input_refused` event. A handler that throws, or returns
 anything but arrays of integers with every slot of both arrays present, declines every question in
 the event and the failure goes to the caller's failure callback. The decline is sent whether or not
-that callback throws. A session with no handler sends no answer to a question, and the command line declines
+that callback throws. The id and the number of questions are read when the event arrives, before
+any callback receives it, so a callback that changes the event does not change which question is
+answered or how many arrays the decline holds. The positions sent are a copy of the checked
+values: `answer` refuses anything that is not arrays of integers with an `ArgumentError` before it
+writes a line, and the handler path declines instead. A session with no handler sends no answer to a question, and the command line declines
 the question when the turn is stopped or the input closes. The only `answer` line a session writes
 that the caller did not ask for is the probe of [SDK-8](#SDK-8). The library has no handler, option or
 method for a question that asks whether to allow an effect, and the command line writes no such

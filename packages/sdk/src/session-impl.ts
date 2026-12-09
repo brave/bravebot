@@ -3,7 +3,7 @@ import { ArgumentError, InputRefusedError, ProcessError } from './errors.js'
 import { isEvent } from './lines.js'
 import { Mailbox } from './mailbox.js'
 import { start } from './process.js'
-import type { BravebotEvent, ExitInfo, InputRefusedEvent, Positions, QuestionEvent, SessionOptions, Turn } from './types.js'
+import type { BravebotEvent, ExitInfo, Positions, QuestionEvent, SessionOptions, Turn } from './types.js'
 
 /**
  * One `bravebot --json-stream --input-format lines` process and the conversation it carries
@@ -48,19 +48,25 @@ export class SessionCore {
           this.#events = []
           return
         }
+        const event = message.event
+        // What routes a question and a refusal is read before any callback receives the event: the
+        // callbacks are given the object itself, and one that changes it must not change which
+        // question is answered, how many questions the decline holds or which line was refused.
+        const question = isEvent(event, 'question') ? { event, id: event.id, count: Array.isArray(event.questions) ? event.questions.length : 0 } : undefined
+        const refusal = isEvent(event, 'input_refused') ? { line: event.line, reason: String(event.reason) } : undefined
         // The refusal of a probe line is the library's own and says nothing to the caller.
-        if (isEvent(message.event, 'input_refused')) {
-          const probe = this.#probes.get(message.event.line)
+        if (refusal) {
+          const probe = this.#probes.get(refusal.line)
           if (probe) {
-            this.#probes.delete(message.event.line)
+            this.#probes.delete(refusal.line)
             probe()
             return
           }
         }
-        this.#events.push(message.event)
-        options.onEvent?.(message.event)
-        if (isEvent(message.event, 'question')) this.#questioned(message.event)
-        else if (isEvent(message.event, 'input_refused')) this.#refused(message.event)
+        this.#events.push(event)
+        options.onEvent?.(event)
+        if (question) this.#questioned(question)
+        else if (refusal) this.#refused(refusal.line, refusal.reason)
       },
       failed: (error) => {
         this.#turns.fail(error)
@@ -110,13 +116,13 @@ export class SessionCore {
     })
   }
 
-  #refused(event: InputRefusedEvent): void {
-    const unresolved = this.#unresolved.indexOf(event.line)
+  #refused(line: number, reason: string): void {
+    const unresolved = this.#unresolved.indexOf(line)
     if (unresolved >= 0) this.#unresolved.splice(unresolved, 1)
-    const reject = this.#refusals.get(event.line)
+    const reject = this.#refusals.get(line)
     if (!reject) return
-    this.#refusals.delete(event.line)
-    reject(new InputRefusedError(event.line, String(event.reason)))
+    this.#refusals.delete(line)
+    reject(new InputRefusedError(line, reason))
   }
 
   /**
@@ -152,9 +158,15 @@ export class SessionCore {
     this.#send({ type: 'stop' })
   }
 
-  /** Answers a `question` event by position: one array for each question, and an empty array declines it. */
+  /**
+   * Answers a `question` event by position: one array for each question, and an empty array declines
+   * it. Positions that are not arrays of integers are refused here, and what is sent is a copy of
+   * what was checked. Whether they fit the question is for the command line to say.
+   */
   answer(id: number, choices: Positions): void {
-    this.#send({ type: 'answer', id, choices })
+    const copied = positionsOf(choices)
+    if (!copied) throw new ArgumentError('the choices must be an array of arrays of integers')
+    this.#send({ type: 'answer', id, choices: copied })
   }
 
   /**
@@ -225,7 +237,9 @@ export class SessionCore {
     return this.#running.exited
   }
 
-  #questioned(event: QuestionEvent): void {
+  /** `question` holds the id and the number of questions as they were when the event arrived. */
+  #questioned(question: { event: QuestionEvent; id: number; count: number }): void {
+    const { event, id, count } = question
     const handler = this.#options.onQuestion
     if (!handler) return
     // The failure callback is an observer: one that throws leaves the question as it was handled.
@@ -237,13 +251,14 @@ export class SessionCore {
       }
     }
     // A handler that fails, or returns something that is not positions, declines each question.
-    const decline = (): Positions => event.questions.map(() => [])
+    const decline = (): Positions => Array.from({ length: count }, () => [])
     const answer = async (): Promise<void> => {
       let choices: Positions
       try {
         const given = await handler(event)
-        if (isPositions(given)) {
-          choices = given
+        const copied = positionsOf(given)
+        if (copied) {
+          choices = copied
         } else {
           choices = decline()
           report(new ArgumentError('onQuestion must return an array of arrays of integers'))
@@ -253,7 +268,7 @@ export class SessionCore {
         report(error)
       }
       try {
-        if (!this.#inputClosed) this.answer(event.id, choices)
+        if (!this.#inputClosed) this.answer(id, choices)
       } catch (error) {
         report(error)
       }
@@ -262,15 +277,26 @@ export class SessionCore {
   }
 }
 
-/** Every slot of both arrays holds what a position needs. A hole is no slot, and is not positions. */
-function isPositions(value: unknown): value is Positions {
-  if (!Array.isArray(value)) return false
-  for (let at = 0; at < value.length; at += 1) {
+/**
+ * A fresh copy of `value` when every slot of both arrays holds an integer, and `undefined` when it
+ * does not. A hole is no slot and is not positions. Each entry is read once and only the copy is
+ * sent, so what is written is what was checked, whatever serialization or accessors `value` has.
+ */
+function positionsOf(value: unknown): number[][] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const copy: number[][] = []
+  const outer = value.length
+  for (let at = 0; at < outer; at += 1) {
     const one: unknown = value[at]
-    if (!Array.isArray(one)) return false
-    for (let slot = 0; slot < one.length; slot += 1) {
-      if (!Number.isInteger(one[slot])) return false
+    if (!Array.isArray(one)) return undefined
+    const positions: number[] = []
+    const inner = one.length
+    for (let slot = 0; slot < inner; slot += 1) {
+      const position: unknown = one[slot]
+      if (typeof position !== 'number' || !Number.isInteger(position)) return undefined
+      positions.push(position)
     }
+    copy.push(positions)
   }
-  return true
+  return copy
 }

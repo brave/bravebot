@@ -292,11 +292,11 @@ test('a prompt the command line refuses leaves a result that was already waiting
 })
 
 /** A session whose process the test writes for: `handlers` is what the process would write, and `sent` the lines the session wrote. */
-function driven(): { session: Session; handlers: Handlers; sent: string[] } {
+function driven(options: SessionOptions = {}): { session: Session; handlers: Handlers; sent: string[] } {
   const started: { handlers?: Handlers } = {}
   const sent: string[] = []
   const running: Running = { write: (line) => (sent.push(line), true), endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
-  const session = new Session({}, (_args, _options, given) => {
+  const session = new Session(options, (_args, _options, given) => {
     started.handlers = given
     return running
   })
@@ -306,6 +306,94 @@ function driven(): { session: Session; handlers: Handlers; sent: string[] } {
 
 const finished = (reply: string): RunResult => ({ ok: true, status: 0, reply }) as unknown as RunResult
 const nextMacrotask = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+/** Resolves once `condition` holds, checking after each turn of the event loop, and rejects at the deadline. */
+async function until(condition: () => boolean, what: string): Promise<void> {
+  // The deadline is checked inside the loop, so a condition that never holds leaves no work behind
+  // once the wait has rejected.
+  const deadline = Date.now() + 10_000
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`)
+    await nextMacrotask()
+  }
+}
+
+const asked = (id: number, questions: number): unknown => ({
+  schema: 1,
+  event: 'question',
+  id,
+  questions: Array.from({ length: questions }, () => ({ header: 'H', question: 'Q?', choices: [{ label: 'A', detail: null }], multiple: false })),
+})
+
+test('a question is answered under the id it had and with the question count it had, whatever an observer did to the event', async () => {
+  for (const mutate of [
+    (event: QuestionEvent) => {
+      event.questions.length = 0
+    },
+    (event: QuestionEvent) => {
+      event.id = 99
+    },
+    (event: QuestionEvent) => {
+      event.questions = [] as never
+    },
+  ]) {
+    const { session, handlers, sent } = driven({
+      onEvent: (event) => mutate(event as QuestionEvent),
+      onQuestion: () => {
+        throw new Error('handler failed')
+      },
+    })
+    void session
+    handlers.message({ type: 'event', event: asked(7, 3) as never })
+    await until(() => sent.length === 1, 'the decline')
+    assert.deepEqual(JSON.parse(sent[0] as string), { type: 'answer', id: 7, choices: [[], [], []] })
+  }
+})
+
+test('a handler that changes the question and then fails still declines the question it was asked', async () => {
+  const { handlers, sent } = driven({
+    onQuestion: (event) => {
+      event.questions.splice(0, 2)
+      event.id = 5
+      throw new Error('handler failed')
+    },
+  })
+  handlers.message({ type: 'event', event: asked(2, 3) as never })
+  await until(() => sent.length === 1, 'the decline')
+  assert.deepEqual(JSON.parse(sent[0] as string), { type: 'answer', id: 2, choices: [[], [], []] })
+})
+
+test('positions are sent as the plain arrays of integers that were checked, whatever the arrays do when they are serialized or read again', async () => {
+  const withToJson = [[1]]
+  Object.defineProperty(withToJson, 'toJSON', { value: () => 'hostile' })
+  Object.defineProperty(withToJson[0], 'toJSON', { value: () => 'hostile' })
+  let reads = 0
+  const flipping: unknown[] = [[0]]
+  Object.defineProperty(flipping[0], 0, { get: () => (reads++ === 0 ? 4 : 'hostile'), enumerable: true })
+  for (const [given, wire] of [
+    [withToJson, [[1]]],
+    [flipping, [[4]]],
+  ] as const) {
+    const { handlers, sent } = driven({ onQuestion: () => given as never })
+    handlers.message({ type: 'event', event: asked(1, 1) as never })
+    await until(() => sent.length === 1, 'the answer')
+    assert.deepEqual(JSON.parse(sent[0] as string), { type: 'answer', id: 1, choices: wire })
+  }
+})
+
+test('a direct answer is sent as a copy of the positions that were checked, and positions that are not integers are refused before anything is written', () => {
+  const { session, sent } = driven()
+  const hostile = [[2]]
+  Object.defineProperty(hostile[0], 'toJSON', { value: () => 'hostile' })
+  session.answer(3, hostile)
+  assert.deepEqual(JSON.parse(sent[0] as string), { type: 'answer', id: 3, choices: [[2]] })
+  const sparse: unknown[] = []
+  sparse.length = 1
+  for (const bad of [['x'], [['1']], [[1.5]], [sparse], sparse, 'words', undefined]) {
+    assert.throws(() => session.answer(3, bad as never), ArgumentError)
+  }
+  assert.equal(sent.length, 1, 'nothing was written for the refused positions')
+})
 
 test('a prompt the command line refuses after an earlier turn ended rejects, and leaves that turn for nextTurn', async () => {
   const { session, handlers } = driven()
