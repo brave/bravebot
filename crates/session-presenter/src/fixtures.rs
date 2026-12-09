@@ -60,7 +60,7 @@ fn write(untrusted: bool) -> Value {
             "labelAxes": axes("untrusted", "public"),
         })),
         "credentials": if untrusted { json!(["An API key at line 3, masked sk-…0000"]) } else { json!([]) },
-        "writtenSinceCheckout": false, "lineEndings": null, "hidden": 0, "hiddenNote": null,
+        "writtenSinceCheckout": false, "lineEndings": null, "hidden": 0, "hiddenNote": null, "outgoing": null,
         "existing": true, "added": 2, "removed": 1, "exact": true,
         "changes": [
             {"kind": "kept", "text": "export function total(lines: Line[]) {"},
