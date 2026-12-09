@@ -814,8 +814,9 @@ fn a_client_attached_with_its_view_started_is_asked_and_its_approval_lands() {
 /// AUTO-1, MODE-1: a host's session asks where the host was started on a settings file saying
 /// `permissions.startInAuto`, which opens a window's sessions in auto. The host offers its client no
 /// `session.mode`, so a session left in auto would have no way to be put back, and its writes would
-/// land unasked. The reply names asking, the turn runs in it, and the write is put to the client.
-/// The fault it rejects is a host that opens its sessions the way a window's open.
+/// land unasked. The reply names asking and says bypass is out of reach, the turn runs in it, and
+/// the write is put to the client. The fault it rejects is a host that opens its sessions the way a
+/// window's open.
 #[test]
 fn a_hosts_session_asks_where_the_setting_opens_a_windows_in_auto() {
     let scratch = Scratch::new();
@@ -827,6 +828,9 @@ fn a_hosts_session_asks_where_the_setting_opens_a_windows_in_auto() {
     let mut client = host.client();
     let opened = client.call("session.new", json!({"directory": scratch.project()}));
     assert_eq!(opened["permissionMode"], "ask", "{opened}");
+    // ACP-7, HOST-2: a host's sessions open asking and never reach bypass, so its reply says
+    // bypass is out of reach whatever the settings say.
+    assert_eq!(opened["bypassReachable"], false, "{opened}");
     let session = opened["session"].as_str().expect("a handle").to_string();
     client.call(
         "session.view.start",
