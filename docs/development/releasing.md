@@ -178,6 +178,20 @@ signature, because setting the fuses breaks the one Electron ships it with and o
 restores it, so an arm64 bundle does not start until it is signed. And it has no asar integrity
 digest, which the packager writes only on a Mac. `app-dmg` needs a Mac for `hdiutil`.
 
+`app-bundles` downloads what it builds from: the packages in `ui/pnpm-lock.yaml`, and an Electron
+zip per architecture. To build without network, first run
+`contrib/download-mac-app-dependencies.sh` with network. Then pass the directory it filled to
+`app-bundles`, or to `app-tars` below:
+
+```sh
+mkdir ui-files && cp ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui-files/
+contrib/download-mac-app-dependencies.sh ui-files downloads   # with network
+make app-tars APP_DOWNLOADS=downloads                         # without
+```
+
+The release build works this way, so that it never runs bravebot's code with network. The
+comment at the top of the script explains the rules the script must follow for that.
+
 The two executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.
 
