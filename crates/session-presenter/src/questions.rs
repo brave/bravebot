@@ -373,9 +373,11 @@ pub struct Run {
 
 impl Run {
     /// A command is either confined or comes with the sentence saying it is not, and never both,
-    /// which would be a card that says two things about it.
+    /// which would be a card that says two things about it. One the planner asked to run with no
+    /// sandbox comes with the sentence saying so.
     fn complete(&self) -> bool {
         self.confinement.is_some() != self.not_sandboxed.is_some()
+            && (!self.unconfined || self.unconfined_note.is_some())
     }
 }
 
