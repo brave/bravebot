@@ -132,6 +132,93 @@ test("the page's words are cut to their limits and the panel says how much was l
   assert.equal(page.element("accept").disabled, false, "a long message cannot be answered");
 });
 
+// A box that holds more than it shows: a message in a box 288 pixels tall that
+// takes 900 pixels to show whole. The fake page has the box laid out so, and the
+// person scrolls it, as the confirmation window's typed-box is scrolled
+// (BROWSER-38).
+const SCROLLS = { scrollHeight: 900, clientHeight: 288 };
+const END = SCROLLS.scrollHeight - SCROLLS.clientHeight;
+
+test("when the box that holds what the dialog says scrolls, Accept is not available until the box has been scrolled to its end, and the panel says why", async () => {
+  const { page, question } = await panelFor({ message: "Delete everything?" }, WHERE, { page: { box: SCROLLS } });
+  assert.equal(page.focused, page.element("dismiss"));
+  await tick(ALLOW_DELAY_MS);
+  assert.equal(page.element("accept").disabled, true, "Accept came with the box unread");
+  assert.match(plain(page, "status"), /not available until the box above has been scrolled to its end/);
+  await page.click("accept");
+  assert.equal(question.done, false, "a click accepted with the box unread");
+  await page.scroll("message-box", END / 2);
+  assert.equal(page.element("accept").disabled, true, "half of the box was taken for all of it");
+  await page.scroll("message-box", END - 2);
+  assert.equal(page.element("accept").disabled, true, "a box 2 pixels short of its end was taken for read");
+  await page.scroll("message-box", END);
+  assert.equal(page.element("accept").disabled, false);
+  assert.equal(plain(page, "status"), "");
+  await page.click("accept");
+  assert.equal(question.done, true, "the click after the box was read left the question unanswered");
+  await question.promise;
+  assert.equal(question.error, undefined);
+  assert.equal(question.value.accept, true);
+});
+
+test("a box scrolled to its end before the second has passed still waits for the second, and stays read when scrolled back or when the panel leaves the front and returns", async () => {
+  const { page, question } = await panelFor({ message: "Delete everything?" }, WHERE, { page: { box: SCROLLS } });
+  await page.scroll("message-box", END - 0.5);
+  await tick(ALLOW_DELAY_MS - 1);
+  assert.equal(page.element("accept").disabled, true, "the second was not waited for");
+  await tick(1);
+  assert.equal(page.element("accept").disabled, false);
+  await page.scroll("message-box", 0);
+  assert.equal(page.element("accept").disabled, false, "scrolling back un-read the box");
+  page.blur();
+  assert.equal(page.element("accept").disabled, true);
+  page.focus();
+  await tick(ALLOW_DELAY_MS - 1);
+  assert.equal(page.element("accept").disabled, true);
+  await tick(1);
+  assert.equal(page.element("accept").disabled, false);
+  assert.equal(question.done, false);
+});
+
+test("a panel made another size starts the reading again: a box that comes to scroll is unread, and one that no longer does is read", async () => {
+  const { page } = await panelFor({ message: "Delete everything?" });
+  await tick(ALLOW_DELAY_MS);
+  assert.equal(page.element("accept").disabled, false, "a box that holds what it shows was unread");
+  Object.assign(page.element("message-box"), SCROLLS);
+  page.fireWindow("resize");
+  assert.equal(page.element("accept").disabled, true, "a box that came to scroll was read");
+  assert.match(plain(page, "status"), /scrolled to its end/);
+  await page.scroll("message-box", END);
+  assert.equal(page.element("accept").disabled, false);
+  Object.assign(page.element("message-box"), { scrollHeight: 400, scrollTop: 0 });
+  page.fireWindow("resize");
+  assert.equal(page.element("accept").disabled, true, "the reading was not started again");
+  Object.assign(page.element("message-box"), { scrollHeight: 288 });
+  page.fireWindow("resize");
+  assert.equal(page.element("accept").disabled, false, "a box that no longer scrolls stayed unread");
+  assert.equal(plain(page, "status"), "");
+});
+
+test("a box that is not laid out is not read, and a box that holds what it shows leaves Accept as it was", async () => {
+  const unlaid = await panelFor({ message: "Delete everything?" }, WHERE, {
+    page: { box: { scrollHeight: 0, clientHeight: 0 } },
+  });
+  await tick(5 * ALLOW_DELAY_MS);
+  assert.equal(unlaid.page.element("accept").disabled, true, "a box with no size was taken for read");
+  Object.assign(unlaid.page.element("message-box"), { scrollHeight: 288, clientHeight: 288 });
+  unlaid.page.fireWindow("resize");
+  assert.equal(unlaid.page.element("accept").disabled, false);
+
+  // A box 1 pixel taller than it shows is rounding and not more to read.
+  const fits = await panelFor({ message: "Delete everything?" }, WHERE, {
+    page: { box: { scrollHeight: 289, clientHeight: 288 } },
+  });
+  await tick(ALLOW_DELAY_MS - 1);
+  assert.equal(fits.page.element("accept").disabled, true);
+  await tick(1);
+  assert.equal(fits.page.element("accept").disabled, false);
+});
+
 test("Dismiss has the focus, and Accept is not available until a second after the panel is shown, nor while the panel is out of front", async () => {
   const { page, question } = await panelFor();
   assert.equal(page.focused, page.element("dismiss"));

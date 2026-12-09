@@ -195,7 +195,10 @@ fn provider_is_unset(id: &str, unset: &[&Provider]) -> bool {
 /// command that asks, and nothing is read from stdin.
 ///
 /// `named` is the model the command line named. The configuration read back after an import is asked
-/// about that model as the first read was.
+/// about that model as the first read was. Where that reads back a service configured and nothing
+/// serving it, the start asks which of its models to use, the question BACKEND-39 puts to a start
+/// with a Bedrock or gateway block already configured, since the write just put one there
+/// ([IMPORT-9](../../../docs/specs/import.md#IMPORT-9)).
 fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     let asks = !a_service_is_configured && a_person_can_be_asked();
     if !asks {
@@ -234,6 +237,9 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     for source in &offered.imported {
         asking.say(&imported(*source, &file));
     }
+    // Dropped before the question below might lock stdin again: this process's stdin is not
+    // reentrant, and `asking` is still holding it.
+    drop(asking);
 
     // Read again as a fresh start reads it, since the file on disk is what every later start will
     // read and a write that did not make a working configuration is worth finding now.
@@ -248,6 +254,16 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
             ));
         }
     };
+
+    // Where this write put a service in force that nothing serves, the start asks which of its
+    // models to use, the question BACKEND-39 puts to a start with a Bedrock or gateway block
+    // already configured, records the pick as `/model` does, and opens on it (IMPORT-9). The
+    // unset-variable check below reads the model whatever this leaves in force, so a pick served
+    // by an entry whose variable is not set still ends the start naming it, and a service whose
+    // roster cannot be listed, because its key is not exported, offers nothing to choose from and
+    // falls through to the same check and the refusal after it.
+    let pick_not_confirmed = a_pick_the_write_left_is_not_confirmed(named, &config);
+
     // Only the session's own model has to answer before it opens. Another entry's key can be
     // exported later, and ending here over it would refuse a service that works.
     let unset = unset_gateways(&config, &offered.gateways);
@@ -261,6 +277,7 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
             .collect();
         return Start::Ended(fail(Ending::Configuration, lines.join("\n")));
     }
+    let mut asking = Prompting::new(std::io::stdin().lock(), std::io::stderr());
     for provider in &unset {
         asking.say(&unset_line(provider, &file, true));
     }
@@ -291,11 +308,41 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
             Ending::Configuration,
             crate::model::unconfigured_service(&model, &id),
         )),
+        // The picker's own read-back said the pick did not land, so a provider that still routes
+        // the trimmed or otherwise mismatched id it left in the store, such as `openrouter`
+        // matching on the model string's prefix alone, is not a model to open on (IMPORT-9).
+        bravebot_agent::backend::Serving::Configured if pick_not_confirmed => Start::Ended(fail(
+            Ending::Configuration,
+            crate::model::how_to_configure_a_model(
+                true,
+                bravebot_agent::chatgpt::AccountFile::NotStored,
+                bravebot_agent::chatgpt::AccountFile::NotStored,
+                &Looked::default(),
+                None,
+            ),
+        )),
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
             Start::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
         }
         bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
     }
+}
+
+/// Whether the picker's own read-back says the pick `at_the_start` just made did not land: a
+/// provider that still routes whatever a model string trimmed on write left in the store, such
+/// as `openrouter` matching a model's prefix alone, reads back `Configured` on the record just
+/// the same (IMPORT-9).
+fn a_pick_the_write_left_is_not_confirmed(named: Option<&str>, config: &Config) -> bool {
+    let serving_before_a_pick = bravebot_agent::backend::serving(
+        config,
+        &bravebot_net::Egress::new(),
+        &crate::model::model_for_this_run(named, config),
+    );
+    crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
+        && !matches!(
+            crate::model::ask_which_of_the_configured_models(config),
+            crate::model::Asked::InForce
+        )
 }
 
 /// Whether a start may put a question: all three streams are terminals, since a question goes to
