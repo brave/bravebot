@@ -14179,7 +14179,7 @@ mod tests {
 
         // A named file over the size the loader reads is not a layer, so it outranks nothing: it
         // is valid JSON that names an image model, and the loader ignores it.
-        let padding = "x".repeat(usize::try_from(MAX_BYTES).expect("a size") + 1);
+        let padding = "x".repeat(usize::try_from(MAX_BYTES + 1).unwrap_or(usize::MAX));
         let too_large = Layers::new("image-model-named-too-large")
             .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
             .named(&format!(

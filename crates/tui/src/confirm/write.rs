@@ -1030,13 +1030,11 @@ mod tests {
             output.contains("hidden\u{2039}U+202E\u{203a}tail"),
             "a bidirectional control in the outgoing text was drawn as it is: {output}"
         );
-        let heading = output.find("out.png").expect("the file heading");
-        let destination = output
-            .find("sends this request to")
-            .expect("the destination");
-        let first_line = output.find("prompt line 0").expect("the text");
+        let heading = output.find("out.png");
+        let destination = output.find("sends this request to");
+        let first_line = output.find("prompt line 0");
         assert!(
-            heading < destination && destination < first_line,
+            heading.is_some() && heading < destination && destination < first_line,
             "the heading, the destination and the text are not in that order: {output}"
         );
     }
