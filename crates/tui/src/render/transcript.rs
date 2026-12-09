@@ -747,10 +747,10 @@ fn push_tail(
             if lines.last().is_none_or(|line| line.width() != 0) {
                 lines.push(Line::raw(""));
             }
-            lines.extend(logo::tip_of_the_day(
-                bravebot_config::tip_of_the_day::today(),
-                width,
-            ));
+            let index = bravebot_config::tip_of_the_day::today_index();
+            let tip = bravebot_config::tip_of_the_day::at(index);
+            let (title, body) = bravebot_i18n::tips::text(index);
+            lines.extend(logo::tip_of_the_day(title, body, tip.doc_url, width));
         }
         if lines.last().is_none_or(|line| line.width() != 0) {
             lines.push(Line::raw(""));
@@ -2675,6 +2675,34 @@ mod tests {
                 "the opening screen does not say the tier its configuration settles: {rows}"
             );
         }
+    }
+
+    /// The opening screen shows Tip of the Day when enabled and omits it when turned off.
+    #[test]
+    fn the_opening_screen_shows_tip_of_the_day_when_on_and_omits_it_when_off() {
+        let _held = crate::theme::exclusive();
+        let mut session = Session::new("kernel-enforced");
+        assert!(session.tip_of_the_day());
+        let shown: String = transcript_lines(&session, 90, 40)
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            shown.contains(t!(opening_tip_of_the_day)),
+            "tip heading missing when enabled: {shown}"
+        );
+
+        session.set_tip_of_the_day(false);
+        let hidden: String = transcript_lines(&session, 90, 40)
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !hidden.contains(t!(opening_tip_of_the_day)),
+            "tip heading still drawn when disabled: {hidden}"
+        );
     }
 
     /// Both are the session speaking. Drawn in different places or colours, the same words would

@@ -1181,11 +1181,18 @@ impl Session {
     /// Record whether the person wants Tip of the Day shown, keeping it for later sessions.
     ///
     /// Written through to disk only for a session that persists, the same rule the editing style
-    /// and usage ping follow: a test must not rewrite the developer's own choice.
-    pub fn choose_tip_of_the_day(&mut self, on: bool) {
+    /// and usage ping follow: a test must not rewrite the developer's own choice. Returns an error
+    /// when persistence fails so the caller can tell the person the change applies only to this
+    /// session.
+    pub fn choose_tip_of_the_day(
+        &mut self,
+        on: bool,
+    ) -> Result<(), bravebot_agent::accounts::TipOfTheDayNotSaved> {
         self.tip_of_the_day = on;
         if self.persist {
-            let _ = bravebot_agent::accounts::save_tip_of_the_day(on);
+            bravebot_agent::accounts::save_tip_of_the_day(on)
+        } else {
+            Ok(())
         }
     }
 

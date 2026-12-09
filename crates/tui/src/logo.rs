@@ -375,10 +375,12 @@ pub fn invitation() -> Line<'static> {
 
 /// The Tip of the Day block drawn on the opening screen when enabled.
 ///
-/// Word-wraps the tip body to fit `width` with [`INDENT`] on the left, and includes the optional
-/// documentation URL on its own muted line when present.
+/// Word-wraps `body` to fit `width` with [`INDENT`] on the left, and includes the optional
+/// documentation URL on its own line when present.
 pub fn tip_of_the_day(
-    tip: &bravebot_config::tip_of_the_day::Tip,
+    title: &str,
+    body: &str,
+    doc_url: Option<&str>,
     width: u16,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -390,7 +392,7 @@ pub fn tip_of_the_day(
         ),
         Span::styled(" · ", Style::default().fg(theme::muted())),
         Span::styled(
-            tip.title,
+            title.to_string(),
             Style::default()
                 .fg(theme::text())
                 .add_modifier(ratatui::style::Modifier::BOLD),
@@ -400,17 +402,17 @@ pub fn tip_of_the_day(
     let wrap_width = usize::from(width)
         .saturating_sub(INDENT.len() + 2)
         .clamp(24, 76);
-    for wrapped in wrap_words(tip.body, wrap_width) {
+    for wrapped in wrap_words(body, wrap_width) {
         lines.push(Line::from(vec![
             Span::raw(INDENT),
             Span::styled(wrapped, Style::default().fg(theme::muted())),
         ]));
     }
 
-    if let Some(url) = tip.doc_url {
+    if let Some(url) = doc_url {
         lines.push(Line::from(vec![
             Span::raw(INDENT),
-            Span::styled(url, Style::default().fg(theme::accent())),
+            Span::styled(url.to_string(), Style::default().fg(theme::accent())),
         ]));
     }
 
@@ -1032,34 +1034,28 @@ mod tests {
 
     #[test]
     fn tip_of_the_day_renders_title_body_and_optional_doc_url() {
-        let with_url = bravebot_config::tip_of_the_day::Tip {
-            id: "with-url",
-            title: "Run shell commands",
-            body: "Prefix a line with ! to run a command directly.",
-            doc_url: Some("https://brave.github.io/bravebot/using/shell-mode"),
-        };
-        let rendered: Vec<String> = tip_of_the_day(&with_url, WIDE)
-            .into_iter()
-            .map(|l| l.to_string())
-            .collect();
+        let rendered: Vec<String> = tip_of_the_day(
+            "Run shell commands",
+            "Prefix a line with ! or !! to run a command directly.",
+            Some("https://brave.github.io/bravebot/using/shell-mode"),
+            WIDE,
+        )
+        .into_iter()
+        .map(|l| l.to_string())
+        .collect();
         let joined = rendered.join("\n");
         assert!(joined.contains("Run shell commands"), "{joined}");
-        assert!(joined.contains("Prefix a line with !"), "{joined}");
+        assert!(joined.contains("Prefix a line with ! or !!"), "{joined}");
         assert!(
             joined.contains("https://brave.github.io/bravebot/using/shell-mode"),
             "{joined}"
         );
 
-        let without_url = bravebot_config::tip_of_the_day::Tip {
-            id: "without-url",
-            title: "Plain tip",
-            body: "No external link here.",
-            doc_url: None,
-        };
-        let rendered_without: Vec<String> = tip_of_the_day(&without_url, WIDE)
-            .into_iter()
-            .map(|l| l.to_string())
-            .collect();
+        let rendered_without: Vec<String> =
+            tip_of_the_day("Plain tip", "No external link here.", None, WIDE)
+                .into_iter()
+                .map(|l| l.to_string())
+                .collect();
         assert_eq!(rendered_without.len(), 2, "{rendered_without:?}");
         assert!(!rendered_without.join("\n").contains("https://"));
     }
