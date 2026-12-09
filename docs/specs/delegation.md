@@ -1163,7 +1163,7 @@ definition gets its parent's list as built when it was spawned. The definition's
 **The refusal.** The driver refuses a call to a tool the kind does not allow at dispatch, before
 any tool arm, before the write-mode and approval steps and before anyone is asked. The names
 refused are: a tool the delegate's held capability set does not reach; a name in `NEVER_DELEGATED`
-(13 names); `advisor`, `message_session` and `propose_plan`; `spawn_agent` where the delegate may
+(14 names); `advisor`, `message_session` and `propose_plan`; `spawn_agent` where the delegate may
 not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outside the definition's
 `tools:` line. The refusal text names the tool, says the kind may not call it, and says it can
 call the other tools it was given. The trail records one denial. A refused call asks nobody and

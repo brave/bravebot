@@ -1735,8 +1735,10 @@ delegate.
 
 Each call checks the prompt and conversation context for private content before asking you or
 contacting the network. Before sending any request, bravebot validates the destination path against
-workspace reach and asks for your approval showing the configured model, endpoint host, destination
-path, and whether an existing file will be overwritten. A decline sends no request.
+workspace reach. In Ask, Accept Edits, Auto, and Accept Runs modes, it asks for your approval on
+each call, showing the configured model, endpoint host, destination path, and whether an existing
+file will be overwritten; a decline sends no request. Plan mode refuses the call without asking, and
+Bypass mode may send the request unasked.
 
 The decoded bytes are written through a staged file beside the destination bounded by
 `download.maxBytes` and atomically replace the destination only when complete. The written file is
