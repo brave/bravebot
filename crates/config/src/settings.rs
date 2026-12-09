@@ -174,6 +174,9 @@ pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 /// The top-level key naming the model used by `image_generate`.
 pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
 
+/// The key that turns Tip of the Day on or off (default on).
+pub(crate) const TIP_OF_THE_DAY_KEY: &str = "tipOfTheDay";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -649,6 +652,7 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     "terminalTitle",
+    TIP_OF_THE_DAY_KEY,
     "tui",
     "updateCheck",
     USAGE_PING_KEY,
@@ -847,6 +851,8 @@ pub struct Settings {
     defer_mcp_tools_above: Option<u64>,
     /// What the top-level `terminalTitle` key said, if it said a boolean.
     terminal_title: Option<bool>,
+    /// What the top-level `tipOfTheDay` key said, if it said a boolean.
+    tip_of_the_day: Option<bool>,
     /// What the top-level `suggestions` key said, if it said a boolean.
     suggestions: Option<bool>,
     /// What the top-level `updateCheck` key said, if it said a boolean.
@@ -2038,6 +2044,24 @@ impl Settings {
         flag(&document.root, USAGE_PING_KEY)
     }
 
+    /// What the person's own settings file says about Tip of the Day, and nothing else the files
+    /// say.
+    ///
+    /// A boolean and nothing else: a quoted `"false"` is absence and Tip of the Day stays on.
+    pub fn written_tip_of_the_day() -> Option<bool> {
+        Self::tip_of_the_day_in(home())
+    }
+
+    /// As [`Settings::written_tip_of_the_day`], for a named home, so a test needs no ambient one.
+    pub fn written_tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        Self::tip_of_the_day_in(home)
+    }
+
+    fn tip_of_the_day_in(home: Option<PathBuf>) -> Option<bool> {
+        let document = read(&user_settings_file(&home?))?;
+        flag(&document.root, TIP_OF_THE_DAY_KEY)
+    }
+
     /// As [`Settings::load`], for a named home, working directory and command line, so a test needs
     /// no ambient ones.
     ///
@@ -2277,6 +2301,7 @@ impl Settings {
         settings.limit = limit_stated(root.get("limit"));
         settings.defer_mcp_tools_above = root.get("deferMcpToolsAbove").and_then(count_stated);
         settings.terminal_title = flag(root, "terminalTitle");
+        settings.tip_of_the_day = flag(root, TIP_OF_THE_DAY_KEY);
         settings.suggestions = flag(root, "suggestions");
         settings.update_check = flag(root, "updateCheck");
         settings.retrieval = retrieval_stated(root);
@@ -2541,6 +2566,14 @@ impl Settings {
     /// somebody who wrote something else.
     pub fn terminal_title(&self) -> Option<bool> {
         self.terminal_title
+    }
+
+    /// Whether the settings in force turn Tip of the Day on or off, if they said.
+    ///
+    /// A boolean and nothing else; callers default `None` to on via
+    /// [`crate::tip_of_the_day::enabled`].
+    pub fn tip_of_the_day(&self) -> Option<bool> {
+        self.tip_of_the_day
     }
 
     /// Whether the settings in force turn follow-up suggestions on, if they said (INPUT-43).
@@ -3058,6 +3091,7 @@ impl Settings {
             && self.limit.is_none()
             && self.defer_mcp_tools_above.is_none()
             && self.terminal_title.is_none()
+            && self.tip_of_the_day.is_none()
             && self.suggestions.is_none()
             && self.update_check.is_none()
             && self.retrieval.is_none()
@@ -3443,6 +3477,7 @@ impl Settings {
                     .then_some("deferMcpToolsAbove"),
             )
             .chain(self.terminal_title.is_some().then_some("terminalTitle"))
+            .chain(self.tip_of_the_day.is_some().then_some(TIP_OF_THE_DAY_KEY))
             .chain(self.suggestions.is_some().then_some("suggestions"))
             .chain(self.update_check.is_some().then_some("updateCheck"))
             .chain(self.retrieval.is_some().then_some("retrieval.enabled"))
@@ -10454,6 +10489,12 @@ mod tests {
             Case {
                 key: "terminalTitle",
                 read: |settings| format!("{:?}", settings.terminal_title()),
+                person: "false",
+                checkout: "true",
+            },
+            Case {
+                key: TIP_OF_THE_DAY_KEY,
+                read: |settings| format!("{:?}", settings.tip_of_the_day()),
                 person: "false",
                 checkout: "true",
             },

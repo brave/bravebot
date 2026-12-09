@@ -743,6 +743,15 @@ fn push_tail(
     // One blank above it and no more. Every entry already leaves a trailing blank behind it, so
     // an invitation that carried its own would sit two rows below whatever startup reported.
     if opening {
+        if session.tip_of_the_day() {
+            if lines.last().is_none_or(|line| line.width() != 0) {
+                lines.push(Line::raw(""));
+            }
+            lines.extend(logo::tip_of_the_day(
+                bravebot_config::tip_of_the_day::today(),
+                width,
+            ));
+        }
         if lines.last().is_none_or(|line| line.width() != 0) {
             lines.push(Line::raw(""));
         }

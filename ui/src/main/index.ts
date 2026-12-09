@@ -788,6 +788,9 @@ const ALLOWED = new Set([
   'crash_reports.set',
   'crash_reports.notice_due',
   'crash_reports.mark_notice_shown',
+  // Tip of the Day preference and catalog, shared with the terminal.
+  'tip_of_the_day.get',
+  'tip_of_the_day.set',
   'connectors.list',
   'connectors.preview',
   'connectors.connect',

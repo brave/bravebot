@@ -18,6 +18,7 @@ import type {
   RunRecord,
   SessionSettled,
   SessionSummary,
+  TipOfTheDayReport,
 } from '../shared/protocol'
 import { nextPermissionMode } from '../shared/protocol'
 import { Sidebar } from './components/Sidebar'
@@ -34,6 +35,7 @@ import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Noti
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
 import { About, type AboutInfo } from './components/About'
+import { TipOfTheDay } from './components/TipOfTheDay'
 import { BugReport } from './components/BugReport'
 import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
@@ -192,6 +194,25 @@ export function App(): React.JSX.Element {
       setCrashReportsNoticeShown(true)
       void call('crash_reports.mark_notice_shown').catch(() => {})
     }).catch(() => {})
+  }, [])
+  /** Daily feature tip shown on the welcome screen when `tipOfTheDay` is enabled (default on). */
+  const [tipReport, setTipReport] = useState<TipOfTheDayReport | null>(null)
+  useEffect(() => {
+    void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
+      if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
+    }).catch(() => {})
+  }, [])
+  const turnOffTipOfTheDay = useCallback(() => {
+    setTipReport((old) => old ? { ...old, enabled: false } : old)
+    void call('tip_of_the_day.set', { enabled: false }).catch(() => {})
+  }, [])
+  const handleTipOfTheDayChanged = useCallback((enabled: boolean) => {
+    setTipReport((old) => old ? { ...old, enabled } : old)
+    if (enabled) {
+      void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
+        if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
+      }).catch(() => {})
+    }
   }, [])
   // The composer's text lives here rather than in `Transcript` because the Send menu item
   // has to be grey when there is nothing to send, and only this component talks to the menu.
@@ -1160,6 +1181,9 @@ export function App(): React.JSX.Element {
   const startupNotices = useMemo(() => usagePingNotice || crashReportsNotice
     ? <>{usagePingNotice}{crashReportsNotice}</>
     : null, [usagePingNotice, crashReportsNotice])
+  const tipOfTheDayCard = useMemo(() => tipReport?.enabled
+    ? <TipOfTheDay report={tipReport} onTurnOff={turnOffTipOfTheDay} />
+    : null, [tipReport, turnOffTipOfTheDay])
 
   useCommandRouter({
     create: (directory) => { void (directory ? create(directory) : newChat()) },
@@ -1371,6 +1395,7 @@ export function App(): React.JSX.Element {
       <div className="workspace">
       <Transcript
         notice={startupNotices}
+        tipOfTheDay={tipOfTheDayCard}
         onAudit={openAudit}
         onTurnDisclosure={discloseTurn}
         backendReady={backendReady}
@@ -1486,6 +1511,7 @@ export function App(): React.JSX.Element {
           chosen={chosen}
           running={live?.running ?? false}
           onAppearance={writeAppearance}
+          onTipOfTheDayChanged={handleTipOfTheDayChanged}
           onChanged={() => { void checkBackend() }}
         />
       )}

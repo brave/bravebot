@@ -725,6 +725,25 @@ export interface CrashReportsReport {
   reason: CrashReportsReason | null
 }
 
+/** One curated Tip of the Day entry returned by `tip_of_the_day.get`. */
+export interface TipOfTheDayEntry {
+  id: string
+  title: string
+  body: string
+  docUrl: string | null
+}
+
+/** `tip_of_the_day.get`: whether tips are enabled, today's tip, its index, and the full catalog. */
+export interface TipOfTheDayReport {
+  enabled: boolean
+  changeable: boolean
+  reason: null
+  index: number
+  count: number
+  tip: TipOfTheDayEntry
+  tips: TipOfTheDayEntry[]
+}
+
 /** A diagnostic log level, as `bravebot-rpc --log-level` and `diagnostic_log.set` take it. */
 export type LogLevel = 'error' | 'info' | 'debug'
 

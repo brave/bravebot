@@ -2115,6 +2115,10 @@ config-usage-ping-reason-incognito = incognito
 config-usage-ping-hint-on = un décompte par jour envoyé à Brave, qui n'identifie personne
 config-usage-ping-hint-off = rien n'est envoyé
 config-usage-ping-hint-locked = désactivé hors de ce panneau, donc non modifiable ici
+config-tip-of-the-day-on = conseil du jour activé
+config-tip-of-the-day-off = conseil du jour désactivé
+config-tip-of-the-day-hint-on = afficher un conseil quotidien sur l'écran d'accueil
+config-tip-of-the-day-hint-off = masquer le conseil quotidien sur l'écran d'accueil
 
 effort-picker-heading-every-session = effort · toutes les sessions
 effort-picker-heading-this-project = effort · ce projet
@@ -3469,6 +3473,8 @@ session-editing-ordinary = édition avec les flèches et les raccourcis readline
 session-usage-ping-on = signal d'usage activé : un décompte par jour envoyé à Brave, qui n'identifie personne
 session-usage-ping-off = signal d'usage désactivé : rien n'est envoyé
 session-usage-ping-locked = signal d'usage désactivé ({ $reason }), donc non modifiable ici
+session-tip-of-the-day-on = conseil du jour activé : affiché sur l'écran d'accueil
+session-tip-of-the-day-off = conseil du jour désactivé : masqué sur l'écran d'accueil
 session-effort-set = réflexion à { $effort }
 session-model-session-cleared = modèle de session effacé ; utilisation de { $model }
 session-model-session-not-set = aucun modèle de session n'est défini
@@ -4354,6 +4360,7 @@ opening-network-closed = réseau fermé
 opening-filesystem-rules = règles de fichiers en vigueur
 opening-path-sockets-reachable = les programmes atteignent les sockets avec un chemin : D-Bus, agent SSH, docker.sock
 opening-invitation = Posez une question sur cet espace de travail.
+opening-tip-of-the-day = Conseil du jour
 
 
 ## Ce qu'un tour a fait, dans les mots qui ouvrent une ligne de transcription
@@ -5246,6 +5253,15 @@ ui-settings-crash-reports-locked-admin = Désactivé par votre administrateur.
 ui-settings-crash-reports-locked-incognito = Désactivé dans une session privée, qui ne garde aucun rapport.
 ui-settings-crash-reports-unread = Impossible de lire le réglage des rapports de plantage.
 ui-settings-crash-reports-unsaved = Impossible d'enregistrer le réglage des rapports de plantage. Réessayez.
+ui-settings-tip-of-the-day = Conseil du jour
+ui-settings-tip-of-the-day-explained = Afficher un conseil quotidien sur l'écran d'accueil présentant des fonctionnalités utiles.
+ui-settings-tip-of-the-day-unread = Impossible de lire le réglage du conseil du jour.
+ui-settings-tip-of-the-day-unsaved = Impossible d'enregistrer le réglage du conseil du jour. Réessayez.
+ui-tip-of-the-day-label = Conseil du jour
+ui-tip-of-the-day-docs = Lire la documentation
+ui-tip-of-the-day-previous = Conseil précédent
+ui-tip-of-the-day-next = Conseil suivant
+ui-tip-of-the-day-turn-off = Désactiver les conseils
 ui-folders-heading = Dossiers
 ui-folders-about = Dossiers ouverts à côté du projet dans cette conversation. L'agent peut lire et modifier leurs fichiers jusqu'à ce que vous les fermiez.
 ui-folders-empty = Seul le projet est ouvert.

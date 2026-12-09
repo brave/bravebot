@@ -43,9 +43,15 @@ pub enum Row {
     UsagePing(bool),
     /// The usage ping is off for a reason this switch cannot change. Picking it changes nothing.
     UsagePingLocked(UsagePing),
+    /// Turn Tip of the Day on, or off.
+    TipOfTheDay(bool),
     /// What is in force, never drawn: the picker marks one row as current, and this panel has a
     /// current answer to each of its questions.
-    InForce { editing: Editing, usage_ping: bool },
+    InForce {
+        editing: Editing,
+        usage_ping: bool,
+        tip_of_the_day: bool,
+    },
 }
 
 impl Row {
@@ -58,6 +64,7 @@ impl Row {
         } else {
             rows.push(Row::UsagePingLocked(usage_ping));
         }
+        rows.extend([Row::TipOfTheDay(true), Row::TipOfTheDay(false)]);
         rows
     }
 
@@ -72,6 +79,8 @@ impl Row {
             Row::UsagePing(true) => t!(config_usage_ping_on).to_string(),
             Row::UsagePing(false) => t!(config_usage_ping_off).to_string(),
             Row::UsagePingLocked(why) => t!(config_usage_ping_locked, reason = reason(why)),
+            Row::TipOfTheDay(true) => t!(config_tip_of_the_day_on).to_string(),
+            Row::TipOfTheDay(false) => t!(config_tip_of_the_day_off).to_string(),
             Row::InForce { .. } => String::new(),
         }
     }
@@ -87,6 +96,8 @@ impl Row {
             Row::UsagePing(true) => t!(config_usage_ping_hint_on),
             Row::UsagePing(false) => t!(config_usage_ping_hint_off),
             Row::UsagePingLocked(_) => t!(config_usage_ping_hint_locked),
+            Row::TipOfTheDay(true) => t!(config_tip_of_the_day_hint_on),
+            Row::TipOfTheDay(false) => t!(config_tip_of_the_day_hint_off),
             Row::InForce { .. } => "",
         }
     }
@@ -121,6 +132,7 @@ impl PickerRow for Row {
         match (self, other) {
             (Row::Editing(editing), Row::InForce { editing: held, .. }) => editing == held,
             (Row::UsagePing(on), Row::InForce { usage_ping, .. }) => on == usage_ping,
+            (Row::TipOfTheDay(on), Row::InForce { tip_of_the_day, .. }) => on == tip_of_the_day,
             _ => self == other,
         }
     }
@@ -131,11 +143,12 @@ pub type Picker = ListPicker<Row>;
 
 impl Picker {
     /// Open on the style in use, since that is the row a person is looking for.
-    pub fn new(current: Editing, usage_ping: UsagePing) -> Self {
+    pub fn new(current: Editing, usage_ping: UsagePing, tip_of_the_day: bool) -> Self {
         let rows = Row::all(usage_ping);
         let previous = Row::InForce {
             editing: current,
             usage_ping: usage_ping.is_on(),
+            tip_of_the_day,
         };
         let selected = rows
             .iter()
@@ -164,12 +177,13 @@ pub fn choose<B: Backend>(
     terminal: &mut Terminal<B>,
     current: Editing,
     usage_ping: UsagePing,
+    tip_of_the_day: bool,
     wheel: u16,
     behind: impl FnMut(&mut Frame),
 ) -> Option<Row> {
     list_picker::choose(
         terminal,
-        Picker::new(current, usage_ping),
+        Picker::new(current, usage_ping, tip_of_the_day),
         &panel(),
         wheel,
         behind,
@@ -202,7 +216,7 @@ mod tests {
     /// on the first row would make the list say the ordinary box was chosen when it was not.
     #[test]
     fn the_picker_opens_on_the_style_in_force() {
-        let picker = Picker::new(Editing::Vi, UsagePing::On);
+        let picker = Picker::new(Editing::Vi, UsagePing::On, true);
         assert_eq!(picker.chosen(), Some(&Row::Editing(Editing::Vi)));
     }
 
@@ -244,7 +258,7 @@ mod tests {
     #[test]
     fn the_panel_of_preferences_has_no_scope_and_ignores_tab() {
         use ratatui::crossterm::event::{KeyCode, KeyModifiers};
-        let mut picker = Picker::new(Editing::Vi, UsagePing::On);
+        let mut picker = Picker::new(Editing::Vi, UsagePing::On, true);
         assert_eq!(panel().scope_line, None);
         assert_eq!(picker.scope(), None);
         for (code, modifiers) in [
@@ -266,7 +280,7 @@ mod tests {
     /// picked against what they wrote in a file is reading the same word.
     #[test]
     fn the_list_shows_the_words_the_setting_is_spelled_with() {
-        let output = rendered(&Picker::new(Editing::Ordinary, UsagePing::On));
+        let output = rendered(&Picker::new(Editing::Ordinary, UsagePing::On, true));
         for style in Editing::ALL {
             assert!(output.contains(style.as_str()), "{output}");
         }
@@ -276,7 +290,7 @@ mod tests {
     /// somebody goes to find out which one it is.
     #[test]
     fn the_style_in_force_is_drawn_as_current() {
-        let output = rendered(&Picker::new(Editing::Vi, UsagePing::On));
+        let output = rendered(&Picker::new(Editing::Vi, UsagePing::On, true));
         assert!(output.contains("vim  current"), "{output}");
     }
 
@@ -284,14 +298,16 @@ mod tests {
     /// both questions and a person reading it needs the answer to each.
     #[test]
     fn whether_the_ping_is_on_is_drawn_as_current() {
-        let on = rendered(&Picker::new(Editing::Vi, UsagePing::On));
+        let on = rendered(&Picker::new(Editing::Vi, UsagePing::On, true));
         let wanted = format!("{}  current", t!(config_usage_ping_on));
         assert!(on.contains(&wanted), "{on}");
 
-        let off = rendered(&Picker::new(Editing::Vi, UsagePing::OffByUser));
+        let off = rendered(&Picker::new(Editing::Vi, UsagePing::OffByUser, false));
         let wanted = format!("{}  current", t!(config_usage_ping_off));
         assert!(off.contains(&wanted), "{off}");
         assert!(off.contains("vim  current"), "{off}");
+        let tip_off = format!("{}  current", t!(config_tip_of_the_day_off));
+        assert!(off.contains(&tip_off), "{off}");
     }
 
     /// A ping turned off by something stronger than the switch is shown as off with what turned it
@@ -306,7 +322,7 @@ mod tests {
             "incognito",
         ];
         for (state, words) in LOCKED.into_iter().zip(reasons) {
-            let picker = Picker::new(Editing::Ordinary, state);
+            let picker = Picker::new(Editing::Ordinary, state, true);
             let rows: Vec<Row> = Row::all(state);
             assert!(
                 !rows.iter().any(|row| matches!(row, Row::UsagePing(_))),

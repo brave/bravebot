@@ -94,6 +94,7 @@ mod sends;
 pub mod settings;
 pub mod standing;
 pub mod store;
+pub mod tip_of_the_day;
 pub mod turn;
 pub mod update_status;
 pub mod usage_ping;

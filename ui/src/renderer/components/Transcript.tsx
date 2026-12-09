@@ -136,6 +136,8 @@ interface Props {
   onSetup: () => void
   /** A one-time note for this window, under the welcome's actions or docked on the composer. */
   notice?: React.ReactNode
+  /** Optional Tip of the Day card shown on the welcome screen. */
+  tipOfTheDay?: React.ReactNode
   /** Show or stop showing the model's thinking in this session (VIEW-34). */
   onThinking: (shown: boolean) => void
   storageKey: string
@@ -346,6 +348,7 @@ export function Transcript({
   onDiagnostics,
   onSetup,
   notice,
+  tipOfTheDay,
   onThinking,
   storageKey,
   onNew,
@@ -890,6 +893,7 @@ export function Transcript({
               <kbd className="welcome-shortcut">⌘N</kbd>
             </div>
             {notice}
+            {tipOfTheDay}
             {backendReady === false && <BackendTray onSetup={setup} onCheckBackend={checkBackend} onDiagnostics={diagnostics} />}
             {!!recents.length && (
               <section className="welcome-recents" aria-labelledby="welcome-recents-title">

@@ -2894,6 +2894,10 @@ config-usage-ping-reason-incognito = incognito
 config-usage-ping-hint-on = one count a day to Brave that identifies no one
 config-usage-ping-hint-off = nothing is sent
 config-usage-ping-hint-locked = turned off outside this panel, so it cannot be changed here
+config-tip-of-the-day-on = tip of the day on
+config-tip-of-the-day-off = tip of the day off
+config-tip-of-the-day-hint-on = show a daily feature tip on the opening screen
+config-tip-of-the-day-hint-off = hide the daily feature tip on the opening screen
 picker-premium = premium
 # The heading over the models Brave's own endpoint serves. Named rather than left blank, because a
 # list whose other sections name a service reads as though the unlabelled rows came from nowhere.
@@ -4785,6 +4789,8 @@ session-usage-ping-off = usage ping off: nothing is sent
 # Said when the switch was picked but something stronger keeps the ping off. The reason is one of the
 # config-usage-ping-reason messages.
 session-usage-ping-locked = usage ping off ({ $reason }), so it cannot be changed here
+session-tip-of-the-day-on = tip of the day on: shown on the opening screen
+session-tip-of-the-day-off = tip of the day off: hidden on the opening screen
 session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
@@ -5922,6 +5928,7 @@ opening-network-closed = network closed
 opening-filesystem-rules = filesystem rules in force
 opening-path-sockets-reachable = programs reach sockets with a path: D-Bus, SSH agent, docker.sock
 opening-invitation = Ask a question about this workspace.
+opening-tip-of-the-day = Tip of the day
 
 
 ## What a turn did, in the words a transcript line begins with
@@ -6947,6 +6954,15 @@ ui-settings-crash-reports-locked-admin = Turned off by your administrator.
 ui-settings-crash-reports-locked-incognito = Off in an incognito session, which keeps no reports.
 ui-settings-crash-reports-unread = Couldn't read the crash reports setting.
 ui-settings-crash-reports-unsaved = Couldn't save the crash reports setting. Try again.
+ui-settings-tip-of-the-day = Tip of the day
+ui-settings-tip-of-the-day-explained = Show a daily tip on the welcome screen highlighting features you might otherwise miss.
+ui-settings-tip-of-the-day-unread = Couldn't read the tip of the day setting.
+ui-settings-tip-of-the-day-unsaved = Couldn't save the tip of the day setting. Try again.
+ui-tip-of-the-day-label = Tip of the day
+ui-tip-of-the-day-docs = Read documentation
+ui-tip-of-the-day-previous = Previous tip
+ui-tip-of-the-day-next = Next tip
+ui-tip-of-the-day-turn-off = Turn off tips
 ui-accounts-heading = Accounts
 ui-accounts-signed-in = Signed in
 ui-accounts-key-stored = Key stored

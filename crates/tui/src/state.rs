@@ -1209,6 +1209,8 @@ pub struct Session {
     /// write the developer's own history, and one that ran twice would see the first run's
     /// prompts. The real session turns it on with [`Session::with_stored_history`].
     persist: bool,
+    /// Whether Tip of the Day is shown on the opening screen (default on).
+    tip_of_the_day: bool,
     /// Notes already said once, so a standing condition is not repeated every turn.
     ///
     /// Skills and standing instructions are looked for afresh each turn, which is what lets one
@@ -1641,6 +1643,7 @@ impl Session {
             pasted_text: Vec::new(),
             turn_names: NamesFrom::nothing(),
             persist: false,
+            tip_of_the_day: true,
             said: Vec::new(),
             started: None,
             model: None,
