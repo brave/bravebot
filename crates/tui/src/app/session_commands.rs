@@ -193,12 +193,18 @@ fn usage_ping_picked(session: &mut Session, on: bool) {
 
 /// Keep whether the person wants Tip of the Day shown on the opening screen, and say so.
 fn tip_of_the_day_picked(session: &mut Session, on: bool) {
-    session.choose_tip_of_the_day(on);
-    session.note(if on {
-        t!(session_tip_of_the_day_on)
-    } else {
-        t!(session_tip_of_the_day_off)
-    });
+    match session.choose_tip_of_the_day(on) {
+        Ok(()) => session.note(if on {
+            t!(session_tip_of_the_day_on)
+        } else {
+            t!(session_tip_of_the_day_off)
+        }),
+        Err(_) => session.note(if on {
+            t!(session_tip_of_the_day_unsaved_on)
+        } else {
+            t!(session_tip_of_the_day_unsaved_off)
+        }),
+    }
 }
 
 /// Keep the style of editing the person chose, and say so.

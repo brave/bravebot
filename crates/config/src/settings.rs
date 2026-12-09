@@ -265,6 +265,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // A checkout's file choosing when the person's own records are deleted is the case this key is
     // read from the home layer alone to prevent.
     (RETENTION_KEY, Entitled::Own),
+    // Tip of the Day is a personal preference shared between the terminal and the desktop window,
+    // so only the person's own home settings file decides it and a checkout's file cannot override
+    // it.
+    (TIP_OF_THE_DAY_KEY, Entitled::Own),
     // An entry makes a directory reachable and puts its description in front of the planner, so a
     // checkout's file cannot write one (REFER-2).
     (REFERENCES_BLOCK, Entitled::OwnOrNamed),
@@ -10493,12 +10497,6 @@ mod tests {
                 checkout: "true",
             },
             Case {
-                key: TIP_OF_THE_DAY_KEY,
-                read: |settings| format!("{:?}", settings.tip_of_the_day()),
-                person: "false",
-                checkout: "true",
-            },
-            Case {
                 key: "notificationMethod",
                 read: |settings| format!("{:?}", settings.notification_method()),
                 person: r#""off""#,
@@ -11811,6 +11809,7 @@ mod tests {
         ("retrieval", false, false),
         ("language", true, true),
         ("retentionDays", true, true),
+        (TIP_OF_THE_DAY_KEY, true, true),
         ("references", false, false),
         ("attribution", false, false),
         ("askIdleSeconds", false, false),
@@ -11821,6 +11820,19 @@ mod tests {
         ("webSearch.env", false, false),
         ("privateValues", false, false),
     ];
+
+    /// A checkout's `tipOfTheDay` setting cannot override the person's own home layer, so the
+    /// terminal and desktop window always agree on whether tips are on.
+    #[test]
+    fn tip_of_the_day_home_layer_cannot_be_overridden_by_a_checkout() {
+        let settings = Layers::new("tip-of-the-day-conflict")
+            .global(r#"{"tipOfTheDay": false}"#)
+            .project(r#"{"tipOfTheDay": true}"#)
+            .local(r#"{"tipOfTheDay": true}"#)
+            .read();
+        assert_eq!(settings.tip_of_the_day(), Some(false));
+        assert_eq!(settings.not_obeyed(TIP_OF_THE_DAY_KEY).count(), 2);
+    }
 
     /// The text of a layer naming only `key`, inside its block where the key is written
     /// `block.name`.

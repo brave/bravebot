@@ -36,6 +36,7 @@ import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
 import { About, type AboutInfo } from './components/About'
 import { TipOfTheDay } from './components/TipOfTheDay'
+import { t as i18n } from './i18n'
 import { BugReport } from './components/BugReport'
 import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
@@ -204,7 +205,14 @@ export function App(): React.JSX.Element {
   }, [])
   const turnOffTipOfTheDay = useCallback(() => {
     setTipReport((old) => old ? { ...old, enabled: false } : old)
-    void call('tip_of_the_day.set', { enabled: false }).catch(() => {})
+    void call<{ saved?: boolean }>('tip_of_the_day.set', { enabled: false }).then((answer) => {
+      if (answer?.saved === true) return
+      setTipReport((old) => old ? { ...old, enabled: true } : old)
+      setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
+    }, () => {
+      setTipReport((old) => old ? { ...old, enabled: true } : old)
+      setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
+    })
   }, [])
   const handleTipOfTheDayChanged = useCallback((enabled: boolean) => {
     setTipReport((old) => old ? { ...old, enabled } : old)

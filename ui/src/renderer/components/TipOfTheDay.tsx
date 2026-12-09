@@ -4,22 +4,28 @@ import { t } from '../i18n'
 import { Button, Icon } from '../nala'
 import { IconButton } from './IconButton'
 
+/** Resolve the active tip index given a bridge-supplied starting index, navigation offset, and catalog length. */
+export function tipIndexAt(baseIndex: number, offset: number, total: number): number {
+  return ((baseIndex + offset) % total + total) % total
+}
+
 /**
  * Curated daily feature tip shown on the welcome screen when enabled.
  *
  * The catalog and today's index come from `tip_of_the_day.get` in `bravebot-ui-bridge`, so the
  * desktop window and the terminal share the same tips and rotation schedule.
  */
-export function TipOfTheDay({ report, onTurnOff }: {
+export function TipOfTheDay({ report, onTurnOff, initialOffset = 0 }: {
   report: TipOfTheDayReport
   onTurnOff: () => void
+  initialOffset?: number
 }): React.JSX.Element | null {
-  const [offset, setOffset] = useState(0)
+  const [offset, setOffset] = useState(initialOffset)
   const tips = report.tips.length > 0 ? report.tips : [report.tip]
   if (tips.length === 0) return null
 
   const total = tips.length
-  const currentIndex = ((report.index + offset) % total + total) % total
+  const currentIndex = tipIndexAt(report.index, offset, total)
   const tip = tips[currentIndex]
   if (!tip) return null
 

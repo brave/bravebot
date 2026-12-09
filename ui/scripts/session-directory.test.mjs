@@ -106,7 +106,7 @@ const TAKES_NO_DIRECTORY = [
   'permissions.list', 'permissions.check', 'permissions.revoke', 'memory.list',
   'doctor', 'changelog.read', 'window.title', 'schedule.command', 'loop.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
   'usage_ping.notice_due', 'usage_ping.mark_notice_shown', 'crash_reports.get', 'crash_reports.set',
-  'crash_reports.notice_due', 'crash_reports.mark_notice_shown', 'connectors.list', 'connectors.disconnect',
+  'crash_reports.notice_due', 'crash_reports.mark_notice_shown', 'tip_of_the_day.get', 'tip_of_the_day.set', 'connectors.list', 'connectors.disconnect',
   'connectors.remove',
   // Name an installed plugin, or the job and question an answer is for.
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',

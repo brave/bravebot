@@ -893,8 +893,8 @@ export function Transcript({
               <kbd className="welcome-shortcut">⌘N</kbd>
             </div>
             {notice}
-            {tipOfTheDay}
             {backendReady === false && <BackendTray onSetup={setup} onCheckBackend={checkBackend} onDiagnostics={diagnostics} />}
+            {tipOfTheDay}
             {!!recents.length && (
               <section className="welcome-recents" aria-labelledby="welcome-recents-title">
                 <h2 id="welcome-recents-title" className="bot-view-title">Recent projects</h2>
