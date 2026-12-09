@@ -10780,7 +10780,6 @@ fn in_a_terminal_stepping(
         typing.flush().expect("flush keys");
     }
     if stop_after_last_step {
-        std::thread::sleep(Duration::from_millis(800));
         let _ = child.kill();
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -10877,7 +10876,8 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         "expected no-bedrock-model refusal: {no_tier_transcript}"
     );
 
-    // 4. Approving a complete Claude Code Bedrock import reloads config and opens the session.
+    // 4. Approving a complete Claude Code Bedrock import reloads config and opens the TUI session
+    //    (which enters the alternate screen `\x1b[?1049h`; the welcome menu never does).
     let ready = Scratch::new("cli-running-welcome-ready")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
     let (_, ready_transcript) = in_a_terminal_stepping(
@@ -10887,14 +10887,18 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         &[
             ("Import existing setup", "\r"),
             ("Import this from Claude Code?", "y\n"),
+            ("\x1b[?1049h", ""),
         ],
         true,
     );
     assert!(ready.settings().exists(), "{ready_transcript}");
     assert!(
-        !ready_transcript.contains("BB1003")
-            && !ready_transcript.contains("no model service is configured yet"),
-        "approved import should open the session without configuration refusal: {ready_transcript}"
+        ready_transcript.contains("\x1b[?1049h"),
+        "approved import did not open the TUI session: {ready_transcript}"
+    );
+    assert!(
+        !ready_transcript.contains("Choose another option") && !ready_transcript.contains("BB1003"),
+        "approved import fell back to retry or refused instead of opening the session: {ready_transcript}"
     );
 }
 
