@@ -1426,8 +1426,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_data_folder_that_cannot_be_text_refuses_an_edit_a_model_change_and_an_ensure_before_any_row_is_dropped()
-     {
+    fn a_data_folder_that_is_not_text_refuses_every_operation_before_a_row_is_dropped() {
         use std::os::unix::ffi::OsStrExt;
         let scratch = Scratch::new("data-folder-edit");
         let mut legacy = scratch.entry("legacy");
@@ -1437,6 +1436,7 @@ mod tests {
         let folder = PathBuf::from(std::ffi::OsStr::from_bytes(b"/gui-\xff"));
 
         let refusals = [
+            make_in(&scratch.home(), &folder, new_bot("Fresh"), NOW, WAIT).map(|_| ()),
             edit_in(
                 &scratch.home(),
                 &folder,
