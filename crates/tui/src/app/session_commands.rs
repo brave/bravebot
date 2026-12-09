@@ -347,7 +347,7 @@ pub(super) fn set_advisor(session: &mut Session, config: &Config, word: &str) {
 
 /// Handle `/image-model <model | off>`: turn off image generation for this session or set a
 /// specific OpenAI-style API-key model by name.
-pub(super) fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
+pub fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
     let word = word.trim();
     if word == IMAGE_MODEL_OFF {
         session.choose_image_model(Some(String::new()));
@@ -379,19 +379,19 @@ pub(super) fn set_image_model(session: &mut Session, config: &mut Config, word: 
         }
         return;
     }
-    session.choose_image_model(Some(model.clone()));
-    if session.persists()
-        && let Err(problem) = persist_image_model_in_settings(Some(&model))
-    {
-        session.note(t!(
+    match apply_image_model(
+        session,
+        config,
+        &model,
+        crate::model_prompt::Scope::EverySession,
+    ) {
+        Ok(()) => session.note(t!(session_image_model_set, model = model.as_str())),
+        Err(problem) => session.note(t!(
             session_image_model_save_failed,
             model = model.as_str(),
             problem = problem
-        ));
-        return;
+        )),
     }
-    config.image_model = Some(model.clone());
-    session.note(t!(session_image_model_set, model = model.as_str()));
 }
 
 /// What the session has spent, counted in `unit`.

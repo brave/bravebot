@@ -772,3 +772,75 @@ fn a_language_chosen_is_not_saved_and_the_command_says_so() {
     );
     assert_eq!(scratch.contents(), seeded);
 }
+
+/// INCOG-2: `/image-model` in an incognito session applies to the session and does not rewrite
+/// `~/.bravebot/settings.json`.
+///
+/// The session persists (`with_stored_history()`), so the only thing between the command and
+/// `settings.json` is the incognito mode. Reading back the seeded `settings.json` through
+/// `home::directory` proves the directory below is the one the code looks at.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_image_model_chosen_applies_to_the_session_and_is_not_recorded() {
+    let scratch = Scratch::incognito("image-model");
+    let seeded_settings = r#"{
+  "imageModel": "openai/dall-e-3",
+  "provider": {
+    "openai": {
+      "options": { "baseURL": "https://api.openai.com/v1", "apiKey": "k" },
+      "models": {
+        "gpt-image-1": {},
+        "dall-e-3": {}
+      }
+    }
+  }
+}
+"#;
+    scratch.seed("settings.json", seeded_settings);
+    let seeded = scratch.contents();
+
+    let dir = bravebot_agent::home::directory().expect("home directory");
+    let raw = std::fs::read_to_string(bravebot_config::user_settings_file(&dir))
+        .expect("read seeded settings");
+    let settings = bravebot_config::Settings::parse(&raw);
+    assert_eq!(
+        settings.image_model(),
+        Some("openai/dall-e-3"),
+        "the seeded settings.json was not read back, so this test proves nothing"
+    );
+
+    let mut config = bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("a-signing-key".to_string()),
+        "BRAVE_SERVICES_KEY_ID" => Some("a-key-id".to_string()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+        _ => None,
+    })
+    .expect("config");
+    config.providers = settings.providers().to_vec();
+    config.image_model = settings.image_model().map(str::to_string);
+
+    let mut session = bravebot_tui::state::Session::new("test").with_stored_history();
+    assert!(session.persists());
+    bravebot_tui::app::set_image_model(&mut session, &mut config, "openai/gpt-image-1");
+
+    assert_eq!(
+        session.image_model(),
+        Some("openai/gpt-image-1"),
+        "the chosen image model did not take effect for the incognito session"
+    );
+    assert_eq!(
+        session.image_model_in_force(&config),
+        Some("openai/gpt-image-1")
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.own_directory().join("settings.json"))
+            .expect("the seeded settings file"),
+        seeded_settings,
+        "an incognito session rewrote settings.json"
+    );
+    assert_eq!(
+        scratch.contents(),
+        seeded,
+        "an incognito session wrote an unexpected file under ~/.bravebot"
+    );
+}

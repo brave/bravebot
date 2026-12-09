@@ -327,7 +327,11 @@ impl Session {
         config.effective_image_model(self.image_model.as_deref())
     }
 
-    /// Whether this session writes persistent user choices to disk (false in incognito and tests).
+    /// Whether this session writes persistent user choices to disk through its stored history: false
+    /// for a session built without [`Session::with_stored_history`], which includes the tests.
+    ///
+    /// True in an incognito session too, since the mode is process-wide and is answered where each
+    /// choice is written (`bravebot_core::incognito::engaged`), not by this flag.
     pub fn persists(&self) -> bool {
         self.persist
     }

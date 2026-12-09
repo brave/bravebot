@@ -233,6 +233,120 @@ fn image_model_session_scope_does_not_write_settings() {
     assert_eq!(task.image_model.as_deref(), Some("openai/gpt-image-1"));
 }
 
+/// The typed command saves through the same operation the picker does: with stored history it
+/// writes `imageModel` to the settings file and keeps every other key, and a failed save leaves the
+/// session's own choice in force and `config.image_model` as it was.
+#[test]
+fn image_model_command_saves_with_stored_history_and_keeps_config_on_a_failed_save() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings_path = dir.path().join("settings.json");
+    std::fs::write(
+        &settings_path,
+        r#"{"advisorModel": "anthropic/claude-opus-4-5"}"#,
+    )
+    .expect("seed settings");
+
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = Session::new("test").with_stored_history();
+    assert!(session.persists());
+    scripted_image_settings::with_path(settings_path.clone(), || {
+        set_image_model(&mut session, &mut config, "openai/custom-artist");
+    });
+    assert_eq!(config.image_model(), Some("openai/custom-artist"));
+    let raw = std::fs::read_to_string(&settings_path).expect("read settings");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+    assert_eq!(parsed["imageModel"], "openai/custom-artist");
+    assert_eq!(parsed["advisorModel"], "anthropic/claude-opus-4-5");
+
+    let broken_path = dir.path().join("broken.json");
+    std::fs::write(&broken_path, "{not valid json").expect("seed broken settings");
+    let mut failing_config = test_config();
+    failing_config.image_model = None;
+    let mut failing_session = Session::new("test").with_stored_history();
+    scripted_image_settings::with_path(broken_path, || {
+        set_image_model(
+            &mut failing_session,
+            &mut failing_config,
+            "openai/gpt-image-1",
+        );
+    });
+    assert_eq!(
+        failing_config.image_model(),
+        None,
+        "a failed save must not update config.image_model"
+    );
+    assert_eq!(
+        failing_session.image_model(),
+        Some("openai/gpt-image-1"),
+        "the session's own choice stays in force"
+    );
+    let note = failing_session
+        .transcript
+        .iter()
+        .rev()
+        .find(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.as_str())
+        .expect("failure note");
+    assert!(
+        note.contains("saving ~/.bravebot/settings.json failed"),
+        "{note}"
+    );
+}
+
+/// `/image-model` opened through the production opener lists only image-capable models an API-key
+/// provider serves, does not ask the ChatGPT or xAI accounts, and lets the eligible row be picked.
+#[test]
+fn image_model_picker_opened_for_real_lists_only_eligible_rows() {
+    scripted_account::offer(vec![candidate(
+        "chatgpt/gpt-image-1",
+        Some("chatgpt"),
+        &[],
+        &["image"],
+    )]);
+    scripted_xai::offer(vec![candidate(
+        "xai/grok-imagine-image",
+        Some("xai"),
+        &[],
+        &["image"],
+    )]);
+
+    let config = test_config();
+    let mut session = Session::new("test");
+    open_image_model_picker(
+        &mut session,
+        &config,
+        crate::model_prompt::Scope::EverySession,
+    );
+    assert!(session.settle_picking());
+    assert_eq!(
+        scripted_account::asked(),
+        0,
+        "the image picker must not query the ChatGPT account"
+    );
+    assert_eq!(
+        scripted_xai::asked(),
+        0,
+        "the image picker must not query the xAI account"
+    );
+    let expected = match session.picking() {
+        Some(crate::picking::Picking::ImageModel(picker)) => {
+            let keys: Vec<&str> = picker.matching().iter().map(|m| m.key.as_str()).collect();
+            assert_eq!(keys, vec!["openai/gpt-image-1"], "{keys:?}");
+            Some(picker.matching()[0].clone())
+        }
+        _ => None,
+    }
+    .expect("the image picker did not open");
+
+    session.press_in_picking(KeyCode::Enter, KeyModifiers::NONE);
+    let picked = session.take_pick().expect("picked eligible image model");
+    assert_eq!(
+        picked,
+        crate::picking::Picked::ImageModel(expected, crate::model_prompt::Scope::EverySession)
+    );
+}
+
 #[test]
 fn image_model_command_sets_model_and_turns_off() {
     let mut config = test_config();

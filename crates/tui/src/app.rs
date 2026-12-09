@@ -95,8 +95,8 @@ pub(crate) use records::coverage_causes;
 use records::*;
 
 mod session_commands;
-pub use session_commands::set_language;
 use session_commands::*;
+pub use session_commands::{set_image_model, set_language};
 
 mod side_requests;
 use side_requests::*;

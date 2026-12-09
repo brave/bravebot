@@ -62,6 +62,28 @@ pub(super) fn list_models_for_picker(
     roster(config, chosen, RosterScope::for_a_picker())
 }
 
+/// [`list_models_for_picker`] for the image picker, which lists only what an API-key provider
+/// serves. The ChatGPT and xAI accounts and Brave's own listing are not asked, so a stored sign-in's
+/// token is not sent to their hosts and the picker does not wait on them for rows
+/// [`bravebot_config::Config::image_provider_for`] refuses.
+pub(super) fn list_models_for_image_picker(
+    config: &Config,
+    chosen: Option<&str>,
+) -> Result<PickerRoster, String> {
+    roster(
+        config,
+        chosen,
+        RosterScope {
+            accounts: RosterAccounts {
+                chatgpt: false,
+                xai: false,
+            },
+            gateways: Gateways::All,
+            brave: false,
+        },
+    )
+}
+
 /// The rosters of the services `scope` names, asked at once
 /// ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
 ///
@@ -977,7 +999,7 @@ fn listed_image_models_in_the_background(
     let config = config.clone();
     let chosen = chosen.map(str::to_string);
     let ask = move || {
-        let listed = list_models_for_picker(&config, chosen.as_deref()).map(
+        let listed = list_models_for_image_picker(&config, chosen.as_deref()).map(
             |PickerRoster { models, problems }| (filter_image_models(&config, models), problems),
         );
         send.send(listed).ok();
@@ -1029,10 +1051,40 @@ pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(),
     if let Some(path) = scripted_image_settings::path() {
         return persist_image_model_to_file(&path, model);
     }
-    let home = bravebot_agent::home::directory()
+    // An incognito session records no choice (INCOG-2): the model applies to this session only.
+    if bravebot_core::incognito::engaged() {
+        return Ok(());
+    }
+    let home = bravebot_agent::home::writable()
         .ok_or_else(|| t!(session_image_model_home_not_found).to_string())?;
     let path = bravebot_config::user_settings_file(&home);
     persist_image_model_to_file(&path, model)
+}
+
+/// Put `model` in force as the image model and, for [`Scope::EverySession`], make it the inherited
+/// setting too, saving it first where the session persists.
+///
+/// The one place that decides when the choice is saved, what stays in force when saving fails and
+/// when `config.image_model` follows. The typed command and the picker both call it, and each says
+/// the outcome in its own words. A failed save leaves the session's own choice in force and
+/// `config.image_model` as it was.
+pub(super) fn apply_image_model(
+    session: &mut Session,
+    config: &mut Config,
+    model: &str,
+    scope: crate::model_prompt::Scope,
+) -> Result<(), String> {
+    session.choose_image_model(Some(model.to_string()));
+    match scope {
+        crate::model_prompt::Scope::EverySession => {
+            if session.persists() {
+                persist_image_model_in_settings(Some(model))?;
+            }
+            config.image_model = Some(model.to_string());
+        }
+        crate::model_prompt::Scope::ThisSession => {}
+    }
+    Ok(())
 }
 
 /// Thread-local override for the settings file path used by [`persist_image_model_in_settings`]
@@ -1072,28 +1124,23 @@ pub(super) fn image_model_picked(
     chosen: &bravebot_aichat::models::Model,
     scope: crate::model_prompt::Scope,
 ) {
-    session.choose_image_model(Some(chosen.key.clone()));
-    match scope {
-        crate::model_prompt::Scope::EverySession => {
-            if session.persists()
-                && let Err(problem) = persist_image_model_in_settings(Some(&chosen.key))
-            {
-                session.note(t!(
-                    session_image_model_save_failed,
-                    model = chosen.key.as_str(),
-                    problem = problem
-                ));
-                return;
+    match apply_image_model(session, config, &chosen.key, scope) {
+        Err(problem) => session.note(t!(
+            session_image_model_save_failed,
+            model = chosen.key.as_str(),
+            problem = problem
+        )),
+        Ok(()) => match scope {
+            crate::model_prompt::Scope::EverySession => {
+                session.note(t!(session_image_model_set, model = chosen.key.as_str()));
             }
-            config.image_model = Some(chosen.key.clone());
-            session.note(t!(session_image_model_set, model = chosen.key.as_str()));
-        }
-        crate::model_prompt::Scope::ThisSession => {
-            session.note(t!(
-                session_image_model_set_for_session,
-                model = chosen.key.as_str()
-            ));
-        }
+            crate::model_prompt::Scope::ThisSession => {
+                session.note(t!(
+                    session_image_model_set_for_session,
+                    model = chosen.key.as_str()
+                ));
+            }
+        },
     }
 }
 
