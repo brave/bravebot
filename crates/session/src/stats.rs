@@ -1340,6 +1340,9 @@ mod tests {
         );
     }
 
+    /// SESSION-41: merging two sets of rows adds their cache-miss counts, so a total over many
+    /// sessions has the misses of all of them and the share is taken over the whole. Replacing one
+    /// side's counts with the other's would report a share of one session as the share of all.
     #[test]
     fn merging_spent_rows_adds_cache_miss_counts() {
         let partial = bravebot_aichat::protocol::Usage {
@@ -1377,11 +1380,17 @@ mod tests {
         );
     }
 
+    /// SESSION-41: a session with no misses has no share to report, so the note is absent. A
+    /// sentence for it would state a share of nothing.
     #[test]
     fn an_unexplained_note_is_absent_when_there_are_no_misses() {
         assert_eq!(Spent::default().unexplained_note(), None);
     }
 
+    /// SESSION-41: the note names how many of the misses have no cause the program can name and
+    /// what share of the uncached prompt tokens they hold, so a reader sees both the count and the
+    /// weight of the unexplained misses. A stated zero has a local cause and a partial read does
+    /// not, so one of two misses is a half.
     #[test]
     fn an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens() {
         let partial = bravebot_aichat::protocol::Usage {
@@ -1415,6 +1424,9 @@ mod tests {
         assert!(note.contains("600 of 1600"), "{note}");
     }
 
+    /// SESSION-41: the miss share is cut to a tenth of a percent and not rounded, as the hit rate
+    /// is, so the two figures agree about a share like one in three. Rounding would print 33.4%
+    /// beside a hit rate that prints 33.3%.
     #[test]
     fn an_unexplained_note_truncates_the_miss_share() {
         let partial = bravebot_aichat::protocol::Usage {

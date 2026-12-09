@@ -8621,7 +8621,8 @@ fn a_session_that_has_spent_nothing_says_so() {
 /// SESSION-27: a session with cache misses gets one more line with the unexplained share, and a
 /// session without any gets none. A stated zero and a partial miss are two misses and one has no
 /// local cause. Drawing the line for a session with no misses would put a share of nothing on
-/// screen, and leaving it out for one with would hide what the issue asks for.
+/// screen, and leaving it out for one with misses would hide how many of them have no cause the
+/// program can name.
 #[test]
 fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
     use bravebot_aichat::protocol::{Cached, Usage};
