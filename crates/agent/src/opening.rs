@@ -257,10 +257,14 @@ pub struct NamedToOpen {
 /// a name is canonicalized when it is opened, so `shared` pointing elsewhere shows where it points.
 /// What it resolves to is the name a yes opens, so one that is not text is refused here, before it
 /// is asked about, rather than asked about as the lookalike a lossy spelling names (PATH-002).
+/// A name that is a network path is refused first, from its text, so that resolving it does not
+/// reach the host it names before the person has been asked (TRUST-18, PERM-13). The refusal is
+/// reported like any other name that cannot be opened.
 pub fn named_to_open(workspace: &Workspace, named: &[String], home: Option<&Path>) -> NamedToOpen {
     let mut resolved = NamedToOpen::default();
     for directory in named {
-        match named_directory(workspace.root(), directory, home)
+        match crate::workspace::refuse_network_path_from_settings(directory)
+            .and_then(|()| named_directory(workspace.root(), directory, home))
             .and_then(|candidate| workspace.resolve_directory(&candidate))
         {
             Ok(path) => {
@@ -588,6 +592,66 @@ mod tests {
         assert_eq!(resolved.paths, [canonical.display().to_string()]);
         assert_eq!(resolved.refused.len(), 1);
         assert_eq!(resolved.refused[0].0, "../missing");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// PERM-13, TRUST-18: a network path a settings file names is reported and not asked about, and
+    /// nothing is resolved for it, so on Windows no call reaches the host it names before the
+    /// person is asked. The resolver here counts its calls, so a name that was resolved and then
+    /// refused, which is what a refusal after resolution does, is told from one refused first. This
+    /// machine's own share is refused too, since a checkout supplied the name.
+    #[test]
+    fn a_network_path_a_settings_file_names_is_reported_without_being_resolved() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static RESOLVED: AtomicUsize = AtomicUsize::new(0);
+        fn counting(name: &str) -> Result<std::path::PathBuf, WorkspaceError> {
+            RESOLVED.fetch_add(1, Ordering::SeqCst);
+            Ok(std::path::PathBuf::from(name))
+        }
+
+        let root = crate::testutil::scratch_dir("opening-named-network");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("scratch");
+        let workspace = Workspace::new(&root)
+            .expect("workspace")
+            .with_door_host(false, counting);
+
+        let network = [
+            r"\\host\share\x".to_string(),
+            "//host/share/x".to_string(),
+            r"\\?\UNC\host\share\x".to_string(),
+            r"\\localhost\C$\work".to_string(),
+            r"\\.\pipe\x".to_string(),
+        ];
+        let resolved = named_to_open(&workspace, &network, None);
+        assert_eq!(resolved.paths, Vec::<String>::new());
+        let said: Vec<&str> = resolved
+            .refused
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(said, network.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(
+            resolved.refused.iter().all(|(_, problem)| matches!(
+                problem,
+                WorkspaceError::Invalid { reason, .. }
+                    if reason.starts_with("is a network or device path")
+            )),
+            "{:?}",
+            resolved.refused
+        );
+        assert_eq!(
+            RESOLVED.load(Ordering::SeqCst),
+            0,
+            "a network path was handed to the resolver"
+        );
+
+        // An ordinary name reaches the resolver, so the count above is the refusal's and not a
+        // resolver that is never called.
+        let ordinary = named_to_open(&workspace, &["/opt/other".to_string()], None);
+        assert_eq!(ordinary.paths, ["/opt/other"]);
+        assert_eq!(RESOLVED.load(Ordering::SeqCst), 1);
 
         std::fs::remove_dir_all(&root).ok();
     }

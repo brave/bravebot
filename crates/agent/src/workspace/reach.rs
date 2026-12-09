@@ -5,6 +5,7 @@
 
 use super::{Workspace, WorkspaceError, destination, expand_home, locked, refuse_unkeyable};
 use crate::scratch::ScratchDirectory;
+use bravebot_core::spelling::{is_network_path, own_share_drive_path};
 use bravebot_i18n::t;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -26,11 +27,46 @@ fn refuse_unless_recorded(
     })
 }
 
+/// Why a network path is not opened. Given for every name [`is_network_path`] answers `true` for,
+/// including `//x` on a host that reads it as an ordinary path.
+const NETWORK_PATH: &str = "is a network or device path, which is not opened";
+
+fn refused_as_a_network_path(directory: &str) -> WorkspaceError {
+    WorkspaceError::Invalid {
+        path: directory.to_string(),
+        reason: NETWORK_PATH,
+    }
+}
+
+/// Refuse `directory`, a name a settings file gave, where it is a network path
+/// ([`is_network_path`]), this machine's own share (`\\localhost\C$\x`) included.
+///
+/// Decided from the text alone, before the name is joined, expanded or resolved, so no call on it
+/// reaches the host it names. A checkout supplies the settings layers that are merged into
+/// `additionalDirectories`, so the name is not one a person typed, and a person who wants a drive
+/// that is a share writes the drive letter (TRUST-18, PERM-13).
+pub fn refuse_network_path_from_settings(directory: &str) -> Result<(), WorkspaceError> {
+    match is_network_path(directory) {
+        true => Err(refused_as_a_network_path(directory)),
+        false => Ok(()),
+    }
+}
+
 /// The checks a directory name a person typed has to pass before anything is asked about where it
-/// sits: absolute, resolvable, and a directory, reported in that order. It reads only the name and
-/// file system metadata and assigns no label. The caller's own earlier and later checks stay with
-/// the caller, since their order decides which error a name that fails several reports.
+/// sits: not a network path, absolute, resolvable, and a directory, reported in that order. It
+/// reads only the name and file system metadata and assigns no label. The caller's own earlier and
+/// later checks stay with the caller, since their order decides which error a name that fails
+/// several reports.
+///
+/// A network path is refused from its text, before `is_absolute` and `canonicalize`, because on
+/// Windows resolving `\\host\share` connects to `host`. This machine's own share is not one that
+/// reaches another host, and a person's typed `\\localhost\C$\work` is keyed as the drive path it
+/// names (TRUST-18), so it goes on to be resolved. The name is judged as it was spelled, so a host
+/// that reads `//x` as an ordinary path refuses it as well.
 pub(super) fn existing_directory(directory: &str) -> Result<PathBuf, WorkspaceError> {
+    if is_network_path(directory) && own_share_drive_path(directory).is_none() {
+        return Err(refused_as_a_network_path(directory));
+    }
     let candidate = Path::new(directory);
     if !candidate.is_absolute() {
         return Err(WorkspaceError::Invalid {
@@ -264,6 +300,11 @@ impl Workspace {
     ///
     /// So is a directory at or inside a credential location or a persistence location (SANDBOX-18,
     /// SANDBOX-30). A directory that holds one is not refused for it.
+    ///
+    /// A name that is a network path is refused before it is resolved, so no call reaches the host it
+    /// names (TRUST-18). This machine's own share is let through to be resolved as the drive path it
+    /// names, which is for a name a person typed: a name from a settings file is refused first by
+    /// [`refuse_network_path_from_settings`].
     ///
     /// Every name is refused, before any of that, where a settings layer asked for the file tools to
     /// stay inside the workspace: see [`Workspace::with_reads_kept_inside`] and PERM-16. A caller

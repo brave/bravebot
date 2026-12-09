@@ -269,6 +269,17 @@ the value reaches the planner, a label or an effect, and no label is built or ch
 put any part of the value in a sentence, or chose from it anything but whether to read, would be a
 violation of shape 1.
 
+Whether a directory name is refused as a network path (`is_network_path`, in
+`existing_directory` and `refuse_network_path_from_settings` in `bravebot-agent`, which
+`opening::named_to_open` calls) is the same shape. The name is a typed one or an entry of
+`additionalDirectories`, which a checkout may have written, and the branch is on its text alone,
+taken before the name is joined, expanded or resolved. Its only effect is that the file system is
+not asked about the name, which on Windows would connect to the host it names, and a refusal that
+the session reports with the name and a fixed reason. No byte of a file is read, no label is built or
+changed, and the reason is a sentence the driver wrote that holds no part of the name. A change that
+chose the reason from the name, read the name's host, or let the text decide anything but whether to
+resolve, would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change

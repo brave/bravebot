@@ -1239,7 +1239,10 @@ A name in `additionalDirectories` is resolved before it is put to anybody, and t
 what it resolved to. A name that cannot be opened whatever the answer is reported instead of asked
 about, and a directory two layers both named is one question. A relative name is taken against the
 working directory as `/add-dir` takes one ([TRUST-9](trust-map.md#TRUST-9)), so it is reported where
-that directory's name is not text.
+that directory's name is not text. A name that is a network path (`\\host\share`, `//host/share`,
+`\\?\UNC\host\share`, a `\\.\` device path) is reported before it is resolved, this machine's own
+share (`\\localhost\C$\work`) included: a checkout may have written the settings file, and on
+Windows resolving the name connects to its host ([TRUST-18](trust-map.md#TRUST-18)).
 
 **Why.** Opening a directory follows a name wherever it leads, so a question about the spelling
 collects an answer about a different tree: a link inside a checkout resolves somewhere else
@@ -1251,6 +1254,9 @@ train the habit of answering without reading, which is the whole of what asking 
 `verified-by: bravebot_tui::app::tests::permissions::a_directory_two_layers_both_named_is_asked_about_once`
 `verified-by: bravebot_tui::app::tests::permissions::a_name_that_cannot_be_opened_is_said_so_rather_than_asked_about`
 `verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
+`verified-by: bravebot_agent::opening::a_network_path_a_settings_file_names_is_reported_without_being_resolved`
+`verified-by: bravebot_tui::app::tests::permissions::a_network_path_a_settings_file_names_is_said_and_not_asked_about`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_network_path_is_reported_and_neither_asked_about_nor_opened_by_bypass`
 
 ## Which file a rule may be written in
 

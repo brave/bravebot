@@ -1986,6 +1986,23 @@ device path have no such spelling, and every door that opens a directory by name
 `/add-dir`, refuses a resolved name it cannot spell from `/` rather than handing over one that
 would be read as a path inside the project.
 
+A name that is a network path is refused from its text before it is resolved. It is one when it
+starts with two separators, `\` or `/` in any mix, which covers a share (`\\host\share`), the
+verbatim form of one (`\\?\UNC\host\share`) and a device path (`\\.\pipe\x`), and it is told by
+`bravebot_core::spelling::is_network_path`, the same on every host. On Windows `canonicalize` of such
+a name opens it and connects to the host it names, which `refuse_unkeyable` cannot prevent because it
+judges the name after it is resolved. The refusal is the first check of the function every door resolves
+through (`existing_directory`), so `--add-dir`, `/add-dir`, `/cd`, a name a settings file gave, an ACP
+`additionalDirectories` entry, a folder added in a window, a resume's recorded directory and
+`request_path` in a mode that answers are all covered by it. The verbatim form of a drive
+(`\\?\C:\work`) is a directory on this machine and is not refused. A name a settings file gave
+(`additionalDirectories`, from any layer, so one a checkout wrote) is refused whole, this machine's own
+share included, and is reported as a name that cannot be opened ([PERM-13](permissions.md#PERM-13)): a
+person who wants a drive that is also a share writes the drive letter. A name a person typed keeps the
+own-share spelling, which `existing_directory` lets through to be resolved and keyed as the drive path
+it names, since that name reaches no other host. A `//x` name is refused on a host that reads it as an
+ordinary path as well, so a name is refused alike wherever it is read.
+
 The workspace separates a key with `/` whatever the host separates with, which is the same
 respelling a rule written in advance is matched with ([permissions.md](permissions.md)), and the
 question is put to the host rather than to the name: a backslash separates where the host makes it
@@ -2112,6 +2129,15 @@ run whose output lands there is labelled by the answer about the project.
 `verified-by: bravebot_agent::workspace::a_directory_the_trust_map_cannot_key_is_refused`
 `verified-by: bravebot_agent::workspace::each_door_that_opens_a_directory_by_name_refuses_one_the_trust_map_cannot_key`
 `verified-by: bravebot_agent::workspace::the_public_doors_admit_an_ordinary_directory_where_a_backslash_separates`
+`verified-by: bravebot_agent::workspace::every_door_refuses_a_network_path_before_the_file_system_is_asked`
+`verified-by: bravebot_agent::workspace::a_typed_name_on_this_machines_own_share_is_not_refused_as_a_network_path`
+`verified-by: bravebot_agent::workspace::a_network_path_named_by_settings_is_refused_whatever_share_it_names`
+`verified-by: bravebot_agent::opening::a_network_path_a_settings_file_names_is_reported_without_being_resolved`
+`verified-by: bravebot_tui::app::tests::permissions::add_dir_and_cd_refuse_a_network_path_before_resolving_it`
+`verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_network_path_before_resolving_it`
+`verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
+`verified-by: bravebot_core::spelling::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_core::spelling::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_agent::workspace::a_directory_on_a_drive_letter_is_opened_under_a_key_spelled_from_slash`
 `verified-by: bravebot_core::policy::an_operand_in_another_unicode_form_of_the_root_is_also_named_relative_to_the_project`
 `verified-by: bravebot_core::policy::a_line_reading_a_distrusted_file_spelled_in_another_unicode_form_of_the_root_is_untrusted`
@@ -2785,9 +2811,16 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   do not. The machine's own host name (`\\MYPC\C$\x`), its own address on a network interface
   and an `ipv6-literal.net` name for `::1` are not known to the crate that spells
   a name, so a name through any of them is a share on another host here and a deny rule about the file does
-  not reach it. `/add-dir` and `/cd` refuse a resolved path on either: admitting one would key its rule under a
+  not reach it. `/add-dir` and `/cd` refuse a network path from its text before it is resolved, so no call
+  reaches the host it names, and a resolved path on either that has no key. Admitting one would key its rule under a
   name read as a path inside the project, where the answer given about the project at startup
-  covers every file in it. Two names that refusal does not reach are read that way anyway. A
+  covers every file in it. A person's typed `\\localhost\C$\work` is not refused as a network path and
+  is resolved, so on Windows it is opened as the drive path it names, while the same name in
+  `additionalDirectories` is refused. A drive letter that the machine maps to a share cannot be told
+  from its text, so `Z:\x` on a mapped drive is resolved and may connect to the host the drive maps to.
+  The `directory` a window client names in a request (`session.new`, `session.stats`,
+  `session.import` and the others) is the project a person picked, and the bridge resolves it
+  without reading the name first, so a network path there is resolved. Two names that refusal does not reach are read that way anyway. A
   working directory on a share is not opened through a door, so nothing refuses it, and its rules
   reach only each other. And a path on a share that no open directory holds, such as one a `run`
   line writes to, is asked about under the project, so the answer about the project decides a

@@ -6361,6 +6361,26 @@ mod tests {
         );
     }
 
+    /// CLI-11, TRUST-18: `--add-dir` names a network path and the run stops with the name's kind
+    /// said, before the file system is asked about it. `//<path>` is an existing directory on a Unix
+    /// host, so a door that resolved the name first would open it.
+    #[test]
+    fn a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved() {
+        let scratch = Scratch::new("add-dir-network");
+        let mut workspace = Workspace::new(scratch.directory("project")).expect("a workspace");
+        let beside = scratch
+            .directory("beside")
+            .canonicalize()
+            .expect("canonical");
+        let doubled = format!("/{}", beside.display());
+
+        for name in [doubled.as_str(), "//attacker-host/share/x"] {
+            let err = open_directories(&mut workspace, &[name.to_string()]).expect_err(name);
+            assert!(err.contains("network or device path"), "{name}: {err}");
+        }
+        assert!(workspace.added_directories().is_empty());
+    }
+
     /// A script that asked to reach a directory and did not would otherwise fail somewhere further
     /// in, over a file it was told it could open.
     #[test]
