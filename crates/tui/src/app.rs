@@ -96,7 +96,7 @@ use records::*;
 
 mod session_commands;
 use session_commands::*;
-pub use session_commands::{set_image_model, set_language};
+pub use session_commands::{config_picked, set_image_model, set_language};
 
 mod side_requests;
 use side_requests::*;

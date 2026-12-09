@@ -427,6 +427,7 @@ export function Transcript({
   const [match, setMatch] = useState(0)
   const [recents, setRecents] = useState<string[]>([])
   const [dismissed, setDismissed] = useState<string | null>(null)
+  useEffect(() => { if (problem === null) setDismissed(null) }, [problem])
   const closeFind = (): void => {
     setSearching(false)
     document.querySelector<HTMLElement>('.transcript-head .find-open')?.focus()
