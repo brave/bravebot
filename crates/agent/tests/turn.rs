@@ -5202,6 +5202,157 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
     );
 }
 
+/// Tells a background thread the instant the turn starts waiting on its second delegate, so a
+/// test can time a hold to it rather than to a guessed duration. `delegate_waiting` is called once
+/// for the first delegate and again for the second; only the second fires the signal.
+struct SecondDelegateWaitedOn {
+    calls: std::sync::atomic::AtomicUsize,
+    signal: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+}
+
+impl bravebot_agent::report::Reporter for SecondDelegateWaitedOn {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_waiting(&mut self, _delegate: bravebot_agent::report::DelegateId) {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 1
+            && let Some(signal) = self.signal.lock().unwrap().take()
+        {
+            let _ = signal.send(());
+        }
+    }
+}
+
+/// #3727 asked the file-authority wait be visible by tool and not only as one combined figure
+/// (bravebot#3761). Two delegates of one run are each blocked at the real boundary inside a
+/// different tool, one after the other, and `/status`'s figures (`outcome.timing`) attribute the
+/// wait to the right one and not to a single bucket or to each other's.
+///
+/// The boundary is held from outside the turn, as `time_blocked_at_the_file_boundary_is_charged_
+/// to_file_wait_and_not_to_the_tool` holds it for a single call: real `RwLock` contention under
+/// test, not a fabricated figure. The first delegate's `read_file` blocks on the first hold,
+/// which is released on a fixed delay as that test's is. The second hold is not timed against a
+/// guess at how long the first delegate and the round trip after it take: it is acquired only once
+/// [`SecondDelegateWaitedOn`] reports the turn is waiting on the second delegate, which cannot
+/// happen before the first has fully ended, the planner has been asked again, and the second has
+/// been started, so the second hold is always in place before the second delegate's `write_file`
+/// can reach it. The two delegates never run at once, so the two windows cannot overlap, and each
+/// tool's figure is read from its own.
+#[test]
+fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in() {
+    let scratch = Scratch::new("timing-file-wait-by-tool-multi-delegate");
+    std::fs::write(scratch.path.join("present.md"), "THERE").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "ASK-ALL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"READ-THE-FILE-NOW"}"#,
+                ),
+                reply_with("waiting on the read"),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-THE-FILE-NOW"}"#,
+                ),
+                reply_with("waiting on the write"),
+                reply_with("both delegates are in"),
+            ],
+        ),
+        (
+            "READ-THE-FILE-NOW",
+            vec![
+                tool_request("read_file", r#"{"path":"present.md"}"#),
+                reply_with("read it"),
+            ],
+        ),
+        (
+            "WRITE-THE-FILE-NOW",
+            vec![
+                tool_request("write_file", r#"{"path":"written.md","contents":"hi"}"#),
+                reply_with("wrote it"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (second_tx, second_rx) = std::sync::mpsc::channel();
+    let staged = {
+        let authority = authority.clone();
+        std::thread::spawn(move || {
+            let first = authority.capture();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(first);
+            // Waits for the turn itself to say it is now waiting on the second delegate, so this
+            // is in place before that delegate's call can reach it, however long the first
+            // delegate and the round trip after it took.
+            second_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the turn never waited on a second delegate");
+            let second = authority.capture();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(second);
+        })
+    };
+    held_rx.recv().unwrap();
+
+    let mut reporter = SecondDelegateWaitedOn {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        signal: std::sync::Mutex::new(Some(second_tx)),
+    };
+    let task = Task::new("ASK-ALL").with_file_authority(authority);
+    let outcome = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    staged.join().unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("written.md")).ok(),
+        Some("hi".to_string()),
+        "the delegate's write never landed"
+    );
+
+    let timing = outcome.timing;
+    let by_tool = timing.file_wait_by_tool;
+    assert!(
+        by_tool.read_file_ms >= 100,
+        "the read delegate's wait was not attributed to read_file: {timing:?}"
+    );
+    assert!(
+        by_tool.write_file_ms >= 100,
+        "the write delegate's wait was not attributed to write_file: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.search_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.run_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert!(
+        timing.file_wait_ms >= by_tool.write_file_ms + by_tool.read_file_ms,
+        "the two tools' figures came to more than the combined total: {timing:?}"
+    );
+}
+
 /// The property that matters: a refused write does not touch the disk.
 #[test]
 fn a_refused_write_does_not_happen() {

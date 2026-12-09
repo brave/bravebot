@@ -566,20 +566,14 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
     };
 
     // The spans reach this turn's parent too, if it is a delegate itself, which is joined over a
-    // window that holds this one.
+    // window that holds this one. Still named by the tool each was blocked inside.
     policy
         .file_authority()
-        .record_waits(
-            blocked
-                .iter()
-                .map(|span| bravebot_core::file_authority::Wait {
-                    start: span.start,
-                    end: span.end,
-                }),
-        );
+        .record_waits(blocked.iter().copied());
     let added = waits.collected(crate::timing::Interval::since(joined_at), requests, blocked);
     spent.inference += added.inference;
     spent.file_wait += added.file_wait;
+    spent.file_wait_by_tool.add(added.by_tool);
 
     let finish = finish_of(&delegated, ran);
     // What its own backend reported it spent, which on a failed run is the part that completed.
