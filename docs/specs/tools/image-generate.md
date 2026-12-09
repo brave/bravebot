@@ -103,7 +103,9 @@ person ([TRUST-10](../trust-map.md#TRUST-10)). The call presents a `WriteRequest
 host, destination path, and whether an existing file will be overwritten. The request also carries
 the prompt as `outgoing`, so the question shows the model and host the request goes to and the
 whole prompt sent, in the terminal, the plain and editor front ends and the desktop window, and a
-connected device is not asked it. Because the write is
+connected device is not asked it. A prompt long enough that the terminal cannot number its rows
+takes no yes, which is stated for every terminal question
+([PROMPT-1](../prompting.md#PROMPT-1)), so a prompt past that length can only be refused here. Because the write is
 untrusted, Ask, Accept Edits, Auto, and Accept Runs ask the person per call; Plan refuses the write
 without asking ([MODE-3](../permission-modes.md#MODE-3)); Bypass approves it unasked
 ([MODE-4](../permission-modes.md#MODE-4)). The approval is bound to the path's `Prepared` stamp and
@@ -113,7 +115,6 @@ request and leaves the destination untouched.
 `verified-by: bravebot_agent::tools::image_generate::image_generate_checks_reach_prompts_with_model_host_path_and_respects_decline`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_asks_person_in_accept_edits_auto_and_accept_runs`
 `verified-by: bravebot_tui::confirm::write::an_approval_that_sends_a_request_shows_where_and_every_line_of_it`
-`verified-by: bravebot_tui::confirm::write::an_outgoing_text_too_long_to_count_its_rows_is_never_answerable`
 `verified-by: bravebot_approval::lib::a_write_that_sends_a_request_draws_where_and_all_of_what_it_sends_before_the_change`
 `verified-by: bravebot_ui_bridge::answering_tests::an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it`
 `verified-by: bravebot_ui_bridge::wire::a_write_request_carries_the_outgoing_request_spelled_for_a_person`

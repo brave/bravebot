@@ -206,6 +206,16 @@ bound to the arguments as held.
 `verified-by: bravebot_core::command::an_invisible_character_in_an_environment_value_or_a_redirect_is_spelled`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_draws_names_that_differ_in_an_invisible_character_apart`
 
+A terminal question lays its rows out in one layout, and counts them in 16 bits. A question whose
+body, or whose rows that decide the answer, reach that count is one the layout cannot number, so a
+person could reach the last row it can count and still not have been shown the rest. Such a question
+takes no yes and can only be refused, whichever prompt it is: the write, the grant, the server, the
+vetting, the plugin and the hook questions all draw through it. Text the model supplied, such as the
+prompt an `image_generate` approval sends ([IMAGEGEN-6](tools/image-generate.md#IMAGEGEN-6)), is
+what can make a question that long.
+
+`verified-by: bravebot_tui::confirm::write::an_outgoing_text_too_long_to_count_its_rows_is_never_answerable`
+
 `verified-by: bravebot_tui::confirm::write::a_new_file_prompt_shows_the_path_and_body`
 `verified-by: bravebot_tui::confirm::write::an_overwrite_prompt_shows_what_it_replaces`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_shows_the_argv_the_binary_and_the_directory`
