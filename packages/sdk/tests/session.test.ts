@@ -340,6 +340,29 @@ test('a prompt is settled by an earlier turn that ended before its line was read
   assert.deepEqual(turn.events, [], 'the probe refusal is not an event of the turn')
 })
 
+test('a session with no question handler learns that a prompt was read with an answer to question 0, whose refusal the caller never sees', async () => {
+  const started: { handlers?: Handlers } = {}
+  const sent: string[] = []
+  const seen: string[] = []
+  const running: Running = { write: (line) => (sent.push(line), true), endInput: () => undefined, kill: () => undefined, exited: new Promise(() => undefined) }
+  const session = new Session({ onEvent: (event) => seen.push(event.event) }, (_args, _options, given) => {
+    started.handlers = given
+    return running
+  })
+  const handlers = started.handlers
+  assert.ok(handlers, 'the session started its process')
+  session.send('earlier')
+  const later = session.prompt('later')
+  handlers.message({ type: 'result', result: finished('earlier') })
+  await nextMacrotask()
+  assert.equal(sent.length, 3, 'the two prompts and one probe')
+  // The command line numbers its questions from 1, so an id of 0 is never waiting and never answers a real question.
+  assert.deepEqual(JSON.parse(sent[2] as string), { type: 'answer', id: 0, choices: [] })
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 3, reason: 'no_such_question' } })
+  await within(later, 'the later turn')
+  assert.deepEqual(seen, [], 'the refusal of the probe did not reach onEvent')
+})
+
 test('a throw from onEvent rejects the next turn of a session and stops the process, and the failure is the one thrown', async () => {
   await withFake('hang', async (stand) => {
     const failure = new Error('the observer failed')

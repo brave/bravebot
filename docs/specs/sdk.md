@@ -146,8 +146,9 @@ positions against the choices, or send a typed answer, so the command line enfor
 and reports a refused answer as an `input_refused` event. A handler that throws, or returns
 anything but arrays of integers with every slot of both arrays present, declines every question in
 the event and the failure goes to the caller's failure callback. The decline is sent whether or not
-that callback throws. A session with no handler sends no answer, and the command line declines
-the question when the turn is stopped or the input closes. The library has no handler, option or
+that callback throws. A session with no handler sends no answer to a question, and the command line declines
+the question when the turn is stopped or the input closes. The only `answer` line a session writes
+that the caller did not ask for is the probe of [SDK-8](#SDK-8). The library has no handler, option or
 method for a question that asks whether to allow an effect, and the command line writes no such
 question to a session: it refuses an effect that would ask. The line input
 also takes a typed answer with `--trust-input-lines`, and the library has no method that sends one.
@@ -196,8 +197,13 @@ stays for `nextTurn()`, including when the line is refused. A turn sent earlier 
 command line has read the line, so a result taken for an earlier line settles `prompt()` only after
 the command line has read the line, which the library learns from the refusal of a line it sends
 after it, and a refusal in that time rejects `prompt()` and leaves the result for `nextTurn()`.
+That line, the probe, is `{"type":"answer","id":0,"choices":[]}`, from every session whether or not it has a
+question handler. The command line numbers its questions from 1, so no question has id 0 and it always
+refuses the probe with `no_such_question`, in the order it reads lines, and the probe changes nothing
+in the conversation. The refusal of a probe is the library's own: it reaches neither `onEvent` nor the
+`events` of a turn.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, and a result that ends an earlier turn before the refusal of the prompt arrives; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, a result that ends an earlier turn before the refusal of the prompt arrives, and the probe line a session without a question handler sends, which is an answer to question 0 whose refusal never reaches `onEvent`; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
 
 <a id="SDK-9"></a>
 ### SDK-9: what the library does not offer
