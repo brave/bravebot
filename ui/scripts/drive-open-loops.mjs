@@ -126,9 +126,14 @@ try {
   assert.equal((await notice.innerText()).trim(), LINE)
   assert.ok(!(await notice.innerText()).includes('out.txt'), 'the sentence names no path')
   await page.getByText('Paragraph 40 of what the turn found.').waitFor()
+  // At its end means only the transcript's bottom padding lies below the view. The app follows the
+  // end by scrolling its last element into view, which stops at `scroll-padding` (24px) and not
+  // at the end of the 32px `padding` under the last row, so the scroll lands up to 8px short of
+  // `scrollHeight - clientHeight`. The notice and the last paragraph are still fully in view.
   await page.waitForFunction(() => {
     const entries = document.querySelector('.entries')
-    return entries.scrollTop > 0 && entries.scrollHeight - entries.scrollTop - entries.clientHeight < 2
+    const padding = parseFloat(getComputedStyle(entries).paddingBottom)
+    return entries.scrollTop > 0 && entries.scrollHeight - entries.scrollTop - entries.clientHeight <= padding
   }, null, { timeout: 10000 }).catch((error) => {
     throw new Error(`the chat did not reach its end within 10 s of opening: ${error.message}`)
   })

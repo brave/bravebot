@@ -14920,6 +14920,46 @@ five
         }
     }
 
+    /// A line that ends before an option's value is asked about and comes back untrusted, since
+    /// the audited table proves nothing from it, and the same line with its value runs unasked and
+    /// comes back trusted. Nothing else vouches for either line. The label is checked after the
+    /// line is approved, because a person allowing a line to run is not a proof of what it read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_line_missing_an_option_value_is_asked_about() {
+        let lines: &[(&str, &[&str], &[&str])] = &[
+            ("xxd", &["-l"], &["-l", "64"]),
+            ("head", &["-c"], &["-c", "8"]),
+        ];
+        for (program, incomplete, complete) in lines {
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            let line = plan_of(vec![step_named(program, incomplete)]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {incomplete:?} ran unasked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                !policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {incomplete:?} came back trusted"
+            );
+
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            let line = plan_of(vec![step_named(program, complete)]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {complete:?} asked"
+            );
+            policy.endorse_plan(&line);
+            assert!(
+                policy.before_plan(&line).expect("runs").is_trusted(),
+                "{program} {complete:?} came back untrusted"
+            );
+        }
+    }
+
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
     /// tree, and a step that names an output file or a link-following option makes the line ask.
     #[test]
@@ -15633,6 +15673,63 @@ five
         );
     }
 
+    /// CMDLINE-8: `od`, `xxd` and a digest program over vouched paths run unasked, and the same call
+    /// over a distrusted path asks. Rejects an entry that did not count its operands as paths.
+    #[test]
+    fn the_dumping_and_digest_programs_are_judged_by_what_they_read() {
+        let calls: &[(&str, &[&str])] = &[
+            ("od", &["-c", "vendor/lib.js"]),
+            ("xxd", &["-l", "64", "vendor/lib.js"]),
+            ("sha256sum", &["notes.txt", "vendor/lib.js"]),
+        ];
+        for (program, call) in calls {
+            let line = plan_of(vec![step_named(program, call)]);
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &[]);
+            assert!(
+                !policy.plan_needs_approval(&line),
+                "{program} {call:?} over vouched paths asked"
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = in_a_project(&mut sink, &["vendor"]);
+            assert!(
+                policy.plan_needs_approval(&line),
+                "{program} {call:?} over a distrusted path ran unasked"
+            );
+        }
+    }
+
+    /// PATH-003: an audited program that resolves inside a directory whose name is not UTF-8 is
+    /// asked about, and the same program under the directory its replacement-character rendering
+    /// spells is not, since that directory is outside the project. Rejects a containment check
+    /// that compares lossy renderings, which would read the two directories as one.
+    #[cfg(unix)]
+    #[test]
+    fn an_audited_program_under_a_directory_that_only_renders_the_same_way_is_judged_by_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let checkout = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/opt/repo-\xff"));
+        let lookalike = std::path::PathBuf::from("/opt/repo-\u{fffd}");
+        assert_eq!(checkout.to_string_lossy(), lookalike.to_string_lossy());
+
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+        policy.set_unproven_directories(std::slice::from_ref(&checkout));
+        let under = |directory: &std::path::Path| {
+            let mut step = step_named("xxd", &["-l", "64", "a.bin"]);
+            step.resolved = directory.join("bin/xxd");
+            step.started_as = directory.join("bin/xxd");
+            plan_of(vec![step])
+        };
+        assert!(
+            policy.plan_needs_approval(&under(&checkout)),
+            "xxd inside the project's checkout ran unasked"
+        );
+        assert!(
+            !policy.plan_needs_approval(&under(&lookalike)),
+            "xxd outside the project asked because its directory renders like the checkout"
+        );
+    }
+
     /// A redirection opens a file the argv does not name, so the answer would not cover what was
     /// read. `2>&1` is not one: it renames a descriptor and opens nothing. Nor is a stream sent to
     /// `/dev/null` spelled exactly so, which discards it; any other spelling of the device is a
@@ -15976,12 +16073,19 @@ five
                 step_named("grep", &["error", "log.txt"]),
                 step_named("wc", &["-l"]),
             ],
+            vec![step_named("xxd", &["-l", "64", "Cargo.toml"])],
+            vec![step_named("sha256sum", &["Cargo.toml"])],
         ] {
             assert!(
                 !policy.plan_may_change_files(&plan_of(line.clone())),
                 "a line the table proves reads only was counted as a write: {line:?}"
             );
         }
+
+        assert!(
+            policy.plan_may_change_files(&plan_of(vec![step_named("xxd", &["-l"])])),
+            "xxd missing its -l value was counted as reading only"
+        );
 
         for program in ["cp", "touch", "mv", "sh"] {
             assert!(

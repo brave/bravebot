@@ -143,6 +143,7 @@ mod tests {
                     written_tokens: 0,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             },
             "the split was not the latest report's"
         );

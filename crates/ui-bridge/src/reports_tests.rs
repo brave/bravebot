@@ -426,8 +426,50 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
             ],
             "unattributed": 50,
             "running": 100,
+            "cacheMisses": null,
         })
     );
+}
+
+/// SESSION-27: the cost answer carries the unexplained-share sentence once the session has cache
+/// misses, and null before. A stated-zero miss and a partial miss are two misses, one of them
+/// without a local cause, so the sentence names 1 of 2. A sentence sent for a session with no
+/// misses, or none sent for one with, would each fail it.
+#[test]
+fn the_cost_answer_carries_the_cache_miss_sentence_or_null() {
+    use bravebot_aichat::protocol::{CacheMissCounts, Cached, Usage};
+    let miss = |read| Usage {
+        prompt_tokens: 1000,
+        completion_tokens: 0,
+        cached: Cached {
+            read_tokens: read,
+            written_tokens: 0,
+            stated: true,
+        },
+    };
+    let mut counts = CacheMissCounts::default();
+    counts.record(&miss(0));
+    counts.record(&miss(400));
+    let (mut bridge, handle) = a_session(|held| {
+        held.turns = 1;
+        held.total = 2000;
+        held.spend = BTreeMap::from([(1, 2000)]);
+        held.cache_misses = counts;
+    });
+    let answer = ask(&mut bridge, "session.report.cost", &handle);
+    let sentence = answer["cacheMisses"].as_str();
+    assert!(sentence.is_some(), "no sentence in {answer}");
+    let sentence = sentence.unwrap_or_default();
+    assert!(sentence.contains("1 of 2"), "{sentence}");
+    assert!(sentence.contains("50.0%"), "{sentence}");
+
+    let (mut bridge, handle) = a_session(|held| {
+        held.turns = 1;
+        held.total = 2000;
+        held.spend = BTreeMap::from([(1, 2000)]);
+    });
+    let answer = ask(&mut bridge, "session.report.cost", &handle);
+    assert_eq!(answer["cacheMisses"], json!(null));
 }
 
 /// CMD-15: a session that has spent nothing has no rows and nothing unattributed.
@@ -437,7 +479,7 @@ fn the_cost_report_of_a_new_session_is_empty() {
     let answer = ask(&mut bridge, "session.report.cost", &handle);
     assert_eq!(
         answer,
-        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0 })
+        json!({ "total": 0, "turns": 0, "rows": [], "unattributed": 0, "running": 0, "cacheMisses": null })
     );
 }
 

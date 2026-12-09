@@ -2693,6 +2693,14 @@ approves and in the declaration it writes, unless the edit makes it a remote one
 none. `bravebot-browser install --groups` prints the three pairs for `input`
 ([BROWSER-21](browser.md#BROWSER-21)).
 
+A declaration naming `element_number` of `click_element`, `type_text` or `select_option` from
+before a processor's own pick was split into `chosen_number` ([BROWSER-29](browser.md#BROWSER-29))
+is read as naming `chosen_number` too, where the live schema already lists `chosen_number` for that
+tool: nothing about what was approved changes, only which argument name the server's own choice is
+read under, so a rename does not ask the person to declare the server again. Where the live schema
+does not yet list `chosen_number`, the declaration still names only `element_number`, and
+`chosen_number_ref` is sent as written, unresolved, as an undeclared argument's reference is.
+
 **Why.** Whether the program a server is can show the person what a number leads to is a fact only the
 person who declares it knows. A number the person cannot resolve is a field they cannot approve
 alone ([ROUTE-7](routing.md#ROUTE-7)). Asking every call is what keeps a choice from being covered by
@@ -2711,9 +2719,14 @@ an earlier answer or a rule, so the pairs need it.
 `verified-by: bravebot_agent::servers::a_local_server_declared_with_choice_arguments_is_held_with_them`
 `verified-by: bravebot_agent::mcp::an_offer_knows_the_arguments_a_declaration_says_take_a_choice_for_that_tool_only`
 `verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_the_second_name_of_a_choice_itself_keeps_that_argument`
+`verified-by: bravebot_agent::browser_group_servers::an_old_declarations_element_number_choice_still_fills_chosen_number_ref`
+`verified-by: bravebot_agent::browser_group_servers::an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled`
+`verified-by: bravebot_agent::browser_group_servers::a_server_under_another_alias_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_chosen_number_ref_itself_keeps_that_argument`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_choice_arguments_keeps_them_and_approves_them`
-`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_element_number_of_its_three_tools_as_taking_a_choice`
-`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_an_element_number`
+`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_chosen_number_of_its_three_tools_as_taking_a_choice`
+`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_a_chosen_number`
 
 <a id="SERVERS-23"></a>
 ### SERVERS-23: a local declaration may say it runs in an OpenShell sandbox made from one pinned image

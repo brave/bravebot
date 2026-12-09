@@ -45,7 +45,7 @@
 use bravebot_agent::conversation::Snapshot;
 use bravebot_agent::links::{LinkKind, Reference};
 use bravebot_agent::workspace::Workspace;
-use bravebot_aichat::protocol::{Cached, Effort};
+use bravebot_aichat::protocol::{CacheMissCounts, Cached, Effort};
 use bravebot_core::command::{Route, Spelling};
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
@@ -147,6 +147,12 @@ pub struct Split {
         deserialize_with = "cache_figures_kept"
     )]
     pub cache: Cached,
+    /// Cache-miss categories already counted for the requests in this split.
+    ///
+    /// Left out of a record whose counts are all zero, including one written before the counts
+    /// were kept.
+    #[serde(default, skip_serializing_if = "CacheMissCounts::is_empty")]
+    pub cache_misses: CacheMissCounts,
 }
 
 fn no_cache_figure(cache: &Cached) -> bool {
@@ -173,6 +179,7 @@ impl Split {
             read: tokens.saturating_sub(written),
             written,
             cache: Cached::default(),
+            cache_misses: CacheMissCounts::default(),
         }
         .within(tokens)
     }
@@ -184,17 +191,23 @@ impl Split {
 
     /// The split of what `spent` came to: its total, what the model wrote and what the cache served.
     pub fn of_spent(spent: bravebot_agent::Spent) -> Self {
-        Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached)
+        let mut split = Self::of(spent.tokens, spent.output_tokens).with_cache(spent.cached);
+        split.cache_misses = spent.cache_misses;
+        split
     }
 
     /// The split of a finished turn's `outcome`.
     pub fn of_outcome(outcome: &bravebot_agent::Outcome) -> Self {
-        Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached)
+        let mut split = Self::of(outcome.tokens, outcome.output_tokens).with_cache(outcome.cached);
+        split.cache_misses = outcome.cache_misses;
+        split
     }
 
     /// The split of one request's `usage`, for the requests made beside the work.
     pub fn of_usage(usage: bravebot_aichat::protocol::Usage) -> Self {
-        Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached)
+        let mut split = Self::of(usage.total(), usage.completion_tokens).with_cache(usage.cached);
+        split.cache_misses.record(&usage);
+        split
     }
 
     /// This split cut to fit inside `tokens`, so that the tokens it leaves out never wrap past zero.
@@ -206,6 +219,7 @@ impl Split {
             read: self.read.min(tokens - written),
             written,
             cache: self.cache,
+            cache_misses: self.cache_misses,
         }
     }
 
@@ -215,6 +229,7 @@ impl Split {
         self.read = self.read.saturating_add(other.read);
         self.written = self.written.saturating_add(other.written);
         self.cache.add(other.cache);
+        self.cache_misses.add(other.cache_misses);
     }
 }
 
@@ -1974,6 +1989,7 @@ pub fn manifest_usage(
             output_tokens: done.output_tokens,
             context_tokens: done.context_tokens,
             cached: done.cached,
+            cache_misses: done.cache_misses,
             requests: done.timing.activity.requests,
             timing: done.timing,
         })
@@ -2503,6 +2519,11 @@ pub struct Summary {
 /// A turn that completed no request leaves the record as it was. `spent` is the latest cumulative
 /// report, so it is added once. The wall time is the caller's own clock, and the report's own wall
 /// figure is left out. The terminal and the desktop window both charge through here.
+///
+/// A completed request can cost no tokens and still state a cache figure of zero, which is a miss
+/// (SESSION-41), so the counts are kept even where there is nothing to charge. The tokens, the
+/// turn's row and its time are charged only where there are tokens, as before, and the answer is
+/// whether anything was charged.
 pub fn charge_failed_turn(
     tokens: &mut u64,
     split: &mut Split,
@@ -2513,6 +2534,7 @@ pub fn charge_failed_turn(
     took: std::time::Duration,
 ) -> bool {
     if spent.tokens == 0 {
+        split.cache_misses.add(spent.cache_misses);
         return false;
     }
     *tokens = tokens.saturating_add(spent.tokens);
@@ -4754,6 +4776,40 @@ mod tests {
     use super::*;
     use crate::test_profile::in_isolated_profile;
 
+    /// SESSION-41: a turn that fails after a completed request that cost no tokens but stated a
+    /// cache read of zero still keeps that miss, while its tokens, its row and its time are not
+    /// charged and the answer is that nothing was.
+    ///
+    /// The fault this rejects: the early return for zero tokens, which discards the miss.
+    #[test]
+    fn a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted() {
+        let (mut tokens, mut split, mut spend, mut timing) = Default::default();
+        let mut spent = bravebot_agent::Spent::default();
+        spent.add_request(bravebot_aichat::protocol::Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        });
+        assert_eq!(spent.tokens, 0);
+
+        assert!(!charge_failed_turn(
+            &mut tokens,
+            &mut split,
+            &mut spend,
+            &mut timing,
+            1,
+            spent,
+            std::time::Duration::from_millis(500)
+        ));
+        assert_eq!(tokens, 0);
+        assert!(spend.is_empty() && timing.is_empty());
+        assert_eq!(split.cache_misses.stated_zero, 1, "the miss was dropped");
+    }
+
     /// SESSION-11, SESSION-12, TURN-5: both clients charge a failed turn through one function, so
     /// a turn that completed no request is skipped in both and one that did is charged once, with
     /// the caller's wall clock and the report's measured parts.
@@ -4815,6 +4871,7 @@ mod tests {
                     written_tokens: 10,
                     stated: true,
                 },
+                cache_misses: Default::default(),
             },
             "the failed turn's split was not charged with its total and its cache figures"
         );
@@ -5575,6 +5632,7 @@ mod tests {
             let error = BackendError::Attempted {
                 attempts,
                 usage: None,
+                cache_misses: Default::default(),
                 context_tokens: None,
                 conceded: Default::default(),
                 backend: None,
@@ -7840,6 +7898,7 @@ mod tests {
                     written_tokens: 10,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
 
@@ -7863,6 +7922,7 @@ mod tests {
                     written_tokens: 15,
                     stated: true
                 },
+                cache_misses: Default::default(),
             },
             "the second turn's split did not add to the first's"
         );
@@ -7883,6 +7943,7 @@ mod tests {
                 written_tokens: 5,
                 stated: true,
             },
+            cache_misses: Default::default(),
         };
         let mut record = a_record();
         record.rewind = vec![stored];
@@ -7901,6 +7962,7 @@ mod tests {
                     written_tokens: 5,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
         assert_eq!(
@@ -7975,6 +8037,7 @@ mod tests {
                     written_tokens: 8,
                     stated: true
                 },
+                cache_misses: Default::default(),
             }
         );
     }
@@ -8082,6 +8145,7 @@ mod tests {
                 written_tokens: 40,
                 stated: true,
             },
+            cache_misses: Default::default(),
         };
         let mut written = serde_json::to_value(record).expect("serialises");
         let split = written["split"].as_object_mut().expect("an object");
@@ -8166,6 +8230,7 @@ mod tests {
                 written_tokens: 1,
                 stated: true,
             },
+            cache_misses: Default::default(),
         }
         .within(100);
 
@@ -11905,5 +11970,40 @@ mod tests {
         let record: Record = serde_json::from_value(written).expect("an older record reads");
 
         assert!(record.injected_facts.is_empty());
+    }
+
+    #[test]
+    fn an_old_split_without_cache_miss_counts_reads_as_zeros() {
+        let split = serde_json::from_str::<Split>(
+            r#"{"read":10,"written":2,"cache":{"read_tokens":0,"written_tokens":0}}"#,
+        );
+        assert!(split.is_ok(), "{split:?}");
+        let split = split.unwrap_or_default();
+        assert!(split.cache_misses.is_empty());
+        assert_eq!(split.cache_misses.misses(), 0);
+        assert_eq!(split.read, 10, "the split was defaulted, not read");
+    }
+
+    #[test]
+    fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
+        let partial = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: 400,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let from_usage = Split::of_usage(partial);
+        assert_eq!(from_usage.cache_misses.cause_not_determined, 1);
+        assert_eq!(from_usage.cache_misses.cause_not_determined_uncached, 600);
+        let mut spent = bravebot_agent::Spent::default();
+        spent.add_request(partial);
+        let from_spent = Split::of_spent(spent);
+        assert_eq!(from_spent.cache_misses, spent.cache_misses);
+        assert_eq!(from_spent.cache_misses.cause_not_determined, 1);
+        let cut = from_spent.within(10);
+        assert_eq!(cut.cache_misses.cause_not_determined, 1);
     }
 }

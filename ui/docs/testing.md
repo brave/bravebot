@@ -538,13 +538,18 @@ table above. Two jobs:
 - **Lint and test the bridge** is the repository's own `check` job, which runs
   `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all --locked`
   over every workspace member. The `Front end` job adds the desktop build, Node regression tests, and
-  the real manual walkthrough under Xvfb with a local model fixture. `make check-ui` at the
+  the real manual walkthrough under Xvfb with a local model fixture, then `drive:project-actions`
+  and the open-loops driver `scripts/drive-open-loops.mjs`, which has no package script
+  (`make check-ui-linux-drivers`, `xvfb-run -a node scripts/drive-project-actions.mjs` and
+  `xvfb-run -a node scripts/drive-open-loops.mjs`, which print `PASS: project actions` and
+  `PASS: open loops`) against the bridge and build that job has just made, on Linux only,
+  under `xvfb-run`. `make check-ui` at the
   repository root runs the Node tests on their own, `marking.test.mjs` among them, so the marking
   rule has a local gate as well as this job: it installs with `--ignore-scripts` and builds only
   `bravebot-ui-files`, since nothing in that set opens a window. What stays this job's alone is the
   Electron build and the walkthrough.
 
-The workflow does not run the other Electron drivers, packaged-app checks, or the
+The workflow does not run the other Electron drivers (apart from the two above), packaged-app checks, or the
 upstream agent's full test suite. `drive:menu` is one of those drivers, and the allow-list rules it
 checks run as `allow-list.test.mjs` among the Node tests. Run the applicable local checks above. The
 exception is the Windows installers, which `Install on Windows` installs and starts on a runner of each
@@ -556,5 +561,5 @@ is the whole gate. `cargo fmt --all -- --check` is deliberately absent because t
 rustfmt-clean; introducing that gate requires a separate formatting change. The reasoning for each of these lives in
 comments in the workflow itself.
 
-The manual walkthrough runs in CI without credentials. Drivers that require a live
+The manual walkthrough and the two drivers above run in CI without credentials. Drivers that require a live
 provider or a packaged app remain local checks.

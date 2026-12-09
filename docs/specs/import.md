@@ -180,7 +180,7 @@ A proxy the environment names carries this request as it carries every other
 | Claude Code | `env.ANTHROPIC_API_KEY` in the settings file, with no `ANTHROPIC_BASE_URL` stated beside it or exported | `provider.anthropic`, at the endpoint compiled in, with the credential as [IMPORT-6](#IMPORT-6) says |
 | Claude Code | `apiKeyHelper` in the settings file, where none of the cases of the next paragraph holds | `provider.anthropic`, at the endpoint compiled in: `{"env": ["ANTHROPIC_API_KEY"]}` |
 | Claude Code | `env.ANTHROPIC_MODEL` or `model` is a name of the form `claude-…`, beside the `anthropic` entry this import writes | `model: "anthropic/<name>"` |
-| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` for `anthropic`, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
+| opencode | a `provider` entry bravebot's own reading keeps, whose `npm` is absent, `@ai-sdk/openai-compatible`, `@openrouter/ai-sdk-provider` for `openrouter`, `@ai-sdk/amazon-bedrock` for `amazon-bedrock`, `@ai-sdk/google-vertex` for `google-vertex`, `@ai-sdk/anthropic` under any id but `amazon-bedrock` or `google-vertex` and with a `baseURL` of its own if the id already reaches somewhere without one, or `@ai-sdk/openai` for `openai` where it states no `baseURL` or OpenAI's | that entry under `provider`, holding only the fields bravebot reads: `name`, `npm` where the entry names `@ai-sdk/anthropic` under an id other than `anthropic`, `env`, `models`, `options.baseURL`, `options.region`, `options.profile`, `options.project`, `options.location`, and the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | an `auth.json` entry of `type: "api"` for an id whose endpoint is compiled in, with no config entry for that id | a `provider` entry for that id, with the credential as [IMPORT-6](#IMPORT-6) says |
 | opencode | a top-level `model` of the form `provider/model`, where the import writes that provider's entry | `model`, in the form that names the gateway; for `amazon-bedrock`, the model's own id, added to that entry's `models` |
 | Environment | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` exported and not blank, with none of that service's host variables exported ([IMPORT-2](#IMPORT-2)) | `provider.<id>`, at the endpoint compiled in: `{"env": ["<variable>"]}` |
@@ -199,10 +199,9 @@ SDK ([IMPORT-4](#IMPORT-4)). Any other id with no `npm` is OpenAI-compatible, ex
 
 **An `anthropic` entry is reached through the Messages API** ([BACKEND-57](backends.md#BACKEND-57)),
 whether it names no `npm` or `@ai-sdk/anthropic`, and is offered at `https://api.anthropic.com/v1`
-where it states no `baseURL`. An entry that names `@ai-sdk/anthropic` under any other id is left as
-naming another SDK, since only the `anthropic` id is reached in that protocol, and so is an
-`anthropic` entry that names `@ai-sdk/openai-compatible`, which is a gateway under that name and
-would be read as Anthropic's once written without the field. An entry that names no
+where it states no `baseURL`. An `anthropic` entry that names `@ai-sdk/openai-compatible` is left as
+naming another SDK, since it is a gateway under that name and would be read as Anthropic's once
+written without the field. An entry that names no
 variable is written with `ANTHROPIC_API_KEY`, the variable opencode reads for this id, and an
 `auth.json` key of `type: "api"` for the id is offered as an entry of its own. An `oauth` sign-in for
 the id is still left ([IMPORT-4](#IMPORT-4)). The key Claude Code states as `env.ANTHROPIC_API_KEY` is
@@ -210,6 +209,23 @@ offered the same way, as an entry of its own at that endpoint, where the setting
 `env.ANTHROPIC_BASE_URL`. A key stated beside a host was issued for that host, and an entry written
 from it would send it to Anthropic's, so the key and the host are both left
 ([IMPORT-4](#IMPORT-4)).
+
+**An entry naming `@ai-sdk/anthropic` under any other id but `amazon-bedrock` and `google-vertex` is
+reached through the Messages API too, where it states a `baseURL` of its own or the id has no
+address of its own to keep** ([BACKEND-57](backends.md#BACKEND-57)), at the `baseURL` it states,
+with the entry written out keeping `npm`: an id of someone's choosing has no endpoint compiled in,
+so there is nothing else to say which protocol it is read in once the entry no longer names the
+SDK, and an entry that states no `baseURL` there is left as having no endpoint
+([IMPORT-4](#IMPORT-4)), there being no address to fall back to. A known id whose own compiled
+address, or a Cloudflare id whose own generated one, speaks another protocol keeps reaching that
+address in that protocol where the entry states no `baseURL` of its own: naming the Anthropic SDK
+there does not move it, since that address does not speak Messages either, so such an entry is left
+as naming another SDK rather than offered ([IMPORT-4](#IMPORT-4)). `amazon-bedrock` is always read
+as a signed Bedrock service and `google-vertex` keeps its own protocols
+([BACKEND-58](backends.md#BACKEND-58)) regardless of this field, whether or not it states a
+`baseURL`, so an entry under either id naming the Anthropic SDK is left as naming another SDK
+instead. The key named as `env` or `apiKey` is offered the same way any other gateway's is
+([IMPORT-6](#IMPORT-6)).
 
 **A key command is not run.** A person who signs Claude Code in to Anthropic's API with a command
 writes it as `apiKeyHelper`, and the key it prints is for that API unless the settings send it
@@ -303,8 +319,8 @@ there at run time, so it is not written to the file.
 **Why.** Checking against what bravebot's own reading of a `provider` block keeps gives one
 definition of "supported", so a gateway added to the compiled-in endpoints widens the import with no
 change here. The `npm` check is on top, because that reading ignores the field: an
-`@ai-sdk/anthropic` entry under another id, with a `baseURL`, would be kept and then sent requests in
-a protocol that id is not reached by. Only the fields bravebot reads are written, so the question shows everything that
+`@ai-sdk/google-vertex` entry under another id, with a `baseURL`, would be kept and then sent
+requests in a protocol that id is not reached by. Only the fields bravebot reads are written, so the question shows everything that
 is written, and an unknown field copied today cannot come to mean something unapproved once a later
 build reads it.
 
@@ -320,7 +336,10 @@ build reads it.
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_no_sdk_is_offered_at_anthropics_endpoint`
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_its_own_sdk_keeps_the_endpoint_it_states`
 `verified-by: bravebot_config::import::an_anthropic_entry_naming_the_openai_compatible_sdk_is_left_as_another_sdk`
-`verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_left_as_another_sdk`
+`verified-by: bravebot_config::import::an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol`
+`verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
 `verified-by: bravebot_config::import::an_auth_json_key_for_anthropic_is_a_provider_and_its_sign_in_is_not`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_is_an_anthropic_provider`
 `verified-by: bravebot_config::import::a_claude_code_anthropic_key_for_another_host_or_a_bearer_token_is_left`

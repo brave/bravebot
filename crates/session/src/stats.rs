@@ -24,6 +24,7 @@
 use crate::search;
 use crate::sessions;
 use bravebot_agent::BackendKind;
+use bravebot_aichat::protocol::CacheMissCounts;
 use bravebot_i18n::t;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -65,6 +66,41 @@ pub struct Spent {
     /// How many of the sessions that carry no cache figures name no service either, so their record
     /// may have been written before the cache figures were kept.
     pub older_without_cache: u64,
+}
+
+/// The unexplained-share sentence for `counts`, or `None` when they hold no misses.
+///
+/// Used by `bravebot stats`, `session.stats`, `/cost` and the desktop's Token Spend… so each says
+/// it in the same words (SESSION-41).
+pub fn unexplained_sentence(counts: bravebot_aichat::protocol::CacheMissCounts) -> Option<String> {
+    let misses = counts.misses();
+    (misses > 0).then(|| {
+        t!(
+            stats_unexplained_misses,
+            unexplained = counts.unexplained_misses(),
+            misses = misses,
+            miss_share = shown_permille(counts.unexplained_of_misses_permille()),
+            unexplained_tokens = counts.unexplained_uncached_tokens(),
+            uncached_tokens = counts.uncached_tokens(),
+            token_share = shown_permille(counts.unexplained_of_uncached_permille()),
+        )
+    })
+}
+
+/// A permille as the hit rate shows it, or `-` where there is no denominator.
+fn shown_permille(permille: Option<u64>) -> String {
+    match permille {
+        Some(permille) => t!(
+            stats_hit_rate,
+            rate = format!(
+                "{}{}{}",
+                permille / 10,
+                t!(number_decimal_separator),
+                permille % 10
+            )
+        ),
+        None => "-".to_string(),
+    }
 }
 
 impl Spent {
@@ -131,6 +167,16 @@ impl Spent {
             ),
             None => "-".to_string(),
         }
+    }
+
+    /// The unexplained-share sentence, or `None` when this total has no misses.
+    ///
+    /// The miss share is cause-not-determined misses over stated-zero plus those, and the token
+    /// share is their uncached prompt tokens over the uncached tokens of those misses. A zero
+    /// denominator is not divided. The terminal prints it on stderr and the desktop bridge sends
+    /// it (SESSION-41).
+    pub fn unexplained_note(&self) -> Option<String> {
+        unexplained_sentence(self.split.cache_misses)
     }
 
     /// The note on the sessions the hit rate leaves out, how many of them ran on a service that
@@ -235,6 +281,8 @@ struct CountedSplit {
     written: u64,
     #[serde(default)]
     cache: Option<bravebot_aichat::protocol::Cached>,
+    #[serde(default)]
+    cache_misses: CacheMissCounts,
 }
 
 impl CountedSplit {
@@ -243,6 +291,7 @@ impl CountedSplit {
             read: self.read,
             written: self.written,
             cache: self.cache.unwrap_or_default(),
+            cache_misses: self.cache_misses,
         }
     }
 }
@@ -1289,5 +1338,125 @@ mod tests {
             names,
             vec![some("d"), some("c"), some("a"), some("b"), None, some("e")]
         );
+    }
+
+    /// SESSION-41: merging two sets of rows adds their cache-miss counts, so a total over many
+    /// sessions has the misses of all of them and the share is taken over the whole. Replacing one
+    /// side's counts with the other's would report a share of one session as the share of all.
+    #[test]
+    fn merging_spent_rows_adds_cache_miss_counts() {
+        let partial = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 400,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let zero = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut left = Spent {
+            split: sessions::Split::of_usage(partial),
+            ..Default::default()
+        };
+        let right = Spent {
+            split: sessions::Split::of_usage(zero),
+            ..Default::default()
+        };
+        left.merge(right);
+        assert_eq!(left.split.cache_misses.misses(), 2);
+        assert_eq!(left.split.cache_misses.unexplained_misses(), 1);
+        assert_eq!(
+            left.split.cache_misses.unexplained_of_misses_permille(),
+            Some(500)
+        );
+    }
+
+    /// SESSION-41: a session with no misses has no share to report, so the note is absent. A
+    /// sentence for it would state a share of nothing.
+    #[test]
+    fn an_unexplained_note_is_absent_when_there_are_no_misses() {
+        assert_eq!(Spent::default().unexplained_note(), None);
+    }
+
+    /// SESSION-41: the note names how many of the misses have no cause the program can name and
+    /// what share of the uncached prompt tokens they hold, so a reader sees both the count and the
+    /// weight of the unexplained misses. A stated zero has a local cause and a partial read does
+    /// not, so one of two misses is a half.
+    #[test]
+    fn an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens() {
+        let partial = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 400,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let zero = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent {
+            split: sessions::Split::of_usage(partial),
+            ..Default::default()
+        };
+        spent.split.add(sessions::Split::of_usage(zero));
+        let note = spent.unexplained_note();
+        assert!(note.is_some(), "misses produced no sentence");
+        let note = note.unwrap_or_default();
+        assert!(note.contains("1 of 2"), "{note}");
+        assert!(note.contains("50.0%"), "{note}");
+        assert!(note.contains("600 of 1600"), "{note}");
+    }
+
+    /// SESSION-41: the miss share is cut to a tenth of a percent and not rounded, as the hit rate
+    /// is, so the two figures agree about a share like one in three. Rounding would print 33.4%
+    /// beside a hit rate that prints 33.3%.
+    #[test]
+    fn an_unexplained_note_truncates_the_miss_share() {
+        let partial = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 10,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 4,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let zero = bravebot_aichat::protocol::Usage {
+            prompt_tokens: 10,
+            completion_tokens: 0,
+            cached: bravebot_aichat::protocol::Cached {
+                read_tokens: 0,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent {
+            split: sessions::Split::of_usage(partial),
+            ..Default::default()
+        };
+        spent.split.add(sessions::Split::of_usage(zero));
+        spent.split.add(sessions::Split::of_usage(zero));
+        let note = spent.unexplained_note();
+        assert!(note.is_some(), "misses produced no sentence");
+        let note = note.unwrap_or_default();
+        assert!(note.contains("33.3%"), "{note}");
+        assert!(!note.contains("33.4%"), "{note}");
     }
 }

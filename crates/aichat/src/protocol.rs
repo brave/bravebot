@@ -575,8 +575,8 @@ impl ChatRequest {
     /// writes the schemas again along with the prompt (BACKEND-32).
     ///
     /// `lifetimes` says what each breakpoint asks for: `prefix` on the last tool and the system
-    /// prompt, `conversation` on the last thing the user said, `None` being the service's own
-    /// default.
+    /// prompt, `conversation` on the last thing the user said and on the answer before it, `None`
+    /// being the service's own default.
     pub fn marked_body(&self, lifetimes: CacheLifetimes) -> Result<Value, serde_json::Error> {
         let mut body = serde_json::to_value(self)?;
         if let Some(last) = body
@@ -672,9 +672,10 @@ impl<'a> From<&'a Part> for MarkedPart<'a> {
     }
 }
 
-/// Which messages carry a breakpoint: the system prompt, and the last thing the user said.
+/// Which messages carry a breakpoint: the system prompt, the last thing the user said, and the
+/// last assistant message in front of it that has words.
 ///
-/// Those are the two prefixes that outlive a request. The system prompt and the tool schemas in
+/// Those are the prefixes that outlive a request. The system prompt and the tool schemas in
 /// front of it are the same bytes every turn, and the conversation up to the last user turn is the
 /// same bytes for every round of that turn, since what a round adds is a call and its result on
 /// the end. So the rounds within one turn read the whole conversation back and pay only for what
@@ -683,11 +684,26 @@ impl<'a> From<&'a Part> for MarkedPart<'a> {
 /// The last user turn is marked wherever it sits, so a round that ends in a call and its result
 /// still carries the mark that the first round of the turn wrote.
 ///
-/// A result or a call is not marked. Marking one would mean sending a `tool` message's content as
-/// a list of blocks, which not every service that reads this wire format accepts, and a service
-/// that rejects it costs the system prompt's breakpoint too.
+/// The answer in front of the last user turn is where the cache entry for the previous turn is
+/// written. The last user turn's own mark is not enough: the driver puts notes of its own between
+/// an answer and the next thing a person types (a note on resuming, the session's directory), and
+/// a note a later request no longer sends moves the user turn, so the bytes in front of it differ
+/// from the next request's and the entry written at that mark is not read back. The previous turn's
+/// call, result and answer sit after the last mark of the request before and are then written
+/// again by every turn. A mark on the answer is in front of those notes, so the next turn reads
+/// everything up to the answer and writes only what came after it. The message is the newest
+/// assistant message in front of the last user turn that has words; a message with none has no
+/// block to carry a mark and is passed over for the one before it.
 ///
-/// The conversation's own breakpoint goes on only where a later request sends that conversation
+/// A result is not marked. Marking one would mean sending a `tool` message's content as a list of
+/// blocks, which not every service that reads this wire format accepts, and a service that rejects
+/// it costs the system prompt's breakpoint too. A call after the last user turn is not marked
+/// either: with the tool schemas the four marks are the schemas, the prompt, that answer and the
+/// last user turn, which is as many as a service allows.
+///
+/// The choice of message is made from roles and positions and never from the words.
+///
+/// The conversation's own breakpoints go on only where a later request sends that conversation
 /// again. A request that gives its exchange up once it answers would be paying a cache write, which
 /// costs more than the tokens it covers, for a prefix nothing can read back.
 fn breakpoints(messages: &[Message], conversation_is_sent_again: bool) -> Vec<usize> {
@@ -698,10 +714,16 @@ fn breakpoints(messages: &[Message], conversation_is_sent_again: bool) -> Vec<us
         .iter()
         .rposition(|message| matches!(message.role, Role::User))
         .filter(|_| conversation_is_sent_again);
+    let answer = last.and_then(|user| {
+        messages[..user]
+            .iter()
+            .rposition(|message| matches!(message.role, Role::Assistant) && ends_in_words(message))
+    });
     system
         .into_iter()
         .chain(last)
         .filter(|&at| ends_in_words(&messages[at]))
+        .chain(answer)
         .collect()
 }
 
@@ -972,6 +994,170 @@ impl Cached {
     pub fn any(&self) -> bool {
         self.read_tokens > 0 || self.written_tokens > 0
     }
+}
+
+/// How one request's cache figures classify, from [`Usage`] alone.
+///
+/// [`cache_miss_category`] reads [`Cached::stated`], [`Cached::read_tokens`] and
+/// [`Usage::prompt_tokens`]. A provider name, reply prose and model text are not arguments,
+/// so none of them can choose a category. DeepSeek hit and miss counts are already folded
+/// into the prompt total and the cache read by [`Usage::from`], and this enum has no variant
+/// for them.
+///
+/// [`CacheMissCategory::Unstated`] is a missing figure. [BACKEND-31] calls a missing figure
+/// silence, and this category is not a miss. [`CacheMissCategory::NotACause`] is a stated
+/// read that covers the prompt, including a read above the prompt. The name marks that this
+/// outcome is not a cause, so a full hit is not [`CacheMissCategory::CauseNotDetermined`].
+///
+/// [BACKEND-31]: ../../../docs/specs/backends.md#BACKEND-31
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheMissCategory {
+    /// The reply stated no cache figure.
+    Unstated,
+    /// The reply stated a cache read of zero. Nothing was served from cache.
+    StatedZero,
+    /// The reply stated a read above zero, and uncached prompt tokens remain.
+    /// No driver-owned fact explains the remainder.
+    CauseNotDetermined,
+    /// A stated read that covers the prompt. Not a cause.
+    NotACause,
+}
+
+/// Classify one request from the usage the protocol parser already built.
+///
+/// A stated read of zero is [`CacheMissCategory::StatedZero`] even when the prompt is also
+/// zero. A remainder of zero checked first would call that pair a full hit, and a stated
+/// zero is a miss with a local cause whatever the prompt total is.
+pub fn cache_miss_category(usage: &Usage) -> CacheMissCategory {
+    if !usage.cached.stated {
+        return CacheMissCategory::Unstated;
+    }
+    if usage.cached.read_tokens == 0 {
+        return CacheMissCategory::StatedZero;
+    }
+    if usage.prompt_tokens.saturating_sub(usage.cached.read_tokens) > 0 {
+        return CacheMissCategory::CauseNotDetermined;
+    }
+    CacheMissCategory::NotACause
+}
+
+/// Local counts of cache-miss categories over requests.
+///
+/// Five numbers, not a log. [`CacheMissCounts::record`] classifies one [`Usage`] through
+/// [`cache_miss_category`] and adds that count, and for a miss the uncached prompt tokens. It
+/// takes no provider name, reply text or model text, calls no model, and builds no string a
+/// planner is sent. An old JSON object that lacks this struct or a field reads as zeros.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheMissCounts {
+    /// Requests whose reply stated no cache figure. Not a miss, and in neither denominator.
+    #[serde(default)]
+    pub unstated: u64,
+    /// Requests that stated a cache read of zero.
+    #[serde(default)]
+    pub stated_zero: u64,
+    /// Requests that stated a read above zero with prompt tokens left over.
+    #[serde(default)]
+    pub cause_not_determined: u64,
+    /// Uncached prompt tokens of stated-zero misses: prompt minus cache read, saturating.
+    #[serde(default)]
+    pub stated_zero_uncached: u64,
+    /// Uncached prompt tokens of cause-not-determined misses, the same remainder.
+    #[serde(default)]
+    pub cause_not_determined_uncached: u64,
+}
+
+impl CacheMissCounts {
+    /// Add one request. An unstated figure increments only [`Self::unstated`]. A stated full hit
+    /// adds nothing. Each add saturates at `u64::MAX`.
+    pub fn record(&mut self, usage: &Usage) {
+        let uncached = usage.prompt_tokens.saturating_sub(usage.cached.read_tokens);
+        match cache_miss_category(usage) {
+            CacheMissCategory::Unstated => {
+                self.unstated = self.unstated.saturating_add(1);
+            }
+            CacheMissCategory::StatedZero => {
+                self.stated_zero = self.stated_zero.saturating_add(1);
+                self.stated_zero_uncached = self.stated_zero_uncached.saturating_add(uncached);
+            }
+            CacheMissCategory::CauseNotDetermined => {
+                self.cause_not_determined = self.cause_not_determined.saturating_add(1);
+                self.cause_not_determined_uncached =
+                    self.cause_not_determined_uncached.saturating_add(uncached);
+            }
+            CacheMissCategory::NotACause => {}
+        }
+    }
+
+    /// Stated-zero misses plus cause-not-determined misses.
+    ///
+    /// Unstated requests and stated full hits are out of this denominator.
+    pub fn misses(&self) -> u64 {
+        self.stated_zero.saturating_add(self.cause_not_determined)
+    }
+
+    /// Uncached prompt tokens of the misses in [`Self::misses`].
+    pub fn uncached_tokens(&self) -> u64 {
+        self.stated_zero_uncached
+            .saturating_add(self.cause_not_determined_uncached)
+    }
+
+    /// Cause-not-determined misses, the numerator of the miss share.
+    pub fn unexplained_misses(&self) -> u64 {
+        self.cause_not_determined
+    }
+
+    /// Uncached prompt tokens of cause-not-determined misses, the numerator of the token share.
+    pub fn unexplained_uncached_tokens(&self) -> u64 {
+        self.cause_not_determined_uncached
+    }
+
+    /// Unexplained share of misses, in tenths of a percent.
+    ///
+    /// `None` when there are no misses, so a zero denominator is not divided. A share of 0 of N
+    /// is `Some(0)`. The division is integer, so 1 of 3 is 333, not 334, and the result is cut
+    /// so it cannot exceed 1000.
+    pub fn unexplained_of_misses_permille(&self) -> Option<u64> {
+        let denominator = self.misses();
+        (denominator > 0).then(|| share_permille(self.unexplained_misses(), denominator))
+    }
+
+    /// Unexplained share of uncached prompt tokens, in tenths of a percent.
+    ///
+    /// `None` when no miss left uncached tokens. Same truncation as
+    /// [`Self::unexplained_of_misses_permille`].
+    pub fn unexplained_of_uncached_permille(&self) -> Option<u64> {
+        let denominator = self.uncached_tokens();
+        (denominator > 0).then(|| share_permille(self.unexplained_uncached_tokens(), denominator))
+    }
+
+    /// Add counts already taken on another total. Does not classify a request.
+    pub fn add(&mut self, other: Self) {
+        self.unstated = self.unstated.saturating_add(other.unstated);
+        self.stated_zero = self.stated_zero.saturating_add(other.stated_zero);
+        self.cause_not_determined = self
+            .cause_not_determined
+            .saturating_add(other.cause_not_determined);
+        self.stated_zero_uncached = self
+            .stated_zero_uncached
+            .saturating_add(other.stated_zero_uncached);
+        self.cause_not_determined_uncached = self
+            .cause_not_determined_uncached
+            .saturating_add(other.cause_not_determined_uncached);
+    }
+
+    /// Whether every count is zero, so a record can leave the field out.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `numerator * 1000 / denominator`, cut at 1000.
+///
+/// `denominator` is above zero. Integer division truncates, so a remainder never rounds up.
+fn share_permille(numerator: u64, denominator: u64) -> u64 {
+    let rate = u128::from(numerator) * 1000 / u128::from(denominator);
+    u64::try_from(rate).unwrap_or(1000).min(1000)
 }
 
 impl Usage {
@@ -2625,6 +2811,267 @@ mod tests {
         }
     }
 
+    /// A missing figure is silence, which BACKEND-31 keeps apart from a miss. Classifying every
+    /// zero read as a stated-zero miss would count a service that said nothing as a miss.
+    #[test]
+    fn an_unstated_cache_figure_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert!(!parsed.usage().cached.stated);
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::Unstated
+        );
+    }
+
+    /// A stated read of zero is a miss: nothing was served from cache. Treating a stated zero as
+    /// silence, or as a full hit because the prompt is also zero, would drop that miss.
+    #[test]
+    fn a_stated_zero_cache_read_is_a_cache_miss() {
+        for usage in [
+            r#"{"prompt_tokens":1000,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}"#,
+            r#"{"prompt_tokens":0,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}"#,
+        ] {
+            let raw = format!(
+                r#"{{"model":"m","usage":{usage},"choices":[{{"message":{{"content":"hi"}}}}]}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw).unwrap();
+            assert!(parsed.usage().cached.stated, "{usage}");
+            assert_eq!(parsed.usage().cached.read_tokens, 0, "{usage}");
+            assert_eq!(
+                cache_miss_category(&parsed.usage()),
+                CacheMissCategory::StatedZero,
+                "{usage}"
+            );
+        }
+    }
+
+    /// A stated read above zero with prompt tokens left over has no local cause. Calling every
+    /// positive read a full hit, or inventing a provider cause for the remainder, would hide that.
+    #[test]
+    fn a_stated_partial_cache_read_is_a_cache_miss_with_no_local_cause() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":400}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::CauseNotDetermined
+        );
+    }
+
+    /// A stated read equal to the prompt covered it. Classifying every positive read as a miss
+    /// without a local cause would count that hit as unexplained.
+    #[test]
+    fn a_stated_full_cache_hit_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":1000}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::NotACause
+        );
+    }
+
+    /// A stated read above the prompt still covered it. Comparing the two counts for inequality,
+    /// instead of an uncached remainder, would call that read a miss without a local cause.
+    #[test]
+    fn a_stated_cache_read_above_the_prompt_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":1200}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::NotACause
+        );
+    }
+
+    /// DeepSeek hit and miss counts are already the cache read and the prompt total. A category
+    /// of their own, or a different category from the same folded figures, would be a provider
+    /// cause this classifier does not have.
+    #[test]
+    fn a_deepseek_usage_folded_into_cached_is_not_its_own_cache_miss_category() {
+        let deepseek = r#"{"model":"m","usage":{"completion_tokens":1,
+            "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let folded = r#"{"model":"m","usage":{"prompt_tokens":100,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":80}},
+            "choices":[{"message":{"content":"a different reply"}}]}"#;
+        let from_deepseek: ChatResponse = serde_json::from_str(deepseek).unwrap();
+        let from_standard: ChatResponse = serde_json::from_str(folded).unwrap();
+        assert_eq!(from_deepseek.usage().prompt_tokens, 100);
+        assert_eq!(from_deepseek.usage().cached.read_tokens, 80);
+        assert!(from_deepseek.usage().cached.stated);
+        assert_eq!(
+            cache_miss_category(&from_deepseek.usage()),
+            cache_miss_category(&from_standard.usage())
+        );
+        assert_eq!(
+            cache_miss_category(&from_deepseek.usage()),
+            CacheMissCategory::CauseNotDetermined
+        );
+    }
+
+    fn counted_usage(prompt: u64, read: u64, stated: bool) -> Usage {
+        Usage {
+            prompt_tokens: prompt,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated,
+            },
+        }
+    }
+
+    /// A missing figure is silence. Counting it as a miss, or adding its prompt to the uncached
+    /// denominator, would put a service that said nothing into the unexplained share.
+    #[test]
+    fn an_unstated_usage_is_outside_both_denominators() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, false));
+        assert_eq!(counts.unstated, 1);
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), None);
+        assert_eq!(counts.unexplained_of_uncached_permille(), None);
+    }
+
+    /// A stated read of zero is a miss with a local cause, including a prompt of zero. Leaving
+    /// its prompt out of the token denominator would shrink that base, and a share of 0 of N
+    /// is still a share.
+    #[test]
+    fn a_stated_zero_miss_adds_its_prompt_to_the_uncached_denominator() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, true));
+        assert_eq!(counts.stated_zero, 1);
+        assert_eq!(counts.misses(), 1);
+        assert_eq!(counts.stated_zero_uncached, 1000);
+        assert_eq!(counts.uncached_tokens(), 1000);
+        assert_eq!(counts.unexplained_misses(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(0));
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(0));
+
+        counts.record(&counted_usage(0, 0, true));
+        assert_eq!(counts.misses(), 2);
+        assert_eq!(counts.uncached_tokens(), 1000);
+    }
+
+    /// A stated read above zero with prompt tokens left over has no local cause. Counting it as
+    /// a stated zero, or taking the whole prompt instead of the remainder, would hide that or
+    /// inflate the token denominator. Alone, it is the whole of both shares.
+    #[test]
+    fn a_partial_miss_is_the_whole_unexplained_share() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 400, true));
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(counts.cause_not_determined_uncached, 600);
+        assert_eq!(counts.unexplained_misses(), 1);
+        assert_eq!(counts.unexplained_uncached_tokens(), 600);
+        assert_eq!(counts.misses(), 1);
+        assert_eq!(counts.uncached_tokens(), 600);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(1000));
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(1000));
+    }
+
+    /// A stated read that covers the prompt is not a miss, including a read above the prompt.
+    /// Counting either as a miss would put a hit in a denominator.
+    #[test]
+    fn a_full_cache_hit_is_outside_both_denominators() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 1000, true));
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        counts.record(&counted_usage(1000, 1200, true));
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.stated_zero, 0);
+        assert_eq!(counts.cause_not_determined, 0);
+    }
+
+    /// No misses means there is no share. `Some(0)` would say a share was taken of an empty
+    /// denominator.
+    #[test]
+    fn a_zero_miss_count_does_not_divide() {
+        let counts = CacheMissCounts::default();
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), None);
+        assert_eq!(counts.unexplained_of_uncached_permille(), None);
+    }
+
+    /// Unstated requests stay out of both denominators. Counting every miss as unexplained, or
+    /// folding the unstated prompt into the token base, would change the shares.
+    #[test]
+    fn mixed_misses_exclude_unstated_requests_from_both_shares() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, true));
+        counts.record(&counted_usage(1000, 400, true));
+        counts.record(&counted_usage(1000, 0, false));
+        assert_eq!(counts.unstated, 1);
+        assert_eq!(counts.misses(), 2);
+        assert_eq!(counts.unexplained_misses(), 1);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(500));
+        assert_eq!(counts.uncached_tokens(), 1600);
+        assert_eq!(counts.unexplained_uncached_tokens(), 600);
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(375));
+    }
+
+    /// 1 of 3 is 333, not 334, and 1 of 4 is 250. Rounding the third up would show 33.4%.
+    #[test]
+    fn an_unexplained_share_truncates_toward_zero() {
+        let mut one_of_three = CacheMissCounts::default();
+        one_of_three.record(&counted_usage(1000, 400, true));
+        one_of_three.record(&counted_usage(1000, 0, true));
+        one_of_three.record(&counted_usage(1000, 0, true));
+        assert_eq!(one_of_three.misses(), 3);
+        assert_eq!(one_of_three.unexplained_of_misses_permille(), Some(333));
+
+        let mut one_of_four = CacheMissCounts::default();
+        one_of_four.record(&counted_usage(1000, 400, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        assert_eq!(one_of_four.misses(), 4);
+        assert_eq!(one_of_four.unexplained_of_misses_permille(), Some(250));
+    }
+
+    /// A record written before these fields existed has no object, or lacks a field. Either must
+    /// read as zeros, or an old file would fail to open or show misses it never counted.
+    #[test]
+    fn an_old_cache_miss_counts_object_reads_as_zeros() {
+        let empty = serde_json::from_str::<CacheMissCounts>("{}");
+        assert!(empty.is_ok(), "{empty:?}");
+        assert_eq!(empty.unwrap(), CacheMissCounts::default());
+
+        let partial = serde_json::from_str::<CacheMissCounts>(r#"{"unstated":2}"#);
+        assert!(partial.is_ok(), "{partial:?}");
+        let partial = partial.unwrap();
+        assert_eq!(partial.unstated, 2);
+        assert_eq!(partial.stated_zero, 0);
+        assert_eq!(partial.cause_not_determined, 0);
+        assert_eq!(partial.stated_zero_uncached, 0);
+        assert_eq!(partial.cause_not_determined_uncached, 0);
+        assert_eq!(partial.misses(), 0);
+        assert_eq!(partial.uncached_tokens(), 0);
+    }
+
+    /// A gateway can state the largest prompt. Adding that miss twice must stay at the largest
+    /// number. A wrap would report a small uncached total for the largest prompts.
+    #[test]
+    fn uncached_counts_stay_at_the_largest_number_when_added_twice() {
+        let usage = counted_usage(u64::MAX, 0, true);
+        let mut counts = CacheMissCounts::default();
+        counts.record(&usage);
+        counts.record(&usage);
+        assert_eq!(counts.stated_zero, 2);
+        assert_eq!(counts.stated_zero_uncached, u64::MAX);
+        assert_eq!(counts.uncached_tokens(), u64::MAX);
+    }
+
     /// A gateway states both cache figures and may state the largest number. Both figures
     /// saturate when summed, whether `Cached` or the `Usage` that carries it is added. The prompt
     /// and completion counts of `Usage` saturate too, and the tests below reach them.
@@ -3002,8 +3449,10 @@ mod tests {
             }
         }
 
-        /// The two prefixes the next request will send again: the system prompt, which the tool
-        /// schemas sit in front of, and the conversation up to the last thing the user said.
+        /// The prefixes the next request will send again: the system prompt, which the tool
+        /// schemas sit in front of, the conversation up to the last thing the user said, and the
+        /// answer the previous turn ended in, which the notes the driver adds in front of the next
+        /// thing a person types do not move.
         #[test]
         fn the_system_prompt_and_the_last_thing_the_user_said_are_marked() {
             let request = ChatRequest::new(
@@ -3026,9 +3475,13 @@ mod tests {
                 messages[3]["content"],
                 json!([{"type": "text", "text": "make a game", "cache_control": {"type": "ephemeral"}}])
             );
-            // Everything between them is the request it always was, down to the bare string.
+            // The earlier user turn is the request it always was, down to the bare string, and the
+            // answer after it carries the third mark.
             assert_eq!(messages[1]["content"], json!("hi"));
-            assert_eq!(messages[2]["content"], json!("hello"));
+            assert_eq!(
+                messages[2]["content"],
+                json!([{"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}])
+            );
         }
 
         /// A request that gives its conversation up once it answers has no next request to read the
@@ -3087,6 +3540,386 @@ mod tests {
             assert_eq!(
                 messages[1]["content"],
                 json!([{"type": "text", "text": "read it", "cache_control": {"type": "ephemeral"}}])
+            );
+        }
+
+        /// The answer the previous turn ended in is marked, though the user has spoken since: the
+        /// driver puts notes of its own in front of what the person typed (a resume note, the
+        /// session's directory), so the bytes in front of the newest user turn are not the bytes the
+        /// next request starts with, and the mark on the user turn is not read back past them.
+        /// A mark on the answer sits in front of those notes, so the next turn reads the previous
+        /// turn's call, result and answer from the cache as the native wire reads its last block.
+        /// The result is a `tool` message and stays a bare string, as do the notes and the user
+        /// turns that are not the last.
+        ///
+        /// Rejects a request that marks no earlier assistant message (the cost of #4524: the call,
+        /// the result and the answer of the previous turn are written again by every turn), one that
+        /// marks the `tool` message by sending its content as blocks, and one that marks the notes.
+        #[test]
+        fn the_answer_the_previous_turn_ended_in_is_marked_in_front_of_the_notes_after_it() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                    Message::assistant("it holds words"),
+                    Message::user("this session was resumed"),
+                    Message::user("scratch is here"),
+                    Message::user("what is on line 3"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            let mark = json!({"type": "ephemeral"});
+            assert_eq!(messages[0]["content"][0]["cache_control"], mark);
+            assert_eq!(
+                messages[4]["content"],
+                json!([{"type": "text", "text": "it holds words", "cache_control": {"type": "ephemeral"}}]),
+                "{body}"
+            );
+            assert_eq!(
+                messages[7]["content"],
+                json!([{"type": "text", "text": "what is on line 3", "cache_control": {"type": "ephemeral"}}])
+            );
+            assert_eq!(messages[1]["content"], json!("read it"));
+            assert_eq!(messages[2]["content"], json!(""));
+            assert_eq!(messages[3]["content"], json!("the file"));
+            assert_eq!(messages[5]["content"], json!("this session was resumed"));
+            assert_eq!(messages[6]["content"], json!("scratch is here"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                3,
+                "{body}"
+            );
+        }
+
+        /// Of several earlier answers the newest carries the mark, which is what rolls it forward
+        /// from one turn to the next, and the older ones are sent as they were. Four marks in all
+        /// with a tool list: the last tool, the prompt, that answer and the user turn, which is the
+        /// most a service allows. A call with words after the user turn takes no mark of its own,
+        /// since that would be a fifth.
+        ///
+        /// Rejects a request that marks every assistant message (past the four a service allows),
+        /// one that leaves the mark on an older answer, and one that also marks a call of the
+        /// turn in progress.
+        #[test]
+        fn the_mark_rolls_to_the_newest_answer_and_the_request_never_passes_four() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant("first answer"),
+                    Message::user("second question"),
+                    Message::assistant("second answer"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                ],
+            )
+            .with_tools(vec![Tool::function("read", "reads", json!({}))]);
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[2]["content"], json!("first answer"));
+            assert_eq!(
+                messages[4]["content"],
+                json!([{"type": "text", "text": "second answer", "cache_control": {"type": "ephemeral"}}])
+            );
+            assert_eq!(messages[6]["content"], json!("reading it"), "{body}");
+            assert_eq!(messages[7]["content"], json!("the file"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                4,
+                "{body}"
+            );
+        }
+
+        /// A turn's round that ends in a call and its result marks the prompt and the user turn
+        /// and nothing between, when no earlier answer exists to carry a mark: the call is not
+        /// marked, and the result is a `tool` message that is never sent as blocks.
+        ///
+        /// Rejects a request that marks the turn's own call or its result.
+        #[test]
+        fn a_round_in_the_first_turn_marks_the_prompt_and_the_user_turn_alone() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[2]["content"], json!("reading it"), "{body}");
+            assert_eq!(messages[3]["content"], json!("the file"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                2,
+                "{body}"
+            );
+        }
+
+        /// An answer with no words has no block to carry a mark, and an empty block is one a service
+        /// is entitled to reject. The mark goes on the newest earlier assistant message that has
+        /// words instead, and none is placed where no earlier message has any.
+        ///
+        /// Rejects a request that sends an empty block to carry the mark, and one that marks nothing
+        /// once the newest earlier assistant message is empty.
+        #[test]
+        fn an_earlier_assistant_message_with_no_words_is_passed_over_for_one_that_has_some() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant("first answer"),
+                    Message::user("second question"),
+                    Message::assistant(""),
+                    Message::user("third question"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[4]["content"], json!(""));
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
+            );
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                3,
+                "{body}"
+            );
+
+            let silent = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant(""),
+                    Message::user("second question"),
+                ],
+            );
+            assert_eq!(
+                silent
+                    .marked_body(CacheLifetimes::NONE)
+                    .unwrap()
+                    .to_string()
+                    .matches("cache_control")
+                    .count(),
+                2
+            );
+        }
+
+        /// A request that gives its conversation up marks the prompt alone, though an earlier answer
+        /// exists: the write on that message would be charged for a prefix no later request sends.
+        #[test]
+        fn a_request_giving_up_its_conversation_marks_no_assistant_message() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("summarise what you are shown"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user("summarise everything above"),
+                ],
+            )
+            .giving_up_its_conversation();
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                1,
+                "{body}"
+            );
+            assert_eq!(
+                body["messages"][0]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"})
+            );
+            assert_eq!(body["messages"][2]["content"], json!("hello"));
+        }
+
+        /// The answer's mark is the conversation's, so it asks for the conversation's lifetime and
+        /// not the prompt's: nothing by default, and the person's choice where one was made.
+        /// `states_a_lifetime` reads the same placement, so a refusal of a lifetime is retried for
+        /// a body whose only lifetime is on that message.
+        ///
+        /// Rejects a mark on the answer that carries the prompt's hour by default.
+        #[test]
+        fn the_answers_mark_asks_for_the_conversations_lifetime() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user("and again"),
+                ],
+            );
+
+            let defaulted = request
+                .marked_body(CacheLifetimes::for_setting(None))
+                .unwrap();
+            assert_eq!(
+                defaulted["messages"][0]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "1h"})
+            );
+            assert_eq!(
+                defaulted["messages"][2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{defaulted}"
+            );
+
+            let chosen = CacheLifetimes::for_setting(Some(CacheTtl::FiveMinutes));
+            let body = request.marked_body(chosen).unwrap();
+            assert_eq!(
+                body["messages"][2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "5m"}),
+                "{body}"
+            );
+            assert!(request.states_a_lifetime(chosen));
+        }
+
+        /// A turn that ended on a result with no answer after it, because it was cut short, leaves a
+        /// `tool` message in front of the next thing the user said. That message is never the one
+        /// marked, and is never sent as blocks: the mark goes on the assistant message with words
+        /// in front of it.
+        ///
+        /// Rejects a request that marks the `tool` message nearest the user turn.
+        #[test]
+        fn a_result_in_front_of_the_user_turn_is_passed_over_for_the_assistant_message_before_it() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                    Message::user("never mind"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[3]["content"], json!("the file"), "{body}");
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
+            );
+        }
+
+        /// A lifetime asked of the conversation alone is a lifetime stated, and a refusal of it is
+        /// retried: the prompt and the tools state none here, so only the marks on the conversation
+        /// can make the request state one. A request that gives its conversation up states none.
+        ///
+        /// Rejects `states_a_lifetime` reading only the prompt's and the tools' marks.
+        #[test]
+        fn a_lifetime_asked_of_the_conversation_alone_is_a_lifetime_stated() {
+            let lifetimes = CacheLifetimes {
+                prefix: None,
+                conversation: Some(CacheTtl::FiveMinutes),
+            };
+            let messages = vec![
+                Message::user("hi"),
+                Message::assistant("hello"),
+                Message::user("and again"),
+            ];
+
+            let request = ChatRequest::new(DEFAULT_MODEL, messages.clone());
+            assert!(request.states_a_lifetime(lifetimes));
+            assert!(!request.states_a_lifetime(CacheLifetimes::NONE));
+
+            let given_up = ChatRequest::new(DEFAULT_MODEL, messages).giving_up_its_conversation();
+            assert!(!given_up.states_a_lifetime(lifetimes));
+        }
+
+        /// A lifetime asked of the conversation is a lifetime stated when the answer's mark is the
+        /// only one on the conversation. The last user turn ends in a picture and is left
+        /// unmarked, and the prompt and the tools carry no lifetime, so the request states one
+        /// only through the mark on the assistant message.
+        ///
+        /// Rejects `states_a_lifetime` counting the marks on user messages alone.
+        #[test]
+        fn a_lifetime_asked_of_the_answers_mark_alone_is_a_lifetime_stated() {
+            let lifetimes = CacheLifetimes {
+                prefix: None,
+                conversation: Some(CacheTtl::FiveMinutes),
+            };
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user_parts(vec![
+                        Part::Text {
+                            text: "what is this".into(),
+                        },
+                        picture(),
+                    ]),
+                ],
+            );
+
+            let body = request.marked_body(lifetimes).unwrap();
+            assert_eq!(
+                body["messages"][1]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "5m"}),
+                "{body}"
+            );
+            assert_eq!(body.to_string().matches("cache_control").count(), 1);
+
+            assert!(request.states_a_lifetime(lifetimes));
+            assert!(!request.states_a_lifetime(CacheLifetimes::NONE));
+        }
+
+        /// A user turn that ends in a picture is left unmarked, and the answer in front of it keeps
+        /// its own mark: that one sits on words, and what precedes the picture is the prefix it
+        /// covers.
+        #[test]
+        fn a_picture_in_the_last_user_turn_does_not_stop_the_answer_before_it_being_marked() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user_parts(vec![
+                        Part::Text {
+                            text: "what is this".into(),
+                        },
+                        picture(),
+                    ]),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(
+                messages[3]["content"][0].get("cache_control"),
+                None,
+                "{body}"
+            );
+            assert_eq!(messages[3]["content"][1]["type"], json!("image_url"));
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
             );
         }
 

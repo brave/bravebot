@@ -28,6 +28,11 @@ use crate::ffi::{
     address, hash, unsupported,
 };
 
+mod drawer;
+mod presenter;
+pub use drawer::*;
+pub use presenter::*;
+
 /// The platform's connection. `write_line` throws when the line was not written.
 /// `close_connection` asks the connection to close and returns at once: it may be called from the
 /// thread that reads, from inside `receive` or `transport_closed`, and for a connection that has

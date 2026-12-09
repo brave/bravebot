@@ -302,6 +302,14 @@ fn as_sse(reply: &str) -> String {
 
 /// [`as_sse`], the stream reporting `(prompt, completion)` tokens as what the reply cost.
 fn as_sse_costing(reply: &str, (prompt, completion): (u64, u64)) -> String {
+    as_sse_with_usage(
+        reply,
+        &json!({"prompt_tokens": prompt, "completion_tokens": completion}),
+    )
+}
+
+/// [`as_sse`], the stream ending in the usage object `usage`, so a test can state a cache figure.
+fn as_sse_with_usage(reply: &str, usage: &Value) -> String {
     let parsed: Value = serde_json::from_str(reply).expect("a valid reply");
     let mut frames = String::new();
     let mut frame = |value: Value| frames.push_str(&format!("data: {value}\n\n"));
@@ -327,7 +335,7 @@ fn as_sse_costing(reply: &str, (prompt, completion): (u64, u64)) -> String {
     }
     frame(json!({
         "choices": [{"finish_reason": "stop"}],
-        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
+        "usage": usage,
     }));
     frames.push_str("data: [DONE]\n\n");
     frames
@@ -11097,6 +11105,83 @@ fn a_turn_stopped_at_the_first_question_still_charges_the_checks_it_made_for_the
         3 * (10 + 5),
         "the checks of the lists nobody was asked about were not all charged: {spent:?}"
     );
+}
+
+/// A mock chat server answering each list check with the cache figure its server's alias gives:
+/// `a` states a read of zero of 1000 prompt tokens and every other check a full hit of 1000. The
+/// turn's own round states nothing. Every body is reported.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn serve_checks_stating_cache_by_alias() -> (String, mpsc::Receiver<String>) {
+    let listener = open_files::bind_mock_server();
+    let port = listener.local_addr().expect("addr").port();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                let body = body_of(&stream);
+                sender.send(body.clone()).ok();
+                let frames = if body.contains(A_CHECK_ASKING) {
+                    let read = u64::from(!names_the_list_of(&body, "a")) * 1000;
+                    let said = r#"{\"verdict\": \"safe\", \"reason\": \"what the check said\"}"#;
+                    as_sse_with_usage(
+                        &reply_with(said),
+                        &json!({
+                            "prompt_tokens": 1000,
+                            "completion_tokens": 5,
+                            "prompt_tokens_details": {"cached_tokens": read},
+                        }),
+                    )
+                } else {
+                    as_sse(&reply_with("done"))
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
+                    frames.len()
+                );
+                stream.write_all(response.as_bytes()).ok();
+                stream.flush().ok();
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), receiver)
+}
+
+/// SESSION-41: the checks of two servers' lists reach the turn's outcome as one request each. A
+/// stated zero and a full hit sum to a read of 1000 of 2000, which the outcome must not classify as
+/// one miss with no local cause. The turn outcome holds one stated-zero miss and none unexplained.
+///
+/// The faults this rejects: a turn that adds the checks' sum with `add_unbudgeted` and classifies
+/// it, and one that adds the sum and drops the counts the checks took.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_checks_of_two_lists_reach_the_turn_outcome_as_one_request_each() {
+    let scratch = Scratch::new("checks-counted-in-the-turn");
+    let (a_url, _a) = serve_weather();
+    let (b_url, _b) = serve_weather();
+    let session = Session::new(
+        vec![reach_as("a", &a_url), reach_as("b", &b_url)],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, _chat) = serve_checks_stating_cache_by_alias();
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::reject());
+    let (result, _reporter) = timed_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the forecast").with_mcp(Some(session)),
+        &mut confirmer,
+        &Cancel::new(),
+    );
+    let outcome = result.expect("the turn runs");
+    assert_eq!(outcome.cache_misses.stated_zero, 1, "{outcome:?}");
+    assert_eq!(
+        outcome.cache_misses.cause_not_determined, 0,
+        "the sum of the checks was classified as one request"
+    );
+    assert_eq!(outcome.cache_misses.misses(), 1);
 }
 
 /// Where no check is made of a list, the question about it carries the word `inconclusive` and no

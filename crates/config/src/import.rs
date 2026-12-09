@@ -11,8 +11,8 @@ use crate::Secret;
 use crate::bedrock::{Bedrock, Tier};
 use crate::env_var;
 use crate::provider::{
-    self, ANTHROPIC_ID, AWS_PROVIDER_ID, GOOGLE_VERTEX_ID, OPENAI_ID, Protocol, Provider,
-    RESPONSES_SDK,
+    self, ANTHROPIC_ID, ANTHROPIC_SDK, AWS_PROVIDER_ID, GOOGLE_VERTEX_ID, OPENAI_ID, Protocol,
+    Provider, RESPONSES_SDK,
 };
 use serde_json::{Map, Value};
 use std::net::IpAddr;
@@ -1343,9 +1343,10 @@ const OWN_SDK_IDS: [&str; 4] = ["azure", "cohere", "google", "google-vertex-anth
 
 /// Whether an entry's `npm` names an SDK speaking the protocol this entry is reached by.
 ///
-/// On top of [`Provider::all`], which ignores the field: an `@ai-sdk/anthropic` entry under any id
-/// but `anthropic`, with a `baseURL`, would be kept there and then sent requests in a protocol that
-/// id is not reached by. An entry naming no SDK gets the one opencode picks for its id.
+/// On top of [`Provider::all`], which ignores the field: an `@ai-sdk/google-vertex` entry under any
+/// id but `google-vertex`, with a `baseURL`, would be kept there and then sent requests in a
+/// protocol that id is not reached by. An entry naming no SDK gets the one opencode picks for its
+/// id.
 ///
 /// `stated` is the entry's `baseURL`. The SDK that speaks the Responses API is kept where the entry
 /// written without it is reached in that protocol anyway, which is an `openai` entry at OpenAI's own
@@ -1360,7 +1361,15 @@ fn speaks_the_protocol(id: &str, npm: Option<&str>, stated: Option<&str>) -> boo
         Some("@openrouter/ai-sdk-provider") => id == "openrouter",
         Some("@ai-sdk/amazon-bedrock") => id == AWS_PROVIDER_ID,
         Some("@ai-sdk/google-vertex") => id == GOOGLE_VERTEX_ID,
-        Some("@ai-sdk/anthropic") => id == ANTHROPIC_ID,
+        // Asked of the provider reader rather than decided again here, so this and
+        // `protocol_of` cannot answer the question differently: an id whose own protocol is
+        // fixed regardless of what SDK it names (`amazon-bedrock`, always read as a signed
+        // Bedrock service, and `google-vertex`) is excluded there, and so is a known id, or a
+        // Cloudflare one, that has an address of its own and states none, since naming the SDK
+        // does not move either to Messages without one. The entry written out keeps naming the
+        // SDK where the id is not `anthropic`, there being no other way to say so for an id of
+        // someone's choosing. See `gateway` below.
+        Some(ANTHROPIC_SDK) => provider::protocol_of(id, npm, stated) == Protocol::Messages,
         Some(npm) if provider::OLLAMA_SDKS.contains(&npm) => id != GOOGLE_VERTEX_ID,
         Some(_) => false,
     }
@@ -1450,6 +1459,11 @@ fn gateway(
     let mut written = Map::new();
     if let Some(name) = string(entry.get("name")) {
         written.insert("name".to_string(), Value::String(name));
+    }
+    // The id alone says `anthropic` is reached in the Messages protocol; an id of someone's
+    // choosing needs the SDK written down, or the entry would be read back as chat completions.
+    if npm == Some(ANTHROPIC_SDK) && id != ANTHROPIC_ID {
+        written.insert("npm".to_string(), Value::from(ANTHROPIC_SDK));
     }
 
     let mut key = Key::Named;
@@ -2600,7 +2614,7 @@ mod tests {
         home.write(
             ".config/opencode/opencode.json",
             r#"{"provider": {
-                "anthropic-proxy": {"npm": "@ai-sdk/anthropic", "options": {"baseURL": "https://proxy.invalid"}},
+                "vertex-proxy": {"npm": "@ai-sdk/google-vertex", "options": {"baseURL": "https://proxy.invalid"}},
                 "not-openrouter": {"npm": "@openrouter/ai-sdk-provider", "options": {"baseURL": "https://x.invalid/v1"}},
                 "compatible": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "https://y.invalid/v1"}},
                 "openrouter": {"npm": "@openrouter/ai-sdk-provider"},
@@ -2612,13 +2626,14 @@ mod tests {
 
         assert_eq!(ids(&found), ["compatible", "openrouter"]);
         // Naming no SDK, `google` gets its own from opencode, which does not speak OpenAI's, and
-        // `@ai-sdk/anthropic` is the Messages protocol, which only the `anthropic` id is reached by.
+        // `@ai-sdk/google-vertex` is Vertex AI's own protocol, which only the `google-vertex` id is
+        // reached by.
         assert_eq!(
             left(&found),
             [
-                ("anthropic-proxy", Reason::AnotherSdk),
                 ("google", Reason::AnotherSdk),
-                ("not-openrouter", Reason::AnotherSdk)
+                ("not-openrouter", Reason::AnotherSdk),
+                ("vertex-proxy", Reason::AnotherSdk)
             ]
         );
     }
@@ -2685,11 +2700,12 @@ mod tests {
         assert_eq!(left(&found), [("anthropic", Reason::AnotherSdk)]);
     }
 
-    /// IMPORT-3: only the `anthropic` id is reached in the Messages protocol, so a proxy kept under
-    /// another id that names the Anthropic SDK would be written out as a gateway speaking chat
-    /// completions, which is not what it was there. It is left, and says why.
+    /// IMPORT-3: a proxy kept under an id of its own that names the Anthropic SDK is reached in the
+    /// Messages protocol under any id (BACKEND-57), so it is offered rather than left, with the SDK
+    /// written into the entry: the id alone would be read back as chat completions, there being no
+    /// compiled-in address for an id of someone's choosing.
     #[test]
-    fn an_anthropic_sdk_entry_under_another_id_is_left_as_another_sdk() {
+    fn an_anthropic_sdk_entry_under_another_id_is_offered_in_the_messages_protocol() {
         let home = Scratch::new("import-anthropic-sdk-elsewhere");
         home.write(
             ".config/opencode/opencode.json",
@@ -2701,8 +2717,114 @@ mod tests {
 
         let found = one(&home.path, &[], Source::Opencode);
 
+        assert_eq!(ids(&found), ["claude-proxy"]);
+        let proxy = gateway(&found, "claude-proxy");
+        assert_eq!(proxy.endpoint, "https://proxy.invalid/anthropic/v1");
+        assert_eq!(proxy.variables(), ["MY_CLAUDE_KEY"]);
+        assert_eq!(
+            proxy.entry.get("npm"),
+            Some(&Value::from("@ai-sdk/anthropic"))
+        );
+        assert!(left(&found).is_empty(), "{:?}", left(&found));
+    }
+
+    /// IMPORT-3: the reproduction from issue 3016. A proxy's own id, naming the Anthropic SDK and a
+    /// key read from a named variable, is offered at the stated host and keyed in the Messages
+    /// protocol rather than left as a gateway speaking chat completions.
+    #[test]
+    fn an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered() {
+        let home = Scratch::new("import-ai-sdk-anthropic-elsewhere");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"claude-proxy": {"npm": "@ai-sdk/anthropic",
+                "options": {"baseURL": "https://proxy.example.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+            }}}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
+        assert_eq!(ids(&found), ["claude-proxy"]);
+        let proxy = gateway(&found, "claude-proxy");
+        assert_eq!(proxy.endpoint, "https://proxy.example.invalid/v1");
+        assert_eq!(proxy.variables(), ["PROXY_KEY"]);
+        assert_eq!(
+            proxy.entry.get("npm"),
+            Some(&Value::from("@ai-sdk/anthropic"))
+        );
+        assert!(left(&found).is_empty(), "{:?}", left(&found));
+    }
+
+    /// IMPORT-3, BACKEND-57, BACKEND-58: the two ids whose own protocol is fixed are not moved to
+    /// Messages by naming the Anthropic SDK. `amazon-bedrock` is always read as a signed Bedrock
+    /// service at its regional endpoint, which would silently drop the proxy's own `baseURL` and key
+    /// if it were offered with the SDK kept; `google-vertex` is Vertex's own protocols, covered
+    /// already by [`an_entry_naming_another_sdk_is_not_offered`]. Both are left rather than offered.
+    #[test]
+    fn the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex() {
+        let home = Scratch::new("import-anthropic-sdk-reserved-ids");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {
+                "amazon-bedrock": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"region": "us-west-2", "baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                },
+                "google-vertex": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"project": "a-project", "baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                }
+            }}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
         assert!(ids(&found).is_empty(), "{:?}", ids(&found));
-        assert_eq!(left(&found), [("claude-proxy", Reason::AnotherSdk)]);
+        assert_eq!(
+            left(&found),
+            [
+                ("amazon-bedrock", Reason::AnotherSdk),
+                ("google-vertex", Reason::AnotherSdk)
+            ]
+        );
+    }
+
+    /// IMPORT-3, BACKEND-57: a Cloudflare id already reaches its own generated endpoint, in chat
+    /// completions, when an entry states no `baseURL`; naming the Anthropic SDK there does not
+    /// move it to Messages, since the generated address does not speak it and the account and
+    /// gateway IDs an entry states are not enough to tell `-f` found a Messages-speaking service
+    /// behind them. Left as naming another SDK rather than offered with a protocol its own
+    /// address cannot answer to. A `baseURL` of the entry's own is a different proxy entirely, so
+    /// that one is offered in the Messages protocol like any other id's.
+    #[test]
+    fn the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages() {
+        let home = Scratch::new("import-anthropic-sdk-cloudflare");
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {
+                "cloudflare-workers-ai": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"accountId": "acct123"}
+                },
+                "cloudflare-ai-gateway": {
+                    "npm": "@ai-sdk/anthropic",
+                    "options": {"baseURL": "https://proxy.invalid/v1", "apiKey": "{env:PROXY_KEY}"}
+                }
+            }}"#,
+        );
+
+        let found = one(&home.path, &[], Source::Opencode);
+
+        assert_eq!(ids(&found), ["cloudflare-ai-gateway"]);
+        let proxy = gateway(&found, "cloudflare-ai-gateway");
+        assert_eq!(proxy.endpoint, "https://proxy.invalid/v1");
+        assert_eq!(
+            proxy.entry.get("npm"),
+            Some(&Value::from("@ai-sdk/anthropic"))
+        );
+        assert_eq!(
+            left(&found),
+            [("cloudflare-workers-ai", Reason::AnotherSdk)]
+        );
     }
 
     /// IMPORT-3: `opencode auth login` keeps an Anthropic API key in `auth.json` and writes no

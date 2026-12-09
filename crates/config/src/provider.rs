@@ -269,6 +269,11 @@ fn xai_serving_host() -> String {
 /// protocol rather than the chat completions one: see [`Provider::protocol`].
 pub(crate) const ANTHROPIC_ID: &str = "anthropic";
 
+/// The SDK an entry names to say that it is reached in the Messages protocol, as opencode names the
+/// package that speaks it. An entry keyed `anthropic` is read this way without naming it; an entry
+/// under any other id needs it, there being no compiled-in endpoint for an id of someone's choosing.
+pub(crate) const ANTHROPIC_SDK: &str = "@ai-sdk/anthropic";
+
 /// The version of Anthropic's API every request to it states.
 ///
 /// A header the service requires, and a date rather than a release: it names the shape of the
@@ -1172,6 +1177,12 @@ impl Provider {
             // The table's address for this id is the one its own protocol is spoken at, so an entry
             // that names another protocol has no address here and says where its service is.
             None if id == ANTHROPIC_ID && protocol != Protocol::Messages => return None,
+            // The reverse, for an id of someone's choosing: `protocol_of` only resolves one of
+            // those to Messages when it names the Anthropic SDK, and there is no compiled or
+            // generated address here for it either. A known id or a Cloudflare one never reaches
+            // this arm with `protocol == Messages`, since `protocol_of` excepts an id with an
+            // address of its own unless it also states one.
+            None if id != ANTHROPIC_ID && protocol == Protocol::Messages => return None,
             None => known_endpoint(id)?.to_string(),
         };
 
@@ -1316,7 +1327,8 @@ impl Provider {
     /// The protocol this provider's requests are written in.
     ///
     /// Chat completions, except for an `anthropic` entry, which is reached in the Messages protocol
-    /// as opencode reaches it unless the entry names the OpenAI-compatible SDK. A block copied out of
+    /// as opencode reaches it unless the entry names the OpenAI-compatible SDK, and an entry under
+    /// any other id that names the Anthropic SDK, which is reached there too. A block copied out of
     /// opencode says which it is in the same field, and an entry that was a gateway of its own
     /// under this name keeps that reading by naming the SDK.
     pub fn protocol(&self) -> Protocol {
@@ -1914,22 +1926,48 @@ impl fmt::Debug for Credential {
     }
 }
 
+/// Whether `id` already reaches somewhere when an entry states no `baseURL`: a known id compiled
+/// into [`KNOWN_ENDPOINTS`], or one of the two Cloudflare ids, whose address [`cloudflare_endpoint`]
+/// generates from `options.accountId`/`options.gatewayId` rather than from a table row.
+/// `google-vertex` and `amazon-bedrock` are not these: each reaches somewhere unstated too, but
+/// [`protocol_of`] excludes them outright rather than through this, since neither gives up its own
+/// protocol even for a *stated* endpoint.
+fn has_an_endpoint_of_its_own(id: &str) -> bool {
+    known_endpoint(id).is_some() || id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID
+}
+
 /// The protocol an entry's requests are written in, from its id, the SDK it names and the endpoint
 /// it states.
 ///
 /// An entry naming the SDK that speaks the Responses API is reached in it, whatever its id but
 /// `google-vertex`, whose own protocols, and the header its key goes in, are fixed by the id.
-/// Otherwise the `anthropic` id is reached in the Messages protocol, as opencode reaches it, and the
-/// `openai` id in the Responses protocol where it is reached at OpenAI's own API. An entry under
-/// either id that names the OpenAI-compatible SDK is reached as any other gateway is, and so is an
-/// `openai` entry that states a proxy's endpoint, which may speak chat completions alone. Any other
-/// SDK an entry names is not read: the id decides.
+///
+/// An entry naming the Anthropic SDK is reached in the Messages protocol, and so is the
+/// `anthropic` id naming no SDK, as opencode reaches it, unless it names the OpenAI-compatible
+/// one. `google-vertex` and `amazon-bedrock` are excepted outright: each keeps its own protocol
+/// and key header, whatever SDK it names and whether or not it states an endpoint of its own
+/// (BACKEND-57, BACKEND-58). Every other id with [`an endpoint of its own`](has_an_endpoint_of_its_own)
+/// and no stated `baseURL` is excepted too, but only there: naming the Anthropic SDK moves it to
+/// Messages the moment it states an endpoint, the same as an id of someone's choosing, which has
+/// no compiled address to keep and so is never excepted. Without the exception, an id such as
+/// `openai` or a Cloudflare one that merely named the SDK, with no address of its own to carry it
+/// to, would be read in a protocol its own compiled or generated address does not speak.
+///
+/// The `openai` id is reached in the Responses protocol where it is reached at OpenAI's own API,
+/// unless it names the OpenAI-compatible SDK. An `openai` entry that states a proxy's endpoint is
+/// reached in chat completions there, which may speak that protocol alone. Any other SDK an entry
+/// names is not read: the id decides.
 pub(crate) fn protocol_of(id: &str, npm: Option<&str>, stated: Option<&str>) -> Protocol {
     if npm.is_some_and(|npm| OLLAMA_SDKS.contains(&npm)) && id != GOOGLE_VERTEX_ID {
         Protocol::Ollama
     } else if npm == Some(RESPONSES_SDK) && id != GOOGLE_VERTEX_ID {
         Protocol::Responses
-    } else if id == ANTHROPIC_ID && npm != Some(CHAT_SDK) {
+    } else if (id == ANTHROPIC_ID && npm != Some(CHAT_SDK))
+        || (npm == Some(ANTHROPIC_SDK)
+            && id != GOOGLE_VERTEX_ID
+            && id != AWS_PROVIDER_ID
+            && (stated.is_some() || !has_an_endpoint_of_its_own(id)))
+    {
         Protocol::Messages
     } else if id == OPENAI_ID && npm != Some(CHAT_SDK) && stated.is_none_or(is_openais_endpoint) {
         Protocol::Responses
@@ -4409,9 +4447,9 @@ mod tests {
 
     /// A block written while the id was an ordinary name for a gateway, with an endpoint and no SDK,
     /// is read in the protocol the id has now, as opencode reads the same block, and the SDK it names
-    /// is the way back. An `@ai-sdk/anthropic` entry under another id is not reached in that protocol:
-    /// only the id says so, and the entry is a gateway like any other. Both are costs the spec records,
-    /// held here so a change to either shows in a test.
+    /// is the way back. An `@ai-sdk/anthropic` entry under another id is reached in the Messages
+    /// protocol too (BACKEND-57): the SDK decides there, there being no compiled-in address for an id
+    /// of someone's choosing, so the entry still needs a `baseURL` of its own.
     #[test]
     fn what_decides_the_protocol_of_an_entry_is_its_id_and_the_sdk_it_names() {
         let old_form = one(r#"{"provider": {"anthropic": {
@@ -4433,7 +4471,106 @@ mod tests {
                 "env": ["A_KEY"],
                 "options": {"baseURL": "https://proxy.example.invalid/v1"}
             }}}"#);
-        assert_eq!(elsewhere.protocol(), Protocol::ChatCompletions);
+        assert_eq!(elsewhere.protocol(), Protocol::Messages);
+        assert_eq!(
+            elsewhere.completion_url(),
+            "https://proxy.example.invalid/v1/messages"
+        );
+        assert_eq!(
+            elsewhere.credential_header("a-key"),
+            ("x-api-key", "a-key".to_string())
+        );
+
+        assert!(
+            parsed(
+                r#"{"provider": {"claude-proxy": {
+                    "npm": "@ai-sdk/anthropic",
+                    "env": ["A_KEY"]
+                }}}"#
+            )
+            .is_empty(),
+            "an id of someone's choosing has no address compiled in"
+        );
+    }
+
+    /// BACKEND-57, BACKEND-58: `google-vertex`'s own protocols are fixed by the id, so naming the
+    /// Anthropic SDK does not move a project-backed entry, or a projectless one with a stated
+    /// endpoint, to the Messages protocol: both still read as chat completions at the OpenAI-compatible
+    /// route, and the key still goes in `x-goog-api-key` either way.
+    #[test]
+    fn google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing() {
+        let project_backed = one(r#"{"provider": {"google-vertex": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"project": "a-project", "location": "us-central1"}
+            }}}"#);
+        assert_eq!(project_backed.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            project_backed.credential_header("a-key"),
+            ("x-goog-api-key", "a-key".to_string())
+        );
+
+        let projectless_with_endpoint = one(r#"{"provider": {"google-vertex": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"baseURL": "https://proxy.example.invalid/v1"}
+            }}}"#);
+        assert_eq!(
+            projectless_with_endpoint.protocol(),
+            Protocol::ChatCompletions
+        );
+        assert_eq!(
+            projectless_with_endpoint.credential_header("a-key"),
+            ("x-goog-api-key", "a-key".to_string())
+        );
+    }
+
+    /// BACKEND-57: a known id, or a Cloudflare one, that reaches somewhere of its own when an
+    /// entry states no `baseURL` keeps that address and the protocol it is written for: naming
+    /// the Anthropic SDK moves an id with no address of its own to Messages, since that is all
+    /// there is to decide its protocol by, but it does not move one that already has an address,
+    /// because that address does not speak Messages. A block saved before this clause widened
+    /// the Anthropic SDK past the `anthropic` id, naming the SDK under `openai` or a Cloudflare id
+    /// for some other reason, is read exactly as it was.
+    #[test]
+    fn a_known_id_naming_the_anthropic_sdk_with_no_stated_endpoint_keeps_its_own_protocol() {
+        let openai = one(r#"{"provider": {"openai": {"npm": "@ai-sdk/anthropic"}}}"#);
+        assert_eq!(openai.protocol(), Protocol::Responses);
+        assert_eq!(openai.base_url, "https://api.openai.com/v1");
+
+        let openrouter = one(r#"{"provider": {"openrouter": {"npm": "@ai-sdk/anthropic"}}}"#);
+        assert_eq!(openrouter.protocol(), Protocol::ChatCompletions);
+        assert_eq!(openrouter.base_url, "https://openrouter.ai/api/v1");
+
+        let workers_ai = one(r#"{"provider": {"cloudflare-workers-ai": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"accountId": "acct123"}
+            }}}"#);
+        assert_eq!(workers_ai.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            workers_ai.base_url,
+            "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1"
+        );
+
+        let gateway = one(r#"{"provider": {"cloudflare-ai-gateway": {
+                "npm": "@ai-sdk/anthropic",
+                "options": {"accountId": "acct123", "gatewayId": "gw1"}
+            }}}"#);
+        assert_eq!(gateway.protocol(), Protocol::ChatCompletions);
+        assert_eq!(
+            gateway.base_url,
+            "https://gateway.ai.cloudflare.com/v1/acct123/gw1/compat"
+        );
+    }
+
+    /// BACKEND-57: an id of someone's choosing has no compiled or generated address to fall back
+    /// on, unlike `openai`, `openrouter` or a Cloudflare id, so naming the Anthropic SDK with no
+    /// `baseURL` leaves nowhere to send the request and the entry is dropped rather than read at
+    /// no address at all.
+    #[test]
+    fn a_custom_id_naming_the_anthropic_sdk_with_no_stated_endpoint_is_not_kept() {
+        assert!(
+            parsed(r#"{"provider": {"claude-proxy": {"npm": "@ai-sdk/anthropic"}}}"#).is_empty(),
+            "an id of someone's choosing has no address compiled in"
+        );
     }
 
     /// BACKEND-72: an entry naming an Ollama SDK, under any id, is reached in Ollama's own protocol:

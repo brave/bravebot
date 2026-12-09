@@ -27,7 +27,7 @@ Lists the open pull requests a reviewer can pick up now, and waits for the ones 
 computed as mergeable.
 
 A pull request is listed when it is mergeable, is not a draft, has every check passed, skipped or
-neutral, has an approval as the latest review by `REVIEWER`, has no latest review by anyone that
+neutral, has an approval as the latest review by every `REVIEWER`, has no latest review by anyone that
 requests changes, and is not in the merge queue. The read asks GitHub for `-is:queued`, since `gh`
 has no field for queue membership, so a pull request already queued for merge is neither listed nor
 waited for. Only the latest run of each check counts: a run cancelled because a newer run of
@@ -39,8 +39,8 @@ again every 3 seconds for up to `WAIT` seconds (30 by default) while any is pend
 names them (`waiting for 2 pull requests GitHub has not computed as mergeable (UNKNOWN): #3, #4`).
 A draft, unapproved, failing or conflicting pull request is never waited for. The pull requests are
 printed as `<url>  <title>` on stdout once, after the last read, in the order they have waited: the
-one waiting longest first and the most recent last. A pull request waits from the reviewer's latest
-approval, or from when it was opened if that has no time, and a tie goes by number. Any still
+one waiting longest first and the most recent last. A pull request waits from the last of the
+reviewers' approvals, or from when it was opened if that has no time, and a tie goes by number. Any still
 `UNKNOWN` when the wait ends are named on stderr as missing from the list. A failure of `gh` exits 1.
 
 A listed pull request is eligible for the merge queue when at least two people's latest review is an
@@ -56,12 +56,14 @@ queued and the run exits 1.
 
 ```sh
 make review-ready                            # or contrib/review-ready.py
-make review-ready REPO=owner/name REVIEWER=login LIMIT=1000 WAIT=60
+make review-ready REPO=owner/name REVIEWER="login-1 login-2" LIMIT=1000 WAIT=60
 make review-ready ELIGIBLE_FILE=/tmp/eligible.txt
 make review-ready ENQUEUE=1
 ```
 
-`--interval` sets the seconds between reads. `make check-scripts` runs `review-ready-selftest.py`,
+`--interval` sets the seconds between reads. `REVIEWER` is a space-separated list, and `--reviewer`
+can be repeated. Both default to `netzenbot-reviewer` and `netzenbot-reviewer-2`, and every one of them
+has to approve. `make check-scripts` runs `review-ready-selftest.py`,
 which serves scripted reads from a stand-in `gh` and runs the script and the make target against it.
 
 ## review-ready-menubar
@@ -630,3 +632,72 @@ Anything it does not model is named on stderr rather than dropped, and `--strict
 one, which is the flag to use before pasting a screen into an issue. `--selftest` checks the replay
 against captures whose screen is known and renders nothing; `make check-spec` runs it, because the
 [check-spec skill](../agents/skills/check-spec/SKILL.md) pastes what this prints into issue bodies.
+
+### A question asked beside a running turn
+
+An answer landing beside a running turn does not open the view: the turn's own view stays on the
+screen, and a line above the running indicator names the key that opens the answer instead
+(WATCH-19 in [watching.md](../docs/specs/watching.md)). The row itself is drawn only once that key
+is pressed. The chord `session.bindings().watch_name()` names (`Ctrl-L` by default) opens a list
+where several rows are waiting, and the one row itself where only one is
+(`crates/tui/src/state/watching.rs`'s `open_watching`), so a session with only this one aside opens
+straight onto its own exchange.
+
+Capturing this needs a backend that holds the turn's own reply back, since the capture has to be
+taken while the turn is still running. The configured backend and a plain local `aichat` both
+answer as soon as they can, so a stand-in that reads the request and parks rather than answering is
+what the session needs for this one script. `contrib/hold-a-turn.py` is a runnable one: it never
+answers a request whose last message is the prompt below, answers everything else, including
+`/btw`'s own request, at once, and prints the endpoint it is listening on
+(`crates/ui-bridge/tests/asking_aside.rs`'s `stub_service` speaks the same protocol, for the Rust
+side's own tests).
+
+```
+# Answer the trust prompt, start a turn the stand-in holds forever, ask /btw beside it, and open
+# the aside with the chord that follows it.
+10   y
+8    tell me something that takes a while\r
+5    /btw why does fetch_page give up so soon\r
+5    \x0c
+15
+```
+
+```sh
+contrib/hold-a-turn.py > endpoint.txt &
+backend=$!
+until [ -s endpoint.txt ]; do sleep 0.1; done
+home=$(mktemp -d)
+HOME="$home" BRAVEBOT_DEFAULT_MODEL=stub-model BRAVE_AI_CHAT_ENDPOINT="$(cat endpoint.txt)" \
+  contrib/drive_tui.py session.txt --raw capture.txt --cols 100 --rows 22 -- target/debug/bravebot
+contrib/terminal-screenshot.py capture.txt --cols 100 --rows 22 --strict
+kill "$backend"
+```
+
+A fresh `HOME`, since a saved `/model` pick in the person's own settings file ranks above
+`BRAVEBOT_DEFAULT_MODEL` (`resolve_model` in `crates/config/src/lib.rs`) and would otherwise reach a
+model the stand-in does not list and cannot hold.
+
+```
+⏺ a question asked beside the work
+  the answer, which the conversation has not read
+  you asked
+> why does fetch_page give up so soon
+
+⏺ Nobody asked it to retry.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  aside  ·  kept  ·  q closes
+```

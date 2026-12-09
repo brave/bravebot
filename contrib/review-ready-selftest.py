@@ -21,6 +21,7 @@ import subprocess  # nosemgrep: gitlab.bandit.B404
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "review-ready.py"
 REVIEWER = "netzenbot-reviewer"
+REVIEWER_2 = "netzenbot-reviewer-2"
 
 FAKE_GH = """#!{python}
 import json, os, sys
@@ -70,15 +71,16 @@ review_ready = load_script()
 
 
 def pr(number, mergeable="MERGEABLE", draft=False, reviews=None, checks=None, created="2026-10-01T00:00:00Z",
-       approved=None, also_approved_by=()):
-    """A pull request the reviewer can pick up unless an argument says otherwise. `created` is when it was
-    opened and `approved` when the reviewer approved it, which is left out of the review when None.
-    `also_approved_by` names the other people whose latest review is an approval."""
+       approved=None, also_approved_by=(), by=(REVIEWER, REVIEWER_2)):
+    """A pull request the reviewers can pick up unless an argument says otherwise. `created` is when it was
+    opened and `approved` when the first reviewer approved it, which is left out of the review when None.
+    `by` names the reviewers who approved it. `also_approved_by` names the other people whose latest
+    review is an approval."""
     if reviews is None:
-        review = {"author": {"login": REVIEWER}, "state": "APPROVED"}
-        if approved:
-            review["submittedAt"] = approved
-        reviews = [review] + [{"author": {"login": login}, "state": "APPROVED"} for login in also_approved_by]
+        reviews = [{"author": {"login": login}, "state": "APPROVED"} for login in by]
+        if approved and reviews:
+            reviews[0]["submittedAt"] = approved
+        reviews += [{"author": {"login": login}, "state": "APPROVED"} for login in also_approved_by]
     if checks is None:
         checks = [{"conclusion": "SUCCESS"}]
     return {
@@ -200,7 +202,7 @@ class ReviewReady(unittest.TestCase):
             seen_at_second_read.append("".join(printed))
             return next(reads)
 
-        review_ready.watch(fetch, REVIEWER, 30, 0, Out(printed), Out([]), sleep=lambda seconds: None)
+        review_ready.watch(fetch, review_ready.REVIEWERS, 30, 0, Out(printed), Out([]), sleep=lambda seconds: None)
         self.assertEqual(seen_at_second_read[1], "")
         self.assertEqual("".join(printed), line(2) + "\n" + line(1) + "\n")
 
@@ -218,11 +220,35 @@ class ReviewReady(unittest.TestCase):
         self.assertEqual(self.run_script().out.splitlines(), [line(2), line(3), line(1), line(4), line(5)])
 
     def test_the_reviewers_latest_approval_is_when_the_wait_began(self):
-        """An approval by somebody else does not start the wait."""
+        """An approval by somebody else does not start the wait. It begins with the last approval of the
+        reviewers."""
         other = {"author": {"login": "other"}, "state": "APPROVED", "submittedAt": "2026-10-20T00:00:00Z"}
-        mine = {"author": {"login": REVIEWER}, "state": "APPROVED", "submittedAt": "2026-10-06T00:00:00Z"}
-        self.serve([pr(1, reviews=[other, mine]), pr(2, created="2026-10-07T00:00:00Z")])
-        self.assertEqual(self.run_script().out.splitlines(), [line(1), line(2)])
+        first = {"author": {"login": REVIEWER}, "state": "APPROVED", "submittedAt": "2026-10-06T00:00:00Z"}
+        second = {"author": {"login": REVIEWER_2}, "state": "APPROVED", "submittedAt": "2026-10-08T00:00:00Z"}
+        self.serve([pr(1, reviews=[other, first, second]), pr(2, created="2026-10-07T00:00:00Z"),
+                    pr(3, created="2026-10-09T00:00:00Z")])
+        self.assertEqual(self.run_script().out.splitlines(), [line(2), line(1), line(3)])
+
+    def test_every_reviewer_has_to_approve_and_the_defaults_are_the_two_netzenbot_reviewers(self):
+        """An approval by one reviewer is not enough, whichever one it is, and an approval by somebody else
+        does not stand in for the missing one."""
+        self.assertEqual(review_ready.REVIEWERS, (REVIEWER, REVIEWER_2))
+        other = {"author": {"login": "other"}, "state": "APPROVED"}
+        self.serve([pr(1, by=(REVIEWER,)), pr(2, by=(REVIEWER_2,)), pr(3, by=(), also_approved_by=["other"]),
+                    pr(4, by=(REVIEWER,), also_approved_by=["other"]), pr(5)])
+        self.assertEqual(self.run_script(wait="0").out, line(5) + "\n")
+        self.log.unlink()
+        self.serve([pr(1, by=(REVIEWER,)), pr(2, by=(REVIEWER_2,)), pr(5)])
+        self.assertEqual(self.run_script("--reviewer", REVIEWER, wait="0").out.splitlines(), [line(1), line(5)])
+        self.log.unlink()
+        self.assertEqual(self.run_script("--reviewer", REVIEWER_2, wait="0").out.splitlines(), [line(2), line(5)])
+        self.assertEqual(other["state"], "APPROVED")
+
+    def test_a_pull_request_one_reviewer_has_not_approved_is_not_waited_for_while_unknown(self):
+        """Waiting only helps a pull request that would be listed once GitHub answers."""
+        self.serve([pr(1, "UNKNOWN", by=(REVIEWER,))])
+        result = self.run_script()
+        self.assertEqual((result.code, result.out, result.err, len(result.calls)), (0, "", "", 1))
 
     def test_one_that_stays_unknown_for_the_whole_wait_is_named_as_missing_from_the_list(self):
         """The list is incomplete, and the person is told which pull requests it leaves out."""
@@ -252,7 +278,7 @@ class ReviewReady(unittest.TestCase):
 
     def test_unknown_pull_requests_nobody_could_pick_up_cause_no_wait(self):
         """Waiting only helps a pull request that would be listed once GitHub answers."""
-        approved = [{"author": {"login": REVIEWER}, "state": "APPROVED"}]
+        approved = [{"author": {"login": login}, "state": "APPROVED"} for login in (REVIEWER, REVIEWER_2)]
         cases = {
             "draft": pr(1, "UNKNOWN", draft=True),
             "approved by somebody else": pr(1, "UNKNOWN", reviews=[{"author": {"login": "other"}, "state": "APPROVED"}]),
@@ -405,7 +431,7 @@ class ReviewReady(unittest.TestCase):
                     def flush(self):
                         pass
 
-                review_ready.watch(fetch, REVIEWER, wait, interval, Sink(), Sink(), clock=lambda: clock[0], sleep=sleep)
+                review_ready.watch(fetch, review_ready.REVIEWERS, wait, interval, Sink(), Sink(), clock=lambda: clock[0], sleep=sleep)
                 self.assertEqual(len(calls), reads)
                 self.assertEqual(sum(slept), wait)
 
@@ -422,15 +448,15 @@ class ReviewReady(unittest.TestCase):
         thread. One approval, or one unresolved thread among resolved ones, is not enough. The listing on
         stdout does not change, and the threads of a pull request with one approval are never read."""
         self.serve([
-            pr(1, also_approved_by=["a"], approved="2026-10-01T00:00:00Z"),
-            pr(2, approved="2026-10-02T00:00:00Z"),
+            pr(1, by=(REVIEWER,), also_approved_by=["a"], approved="2026-10-01T00:00:00Z"),
+            pr(2, by=(REVIEWER,)),
             pr(3, also_approved_by=["a"], approved="2026-10-03T00:00:00Z"),
             pr(4, also_approved_by=["a"], approved="2026-10-04T00:00:00Z"),
             pr(5, also_approved_by=["a", "b"], approved="2026-10-05T00:00:00Z"),
         ])
         self.threads({1: {}, 3: {"resolved": 2, "unresolved": 1}, 4: {"resolved": 3}, 5: {"resolved": 1}})
         target = self.root / "eligible.txt"
-        result = self.run_script("--eligible-file", str(target))
+        result = self.run_script("--reviewer", REVIEWER, "--eligible-file", str(target))
         self.assertEqual(result.code, 0, result.err)
         self.assertEqual(result.out.splitlines(), [line(n) for n in (1, 2, 3, 4, 5)])
         self.assertEqual(target.read_text().splitlines(), [line(1), line(4), line(5)])
@@ -445,6 +471,7 @@ class ReviewReady(unittest.TestCase):
             pr(2, also_approved_by=["a"], checks=[{"conclusion": "", "status": "IN_PROGRESS"}]),
             pr(3, "CONFLICTING", also_approved_by=["a"]),
             pr(4, reviews=[{"author": {"login": REVIEWER}, "state": "APPROVED"},
+                           {"author": {"login": REVIEWER_2}, "state": "APPROVED"},
                            {"author": {"login": "a"}, "state": "APPROVED"},
                            {"author": {"login": "b"}, "state": "CHANGES_REQUESTED"}]),
             pr(5, also_approved_by=["a"], draft=True),
@@ -458,8 +485,8 @@ class ReviewReady(unittest.TestCase):
         """A menu that reads the file must not read the last run's list as this one's."""
         target = self.root / "eligible.txt"
         target.write_text(line(9) + "\n")
-        self.serve([pr(1)])
-        result = self.run_script("--eligible-file", str(target))
+        self.serve([pr(1, by=(REVIEWER,))])
+        result = self.run_script("--reviewer", REVIEWER, "--eligible-file", str(target))
         self.assertEqual(result.code, 0, result.err)
         self.assertEqual(target.read_text(), "")
         self.assertEqual(list(self.root.glob("eligible.txt*")), [target])
@@ -490,10 +517,11 @@ class ReviewReady(unittest.TestCase):
         """Without a merge strategy gh queues a pull request whose branch requires the queue. The head
         commit pin stops a push after the read from being queued unreviewed, and nothing bypasses the
         queue or its checks. Only the queued ones are printed, not the rest of the list."""
-        self.serve([pr(1, also_approved_by=["a"], approved="2026-10-02T00:00:00Z"), pr(2),
-                    pr(3, also_approved_by=["a"], approved="2026-10-01T00:00:00Z")])
+        self.serve([pr(1, also_approved_by=["a"], approved="2026-10-02T00:00:00Z", by=(REVIEWER,)),
+                    pr(2, by=(REVIEWER,)),
+                    pr(3, also_approved_by=["a"], approved="2026-10-01T00:00:00Z", by=(REVIEWER,))])
         self.threads({1: {}, 3: {}})
-        result = self.run_script("--enqueue", "--repo", "o/r")
+        result = self.run_script("--reviewer", REVIEWER, "--enqueue", "--repo", "o/r")
         self.assertEqual(result.code, 0, result.err)
         self.assertEqual(self.calls_of(result, "pr", "merge"), [
             ["pr", "merge", "3", "--repo", "o/r", "--match-head-commit", "head3"],
@@ -504,9 +532,9 @@ class ReviewReady(unittest.TestCase):
         """The menu shows a non-zero exit as an error, so choosing the item when nothing qualifies any
         more, because a thread was opened or an approval withdrawn since the list was read, must exit 0
         and call gh pr merge for nothing."""
-        self.serve([pr(1), pr(2, also_approved_by=["a"])])
+        self.serve([pr(1, by=(REVIEWER,)), pr(2, also_approved_by=["a"], by=(REVIEWER,))])
         self.threads({2: {"unresolved": 1}})
-        result = self.run_script("--enqueue")
+        result = self.run_script("--reviewer", REVIEWER, "--enqueue")
         self.assertEqual((result.code, result.out, self.calls_of(result, "pr", "merge")), (0, "", []))
 
     def test_enqueue_goes_on_after_a_refusal_names_it_and_exits_non_zero(self):
@@ -542,8 +570,14 @@ class ReviewReady(unittest.TestCase):
         self.assertEqual(result.out, line(1) + "\n")
         self.assertEqual(result.calls[0][:6], ["pr", "list", "--repo", "o/r", "--limit", "7"])
         self.assertEqual(len(result.calls), 1)
+        self.log.unlink()
+        self.serve([pr(1, by=("x",)), pr(2, by=("y",)), pr(3, by=("x", "y"))])
+        both = self.run_command(["make", "--no-print-directory", "review-ready", "REVIEWER=x y", "WAIT=0"], tree)
+        self.assertEqual(both.code, 0, both.err)
+        self.assertEqual(both.out, line(3) + "\n")
         shown = self.run_command(["make", "--no-print-directory", "-n", "review-ready"], tree)
-        self.assertIn("--repo 'brave/bravebot' --reviewer 'netzenbot-reviewer'", shown.out)
+        self.assertIn("--repo 'brave/bravebot' --reviewer 'netzenbot-reviewer' --reviewer 'netzenbot-reviewer-2'",
+                      shown.out)
         self.assertIn("--limit '500' --wait '30'", shown.out)
         self.assertNotIn("--eligible-file", shown.out)
         self.assertNotIn("--enqueue", shown.out)
