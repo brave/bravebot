@@ -60909,6 +60909,68 @@ fn a_turn_counts_the_requests_a_delegate_made() {
     );
 }
 
+/// SESSION-41: a delegate's own requests reach the spawning turn's outcome one request each. The
+/// delegate makes a request that states a read of zero of 1000 and one that states a full hit of
+/// 1000, which sum to a read of 1000 of 2000. The parent's outcome holds one stated-zero miss and
+/// no cause-not-determined miss, beside the planner's own requests, which state no figure.
+///
+/// Rejects a turn that drops the counts a delegate took when it adds the delegate's usage, and one
+/// that classifies the delegate's summed usage as a single request.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_requests_reach_the_turn_outcome_one_request_each() {
+    let scratch = Scratch::new("delegate-cache-counts");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received, held) = serve_by_marker_in(
+        vec![
+            (
+                "DELEGATE-SOMETHING",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SAY-SOMETHING-SHORT"}"#,
+                    ),
+                    reply_with("nothing to add while it works"),
+                    reply_with("relayed"),
+                ],
+            ),
+            (
+                "SAY-SOMETHING-SHORT",
+                vec![
+                    tool_request_with_cache("list_files", r#"{"directory":"."}"#, 1000, 5, 0),
+                    reply_with_cache("REPORTED BACK", 1000, 5, 1000),
+                ],
+            ),
+        ],
+        Order::After {
+            held: "SAY-SOMETHING-SHORT",
+            after: "DELEGATE-SOMETHING",
+            asked: 2,
+        },
+    );
+    let outcome = turns::run(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-SOMETHING"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut RecordingSink::new(),
+    )
+    .expect("turn runs");
+
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the delegate's reply was not held until the planner's second request"
+    );
+    assert_eq!(outcome.cache_misses.stated_zero, 1, "{outcome:?}");
+    assert_eq!(
+        outcome.cache_misses.cause_not_determined, 0,
+        "the delegate's summed usage was classified as one request"
+    );
+    assert_eq!(outcome.cache_misses.misses(), 1);
+}
+
 /// A delegate is the spawning turn's own work done elsewhere, so the mode goes with it. A session
 /// that is planning must not write through a delegate, and the delegate's planner has to be told why
 /// its writes would be refused: told nothing, it reads a refusal it cannot account for and retries.

@@ -996,6 +996,170 @@ impl Cached {
     }
 }
 
+/// How one request's cache figures classify, from [`Usage`] alone.
+///
+/// [`cache_miss_category`] reads [`Cached::stated`], [`Cached::read_tokens`] and
+/// [`Usage::prompt_tokens`]. A provider name, reply prose and model text are not arguments,
+/// so none of them can choose a category. DeepSeek hit and miss counts are already folded
+/// into the prompt total and the cache read by [`Usage::from`], and this enum has no variant
+/// for them.
+///
+/// [`CacheMissCategory::Unstated`] is a missing figure. [BACKEND-31] calls a missing figure
+/// silence, and this category is not a miss. [`CacheMissCategory::NotACause`] is a stated
+/// read that covers the prompt, including a read above the prompt. The name marks that this
+/// outcome is not a cause, so a full hit is not [`CacheMissCategory::CauseNotDetermined`].
+///
+/// [BACKEND-31]: ../../../docs/specs/backends.md#BACKEND-31
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheMissCategory {
+    /// The reply stated no cache figure.
+    Unstated,
+    /// The reply stated a cache read of zero. Nothing was served from cache.
+    StatedZero,
+    /// The reply stated a read above zero, and uncached prompt tokens remain.
+    /// No driver-owned fact explains the remainder.
+    CauseNotDetermined,
+    /// A stated read that covers the prompt. Not a cause.
+    NotACause,
+}
+
+/// Classify one request from the usage the protocol parser already built.
+///
+/// A stated read of zero is [`CacheMissCategory::StatedZero`] even when the prompt is also
+/// zero. A remainder of zero checked first would call that pair a full hit, and a stated
+/// zero is a miss with a local cause whatever the prompt total is.
+pub fn cache_miss_category(usage: &Usage) -> CacheMissCategory {
+    if !usage.cached.stated {
+        return CacheMissCategory::Unstated;
+    }
+    if usage.cached.read_tokens == 0 {
+        return CacheMissCategory::StatedZero;
+    }
+    if usage.prompt_tokens.saturating_sub(usage.cached.read_tokens) > 0 {
+        return CacheMissCategory::CauseNotDetermined;
+    }
+    CacheMissCategory::NotACause
+}
+
+/// Local counts of cache-miss categories over requests.
+///
+/// Five numbers, not a log. [`CacheMissCounts::record`] classifies one [`Usage`] through
+/// [`cache_miss_category`] and adds that count, and for a miss the uncached prompt tokens. It
+/// takes no provider name, reply text or model text, calls no model, and builds no string a
+/// planner is sent. An old JSON object that lacks this struct or a field reads as zeros.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheMissCounts {
+    /// Requests whose reply stated no cache figure. Not a miss, and in neither denominator.
+    #[serde(default)]
+    pub unstated: u64,
+    /// Requests that stated a cache read of zero.
+    #[serde(default)]
+    pub stated_zero: u64,
+    /// Requests that stated a read above zero with prompt tokens left over.
+    #[serde(default)]
+    pub cause_not_determined: u64,
+    /// Uncached prompt tokens of stated-zero misses: prompt minus cache read, saturating.
+    #[serde(default)]
+    pub stated_zero_uncached: u64,
+    /// Uncached prompt tokens of cause-not-determined misses, the same remainder.
+    #[serde(default)]
+    pub cause_not_determined_uncached: u64,
+}
+
+impl CacheMissCounts {
+    /// Add one request. An unstated figure increments only [`Self::unstated`]. A stated full hit
+    /// adds nothing. Each add saturates at `u64::MAX`.
+    pub fn record(&mut self, usage: &Usage) {
+        let uncached = usage.prompt_tokens.saturating_sub(usage.cached.read_tokens);
+        match cache_miss_category(usage) {
+            CacheMissCategory::Unstated => {
+                self.unstated = self.unstated.saturating_add(1);
+            }
+            CacheMissCategory::StatedZero => {
+                self.stated_zero = self.stated_zero.saturating_add(1);
+                self.stated_zero_uncached = self.stated_zero_uncached.saturating_add(uncached);
+            }
+            CacheMissCategory::CauseNotDetermined => {
+                self.cause_not_determined = self.cause_not_determined.saturating_add(1);
+                self.cause_not_determined_uncached =
+                    self.cause_not_determined_uncached.saturating_add(uncached);
+            }
+            CacheMissCategory::NotACause => {}
+        }
+    }
+
+    /// Stated-zero misses plus cause-not-determined misses.
+    ///
+    /// Unstated requests and stated full hits are out of this denominator.
+    pub fn misses(&self) -> u64 {
+        self.stated_zero.saturating_add(self.cause_not_determined)
+    }
+
+    /// Uncached prompt tokens of the misses in [`Self::misses`].
+    pub fn uncached_tokens(&self) -> u64 {
+        self.stated_zero_uncached
+            .saturating_add(self.cause_not_determined_uncached)
+    }
+
+    /// Cause-not-determined misses, the numerator of the miss share.
+    pub fn unexplained_misses(&self) -> u64 {
+        self.cause_not_determined
+    }
+
+    /// Uncached prompt tokens of cause-not-determined misses, the numerator of the token share.
+    pub fn unexplained_uncached_tokens(&self) -> u64 {
+        self.cause_not_determined_uncached
+    }
+
+    /// Unexplained share of misses, in tenths of a percent.
+    ///
+    /// `None` when there are no misses, so a zero denominator is not divided. A share of 0 of N
+    /// is `Some(0)`. The division is integer, so 1 of 3 is 333, not 334, and the result is cut
+    /// so it cannot exceed 1000.
+    pub fn unexplained_of_misses_permille(&self) -> Option<u64> {
+        let denominator = self.misses();
+        (denominator > 0).then(|| share_permille(self.unexplained_misses(), denominator))
+    }
+
+    /// Unexplained share of uncached prompt tokens, in tenths of a percent.
+    ///
+    /// `None` when no miss left uncached tokens. Same truncation as
+    /// [`Self::unexplained_of_misses_permille`].
+    pub fn unexplained_of_uncached_permille(&self) -> Option<u64> {
+        let denominator = self.uncached_tokens();
+        (denominator > 0).then(|| share_permille(self.unexplained_uncached_tokens(), denominator))
+    }
+
+    /// Add counts already taken on another total. Does not classify a request.
+    pub fn add(&mut self, other: Self) {
+        self.unstated = self.unstated.saturating_add(other.unstated);
+        self.stated_zero = self.stated_zero.saturating_add(other.stated_zero);
+        self.cause_not_determined = self
+            .cause_not_determined
+            .saturating_add(other.cause_not_determined);
+        self.stated_zero_uncached = self
+            .stated_zero_uncached
+            .saturating_add(other.stated_zero_uncached);
+        self.cause_not_determined_uncached = self
+            .cause_not_determined_uncached
+            .saturating_add(other.cause_not_determined_uncached);
+    }
+
+    /// Whether every count is zero, so a record can leave the field out.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `numerator * 1000 / denominator`, cut at 1000.
+///
+/// `denominator` is above zero. Integer division truncates, so a remainder never rounds up.
+fn share_permille(numerator: u64, denominator: u64) -> u64 {
+    let rate = u128::from(numerator) * 1000 / u128::from(denominator);
+    u64::try_from(rate).unwrap_or(1000).min(1000)
+}
+
 impl Usage {
     /// Add another request's cost without treating the sum as a prompt measurement.
     ///
@@ -2645,6 +2809,267 @@ mod tests {
             let parsed: ChatResponse = serde_json::from_str(&raw).expect("a reply");
             assert_eq!(parsed.usage().cached.stated, stated, "{details}");
         }
+    }
+
+    /// A missing figure is silence, which BACKEND-31 keeps apart from a miss. Classifying every
+    /// zero read as a stated-zero miss would count a service that said nothing as a miss.
+    #[test]
+    fn an_unstated_cache_figure_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert!(!parsed.usage().cached.stated);
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::Unstated
+        );
+    }
+
+    /// A stated read of zero is a miss: nothing was served from cache. Treating a stated zero as
+    /// silence, or as a full hit because the prompt is also zero, would drop that miss.
+    #[test]
+    fn a_stated_zero_cache_read_is_a_cache_miss() {
+        for usage in [
+            r#"{"prompt_tokens":1000,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}"#,
+            r#"{"prompt_tokens":0,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}"#,
+        ] {
+            let raw = format!(
+                r#"{{"model":"m","usage":{usage},"choices":[{{"message":{{"content":"hi"}}}}]}}"#
+            );
+            let parsed: ChatResponse = serde_json::from_str(&raw).unwrap();
+            assert!(parsed.usage().cached.stated, "{usage}");
+            assert_eq!(parsed.usage().cached.read_tokens, 0, "{usage}");
+            assert_eq!(
+                cache_miss_category(&parsed.usage()),
+                CacheMissCategory::StatedZero,
+                "{usage}"
+            );
+        }
+    }
+
+    /// A stated read above zero with prompt tokens left over has no local cause. Calling every
+    /// positive read a full hit, or inventing a provider cause for the remainder, would hide that.
+    #[test]
+    fn a_stated_partial_cache_read_is_a_cache_miss_with_no_local_cause() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":400}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::CauseNotDetermined
+        );
+    }
+
+    /// A stated read equal to the prompt covered it. Classifying every positive read as a miss
+    /// without a local cause would count that hit as unexplained.
+    #[test]
+    fn a_stated_full_cache_hit_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":1000}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::NotACause
+        );
+    }
+
+    /// A stated read above the prompt still covered it. Comparing the two counts for inequality,
+    /// instead of an uncached remainder, would call that read a miss without a local cause.
+    #[test]
+    fn a_stated_cache_read_above_the_prompt_is_not_a_cache_miss() {
+        let raw = r#"{"model":"m","usage":{"prompt_tokens":1000,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":1200}},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            cache_miss_category(&parsed.usage()),
+            CacheMissCategory::NotACause
+        );
+    }
+
+    /// DeepSeek hit and miss counts are already the cache read and the prompt total. A category
+    /// of their own, or a different category from the same folded figures, would be a provider
+    /// cause this classifier does not have.
+    #[test]
+    fn a_deepseek_usage_folded_into_cached_is_not_its_own_cache_miss_category() {
+        let deepseek = r#"{"model":"m","usage":{"completion_tokens":1,
+            "prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let folded = r#"{"model":"m","usage":{"prompt_tokens":100,"completion_tokens":1,
+            "prompt_tokens_details":{"cached_tokens":80}},
+            "choices":[{"message":{"content":"a different reply"}}]}"#;
+        let from_deepseek: ChatResponse = serde_json::from_str(deepseek).unwrap();
+        let from_standard: ChatResponse = serde_json::from_str(folded).unwrap();
+        assert_eq!(from_deepseek.usage().prompt_tokens, 100);
+        assert_eq!(from_deepseek.usage().cached.read_tokens, 80);
+        assert!(from_deepseek.usage().cached.stated);
+        assert_eq!(
+            cache_miss_category(&from_deepseek.usage()),
+            cache_miss_category(&from_standard.usage())
+        );
+        assert_eq!(
+            cache_miss_category(&from_deepseek.usage()),
+            CacheMissCategory::CauseNotDetermined
+        );
+    }
+
+    fn counted_usage(prompt: u64, read: u64, stated: bool) -> Usage {
+        Usage {
+            prompt_tokens: prompt,
+            completion_tokens: 0,
+            cached: Cached {
+                read_tokens: read,
+                written_tokens: 0,
+                stated,
+            },
+        }
+    }
+
+    /// A missing figure is silence. Counting it as a miss, or adding its prompt to the uncached
+    /// denominator, would put a service that said nothing into the unexplained share.
+    #[test]
+    fn an_unstated_usage_is_outside_both_denominators() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, false));
+        assert_eq!(counts.unstated, 1);
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), None);
+        assert_eq!(counts.unexplained_of_uncached_permille(), None);
+    }
+
+    /// A stated read of zero is a miss with a local cause, including a prompt of zero. Leaving
+    /// its prompt out of the token denominator would shrink that base, and a share of 0 of N
+    /// is still a share.
+    #[test]
+    fn a_stated_zero_miss_adds_its_prompt_to_the_uncached_denominator() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, true));
+        assert_eq!(counts.stated_zero, 1);
+        assert_eq!(counts.misses(), 1);
+        assert_eq!(counts.stated_zero_uncached, 1000);
+        assert_eq!(counts.uncached_tokens(), 1000);
+        assert_eq!(counts.unexplained_misses(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(0));
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(0));
+
+        counts.record(&counted_usage(0, 0, true));
+        assert_eq!(counts.misses(), 2);
+        assert_eq!(counts.uncached_tokens(), 1000);
+    }
+
+    /// A stated read above zero with prompt tokens left over has no local cause. Counting it as
+    /// a stated zero, or taking the whole prompt instead of the remainder, would hide that or
+    /// inflate the token denominator. Alone, it is the whole of both shares.
+    #[test]
+    fn a_partial_miss_is_the_whole_unexplained_share() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 400, true));
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(counts.cause_not_determined_uncached, 600);
+        assert_eq!(counts.unexplained_misses(), 1);
+        assert_eq!(counts.unexplained_uncached_tokens(), 600);
+        assert_eq!(counts.misses(), 1);
+        assert_eq!(counts.uncached_tokens(), 600);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(1000));
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(1000));
+    }
+
+    /// A stated read that covers the prompt is not a miss, including a read above the prompt.
+    /// Counting either as a miss would put a hit in a denominator.
+    #[test]
+    fn a_full_cache_hit_is_outside_both_denominators() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 1000, true));
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        counts.record(&counted_usage(1000, 1200, true));
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.stated_zero, 0);
+        assert_eq!(counts.cause_not_determined, 0);
+    }
+
+    /// No misses means there is no share. `Some(0)` would say a share was taken of an empty
+    /// denominator.
+    #[test]
+    fn a_zero_miss_count_does_not_divide() {
+        let counts = CacheMissCounts::default();
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.uncached_tokens(), 0);
+        assert_eq!(counts.unexplained_of_misses_permille(), None);
+        assert_eq!(counts.unexplained_of_uncached_permille(), None);
+    }
+
+    /// Unstated requests stay out of both denominators. Counting every miss as unexplained, or
+    /// folding the unstated prompt into the token base, would change the shares.
+    #[test]
+    fn mixed_misses_exclude_unstated_requests_from_both_shares() {
+        let mut counts = CacheMissCounts::default();
+        counts.record(&counted_usage(1000, 0, true));
+        counts.record(&counted_usage(1000, 400, true));
+        counts.record(&counted_usage(1000, 0, false));
+        assert_eq!(counts.unstated, 1);
+        assert_eq!(counts.misses(), 2);
+        assert_eq!(counts.unexplained_misses(), 1);
+        assert_eq!(counts.unexplained_of_misses_permille(), Some(500));
+        assert_eq!(counts.uncached_tokens(), 1600);
+        assert_eq!(counts.unexplained_uncached_tokens(), 600);
+        assert_eq!(counts.unexplained_of_uncached_permille(), Some(375));
+    }
+
+    /// 1 of 3 is 333, not 334, and 1 of 4 is 250. Rounding the third up would show 33.4%.
+    #[test]
+    fn an_unexplained_share_truncates_toward_zero() {
+        let mut one_of_three = CacheMissCounts::default();
+        one_of_three.record(&counted_usage(1000, 400, true));
+        one_of_three.record(&counted_usage(1000, 0, true));
+        one_of_three.record(&counted_usage(1000, 0, true));
+        assert_eq!(one_of_three.misses(), 3);
+        assert_eq!(one_of_three.unexplained_of_misses_permille(), Some(333));
+
+        let mut one_of_four = CacheMissCounts::default();
+        one_of_four.record(&counted_usage(1000, 400, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        one_of_four.record(&counted_usage(1000, 0, true));
+        assert_eq!(one_of_four.misses(), 4);
+        assert_eq!(one_of_four.unexplained_of_misses_permille(), Some(250));
+    }
+
+    /// A record written before these fields existed has no object, or lacks a field. Either must
+    /// read as zeros, or an old file would fail to open or show misses it never counted.
+    #[test]
+    fn an_old_cache_miss_counts_object_reads_as_zeros() {
+        let empty = serde_json::from_str::<CacheMissCounts>("{}");
+        assert!(empty.is_ok(), "{empty:?}");
+        assert_eq!(empty.unwrap(), CacheMissCounts::default());
+
+        let partial = serde_json::from_str::<CacheMissCounts>(r#"{"unstated":2}"#);
+        assert!(partial.is_ok(), "{partial:?}");
+        let partial = partial.unwrap();
+        assert_eq!(partial.unstated, 2);
+        assert_eq!(partial.stated_zero, 0);
+        assert_eq!(partial.cause_not_determined, 0);
+        assert_eq!(partial.stated_zero_uncached, 0);
+        assert_eq!(partial.cause_not_determined_uncached, 0);
+        assert_eq!(partial.misses(), 0);
+        assert_eq!(partial.uncached_tokens(), 0);
+    }
+
+    /// A gateway can state the largest prompt. Adding that miss twice must stay at the largest
+    /// number. A wrap would report a small uncached total for the largest prompts.
+    #[test]
+    fn uncached_counts_stay_at_the_largest_number_when_added_twice() {
+        let usage = counted_usage(u64::MAX, 0, true);
+        let mut counts = CacheMissCounts::default();
+        counts.record(&usage);
+        counts.record(&usage);
+        assert_eq!(counts.stated_zero, 2);
+        assert_eq!(counts.stated_zero_uncached, u64::MAX);
+        assert_eq!(counts.uncached_tokens(), u64::MAX);
     }
 
     /// A gateway states both cache figures and may state the largest number. Both figures

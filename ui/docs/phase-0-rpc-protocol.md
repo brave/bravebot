@@ -556,7 +556,10 @@ plain text.
       "cacheRead": 0, "cacheWritten": 0, "hitRatePermille": null, "hitRate": "-" } ],
   "unreadable": 0,
   "withoutCache": { "sessions": 1, "silent": 0, "older": 1,
-    "note": "1 session carries no cache figures and is left out of the hit rate. On a service that states none: 0. Naming no service, so possibly older than the cache figures: 1." } } }
+    "note": "1 session carries no cache figures and is left out of the hit rate. On a service that states none: 0. Naming no service, so possibly older than the cache figures: 1." },
+  "cacheMisses": { "unstated": 0, "statedZero": 1, "causeNotDetermined": 1, "misses": 2,
+    "uncachedTokens": 1600, "unexplainedMisses": 1, "unexplainedUncachedTokens": 600,
+    "note": "Cause not determined for 1 of 2 misses (50.0%), 600 of 1600 uncached prompt tokens (37.5%)." } } }
 ```
 
 Totals what the recorded sessions spent, as `bravebot stats --models` does (CLI-37), by calling
@@ -586,6 +589,13 @@ them, `null` where there are none. The bridge words `hitRate`, `serviceWord` and
 same functions the command does, in the `en-US` catalog `bravebot-rpc` chose (LOCALE-7), and the
 client lays them out without wording any of them again. No figure is
 in money.
+
+`cacheMisses` is over the total only. `unstated`, `statedZero` and `causeNotDetermined` count
+requests by the fixed category of SESSION-41, `misses` is `statedZero + causeNotDetermined`,
+`uncachedTokens` is the uncached prompt tokens of those misses, and `unexplainedMisses` and
+`unexplainedUncachedTokens` are the cause-not-determined share of each. `note` is the sentence
+`bravebot stats` prints on stderr, `null` where `misses` is 0. The counts are display-only. They
+are classified per request when it is charged and are not read back to decide anything.
 
 The method writes nothing, needs no open session, and answers the same under incognito, where no
 session adds a record.

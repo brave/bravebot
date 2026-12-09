@@ -52,6 +52,8 @@ pub(crate) struct Servers {
 pub(crate) struct Settling {
     /// What the checks over the lists spent.
     pub(crate) usage: bravebot_aichat::protocol::Usage,
+    /// The cache-miss counts taken for each of those checks as it completed (SESSION-41).
+    pub(crate) cache_misses: bravebot_aichat::protocol::CacheMissCounts,
     /// How long the person kept the run waiting for their answers.
     pub(crate) waited: std::time::Duration,
 }
@@ -121,6 +123,7 @@ impl Servers {
         let _ = policy.finish();
         Ok(Settling {
             usage: settled.usage,
+            cache_misses: settled.cache_misses,
             waited: waiting.waited(),
         })
     }

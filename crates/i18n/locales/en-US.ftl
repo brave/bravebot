@@ -3681,6 +3681,9 @@ request-label-unrecorded = unrecorded
 # spent before the resume. Reported as a figure rather than left out, because the rows are read
 # against the total on the first line and a remainder nobody names reads as an arithmetic fault.
 cost-unattributed = not recorded against any turn
+# The label of the line `/cost` adds when the session has cache misses: the sentence beside it says
+# how many had no cause the program can name. Absent when there are none.
+cost-cache-misses = Cache misses
 
 
 ## The indicator drawn while a turn runs
@@ -6318,6 +6321,10 @@ stats-row-total = Total
 # never reached a server, and one copied in from another program.
 stats-model-unknown = unknown
 stats-incognito = An incognito session leaves no record, so none is counted.
+# Cause-not-determined misses over all misses, and their uncached prompt tokens over the uncached
+# tokens of those misses. Absent when there are no misses. $miss_share and $token_share are already
+# formatted, including the percent sign, or a dash where the token denominator is zero.
+stats-unexplained-misses = Cause not determined for { $unexplained } of { $misses } misses ({ $miss_share }), { $unexplained_tokens } of { $uncached_tokens } uncached prompt tokens ({ $token_share }).
 stats-unreadable = { $count ->
     [one] 1 entry in the sessions directory could not be read as a record and is not counted.
    *[other] { $count } entries in the sessions directory could not be read as records and are not counted.

@@ -1671,6 +1671,7 @@ fn a_failure_of_the_account_is_said_in_its_own_sentence_in_the_transcript() {
         session.submit().unwrap();
         let error = bravebot_agent::backend::BackendError::Attempted {
             usage: None,
+            cache_misses: Default::default(),
             context_tokens: None,
             conceded: Default::default(),
             backend: None,

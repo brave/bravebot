@@ -63,6 +63,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     if let Some(note) = totals.all.without_cache_note() {
         eprintln!("{note}");
     }
+    if let Some(note) = totals.all.unexplained_note() {
+        eprintln!("{note}");
+    }
     ExitCode::SUCCESS
 }
 
@@ -665,6 +668,7 @@ mod tests {
                 read: 600,
                 written: 100,
                 cache,
+                cache_misses: Default::default(),
             },
             cache_sessions: 1,
             cache_sessions_read: 600,

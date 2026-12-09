@@ -23254,7 +23254,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         first["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 6, "written_tokens": 2}}),
+                           "cache": {"read_tokens": 6, "written_tokens": 2},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 4}}),
         "{first}"
     );
 
@@ -23266,7 +23270,11 @@ fn a_one_shot_run_records_its_cache_figures_and_a_continued_one_adds_to_them() {
     assert_eq!(
         second["split"],
         serde_json::json!({"read": 20, "written": 2,
-                           "cache": {"read_tokens": 12, "written_tokens": 4}}),
+                           "cache": {"read_tokens": 12, "written_tokens": 4},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 2,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 8}}),
         "{second}"
     );
 
@@ -23315,7 +23323,11 @@ fn a_one_shot_run_records_the_cache_counts_a_deepseek_gateway_states() {
     assert_eq!(
         record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 8, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 8, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 0,
+                                            "cause_not_determined": 1,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 2}}),
         "{record}"
     );
     assert_eq!(
@@ -31279,6 +31291,58 @@ fn stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none(
     );
 }
 
+/// CLI-37, SESSION-41: `stats` prints the unexplained-share sentence on stderr when a record holds
+/// cache misses, and never on stdout, which stays the table. One gateway states a read of zero of
+/// 10 prompt tokens and another a read of 4 of 10, so the two runs hold two misses, one with no
+/// local cause, and 6 of the 16 uncached tokens have none. A store with no misses prints no such
+/// sentence.
+///
+/// The faults this rejects: a sentence on stdout, which breaks the table (CLI-5); no sentence;
+/// and one for a store whose requests all stated no cache figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_says_how_many_cache_misses_have_no_determined_cause_on_stderr_only() {
+    let missing = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}));
+    let partial = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":4}}));
+    let silent = a_gateway_stating_usage(serde_json::json!({
+        "prompt_tokens":10,"completion_tokens":1}));
+    let scratch =
+        Scratch::new("cli-running-stats-unexplained").with_settings(&settings_for(&silent));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+
+    a_writing_run(&scratch, &project, &["-p", "FIRST-QUESTION"]);
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("Cause not determined"),
+        "a store with no misses printed the sentence: {stderr}"
+    );
+    assert!(!stdout.contains("Cause not determined"), "{stdout}");
+
+    std::fs::write(scratch.settings(), settings_for(&missing)).expect("point at the zero");
+    a_writing_run(&scratch, &project, &["-p", "SECOND-QUESTION"]);
+    std::fs::write(scratch.settings(), settings_for(&partial)).expect("point at the partial");
+    a_writing_run(&scratch, &project, &["-p", "THIRD-QUESTION"]);
+
+    let output = bravebot_started_in(&scratch.path, &project, &[], &["stats"]);
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "Cause not determined for 1 of 2 misses (50.0%), 6 of 16 uncached prompt tokens (37.5%)."
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !stdout.contains("Cause not determined") && !stdout.contains("uncached prompt tokens"),
+        "the sentence reached stdout, which is the table alone: {stdout}"
+    );
+}
+
 /// CLI-37, SESSION-11: the record a one-shot run writes says how its tokens divided, and `stats`
 /// adds the division up. The gateway reports two requests, 12 in and 5 out, then 30 in and 4 out,
 /// so the run spent 51 tokens of which 9 were written. A second turn carried on with `--continue`
@@ -31343,7 +31407,11 @@ fn stats_reports_how_the_tokens_of_one_shot_runs_divided() {
     assert_eq!(point["tokens"], 51, "{point}");
     assert_eq!(
         point["split"],
-        serde_json::json!({"read": 42, "written": 9}),
+        serde_json::json!({"read": 42, "written": 9,
+                           "cache_misses": {"unstated": 2, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "the point lost the split of the tokens before the turn: {point}"
     );
 }
@@ -31506,13 +31574,21 @@ fn a_stated_cache_miss_is_kept_and_counted_and_a_silent_service_is_counted_apart
     assert_eq!(
         missed_record["split"],
         serde_json::json!({"read": 10, "written": 1,
-                           "cache": {"read_tokens": 0, "written_tokens": 0}}),
+                           "cache": {"read_tokens": 0, "written_tokens": 0},
+                           "cache_misses": {"unstated": 0, "stated_zero": 1,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 10,
+                                            "cause_not_determined_uncached": 0}}),
         "{missed_record}"
     );
     let unstated_record = the_record(&scratch, &unstated);
     assert_eq!(
         unstated_record["split"],
-        serde_json::json!({"read": 10, "written": 1}),
+        serde_json::json!({"read": 10, "written": 1,
+                           "cache_misses": {"unstated": 1, "stated_zero": 0,
+                                            "cause_not_determined": 0,
+                                            "stated_zero_uncached": 0,
+                                            "cause_not_determined_uncached": 0}}),
         "{unstated_record}"
     );
     assert_eq!(unstated_record["service"], "gateway", "{unstated_record}");
