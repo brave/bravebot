@@ -788,7 +788,8 @@ fn bypass_is_refused_where_a_settings_file_makes_it_unreachable() {
 
 /// PERM-17: the files are read again when a window asks for bypass, and what is found is kept. The
 /// faults it rejects are a session that goes by what it read when it opened, and one that lets the
-/// mode back in when the key is removed.
+/// mode back in when the key is removed, or that refuses it then without naming the file that set
+/// the key (MODE-11).
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
@@ -813,11 +814,11 @@ fn a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed() {
 
     let refused = front.mode(&session, "bypass");
     assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    let said = refused["error"]["message"].as_str().expect("a sentence");
+    assert!(said.contains("permissions.bypassUnreachable"), "{said}");
     assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|said| said.contains("permissions.bypassUnreachable")),
-        "{refused}"
+        said.contains(&file.display().to_string()),
+        "the refusal lost the file that set the key: {said}"
     );
     assert_eq!(front.ask(&session), "ask");
 }
