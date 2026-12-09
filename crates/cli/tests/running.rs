@@ -10697,11 +10697,89 @@ fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
     assert!(!scratch.settings().exists());
 }
 
+/// Drain any remaining bytes from `rx` until all `open_streams` close or `deadline` passes.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn drain_terminal_output(
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    mut open_streams: usize,
+    deadline: std::time::Instant,
+    allow_open_on_kill: bool,
+) {
+    while open_streams > 0 {
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            if allow_open_on_kill {
+                break;
+            }
+            let so_far = String::from_utf8_lossy(drawn).into_owned();
+            panic!("output pipes stayed open past the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if allow_open_on_kill {
+                    break;
+                }
+                let so_far = String::from_utf8_lossy(drawn).into_owned();
+                panic!("output pipes stayed open past the deadline:\n{so_far}");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// Wait for `wait_for` to appear in `drawn[seen..]` before `deadline`, updating `seen`.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn wait_for_terminal_text(
+    child: &mut std::process::Child,
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    open_streams: &mut usize,
+    seen: &mut usize,
+    wait_for: &str,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let so_far = String::from_utf8_lossy(drawn).into_owned();
+        if let Some(rest) = so_far.get(*seen..)
+            && let Some(at) = rest.find(wait_for)
+        {
+            *seen += at + wait_for.len();
+            return;
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
+            panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => *open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                *open_streams = 0;
+                let final_text = String::from_utf8_lossy(drawn).into_owned();
+                if let Some(rest) = final_text.get(*seen..)
+                    && let Some(at) = rest.find(wait_for)
+                {
+                    *seen += at + wait_for.len();
+                    return;
+                }
+                drop(child.kill());
+                drop(child.wait());
+                panic!("stream closed before seeing {wait_for:?}:\n{final_text}");
+            }
+        }
+    }
+}
+
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -10743,39 +10821,14 @@ fn in_a_terminal_stepping(
     let mut typing = child.stdin.take().expect("the terminal's input");
     let mut seen = 0;
     for (wait_for, send) in steps {
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let so_far = String::from_utf8_lossy(&drawn).into_owned();
-            if let Some(rest) = so_far.get(seen..)
-                && let Some(at) = rest.find(wait_for)
-            {
-                seen += at + wait_for.len();
-                break;
-            }
-            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                drop(child.kill());
-                drop(child.wait());
-                panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
-            };
-            match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
-                Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
-                Ok(None) => open_streams = open_streams.saturating_sub(1),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    open_streams = 0;
-                    let final_text = String::from_utf8_lossy(&drawn).into_owned();
-                    if let Some(rest) = final_text.get(seen..)
-                        && let Some(at) = rest.find(wait_for)
-                    {
-                        seen += at + wait_for.len();
-                        break;
-                    }
-                    drop(child.kill());
-                    drop(child.wait());
-                    panic!("stream closed before seeing {wait_for:?}:\n{final_text}");
-                }
-            }
-        }
+        wait_for_terminal_text(
+            &mut child,
+            &rx,
+            &mut drawn,
+            &mut open_streams,
+            &mut seen,
+            wait_for,
+        );
         if !send.is_empty() {
             typing.write_all(send.as_bytes()).expect("send keys");
             typing.flush().expect("flush keys");
@@ -10802,62 +10855,21 @@ fn in_a_terminal_stepping(
         }
     };
     drop(typing);
-    while open_streams > 0 {
-        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
-            if stop_after_last_step {
-                break;
-            }
-            let so_far = String::from_utf8_lossy(&drawn).into_owned();
-            panic!("output pipes stayed open past the deadline:\n{so_far}");
-        };
-        match rx.recv_timeout(remaining) {
-            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
-            Ok(None) => open_streams = open_streams.saturating_sub(1),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if stop_after_last_step {
-                    break;
-                }
-                let so_far = String::from_utf8_lossy(&drawn).into_owned();
-                panic!("output pipes stayed open past the deadline:\n{so_far}");
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
+    drain_terminal_output(
+        &rx,
+        &mut drawn,
+        open_streams,
+        deadline,
+        stop_after_last_step,
+    );
     let transcript = String::from_utf8_lossy(&drawn).into_owned();
     (code, transcript)
 }
 
-/// IMPORT-1, IMPORT-9, BACKEND-39: selecting options from the first-run welcome menu retries when
-/// nothing is configured, blocks when an imported gateway needs an unset key, ends with
-/// `no_bedrock_model()` when Bedrock is turned on without a tier model, and opens the session once
-/// an import configures a usable service.
 #[cfg(unix)]
-#[test]
-fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open() {
-    // 1. Selecting manual import when nothing is found returns to the welcome menu with retry text.
-    let empty = Scratch::new("cli-running-welcome-retry");
-    let (_, retry_transcript) = in_a_terminal_stepping(
-        &empty.path,
-        NOTHING_CONFIGURED,
-        &[],
-        &[
-            ("Welcome to bravebot", "jjjjj\r"),
-            ("Choose another option", "q"),
-        ],
-        false,
-    );
-    assert!(
-        retry_transcript.contains("Choose another option"),
-        "{retry_transcript}"
-    );
-    assert!(
-        retry_transcript.contains("no model service is configured yet"),
-        "{retry_transcript}"
-    );
-    assert!(!empty.settings().exists());
-
-    // 2. IMPORT-9: declining the initial import and then importing an OpenRouter default from the
-    //    welcome menu with OPENROUTER_API_KEY unset blocks startup.
+fn assert_welcome_import_refusals() {
+    // IMPORT-9: declining the initial import and then importing an OpenRouter default from the
+    // welcome menu with OPENROUTER_API_KEY unset blocks startup.
     let unset_key = Scratch::new("cli-running-welcome-unset-key").with_file(
         ".config/opencode/opencode.json",
         r#"{"model": "openrouter/z-ai/glm-4.6", "provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "options": {"baseURL": "https://openrouter.example/api/v1"}}}}"#,
@@ -10875,16 +10887,12 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
     );
     assert!(unset_key.settings().exists(), "{unset_transcript}");
     assert!(
-        unset_transcript.contains("OPENROUTER_API_KEY"),
-        "expected unset key block: {unset_transcript}"
-    );
-    assert!(
-        unset_transcript.contains("BB1003"),
-        "expected configuration refusal for unset key: {unset_transcript}"
+        unset_transcript.contains("OPENROUTER_API_KEY") && unset_transcript.contains("BB1003"),
+        "expected unset-key configuration refusal: {unset_transcript}"
     );
 
-    // 3. BACKEND-39: importing Bedrock without a tier model via the welcome menu ends with the
-    //    Bedrock refusal.
+    // BACKEND-39: importing Bedrock without a tier model via the welcome menu ends with the
+    // Bedrock refusal.
     let no_tier = Scratch::new("cli-running-welcome-bedrock-no-tier").with_file(
         ".claude/settings.json",
         r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
@@ -10905,7 +10913,67 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
         "expected no-bedrock-model refusal: {no_tier_transcript}"
     );
 
-    // 4. Approving a complete Claude Code Bedrock import via the welcome menu reloads config and
+    // BACKEND-39: importing a gateway that names no default model (and lists no models) ends
+    // with the configuration refusal naming the `model` key rather than retrying the menu.
+    let no_model = Scratch::new("cli-running-welcome-configured-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"work": {"env": ["WORK_API_KEY"], "options": {"baseURL": "http://127.0.0.1:1/v1"}}}}"#,
+    );
+    let mut env_with_key = NOTHING_CONFIGURED.to_vec();
+    env_with_key.push(("WORK_API_KEY", "test-key"));
+    let (_, no_model_transcript) = in_a_terminal_stepping(
+        &no_model.path,
+        &env_with_key,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(no_model.settings().exists(), "{no_model_transcript}");
+    assert!(
+        no_model_transcript.contains("BB1003") && no_model_transcript.contains("`model` key"),
+        "expected model-key configuration refusal: {no_model_transcript}"
+    );
+    assert!(
+        !no_model_transcript.contains("Choose another option"),
+        "configured service without model should not retry the welcome menu: {no_model_transcript}"
+    );
+}
+
+/// IMPORT-1, IMPORT-9, BACKEND-39: selecting options from the first-run welcome menu retries when
+/// nothing is configured, blocks when an imported gateway needs an unset key, ends with
+/// `no_bedrock_model()` when Bedrock is turned on without a tier model, ends with the `model`-key
+/// refusal when a service is configured without a model, and opens the session once an import
+/// configures a usable service.
+#[cfg(unix)]
+#[test]
+fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open() {
+    // 1. Selecting manual import when nothing is found returns to the welcome menu with retry text.
+    let empty = Scratch::new("cli-running-welcome-retry");
+    let (_, retry_transcript) = in_a_terminal_stepping(
+        &empty.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        retry_transcript.contains("Choose another option")
+            && retry_transcript.contains("no model service is configured yet"),
+        "{retry_transcript}"
+    );
+    assert!(!empty.settings().exists());
+
+    // 2-4. Refusal branches: unset gateway key, Bedrock without tier model, configured without model.
+    assert_welcome_import_refusals();
+
+    // 5. Approving a complete Claude Code Bedrock import via the welcome menu reloads config and
     //    opens the TUI session (which enters the alternate screen `\x1b[?1049h`).
     let ready = Scratch::new("cli-running-welcome-ready")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
@@ -10929,39 +10997,6 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
     assert!(
         !ready_transcript.contains("Choose another option") && !ready_transcript.contains("BB1003"),
         "approved import fell back to retry or refused instead of opening the session: {ready_transcript}"
-    );
-
-    // 5. BACKEND-39: importing a gateway that names no default model (and lists no models) ends
-    //    with the configuration refusal naming the `model` key rather than retrying the menu.
-    let no_model = Scratch::new("cli-running-welcome-configured-no-model").with_file(
-        ".config/opencode/opencode.json",
-        r#"{"provider": {"work": {"env": ["WORK_API_KEY"], "options": {"baseURL": "http://127.0.0.1:1/v1"}}}}"#,
-    );
-    let mut env_with_key = NOTHING_CONFIGURED.to_vec();
-    env_with_key.push(("WORK_API_KEY", "test-key"));
-    let (_, no_model_transcript) = in_a_terminal_stepping(
-        &no_model.path,
-        &env_with_key,
-        &[],
-        &[
-            ("Import this from opencode?", "n\n"),
-            ("Welcome to bravebot", "jjjjj\r"),
-            ("Import this from opencode?", "y\n"),
-        ],
-        false,
-    );
-    assert!(no_model.settings().exists(), "{no_model_transcript}");
-    assert!(
-        no_model_transcript.contains("BB1003"),
-        "expected configuration refusal for configured service without model: {no_model_transcript}"
-    );
-    assert!(
-        no_model_transcript.contains("`model` key"),
-        "expected model-key guidance: {no_model_transcript}"
-    );
-    assert!(
-        !no_model_transcript.contains("Choose another option"),
-        "configured service without model should not retry the welcome menu: {no_model_transcript}"
     );
 }
 

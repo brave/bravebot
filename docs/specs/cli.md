@@ -1154,10 +1154,12 @@ that a session signs in with the CLI. The CLI is asked for a token and never for
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
 
-In the interactive list, arrows or `j`/`k` move the selection, Enter runs the highlighted way, and
-Esc, `q`, Ctrl-C or Ctrl-D exits successfully having run nothing. In the line-based fallback, the
-answer is a number or a name, in any case, nothing typed or end of input exits successfully having
-run nothing, and an answer that names no listed way is refused with the argument status (CLI-6).
+In the interactive list, arrows or `j`/`k` move the selection, a digit `1`-`9` moves the highlight
+to the way with that number and is ignored past the end of the list, Enter runs the highlighted
+way, and Esc, `q`, Ctrl-C or Ctrl-D exits successfully having run nothing. In the line-based
+fallback, the answer is a number or a name, in any case, nothing typed or end of input exits
+successfully having run nothing, and an answer that names no listed way is refused with the
+argument status (CLI-6).
 
 `bravebot auth login <way>` runs that way without the list. A word that names no way, `leo` among
 them, is refused, and so is any word after `brave`, `bedrock`, `import`, `chatgpt`, `xai` or `google`. The list needs a terminal on stdin and on stderr. Without one, the
@@ -1512,6 +1514,7 @@ and was told of none.
 `verified-by: bravebot_ui_bridge::key_entry_tests::vertex_ai_no_entry_names_is_refused_before_the_key_and_one_an_entry_names_is_stored`
 `verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+`verified-by: bravebot_tui::inline_select::navigation_moves_clamps_and_confirms`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/key-entry.test.mjs drives its own key gate with a stand-in bridge and key window: an ask is dropped for a way that takes no key, a foreign sender, an unfocused window, a row the bridge does not mark as taking a key, a second ask while a key window is open and in the seconds after a cancel; the bridge is asked before anything is typed; whether to replace comes from the bridge and not the page; the key goes to the bridge alone and the page is told only how the key window ended; a refusal keeps the key window open; and closing it, the main window closing or quitting stores nothing; make check-ui runs the test)`
 
 <a id="CLI-19"></a>
