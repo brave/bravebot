@@ -2639,6 +2639,11 @@ function Card({
             </NotedApprove>
           </>}
         >
+          {/* The request the answer sends out, above everything about the file: the person answers for it. */}
+          {request.outgoing && <div className="processor-remark" data-test="outgoing-request" data-deciding="all"><strong>Approving sends this request to {request.outgoing.to}</strong>
+            <pre>{request.outgoing.text}</pre>
+            <small>This text is the model’s own and is sent as it is.</small>
+          </div>}
           {request.untrusted && (
             <p className="warn" data-deciding="all">
               <Icon name="warning-triangle-filled" />

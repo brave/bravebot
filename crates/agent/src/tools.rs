@@ -7387,6 +7387,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
                 may_always: standing.may_always,
                 record: standing.record.clone(),
                 may_edit,
+                outgoing: None,
             };
 
             // Read as the question is put, because a person can change the mode while they decide
@@ -7595,6 +7596,7 @@ fn write_a_picture<S: Sink, C: Confirmer>(
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let mode = tools.permission_mode.get();
     let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
@@ -8550,6 +8552,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             may_always: standing.may_always,
             record: standing.record.clone(),
             may_edit: false,
+            outgoing: None,
         };
 
         let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
@@ -14461,6 +14464,7 @@ fn download_url<S: Sink, C: Confirmer>(
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let mode = tools.permission_mode.get();
     let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);

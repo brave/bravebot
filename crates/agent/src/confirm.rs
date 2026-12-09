@@ -144,6 +144,25 @@ pub struct WriteRequest {
     ///
     /// [WRITE-7]: ../../../docs/specs/tools/write-file.md
     pub may_edit: bool,
+    /// What approving this write also sends to an external service, where it sends anything.
+    ///
+    /// `Some` for a call that spends the person's account at a model: the text of the request that
+    /// leaves the machine once the person says yes. It is the matter being approved, so a front end
+    /// draws it with the destination ([PROMPT-1]) and a front end that cannot draw it does not put
+    /// the question to a device. It decides nothing: no gate reads it and the approval is bound to
+    /// the path.
+    ///
+    /// [PROMPT-1]: ../../../docs/specs/prompting.md
+    pub outgoing: Option<Outgoing>,
+}
+
+/// The request an approved write sends to an external service, as the person is shown it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    /// The service the request goes to, as the model and host the person chose.
+    pub to: String,
+    /// The text sent, released for the screen the approval is read on.
+    pub text: String,
 }
 
 /// What a processor said about the document it produced, released for the screen an approval is
@@ -4824,6 +4843,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -5570,6 +5590,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 

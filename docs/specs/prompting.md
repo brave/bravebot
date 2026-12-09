@@ -100,7 +100,9 @@ does to the rest.
 <a id="PROMPT-1"></a>
 ### PROMPT-1: a prompt shows what is actually at stake, not a summary of it
 
-A write prompt shows the path and the body; an overwrite shows what it replaces; a run prompt
+A write prompt shows the path and the body; an overwrite shows what it replaces; a write whose
+approval also sends a request to an external service, as `image_generate` does, shows the service
+and the whole text sent before anything about the file; a run prompt
 shows the argv, the resolved binary and the directory; an output prompt shows the bytes and the
 command that printed them; a vetting prompt shows the bytes, where they came from, and what the
 check said about them rather than the word alone; the prompt about a directory a settings file

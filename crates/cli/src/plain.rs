@@ -1806,6 +1806,10 @@ fn change(request: &WriteRequest) -> Vec<String> {
         added: request.diff.added(),
         removed: request.diff.removed(),
         changes: &changes,
+        outgoing: request
+            .outgoing
+            .as_ref()
+            .map(|sent| (sent.to.as_str(), sent.text.as_str())),
     }));
     lines
 }
@@ -4168,6 +4172,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         let lines = change(&request).join("\n");
@@ -4215,6 +4220,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4289,6 +4295,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4316,6 +4323,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4348,6 +4356,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let rows = change(&request);
         assert!(rows.contains(&"+ line 47".to_string()), "{rows:?}");
@@ -4389,6 +4398,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4419,6 +4429,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         let lines = change(&request).join("\n");
@@ -5721,6 +5732,7 @@ mod tests {
                     may_always: false,
                     record: None,
                     may_edit: false,
+                    outgoing: None,
                 });
             }),
             held(Held::Write)

@@ -178,6 +178,7 @@ fn write_question(path: &str) -> crate::remote_confirm::ToMain {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     })
 }
 

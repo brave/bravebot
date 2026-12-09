@@ -2,6 +2,7 @@
 //! it reads effort or structured output.
 
 use super::*;
+use bravebot_config::Settings;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -1061,19 +1062,51 @@ pub(super) fn persist_image_model_in_settings(model: Option<&str>) -> Result<(),
     persist_image_model_to_file(&path, model)
 }
 
+/// What [`apply_image_model`] left in force beyond the session's own choice.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// The choice is the one a restart with the same arguments reads too, or is this session's only.
+    Plain,
+    /// A file named with `--settings` names another image model and outranks the home file, so
+    /// the choice is saved but a restart reads `named` again, and the sessions opened from this
+    /// process keep reading it.
+    Masked { named: String },
+}
+
+/// The image model a file named with `--settings` sets, where it sets one other than `model`.
+///
+/// The named file is read as the layer it is, so the answer is the one a restart with the same
+/// arguments gets for it. Anything that cannot be read names none.
+fn image_model_named_over(model: &str) -> Option<String> {
+    #[cfg(test)]
+    let named = scripted_image_settings::named();
+    #[cfg(not(test))]
+    let named = None;
+    let path =
+        named.or_else(|| bravebot_config::named_settings_file().map(std::path::PathBuf::from))?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let settings = Settings::parse(&text);
+    settings
+        .image_model()
+        .filter(|named| *named != model)
+        .map(str::to_string)
+}
+
 /// Put `model` in force as the image model and, for [`Scope::EverySession`], make it the inherited
 /// setting too, saving it first where the session persists.
 ///
 /// The one place that decides when the choice is saved, what stays in force when saving fails and
 /// when `config.image_model` follows. The typed command and the picker both call it, and each says
 /// the outcome in its own words. A failed save leaves the session's own choice in force and
-/// `config.image_model` as it was.
+/// `config.image_model` as it was. Where a `--settings` file names a different image model, the
+/// session's choice applies and `config.image_model` stays the named file's, which is what a
+/// restart reads, and the result says so.
 pub(super) fn apply_image_model(
     session: &mut Session,
     config: &mut Config,
     model: &str,
     scope: crate::model_prompt::Scope,
-) -> Result<(), String> {
+) -> Result<Applied, String> {
     session.choose_image_model(Some(model.to_string()));
     match scope {
         crate::model_prompt::Scope::EverySession => {
@@ -1082,13 +1115,19 @@ pub(super) fn apply_image_model(
             }
             // An incognito pick is for this session only: a session opened afterwards from the
             // same config inherits the recorded default, not the private choice (INCOG-2).
-            if !bravebot_core::incognito::engaged() {
-                config.image_model = Some(model.to_string());
+            if bravebot_core::incognito::engaged() {
+                return Ok(Applied::Plain);
             }
+            // A named settings file outranks the home file the pick was saved in, so the
+            // inherited default stays what it names.
+            if let Some(named) = image_model_named_over(model) {
+                return Ok(Applied::Masked { named });
+            }
+            config.image_model = Some(model.to_string());
         }
         crate::model_prompt::Scope::ThisSession => {}
     }
-    Ok(())
+    Ok(Applied::Plain)
 }
 
 /// Thread-local override for the settings file path used by [`persist_image_model_in_settings`]
@@ -1101,6 +1140,7 @@ pub(super) mod scripted_image_settings {
 
     thread_local! {
         static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static NAMED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn with_path<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
@@ -1115,8 +1155,25 @@ pub(super) mod scripted_image_settings {
         body()
     }
 
+    /// Run `body` with `path` standing for the file `--settings` named.
+    pub(crate) fn with_named<T>(path: PathBuf, body: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                NAMED.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        NAMED.with(|cell| *cell.borrow_mut() = Some(path));
+        let _reset = Reset;
+        body()
+    }
+
     pub(super) fn path() -> Option<PathBuf> {
         PATH.with(|cell| cell.borrow().clone())
+    }
+
+    pub(super) fn named() -> Option<PathBuf> {
+        NAMED.with(|cell| cell.borrow().clone())
     }
 }
 
@@ -1134,7 +1191,12 @@ pub(super) fn image_model_picked(
             model = chosen.key.as_str(),
             problem = problem
         )),
-        Ok(()) => match scope {
+        Ok(Applied::Masked { named }) => session.note(t!(
+            session_image_model_set_but_masked,
+            model = chosen.key.as_str(),
+            named = named.as_str()
+        )),
+        Ok(Applied::Plain) => match scope {
             crate::model_prompt::Scope::EverySession => {
                 session.note(t!(session_image_model_set, model = chosen.key.as_str()));
             }

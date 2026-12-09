@@ -85,8 +85,14 @@ Each call resolves the configured image model through `config.model_refused` and
 `config.provider_for`. A machine-disallowed model, an unconfigured provider, a provider whose
 protocol is not OpenAI-style (`ChatCompletions` or `Responses`), a missing API key, or a sign-in
 or Bedrock route is refused per call in driver-worded text without stopping unrelated turns.
+A model that searches the web before replying is refused with its own wording. An environment
+variable that the provider's header or credential resolution reads and that holds a value that is
+not text is refused, and is not treated as unset. Both refusals happen before the person is asked
+and before any request is sent.
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_unconfigured_and_non_api_key_models`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_retrieving_image_model_before_prompting_or_sending`
+`verified-by: bravebot_agent::tools::image_generate::image_generate_refuses_a_provider_variable_that_is_not_text_and_omits_an_unset_one`
 
 <a id="IMAGEGEN-6"></a>
 ### IMAGEGEN-6: reach check and per-call approval showing model, host, and destination path
@@ -94,7 +100,10 @@ or Bedrock route is refused per call in driver-worded text without stopping unre
 The destination path is validated through `path_argument` and `workspace.resolve` before asking the
 person ([TRUST-10](../trust-map.md#TRUST-10)). The call presents a `WriteRequest`
 (`untrusted: true`, `may_always: false`, `may_edit: false`) showing the configured model, endpoint
-host, destination path, and whether an existing file will be overwritten. Because the write is
+host, destination path, and whether an existing file will be overwritten. The request also carries
+the prompt as `outgoing`, so the question shows the model and host the request goes to and the
+whole prompt sent, in the terminal, the plain and editor front ends and the desktop window, and a
+connected device is not asked it. Because the write is
 untrusted, Ask, Accept Edits, Auto, and Accept Runs ask the person per call; Plan refuses the write
 without asking ([MODE-3](../permission-modes.md#MODE-3)); Bypass approves it unasked
 ([MODE-4](../permission-modes.md#MODE-4)). The approval is bound to the path's `Prepared` stamp and
@@ -103,6 +112,7 @@ request and leaves the destination untouched.
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_checks_reach_prompts_with_model_host_path_and_respects_decline`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_asks_person_in_accept_edits_auto_and_accept_runs`
+`verified-by: bravebot_tui::confirm::write::tests::an_approval_that_sends_a_request_shows_where_and_every_line_of_it`
 
 <a id="IMAGEGEN-7"></a>
 ### IMAGEGEN-7: POST to `/images/generations` through egress and atomic staged write bounded by cap
@@ -151,11 +161,17 @@ family) served by an allowed OpenAI-style API-key provider, excluding sign-in an
 Selecting a model in `Scope::EverySession` (the default) persists `"imageModel"` to
 `~/.bravebot/settings.json` while preserving all other keys when the session persists.
 `/image-model session` (or toggling scope with Tab) applies the pick to the current session only
-without writing to disk. `/image-model <model>` selects a supported model directly, and
+without writing to disk. When a file named with `--settings` sets a different `imageModel`, an
+every-session pick is saved to the home file and applies to the session, the inherited default stays
+the named file's model, and the person is told the saved choice is masked. In an incognito session
+a pick applies to the session only and changes no inherited default
+([INCOG-2](../incognito.md#INCOG-2)). `/image-model <model>` selects a supported model directly, and
 `/image-model off` disables `image_generate` for the current session.
 
 `verified-by: bravebot_aichat::models::supports_image_generation_checks_output_modalities_and_known_ids`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_picker_filters_to_image_capable_api_key_models`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_pick_persists_every_session_and_preserves_other_keys`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_session_scope_does_not_write_settings`
+`verified-by: bravebot_tui::app::tests::image_model::image_model_pick_masked_by_a_named_settings_file_keeps_its_precedence_and_says_so`
+`verified-by: bravebot_tui::app::tests::image_model::an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_each_frame`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_command_sets_model_and_turns_off`

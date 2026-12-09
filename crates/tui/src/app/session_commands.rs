@@ -385,7 +385,12 @@ pub fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
         &model,
         crate::model_prompt::Scope::EverySession,
     ) {
-        Ok(()) => session.note(t!(session_image_model_set, model = model.as_str())),
+        Ok(Applied::Masked { named }) => session.note(t!(
+            session_image_model_set_but_masked,
+            model = model.as_str(),
+            named = named.as_str()
+        )),
+        Ok(Applied::Plain) => session.note(t!(session_image_model_set, model = model.as_str())),
         Err(problem) => session.note(t!(
             session_image_model_save_failed,
             model = model.as_str(),

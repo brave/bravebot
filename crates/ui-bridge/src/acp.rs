@@ -1337,6 +1337,9 @@ fn write_text(data: &Value) -> String {
         added: count("added"),
         removed: count("removed"),
         changes: &changes,
+        outgoing: data["outgoing"]["text"]
+            .as_str()
+            .map(|text| (data["outgoing"]["to"].as_str().unwrap_or_default(), text)),
     })
     .join("\n")
 }
@@ -1720,6 +1723,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let changes = request.diff.condensed(2);
         assert!(
@@ -1738,6 +1742,7 @@ mod tests {
             added: request.diff.added(),
             removed: request.diff.removed(),
             changes: &changes,
+            outgoing: None,
         })
         .join("\n");
 
@@ -1769,6 +1774,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let text = write_text(&crate::wire::write_request(3, &request));
         let rows: Vec<&str> = text.lines().collect();
@@ -2622,6 +2628,7 @@ mod tests {
                     may_always: false,
                     record: None,
                     may_edit: false,
+                    outgoing: None,
                 },
             )
         };

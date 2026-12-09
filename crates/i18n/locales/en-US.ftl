@@ -2887,6 +2887,8 @@ write-hidden-characters = { $count ->
    *[other] { $count } characters in the lines this changes draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The file is written with them as they are.
     }
 write-untrusted = untrusted: nobody has read this, and the model never saw it
+write-outgoing =
+    approving sends this request to { $to }. The text below is what is sent, and it is the model's own
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =
@@ -4711,6 +4713,7 @@ session-advisor-unconfigured = no provider block named { $id } is configured, so
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
 session-image-model-set = image generation now uses { $model }
 session-image-model-set-for-session = image generation uses { $model } for this session only
+session-image-model-set-but-masked = image generation uses { $model } for this session and is saved to ~/.bravebot/settings.json, but the file named with --settings sets imageModel to { $named } and outranks it, so sessions opened from this one and a restart with the same arguments use { $named }
 session-image-model-off = image generation turned off for this session
 session-image-model-off-setting-remains = image generation turned off for this session; the imageModel setting still names { $model }
 session-image-model-not-supported = { $model } does not use an OpenAI-style API-key provider for image generation

@@ -332,6 +332,76 @@ fn image_model_named_and_off_typed_mid_turn_answer_under_the_turn() {
     assert!(session.queued.is_empty(), "the line waited for the turn");
 }
 
+/// A `--settings` file that names another image model outranks the home file a pick is saved in.
+/// The pick is saved there and applies to the session, the inherited default stays what the named
+/// file says so sessions opened from this process and a restart read the same model, and the
+/// person is told the saved choice is masked. Rejects: assigning `config.image_model` anyway,
+/// which makes this process inherit a model a restart does not, and saying nothing about it.
+#[test]
+fn image_model_pick_masked_by_a_named_settings_file_keeps_its_precedence_and_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home_path = dir.path().join("settings.json");
+    std::fs::write(
+        &home_path,
+        r#"{"advisorModel": "anthropic/claude-opus-4-5"}"#,
+    )
+    .expect("seed home settings");
+    let named_path = dir.path().join("named.json");
+    std::fs::write(&named_path, r#"{"imageModel": "openai/custom-artist"}"#)
+        .expect("seed named settings");
+
+    let mut config = test_config();
+    config.image_model = Some("openai/custom-artist".to_string());
+    let mut session = Session::new("test").with_stored_history();
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    scripted_image_settings::with_path(home_path.clone(), || {
+        scripted_image_settings::with_named(named_path.clone(), || {
+            carry_out_pick(&mut session, &mut config, picked);
+        });
+    });
+    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(
+        config.image_model(),
+        Some("openai/custom-artist"),
+        "the pick replaced the named file's model as the inherited default"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&home_path).expect("read home"))
+            .expect("valid json");
+    assert_eq!(saved["imageModel"], "openai/gpt-image-1");
+    let note = session
+        .transcript
+        .iter()
+        .rev()
+        .find(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.as_str())
+        .expect("a note");
+    assert!(
+        note.contains("--settings") && note.contains("openai/custom-artist"),
+        "the person was not told the saved choice is masked: {note}"
+    );
+
+    // A named file that names the same model masks nothing: the pick is the inherited default.
+    let same_path = dir.path().join("same.json");
+    std::fs::write(&same_path, r#"{"imageModel": "openai/gpt-image-1"}"#).expect("seed same");
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = Session::new("test").with_stored_history();
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    scripted_image_settings::with_path(home_path, || {
+        scripted_image_settings::with_named(same_path, || {
+            carry_out_pick(&mut session, &mut config, picked);
+        });
+    });
+    assert_eq!(config.image_model(), Some("openai/gpt-image-1"));
+}
+
 /// The typed command saves through the same operation the picker does: with stored history it
 /// writes `imageModel` to the settings file and keeps every other key, and a failed save leaves the
 /// session's own choice in force and `config.image_model` as it was.
@@ -534,4 +604,49 @@ fn image_model_command_sets_model_and_turns_off() {
     );
     let task = with_session_image_model(Task::new("draw a cat"), &session);
     assert_eq!(task.image_model.as_deref(), Some(""));
+}
+
+/// An image picker opened under a running turn with its rows still on the way is settled by the
+/// step a turn takes on every frame, and not only by `settle_picking`. Rejects: leaving
+/// `Picking::ImageModel` out of the loading check that step starts with, which keeps the picker on
+/// "loading" for the rest of the turn.
+#[test]
+fn an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_each_frame() {
+    use crate::picking::Picking;
+    let config = test_config();
+    let (answer, listing) = std::sync::mpsc::channel();
+    let mut session = a_turn_running_on("first");
+    open_image_model_picker_awaiting(
+        &mut session,
+        &config,
+        listing,
+        crate::model_prompt::Scope::EverySession,
+    );
+    assert!(
+        session.picking_is_loading(),
+        "the image picker was not waiting on its rows"
+    );
+    assert!(
+        !settle_picking_during_a_turn(&mut session),
+        "the step reported rows before any arrived"
+    );
+
+    answer
+        .send(Ok((
+            vec![candidate(
+                "openai/gpt-image-1",
+                Some("openai"),
+                &[],
+                &["image"],
+            )],
+            Vec::new(),
+        )))
+        .expect("the picker dropped its listing");
+
+    assert!(settle_picking_during_a_turn(&mut session));
+    assert!(!session.picking_is_loading());
+    let Some(Picking::ImageModel(picker)) = session.picking() else {
+        panic!("the image picker closed on arrival");
+    };
+    assert_eq!(picker.matching().len(), 1);
 }

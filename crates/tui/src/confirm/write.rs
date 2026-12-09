@@ -384,6 +384,29 @@ pub(super) fn draw_saying(
         ));
     }
 
+    // What approving sends out. The person answers for the request that leaves the machine as much
+    // as for the file it is saved to, and the text is the model's, so it is drawn in full behind the
+    // margin like other content and not as the interface's own words. Unbounded on purpose: a yes
+    // sends all of it, and the keys are not taken until everything above the diff has been drawn.
+    if let Some(outgoing) = &request.outgoing {
+        lines.extend(marked_rows(
+            &margin,
+            &[Span::styled(
+                t!(write_outgoing, to = outgoing.to.as_str()).to_string(),
+                marked,
+            )],
+            inside.width as usize,
+        ));
+        for line in outgoing.text.lines() {
+            lines.extend(marked_rows(
+                &margin,
+                &[Span::raw(format!("  {line}"))],
+                inside.width as usize,
+            ));
+        }
+        lines.push(Line::raw(""));
+    }
+
     // The driver's own words about what the person just tried, where it did not work. Drawn in the
     // margin column like the other rows the answer waits on, so it is on the screen with them.
     if let Some(said) = said {
@@ -940,6 +963,60 @@ mod tests {
         );
     }
 
+    /// An approval that sends a request out puts the destination and the whole text on the screen
+    /// the person answers from. The text is long enough to need more rows than a fixed cap would
+    /// keep, and its last line is asserted, so a draw that clips it fails.
+    #[test]
+    fn an_approval_that_sends_a_request_shows_where_and_every_line_of_it() {
+        let text = (0..12)
+            .map(|n| format!("prompt line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "gpt-image-1 @ api.example -> out.png".into(),
+            diff: Diff::compute("", ""),
+            contents: String::new(),
+            existing: None,
+            intent: Intent::Create,
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: Some(bravebot_agent::confirm::Outgoing {
+                to: "gpt-image-1 @ api.example".into(),
+                text,
+            }),
+        };
+        // Tall enough to hold the whole text, which the question otherwise makes the person scroll
+        // through before a yes is taken.
+        let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw(frame, &request, 0, &mut Seen::default());
+            })
+            .expect("draw");
+        let output: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            output.contains("sends this request to gpt-image-1 @ api.example"),
+            "the destination of the request was not drawn: {output}"
+        );
+        assert!(output.contains("prompt line 0"), "{output}");
+        assert!(
+            output.contains("prompt line 11"),
+            "the end of the outgoing text was clipped: {output}"
+        );
+    }
+
     #[test]
     fn a_new_file_prompt_shows_the_path_and_body() {
         let output = rendered(&request("fn main() {}", None));
@@ -1040,6 +1117,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
         };
         assert!(
@@ -1069,6 +1147,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
         };
         assert!(
@@ -1100,6 +1179,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(output.contains("Edit"));
@@ -1134,6 +1214,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(
@@ -1170,6 +1251,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         });
 
         assert!(
@@ -1230,6 +1312,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let drawn = rows_of(60, 24, |frame| {
             draw(frame, &request, 0, &mut Seen::default());
@@ -1262,6 +1345,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let output = rendered(&request);
 
@@ -1311,6 +1395,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let drawn = rows_of(60, 24, |frame| {
             draw(frame, &request, 0, &mut Seen::default());
@@ -1352,6 +1437,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         for (width, height) in [(80, 24), (100, 30)] {
@@ -1417,6 +1503,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let output = rendered(&request);
 
@@ -1509,6 +1596,7 @@ mod tests {
     fn every_key_label_is_drawn_whole_beside_the_editor_and_both_standing_answers() {
         let request = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..a_credential_write(true, true)
         };
         let rows = rows_of(100, 30, |frame| {
@@ -1632,6 +1720,7 @@ mod tests {
     fn a_final_newline_the_editor_added_is_not_an_edit() {
         let bare = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request("new line", Some("old line"))
         };
         let mut edits = Vec::new();
@@ -1655,6 +1744,7 @@ mod tests {
         ] {
             let request = WriteRequest {
                 may_edit: true,
+                outgoing: None,
                 ..request(shown, Some("old line"))
             };
             let mut edits = Vec::new();
@@ -1696,6 +1786,7 @@ mod tests {
         let long: String = (1..=80).map(|n| format!("line {n:02}\n")).collect();
         let request = WriteRequest {
             may_edit: true,
+            outgoing: None,
             ..request(&long, None)
         };
         let mut edits = Vec::new();

@@ -996,6 +996,7 @@ fn an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for (untrusted, remarked, local, asked) in [
         (true, false, false, false),
@@ -1065,6 +1066,7 @@ fn a_question_only_a_local_connection_may_answer_is_refused_when_the_last_one_go
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for untrusted in [true, false] {
         let answerers = Answerers::default();
@@ -1252,6 +1254,7 @@ fn a_noted_write_answer_reaches_the_agent_with_its_note() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     for sent in [
         WriteDecision::reject().with_note("use config.toml"),

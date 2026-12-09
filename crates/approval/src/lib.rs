@@ -103,6 +103,9 @@ pub struct Write<'a> {
     pub removed: usize,
     /// The change, already condensed to the context the caller wants around each run.
     pub changes: &'a [Change],
+    /// Where approving sends a request, and the text it sends, for a write that spends an account
+    /// at an external service.
+    pub outgoing: Option<(&'a str, &'a str)>,
 }
 
 /// The lines a proposed write is read before approving: the note on where the body came from,
@@ -111,6 +114,13 @@ pub fn write_lines(write: &Write<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     if write.untrusted {
         lines.push(t!(write_untrusted).to_string());
+    }
+    // What approving sends out, before anything about the file: the person answers for the
+    // request that leaves the machine as much as for the path it is saved to. The text is the
+    // planner's, so it goes behind the margin and is not drawn as the driver's own words.
+    if let Some((to, text)) = write.outgoing {
+        lines.push(t!(write_outgoing, to = printable(to)).to_string());
+        lines.extend(quarantined(text));
     }
     // What the isolated processor that produced the body said about it, beside the diff rather than
     // somewhere up the scrollback: a remark saying a typo was fixed is only a claim worth anything
@@ -1763,6 +1773,7 @@ mod tests {
             added: 0,
             removed: 0,
             changes,
+            outgoing: None,
         }
     }
 
