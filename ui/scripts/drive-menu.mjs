@@ -388,7 +388,7 @@ if (hasSessions) {
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${SHOTS_DIR}/11-menu-rename-context.png` })
   await page.locator('[data-test="rename-cancel"]').click()
-  await page.waitForTimeout(400)
+  await renameDialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
   check(!(await renameDialog.isVisible()), 'and Cancel closes it')
 
   // Chat > Rename Chat… opens the same dialog on the open chat.
@@ -396,7 +396,8 @@ if (hasSessions) {
   await renameDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
   check(await renameDialog.isVisible(), 'Rename Chat… opens the rename dialog on the open chat')
   await page.locator('[data-test="rename-cancel"]').click()
-  await page.waitForTimeout(400)
+  await renameDialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+  check(!(await renameDialog.isVisible()), 'and Cancel closes it again')
 
   await app.evaluate(() => { globalThis.__pops = [] })
   // A reply rather than any entry: tool lines inside a folded run carry no right-click at all,
