@@ -268,7 +268,7 @@ fn started(program: &Resolved) -> std::process::Command {
     started_with(
         program,
         std::env::vars_os(),
-        &bravebot_sandbox::programs::outside_stage_writable,
+        &bravebot_sandbox::programs::Judge::recorded(),
     )
 }
 
@@ -277,7 +277,7 @@ fn started(program: &Resolved) -> std::process::Command {
 fn started_with(
     program: &Resolved,
     held: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-    outside_stage_writable: &impl Fn(&Path) -> bool,
+    outside_stage_writable: &impl bravebot_sandbox::programs::StageWritable,
 ) -> std::process::Command {
     let mut command = bravebot_sandbox::programs::start_against(
         program,
@@ -811,7 +811,7 @@ mod tests {
         let command = started_with(
             &at("/usr/bin/ssh"),
             [],
-            &bravebot_sandbox::programs::outside_stage_writable,
+            &bravebot_sandbox::programs::Judge::recorded(),
         );
         assert_eq!(withheld_from(&command), expected);
     }
@@ -897,7 +897,7 @@ mod tests {
                 std::ffi::OsString::from(name),
                 value.as_os_str().to_os_string(),
             )],
-            &|file: &Path| bravebot_sandbox::programs::outside_stage_writable_with(file, rows, &[]),
+            &bravebot_sandbox::programs::Judge::given(rows, &[]),
         );
         command
             .get_envs()
@@ -1034,9 +1034,7 @@ mod tests {
                 &at("/usr/bin/ssh"),
                 held.clone()
                     .map(|shell| (std::ffi::OsString::from("SHELL"), shell.into_os_string())),
-                &|file: &Path| {
-                    bravebot_sandbox::programs::outside_stage_writable_with(file, &rows, &[])
-                },
+                &bravebot_sandbox::programs::Judge::given(&rows, &[]),
             );
             let shell: Vec<_> = command
                 .get_envs()
