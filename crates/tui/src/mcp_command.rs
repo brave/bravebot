@@ -2001,6 +2001,7 @@ pub(crate) mod tests {
     /// after its handshake, launched under confinement with only `listed` as senders it hands events
     /// over from. `None` where this machine confines nothing.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn holding_a_stdio_server_that_wrote(senders: &[&str], listed: &[&str]) -> Option<Session> {
         use std::os::unix::fs::PermissionsExt;
         if !bravebot_sandbox::confinement_works_here() {

@@ -605,40 +605,8 @@ impl<'a> Picker<'a> {
             }
             _ => {}
         }
-        match &mut self.here.typed {
-            Some(text) => match key {
-                KeyCode::Char(c) if text.chars().count() < MAX_TYPED => {
-                    text.push(c);
-                    Step::Waiting
-                }
-                KeyCode::Backspace => {
-                    text.pop();
-                    Step::Waiting
-                }
-                KeyCode::Enter => {
-                    let answer = text.trim().to_string();
-                    if answer.is_empty() {
-                        // Nothing typed is not an answer. On a server's form the server's list says
-                        // whether it is a skipped question or stays open.
-                        if let Some(form) = &self.asking.server
-                            && let LeftEmpty::Answered(left) = form.settle_empty(self.at)
-                        {
-                            return self.settle(left);
-                        }
-                        return Step::Waiting;
-                    }
-                    self.settle(Answer::Typed(answer))
-                }
-                // Back to the list, or out altogether if there was no list to begin with.
-                KeyCode::Esc => {
-                    self.here.typed = None;
-                    if self.prompt().rows.is_empty() {
-                        return self.settle(Answer::Declined);
-                    }
-                    Step::Waiting
-                }
-                _ => Step::Waiting,
-            },
+        match &self.here.typed {
+            Some(_) => self.press_in_field(key),
             None => match key {
                 KeyCode::Up | KeyCode::Char('k') => {
                     self.here.cursor = self.here.cursor.saturating_sub(1);
@@ -708,6 +676,46 @@ impl<'a> Picker<'a> {
                 }
                 _ => Step::Waiting,
             },
+        }
+    }
+
+    /// A key pressed while the field for the person's own words is open.
+    fn press_in_field(&mut self, key: KeyCode) -> Step {
+        let Some(text) = &mut self.here.typed else {
+            return Step::Waiting;
+        };
+        match key {
+            KeyCode::Char(c) if text.chars().count() < MAX_TYPED => {
+                text.push(c);
+                Step::Waiting
+            }
+            KeyCode::Backspace => {
+                text.pop();
+                Step::Waiting
+            }
+            KeyCode::Enter => {
+                let answer = text.trim().to_string();
+                if answer.is_empty() {
+                    // Nothing typed is not an answer. On a server's form the server's list says
+                    // whether it is a skipped question or stays open.
+                    if let Some(form) = &self.asking.server
+                        && let LeftEmpty::Answered(left) = form.settle_empty(self.at)
+                    {
+                        return self.settle(left);
+                    }
+                    return Step::Waiting;
+                }
+                self.settle(Answer::Typed(answer))
+            }
+            // Back to the list, or out altogether if there was no list to begin with.
+            KeyCode::Esc => {
+                self.here.typed = None;
+                if self.prompt().rows.is_empty() {
+                    return self.settle(Answer::Declined);
+                }
+                Step::Waiting
+            }
+            _ => Step::Waiting,
         }
     }
 
@@ -787,6 +795,10 @@ impl<'a> Picker<'a> {
         self.here.chosen.contains(&row.index)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one box laid out in one pass, each part sized from the ones before it"
+    )]
     fn draw(&mut self, frame: &mut ratatui::Frame) {
         if self.reviewing {
             return self.draw_review(frame);
