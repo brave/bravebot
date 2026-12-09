@@ -686,6 +686,30 @@ fn clear_drawn(out: &mut impl Write, drawn_lines: u16) -> io::Result<()> {
     Ok(())
 }
 
+/// Write the compact confirmation line after clearing the inline selector.
+fn write_confirmed_selection(out: &mut impl Write, label: &str, color: bool) {
+    if color {
+        let _ = queue!(
+            out,
+            SetForegroundColor(Color::Green),
+            SetAttribute(Attribute::Bold)
+        );
+        let _ = out.write_all(b"  \xe2\x9c\x93 ");
+        let _ = queue!(out, ResetColor, SetAttribute(Attribute::Reset));
+        let _ = out.write_all(label.as_bytes());
+        let _ = out.write_all(b"\r\n");
+    } else {
+        let _ = write!(out, "  > {label}\r\n");
+    }
+}
+
+/// Clear the drawn menu and flush `out`, returning `outcome`.
+fn finish_inline(out: &mut impl Write, drawn_lines: u16, outcome: SelectOutcome) -> SelectOutcome {
+    let _ = clear_drawn(out, drawn_lines);
+    let _ = out.flush();
+    outcome
+}
+
 /// Run an inline interactive selector on stderr and return what the person chose.
 ///
 /// Returns [`SelectOutcome::Unavailable`] when `prompt.options` is empty, `TERM=dumb`, raw mode
@@ -727,9 +751,7 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
         }
 
         let Ok(term_event) = event::read() else {
-            let _ = clear_drawn(&mut stderr, drawn_lines);
-            let _ = stderr.flush();
-            return SelectOutcome::Cancelled;
+            return finish_inline(&mut stderr, drawn_lines, SelectOutcome::Cancelled);
         };
 
         match term_event {
@@ -740,65 +762,39 @@ pub fn select_inline(prompt: &SelectPrompt<'_>) -> SelectOutcome {
                 ..
             }) if kind != KeyEventKind::Release => match state.handle_key(code, modifiers) {
                 Action::Moved => {
-                    match layout_for_viewport(
+                    let Some(lines) = layout_for_viewport(
                         prompt,
                         &mut state,
                         usize::from(cols),
                         usize::from(rows),
-                    ) {
-                        Some(lines) => {
-                            pending_lines = lines;
-                            needs_redraw = true;
-                        }
-                        None => {
-                            let _ = clear_drawn(&mut stderr, drawn_lines);
-                            let _ = stderr.flush();
-                            return SelectOutcome::Unavailable;
-                        }
-                    }
+                    ) else {
+                        return finish_inline(&mut stderr, drawn_lines, SelectOutcome::Unavailable);
+                    };
+                    pending_lines = lines;
+                    needs_redraw = true;
                 }
                 Action::Ignore => {}
                 Action::Confirm(idx) => {
                     let _ = clear_drawn(&mut stderr, drawn_lines);
                     if let Some(option) = prompt.options.get(idx) {
-                        let label = &option.label;
-                        if color {
-                            let _ = queue!(
-                                stderr,
-                                SetForegroundColor(Color::Green),
-                                SetAttribute(Attribute::Bold)
-                            );
-                            let _ = stderr.write_all(b"  \xe2\x9c\x93 ");
-                            let _ = queue!(stderr, ResetColor, SetAttribute(Attribute::Reset));
-                            let _ = stderr.write_all(label.as_bytes());
-                            let _ = stderr.write_all(b"\r\n");
-                        } else {
-                            let _ = write!(stderr, "  > {label}\r\n");
-                        }
+                        write_confirmed_selection(&mut stderr, &option.label, color);
                     }
                     let _ = stderr.flush();
                     return SelectOutcome::Selected(idx);
                 }
                 Action::Cancel => {
-                    let _ = clear_drawn(&mut stderr, drawn_lines);
-                    let _ = stderr.flush();
-                    return SelectOutcome::Cancelled;
+                    return finish_inline(&mut stderr, drawn_lines, SelectOutcome::Cancelled);
                 }
             },
             TermEvent::Resize(new_cols, new_rows) => {
                 (cols, rows) = effective_size(Ok((new_cols, new_rows)));
-                match layout_for_viewport(prompt, &mut state, usize::from(cols), usize::from(rows))
-                {
-                    Some(lines) => {
-                        pending_lines = lines;
-                        needs_redraw = true;
-                    }
-                    None => {
-                        let _ = clear_drawn(&mut stderr, drawn_lines);
-                        let _ = stderr.flush();
-                        return SelectOutcome::Unavailable;
-                    }
-                }
+                let Some(lines) =
+                    layout_for_viewport(prompt, &mut state, usize::from(cols), usize::from(rows))
+                else {
+                    return finish_inline(&mut stderr, drawn_lines, SelectOutcome::Unavailable);
+                };
+                pending_lines = lines;
+                needs_redraw = true;
             }
             _ => {}
         }

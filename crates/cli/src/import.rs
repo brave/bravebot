@@ -383,6 +383,66 @@ fn run_welcome_import(named: Option<&str>) -> Option<ExitCode> {
     None
 }
 
+/// Reload configuration after a welcome-menu step and decide whether the session can open, must
+/// stop with a configuration error, or should return to the welcome menu (`None`).
+fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstRun> {
+    let reloaded = match Config::from_env() {
+        Ok(reloaded) => reloaded,
+        Err(err) => {
+            return Some(FirstRun::Exit(fail(
+                Ending::Configuration,
+                crate::progress::printable_lines(&t!(cli_configuration_problem, problem = err)),
+            )));
+        }
+    };
+
+    let model = crate::model::model_for_this_run(named, &reloaded);
+    let egress = bravebot_net::Egress::new();
+    let mut serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+
+    if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
+        match crate::model::ask_which_of_the_accounts_models(&reloaded, accounts) {
+            crate::model::Asked::InForce => {
+                *config = reloaded;
+                return Some(FirstRun::Ready);
+            }
+            crate::model::Asked::NothingOffered(why) => {
+                let _ = writeln!(std::io::stderr(), "{why}");
+                serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
+            }
+            crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
+        }
+    } else if crate::model::asks_which_of_the_configured_models(&serving, named)
+        && matches!(
+            crate::model::ask_which_of_the_configured_models(&reloaded),
+            crate::model::Asked::InForce
+        )
+    {
+        *config = reloaded;
+        return Some(FirstRun::Ready);
+    }
+
+    match serving {
+        bravebot_agent::backend::Serving::Configured => {
+            *config = reloaded;
+            Some(FirstRun::Ready)
+        }
+        bravebot_agent::backend::Serving::Refused { file, why } => Some(FirstRun::Exit(fail(
+            Ending::Configuration,
+            crate::model::managed_refusal(&model, file.as_deref(), why),
+        ))),
+        bravebot_agent::backend::Serving::Unconfigured { id } => Some(FirstRun::Exit(fail(
+            Ending::Configuration,
+            crate::model::unconfigured_service(&model, &id),
+        ))),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => Some(FirstRun::Exit(fail(
+            Ending::Configuration,
+            crate::auth::no_bedrock_model(),
+        ))),
+        bravebot_agent::backend::Serving::NothingConfigured { .. } => None,
+    }
+}
+
 /// Interactive first-run welcome and setup loop.
 ///
 /// Leads a person into importing an existing setup or signing in / adding an API key, then
@@ -438,66 +498,8 @@ fn first_run_setup(config: &mut Config, named: Option<&str>) -> FirstRun {
             }
         }
 
-        let reloaded = match Config::from_env() {
-            Ok(reloaded) => reloaded,
-            Err(err) => {
-                return FirstRun::Exit(fail(
-                    Ending::Configuration,
-                    crate::progress::printable_lines(&t!(cli_configuration_problem, problem = err)),
-                ));
-            }
-        };
-
-        let model = crate::model::model_for_this_run(named, &reloaded);
-        let egress = bravebot_net::Egress::new();
-        let mut serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
-
-        if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
-            match crate::model::ask_which_of_the_accounts_models(&reloaded, accounts) {
-                crate::model::Asked::InForce => {
-                    *config = reloaded;
-                    return FirstRun::Ready;
-                }
-                crate::model::Asked::NothingOffered(why) => {
-                    let _ = writeln!(std::io::stderr(), "{why}");
-                    serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
-                }
-                crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
-            }
-        } else if crate::model::asks_which_of_the_configured_models(&serving, named)
-            && matches!(
-                crate::model::ask_which_of_the_configured_models(&reloaded),
-                crate::model::Asked::InForce
-            )
-        {
-            *config = reloaded;
-            return FirstRun::Ready;
-        }
-
-        match serving {
-            bravebot_agent::backend::Serving::Configured => {
-                *config = reloaded;
-                return FirstRun::Ready;
-            }
-            bravebot_agent::backend::Serving::Refused { file, why } => {
-                return FirstRun::Exit(fail(
-                    Ending::Configuration,
-                    crate::model::managed_refusal(&model, file.as_deref(), why),
-                ));
-            }
-            bravebot_agent::backend::Serving::Unconfigured { id } => {
-                return FirstRun::Exit(fail(
-                    Ending::Configuration,
-                    crate::model::unconfigured_service(&model, &id),
-                ));
-            }
-            bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-                return FirstRun::Exit(fail(
-                    Ending::Configuration,
-                    crate::auth::no_bedrock_model(),
-                ));
-            }
-            bravebot_agent::backend::Serving::NothingConfigured { .. } => {}
+        if let Some(outcome) = settle_after_setup(config, named) {
+            return outcome;
         }
 
         // The person cancelled or the chosen step did not finish configuring a usable service.
