@@ -144,6 +144,54 @@ pub fn own_share_drive_path(path: &str) -> Option<String> {
     loopback_share(path)
 }
 
+/// Whether `path` names a share on another machine or a device, read from its text alone, so the
+/// answer is the same on every host and holds before any call that would reach it (RECALL-1).
+///
+/// A name is one when it starts with two separators, each `\` or `/`: a share (`\\host\share`,
+/// `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) and the device forms
+/// (`\\.\UNC\host\share`, `\\.\pipe\x`), in any case. The same holds for the native form
+/// `\??\UNC\host\share`. The verbatim form of a drive, `\\?\C:\work` and `\??\C:\work`, is the
+/// platform's own spelling of a directory on this machine and is not one. A name rooted at a drive
+/// letter (`C:\work`), at the current drive (`\work`) or relative to a drive (`C:work`) is not one
+/// either, and neither is a relative name. A drive letter that the machine maps to a share cannot
+/// be told from its text.
+///
+/// This machine's own administrative share (`\\localhost\C$\work`) is one, so a caller that opens
+/// it as the drive path it names asks [`own_share_drive_path`] first. A host that separates with
+/// `/` alone reads `//x` as the ordinary path `/x`, and this answers `true` for it all the same, so
+/// that a name is refused alike wherever it is read.
+pub fn is_network_path(path: &str) -> bool {
+    if let Some(rest) = path
+        .strip_prefix(is_separator)
+        .and_then(|rest| rest.strip_prefix(is_separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(is_separator))
+            .is_some_and(starts_at_a_drive);
+        return !verbatim_drive;
+    }
+    path.strip_prefix(is_separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(is_separator))
+        .is_some_and(|tail| !starts_at_a_drive(tail))
+}
+
+fn is_separator(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+/// Whether `text` begins with a drive letter and its colon, and then ends or goes on at a
+/// separator.
+fn starts_at_a_drive(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic())
+        && chars.next() == Some(':')
+        && chars.next().is_none_or(is_separator)
+}
+
 /// The drive path a name on this machine's own administrative share names: `C:\work` for
 /// `\\localhost\C$\work`, `\\?\UNC\localhost\C$\work` and `\\127.0.0.1\C$\work`.
 ///
@@ -351,6 +399,74 @@ mod tests {
             to_key(r"\\localhost\C$\work", false),
             r"\\localhost\C$\work"
         );
+    }
+
+    /// A checkout chooses the text of a `gitdir:` and a `commondir` value, and on Windows a call
+    /// on a share connects to its host, so every spelling of a share, a verbatim share and a device
+    /// path is told from its text alone before any call is made. The answer reads no host, so the
+    /// table holds on each one. A name on this machine's own share is one too: the caller that
+    /// opens it as the drive path asks for that first.
+    #[test]
+    fn a_name_starting_with_two_separators_is_a_network_path() {
+        for named in [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host\share",
+            r"/\host/share",
+            r"\\192.0.2.55\share\x",
+            r"\\?\UNC\host\share\x",
+            r"\\?\unc\host\share\x",
+            r"\\?\Unc/host/share",
+            r"\\.\UNC\host\share\x",
+            r"\\.\unc\host\share\x",
+            r"\\.\pipe\x",
+            r"\\.\C:\other",
+            r"\??\UNC\host\share\x",
+            r"\\localhost\C$\work",
+            r"\\?\UNC\localhost\C$\work",
+            r"\\",
+            "//",
+            r"\\?\C:work",
+            "\\\\?\\UN\u{e9}\\host\\share",
+        ] {
+            assert!(
+                is_network_path(named),
+                "'{named}' was not told to be a network path"
+            );
+        }
+    }
+
+    /// A directory on this machine is named by a drive letter, by the verbatim form of one that the
+    /// platform resolves a name to, by a root, or relatively, and a worktree's `.git` file holds
+    /// such a path where `git worktree add` wrote it. Refusing any of them would end the use of a
+    /// linked worktree, so none is a network path.
+    #[test]
+    fn a_name_on_this_machine_is_not_a_network_path() {
+        for named in [
+            "",
+            "x",
+            r"..\.git\modules\sub",
+            "../.git/modules/sub",
+            "/work/repo/.git/worktrees/linked",
+            r"\work\repo",
+            r"C:\work\repo",
+            "C:/work/repo",
+            r"c:\work",
+            r"C:work",
+            r"\\?\C:\work\repo",
+            r"\\?\c:\work",
+            "//?/C:/work",
+            r"\\?\C:",
+            r"\??\C:\work",
+            r"a\\b",
+            "work//repo",
+            r"\x\\y",
+        ] {
+            assert!(
+                !is_network_path(named),
+                "'{named}' was told to be a network path"
+            );
+        }
     }
 
     /// A root the platform resolved to `\\?\C:\proj` holds a name typed through this machine's own
