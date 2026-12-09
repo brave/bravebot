@@ -16,9 +16,14 @@ use super::{Answer, answer_for, ask_plain};
 
 /// Put the question about one plugin hook to the person, blocking until answered. Only a yes
 /// approves. A lost terminal and Ctrl-C answer no.
-pub fn ask_hook<B: Backend>(terminal: &mut Terminal<B>, request: &HookRequest) -> Answer {
+pub fn ask_hook<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &HookRequest,
+) -> Answer {
     ask_plain(
         terminal,
+        wheel_rows,
         |frame, scroll, seen| draw_hook(frame, request, scroll, seen),
         answer_for,
     )

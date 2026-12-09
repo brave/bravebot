@@ -64,10 +64,35 @@ about that choice rather than making it.
 Confidentiality stays the value's own. A private name is refused, since a name derived from the
 user's data is that data.
 
+The argument vector of a command line is routing, and the line the planner submits meets this clause
+like any other routing field: it is derived only from trusted input, and a line written in a context
+that has met untrusted content is refused. The compile then expands each unquoted pattern that is an
+argument of a step, a relative one from the directory the line runs in and an absolute one, or one
+that begins with the home directory, from the root of the file system
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). It expands no glob in program position and no pattern in
+a redirection target, which [CMDLINE-2](tools/command-line.md#CMDLINE-2) refuses, and no option's
+value, which [CMDLINE-4](tools/command-line.md#CMDLINE-4) leaves as written. The operands it yields are
+names read out of a directory that nobody may have vouched for. Those operands are the expansion of a
+pattern the submitted line holds, so they are not a second routing input: the line is still the only
+thing the planner chose, and the compiled plan is the routing field a person endorses and the one
+the existing checks (deny, ask and allow rules, the trust map, the proof of
+[CMDLINE-8](tools/command-line.md#CMDLINE-8)) are applied to. A command rule is matched against the
+complete expanded argv ([PERM-1](permissions.md#PERM-1)). The compile also refuses an expanded
+operand that names a terminal device ([CMDLINE-15](tools/command-line.md#CMDLINE-15)), and a
+read-proven plan classifies an expanded file operand through the trust map
+([CMDLINE-4](tools/command-line.md#CMDLINE-4)). What is said to the planner about the line is said in
+the words it wrote ([CMDLINE-4](tools/command-line.md#CMDLINE-4)). This holds for operands a pattern
+expanded to and for nothing else. A word the planner did not write, a name taken from a file's
+contents or a program's output, and a reference used as a word of the command's argv are still
+untrusted routing and are refused as this clause says. This sentence is about the argv alone: the
+context a reference was named in is still checked as above, and a file-backed reference that names a
+write destination still reaches a person for approval as [ROUTE-6](#ROUTE-6) says.
+
 `verified-by: bravebot_core::policy::routing_refuses_untrusted_values`
 `verified-by: bravebot_core::policy::routing_refuses_private_values`
 `verified-by: bravebot_core::policy::a_reference_cannot_be_named_once_the_context_has_met_something_untrusted`
 `verified-by: bravebot_core::value::trusted_private_values_are_not_routing_safe`
+`verified-by: bravebot_agent::turn::a_deny_rule_on_an_operand_is_decided_by_the_names_a_glob_matched_and_spells_none`
 
 <a id="ROUTE-3"></a>
 ### ROUTE-3: content may be untrusted, but must not be private at release

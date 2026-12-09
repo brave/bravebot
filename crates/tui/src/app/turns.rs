@@ -189,7 +189,8 @@ pub(super) fn manifest_animated(
                 // answered.
                 crate::remote_confirm::ToMain::Manifest(request) => {
                     mark_title(terminal, crate::title::State::Waiting);
-                    let answer = crate::confirm::ask_manifest(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_manifest(terminal, session.wheel_rows(), &request);
                     mark_title(terminal, crate::title::State::Working);
                     // Nothing is noted on the transcript, for the reason a turn notes nothing: the
                     // answer covers this plan and no other, so there is no standing decision to
@@ -200,19 +201,22 @@ pub(super) fn manifest_animated(
                 // Approving the plan was not approving its writes, so each one is still put to the
                 // person as its step reaches it.
                 crate::remote_confirm::ToMain::Write(request) => {
-                    let answer = crate::confirm::ask(terminal, &request);
+                    let answer = crate::confirm::ask(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Write);
                 }
                 crate::remote_confirm::ToMain::Fetch(request) => {
-                    let answer = crate::confirm::ask_fetch(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_fetch(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Fetch);
                 }
                 crate::remote_confirm::ToMain::Vouch(request) => {
-                    let answer = crate::confirm::ask_vouch(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_vouch(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Vouch);
                 }
                 crate::remote_confirm::ToMain::Exposure(request) => {
-                    let answer = crate::confirm::ask_exposure(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_exposure(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Exposure);
                 }
                 // A server's list is put before the plan, and each call as its step reaches it
@@ -226,7 +230,8 @@ pub(super) fn manifest_animated(
                 // The calls an apply step resolved to, as one list: a yes makes every call drawn,
                 // and nothing but the person answers it (`docs/design/manifest-apply.md`).
                 crate::remote_confirm::ToMain::Apply(request) => {
-                    let answer = crate::confirm::ask_apply(terminal, &request);
+                    let answer =
+                        crate::confirm::ask_apply(terminal, session.wheel_rows(), &request);
                     let every: Vec<usize> = (0..request.calls.len()).collect();
                     replying.plainly(session, answer, |decision| {
                         crate::remote_confirm::Reply::Apply(match decision {
@@ -1064,16 +1069,19 @@ fn answer_in_a_turn(
             // captured is read now, before the prompt holds everything it would be read
             // from.
             let mouse = session.mouse_captured();
-            let answer = crate::confirm::ask_editing(terminal, &request, |terminal, body, path| {
-                edit_body(terminal, mouse, body, path)
-            });
+            let answer = crate::confirm::ask_editing(
+                terminal,
+                session.wheel_rows(),
+                &request,
+                |terminal, body, path| edit_body(terminal, mouse, body, path),
+            );
             // The stop is set before the answer goes back, so the worker sees it as soon as it
             // wakes. A closed channel means the worker is already gone, so there is nothing to
             // answer and the loop below will collect its result.
             replying.plainly(session, answer, crate::remote_confirm::Reply::Write);
         }
         crate::remote_confirm::ToMain::Run(request) => {
-            let answer = crate::confirm::ask_run(terminal, &request);
+            let answer = crate::confirm::ask_run(terminal, session.wheel_rows(), &request);
             // What was vouched for travels back with the turn's outcome, exactly as the
             // trust map does: the tool records it on the policy, and the policy carries it
             // out. Recording it here as well would give the session a second copy to
@@ -1081,7 +1089,7 @@ fn answer_in_a_turn(
             replying.plainly(session, answer, crate::remote_confirm::Reply::Run);
         }
         crate::remote_confirm::ToMain::ReadOutput(request) => {
-            let answer = crate::confirm::ask_output(terminal, &request);
+            let answer = crate::confirm::ask_output(terminal, session.wheel_rows(), &request);
             // The standing key, handled as at the other vetting prompt and for the same
             // reasons: the approval itself leaves no rule behind, and turning the mode on is
             // the interface's own standing decision rather than the turn's, so the answer the
@@ -1094,7 +1102,7 @@ fn answer_in_a_turn(
             );
         }
         crate::remote_confirm::ToMain::Vet(request) => {
-            let answer = crate::confirm::ask_vet(terminal, &request);
+            let answer = crate::confirm::ask_vet(terminal, session.wheel_rows(), &request);
             // The approval itself is noted nowhere: it covers the bytes that were on the
             // screen and leaves no rule behind, so there is no standing decision to record.
             // Turning the mode on is a standing decision, and it is the interface's own rather
@@ -1120,7 +1128,7 @@ fn answer_in_a_turn(
             answer_server_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Manifest(request) => {
-            let answer = crate::confirm::ask_manifest(terminal, &request);
+            let answer = crate::confirm::ask_manifest(terminal, session.wheel_rows(), &request);
             // Nothing is noted on the transcript. The answer covers this plan and no other, so
             // there is no standing decision to record, and the plan itself is about to be
             // walked in the open where the transcript will show every step of it.
@@ -1133,19 +1141,19 @@ fn answer_in_a_turn(
             answer_mcp_call_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Move(request) => {
-            let answer = crate::confirm::ask_move(terminal, &request);
+            let answer = crate::confirm::ask_move(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Move);
         }
         crate::remote_confirm::ToMain::Path(request) => {
-            let answer = crate::confirm::ask_path(terminal, &request);
+            let answer = crate::confirm::ask_path(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Path);
         }
         crate::remote_confirm::ToMain::Hook(request) => {
-            let answer = crate::confirm::ask_hook(terminal, &request);
+            let answer = crate::confirm::ask_hook(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Hook);
         }
         crate::remote_confirm::ToMain::Host(request) => {
-            let answer = crate::confirm::ask_host(terminal, &request);
+            let answer = crate::confirm::ask_host(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Host);
         }
         crate::remote_confirm::ToMain::Ask(asking) => {
@@ -1184,7 +1192,7 @@ fn answer_fetch_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::FetchRequest,
 ) {
-    let answer = crate::confirm::ask_fetch(terminal, request);
+    let answer = crate::confirm::ask_fetch(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1204,7 +1212,7 @@ fn answer_vouch_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::VouchRequest,
 ) {
-    let answer = crate::confirm::ask_vouch(terminal, request);
+    let answer = crate::confirm::ask_vouch(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1226,7 +1234,7 @@ fn answer_exposure_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ExposureRequest,
 ) {
-    let answer = crate::confirm::ask_exposure(terminal, request);
+    let answer = crate::confirm::ask_exposure(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1249,7 +1257,7 @@ fn answer_server_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ServerRequest,
 ) {
-    let answer = crate::confirm::ask_server(terminal, request);
+    let answer = crate::confirm::ask_server(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1276,7 +1284,7 @@ fn answer_tool_list_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::ToolListRequest,
 ) {
-    let answer = crate::confirm::ask_tool_list(terminal, request);
+    let answer = crate::confirm::ask_tool_list(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,
@@ -1302,7 +1310,7 @@ fn answer_mcp_call_in_a_turn(
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::McpCallRequest,
 ) {
-    let answer = crate::confirm::ask_mcp_call(terminal, request);
+    let answer = crate::confirm::ask_mcp_call(terminal, session.wheel_rows(), request);
     replying.reply(
         session,
         answer,

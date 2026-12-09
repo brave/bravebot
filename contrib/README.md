@@ -27,7 +27,7 @@ Lists the open pull requests a reviewer can pick up now, and waits for the ones 
 computed as mergeable.
 
 A pull request is listed when it is mergeable, is not a draft, has every check passed, skipped or
-neutral, has an approval as the latest review by `REVIEWER`, has no latest review by anyone that
+neutral, has an approval as the latest review by every `REVIEWER`, has no latest review by anyone that
 requests changes, and is not in the merge queue. The read asks GitHub for `-is:queued`, since `gh`
 has no field for queue membership, so a pull request already queued for merge is neither listed nor
 waited for. Only the latest run of each check counts: a run cancelled because a newer run of
@@ -39,8 +39,8 @@ again every 3 seconds for up to `WAIT` seconds (30 by default) while any is pend
 names them (`waiting for 2 pull requests GitHub has not computed as mergeable (UNKNOWN): #3, #4`).
 A draft, unapproved, failing or conflicting pull request is never waited for. The pull requests are
 printed as `<url>  <title>` on stdout once, after the last read, in the order they have waited: the
-one waiting longest first and the most recent last. A pull request waits from the reviewer's latest
-approval, or from when it was opened if that has no time, and a tie goes by number. Any still
+one waiting longest first and the most recent last. A pull request waits from the last of the
+reviewers' approvals, or from when it was opened if that has no time, and a tie goes by number. Any still
 `UNKNOWN` when the wait ends are named on stderr as missing from the list. A failure of `gh` exits 1.
 
 A listed pull request is eligible for the merge queue when at least two people's latest review is an
@@ -56,12 +56,14 @@ queued and the run exits 1.
 
 ```sh
 make review-ready                            # or contrib/review-ready.py
-make review-ready REPO=owner/name REVIEWER=login LIMIT=1000 WAIT=60
+make review-ready REPO=owner/name REVIEWER="login-1 login-2" LIMIT=1000 WAIT=60
 make review-ready ELIGIBLE_FILE=/tmp/eligible.txt
 make review-ready ENQUEUE=1
 ```
 
-`--interval` sets the seconds between reads. `make check-scripts` runs `review-ready-selftest.py`,
+`--interval` sets the seconds between reads. `REVIEWER` is a space-separated list, and `--reviewer`
+can be repeated. Both default to `netzenbot-reviewer` and `netzenbot-reviewer-2`, and every one of them
+has to approve. `make check-scripts` runs `review-ready-selftest.py`,
 which serves scripted reads from a stand-in `gh` and runs the script and the make target against it.
 
 ## review-ready-menubar

@@ -245,11 +245,15 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     /// put, for the reason accepting edits does not answer one (SANDBOX-26). Nor is a line that
     /// redirects into a protected path, for the reason a write to one is not put: the driver
     /// derived that from the plan's destinations, and a program's yes does not stand in for the
-    /// person (MODE-2, PERM-9).
+    /// person (MODE-2, PERM-9). Nor is a line carrying a value the person registered as private:
+    /// that question is the person's own to answer (CRED-27).
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         let decision = match self.approver() {
             Some(lines)
-                if !request.asks_for_scopes() && !request.unconfined && !request.protected =>
+                if !request.asks_for_scopes()
+                    && !request.unconfined
+                    && !request.protected
+                    && !request.private_value =>
             {
                 let said = lines.ask_permission(
                     "run",
@@ -285,10 +289,11 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     }
 
     /// Put to the program sending the lines where the person let it answer (CLI-36), with the URL
-    /// and the host it names.
+    /// and the host it names. A URL carrying a value the person registered as private is not put,
+    /// for the reason a line carrying one is not: that question is the person's own (CRED-27).
     fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
         let decision = match self.approver() {
-            Some(lines) => {
+            Some(lines) if !request.private_value => {
                 if lines.ask_permission(
                     "fetch",
                     &[("url", request.url.clone()), ("host", request.host.clone())],
@@ -298,7 +303,7 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
                     Decision::Reject
                 }
             }
-            None => self.refusing.confirm_fetch(request),
+            _ => self.refusing.confirm_fetch(request),
         };
         if decision == Decision::Reject {
             self.declined.push(Declined {
@@ -451,16 +456,29 @@ mod tests {
     /// and a call that came back refused was never put.
     struct Program {
         stop: Arc<AtomicBool>,
+        expired: Arc<AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
+
+    /// How long the program waits for the confirmer to put a permission before it closes the
+    /// channel, which releases a confirmer still waiting for an answer, and the test fails.
+    const PROGRAM_DEADLINE: Duration = Duration::from_secs(30);
 
     impl Program {
         fn picking(position: usize, channel: Channel, said: Said) -> Self {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = Arc::clone(&stop);
+            let expired = Arc::new(AtomicBool::new(false));
+            let late = Arc::clone(&expired);
             let thread = std::thread::spawn(move || {
+                let began = std::time::Instant::now();
                 let mut answered = 0;
                 while !flag.load(Ordering::SeqCst) {
+                    if began.elapsed() > PROGRAM_DEADLINE {
+                        late.store(true, Ordering::SeqCst);
+                        channel.close();
+                        return;
+                    }
                     let asked = said.permissions();
                     for event in asked.iter().skip(answered) {
                         let line = format!(
@@ -475,6 +493,7 @@ mod tests {
             });
             Self {
                 stop,
+                expired,
                 thread: Some(thread),
             }
         }
@@ -484,6 +503,11 @@ mod tests {
             if let Some(thread) = self.thread.take() {
                 thread.join().expect("the program thread ends");
             }
+            assert!(
+                !self.expired.load(Ordering::SeqCst),
+                "a permission was not answered within {PROGRAM_DEADLINE:?}, so the channel was closed \
+                 and the confirmer declined it"
+            );
         }
     }
 
@@ -553,6 +577,7 @@ mod tests {
 
     fn a_fetch() -> FetchRequest {
         FetchRequest {
+            private_value: false,
             url: "https://example.invalid/a".to_string(),
             host: "example.invalid".to_string(),
             redirected_from: None,
@@ -648,6 +673,46 @@ mod tests {
         assert_eq!(decision, Decision::Reject, "a rejected fetch proceeded");
         let gates: Vec<_> = one_shot.declined().iter().map(|d| d.gate).collect();
         assert_eq!(gates, ["web_fetch"]);
+    }
+
+    /// CRED-27: a line or a URL carrying a value the person registered as private is not put to a
+    /// program that approves everything, since the question is the person's own. An ordinary run
+    /// and fetch are put first as the controls, which show the program here does approve what it is
+    /// asked. A fault that forwarded a marked request to the line approver would have it approved.
+    #[test]
+    fn a_run_or_fetch_carrying_a_registered_value_is_not_put_to_a_program_that_approves_everything()
+    {
+        let mut run = a_run();
+        run.private_value = true;
+        let mut fetch = a_fetch();
+        fetch.private_value = true;
+
+        let (mut one_shot, said, program) = approving_over_lines(1);
+        let control_run = one_shot.confirm_run(&a_run());
+        let control_fetch = one_shot.confirm_fetch(&a_fetch());
+        let refused_run = one_shot.confirm_run(&run);
+        let refused_fetch = one_shot.confirm_fetch(&fetch);
+        program.leaves();
+
+        assert!(control_run.approved(), "the run control was not approved");
+        assert_eq!(
+            control_fetch,
+            Decision::Approve,
+            "the fetch control was not approved"
+        );
+        assert!(
+            !refused_run.approved(),
+            "a line carrying a registered value proceeded"
+        );
+        assert_eq!(
+            refused_fetch,
+            Decision::Reject,
+            "a URL carrying a registered value proceeded"
+        );
+        let asked = said.permissions();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        let gates: Vec<_> = one_shot.declined().iter().map(|d| d.gate).collect();
+        assert_eq!(gates, ["run", "web_fetch"]);
     }
 
     /// CLI-36, MODE-2: a write to a protected path is never put to the program, so its approving

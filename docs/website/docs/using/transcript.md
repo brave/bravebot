@@ -490,11 +490,13 @@ Escape.
   a drag down the transcript takes none of the panel's text on the same rows. A press between panes
   starts nothing and clears the selection you hold. The search over earlier prompts takes the mouse
   for itself, so a drag there selects nothing.
-- **Double-click selects a word and triple-click a row of the screen:** a line the screen wrapped is
-  taken a row at a time. A word is a run of letters, digits and
+- **Double-click selects a word and triple-click a line or wrapped paragraph:** in the transcript
+  and in the scroller, a triple click on any row of a wrapped paragraph takes the whole wrapped
+  paragraph, including rows that have scrolled out of view; in other panes it takes the single drawn
+  row. A word is a run of letters, digits and
   underscores, a run of blanks, or a run of anything else. Dragging on from either grows the
-  selection by words or rows. Shift-click moves the loose end of the selection you hold, in the pane
-  it belongs to.
+  selection by words or by lines (wrapped paragraphs in the transcript). Shift-click moves the loose
+  end of the selection you hold, in the pane it belongs to.
 - **What is copied is what a person would paste.** A paragraph the screen wrapped is copied as one
   line, with a space where it was cut, in the transcript and in the scroller. The info panel copies its
   text without the border or the indent, and a session id drawn over two rows copies as one line. A
@@ -625,7 +627,7 @@ Parts of the row that only report, such as the context reading and what a copy t
 | outside a picker or the search over earlier prompts | closes it, with nothing changed | Escape |
 | outside the scroller's key list | puts it away | any key |
 | the wheel over a picker, a list or the search | moves the cursor by [`tui.wheelRows`](../customize/configuration.md#tuiwheelrows) rows and stops at the ends | the arrow keys |
-| the wheel in an approval whose body is longer than the screen | scrolls it three rows a turn, and answers nothing | the arrow keys |
+| the wheel in an approval whose body is longer than the screen | scrolls it by [`tui.wheelRows`](../customize/configuration.md#tuiwheelrows) rows a turn, and answers nothing | the arrow keys |
 
 While a picker is open every press and every turn of the wheel is the picker's wherever the pointer is,
 so the wheel does not scroll the transcript behind it and a drag does not select what it covers. The

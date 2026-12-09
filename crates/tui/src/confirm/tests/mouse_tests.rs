@@ -152,58 +152,69 @@ fn assert_the_pointer_answered_nothing(row: &Row) {
 
 /// The question of each kind a turn puts to a person, asked as the interface asks it. Matched with
 /// no catch-all, so a kind added to the replies is not built until it has a row here.
-fn questions_of(kind: Kind) -> Vec<Row> {
+fn questions_of(kind: Kind, wheel_rows: u16) -> Vec<Row> {
     match kind {
         Kind::Write => {
             let plain = || {
-                row("write", vec![interrupt()], |terminal| {
-                    format!("{:?}", ask(terminal, &request("fn main() {}\n", None)))
+                row("write", vec![interrupt()], move |terminal| {
+                    format!(
+                        "{:?}",
+                        ask(terminal, wheel_rows, &request("fn main() {}\n", None))
+                    )
                 })
             };
-            let editing = row("write that may be edited", vec![interrupt()], |terminal| {
-                let edited = ask_editing(terminal, &an_editable_write(), |_, _, _| {
-                    panic!("a pointer event opened the editor")
-                });
-                format!("{edited:?}")
-            });
+            let editing = row(
+                "write that may be edited",
+                vec![interrupt()],
+                move |terminal| {
+                    let edited =
+                        ask_editing(terminal, wheel_rows, &an_editable_write(), |_, _, _| {
+                            panic!("a pointer event opened the editor")
+                        });
+                    format!("{edited:?}")
+                },
+            );
             // Long enough that the body is more than the screen holds and the keys scroll it.
-            let long = row("write of a long file", vec![interrupt()], |terminal| {
+            let long = row("write of a long file", vec![interrupt()], move |terminal| {
                 let content = "let x = 1;\n".repeat(60);
-                format!("{:?}", ask(terminal, &request(&content, None)))
+                format!("{:?}", ask(terminal, wheel_rows, &request(&content, None)))
             });
             vec![with_a_note_open(plain()), plain(), long, editing]
         }
         Kind::Run => {
             let plain = || {
-                row("run", vec![interrupt()], |terminal| {
-                    format!("{:?}", ask_run(terminal, &a_run(false)))
+                row("run", vec![interrupt()], move |terminal| {
+                    format!("{:?}", ask_run(terminal, wheel_rows, &a_run(false)))
                 })
             };
             vec![with_a_note_open(plain()), plain()]
         }
-        Kind::ReadOutput => vec![row("read output", vec![interrupt()], |terminal| {
-            format!("{:?}", ask_output(terminal, &an_output("some output\n")))
+        Kind::ReadOutput => vec![row("read output", vec![interrupt()], move |terminal| {
+            format!(
+                "{:?}",
+                ask_output(terminal, wheel_rows, &an_output("some output\n"))
+            )
         })],
-        Kind::Vet => vec![row("vet", vec![interrupt()], |terminal| {
+        Kind::Vet => vec![row("vet", vec![interrupt()], move |terminal| {
             let request = a_vetting(Verdict::Unsafe, Some("it asks the reader to act"), "text");
-            format!("{:?}", ask_vet(terminal, &request))
+            format!("{:?}", ask_vet(terminal, wheel_rows, &request))
         })],
-        Kind::Fetch => vec![row("fetch", vec![interrupt()], |terminal| {
+        Kind::Fetch => vec![row("fetch", vec![interrupt()], move |terminal| {
             let request = a_metadata_fetch_behind_a_long_userinfo();
-            format!("{:?}", ask_fetch(terminal, &request))
+            format!("{:?}", ask_fetch(terminal, wheel_rows, &request))
         })],
-        Kind::Vouch => vec![row("vouch", vec![interrupt()], |terminal| {
+        Kind::Vouch => vec![row("vouch", vec![interrupt()], move |terminal| {
             let request = a_vouch("notes.md", "a note", false);
-            format!("{:?}", ask_vouch(terminal, &request))
+            format!("{:?}", ask_vouch(terminal, wheel_rows, &request))
         })],
-        Kind::Exposure => vec![row("exposure", vec![interrupt()], |terminal| {
+        Kind::Exposure => vec![row("exposure", vec![interrupt()], move |terminal| {
             let request = ExposureRequest {
                 path: ".env".into(),
                 credentials: vec!["an AWS access key id at .env:1".into()],
             };
-            format!("{:?}", ask_exposure(terminal, &request))
+            format!("{:?}", ask_exposure(terminal, wheel_rows, &request))
         })],
-        Kind::Server => vec![row("server", vec![interrupt()], |terminal| {
+        Kind::Server => vec![row("server", vec![interrupt()], move |terminal| {
             let request = ServerRequest {
                 language: "Rust".into(),
                 program: "/usr/bin/rust-analyzer".into(),
@@ -212,12 +223,15 @@ fn questions_of(kind: Kind) -> Vec<Row> {
                 runs_build_tooling: true,
                 declared: false,
             };
-            format!("{:?}", ask_server(terminal, &request))
+            format!("{:?}", ask_server(terminal, wheel_rows, &request))
         })],
-        Kind::Manifest => vec![row("manifest", vec![interrupt()], |terminal| {
-            format!("{:?}", ask_manifest(terminal, &a_plan(&["move a note"])))
+        Kind::Manifest => vec![row("manifest", vec![interrupt()], move |terminal| {
+            format!(
+                "{:?}",
+                ask_manifest(terminal, wheel_rows, &a_plan(&["move a note"]))
+            )
         })],
-        Kind::Apply => vec![row("apply", vec![interrupt()], |terminal| {
+        Kind::Apply => vec![row("apply", vec![interrupt()], move |terminal| {
             let request = bravebot_agent::confirm::ApplyRequest {
                 alias: "brave-bookmarks-write".into(),
                 list: "marks".into(),
@@ -228,39 +242,45 @@ fn questions_of(kind: Kind) -> Vec<Row> {
                 }],
                 dropped: Vec::new(),
             };
-            format!("{:?}", ask_apply(terminal, &request))
+            format!("{:?}", ask_apply(terminal, wheel_rows, &request))
         })],
-        Kind::ToolList => vec![row("tool list", vec![interrupt()], |terminal| {
-            format!("{:?}", ask_tool_list(terminal, &tool_list()))
+        Kind::ToolList => vec![row("tool list", vec![interrupt()], move |terminal| {
+            format!("{:?}", ask_tool_list(terminal, wheel_rows, &tool_list()))
         })],
         Kind::McpCall => {
             let plain = || {
-                row("mcp call", vec![interrupt()], |terminal| {
-                    format!("{:?}", ask_mcp_call(terminal, &call(true, None)))
+                row("mcp call", vec![interrupt()], move |terminal| {
+                    format!(
+                        "{:?}",
+                        ask_mcp_call(terminal, wheel_rows, &call(true, None))
+                    )
                 })
             };
             vec![with_a_note_open(plain()), plain()]
         }
-        Kind::Move => vec![row("move", vec![interrupt()], |terminal| {
-            format!("{:?}", ask_move(terminal, &a_move(false)))
+        Kind::Move => vec![row("move", vec![interrupt()], move |terminal| {
+            format!("{:?}", ask_move(terminal, wheel_rows, &a_move(false)))
         })],
-        Kind::Path => vec![row("path", vec![interrupt()], |terminal| {
-            format!("{:?}", ask_path(terminal, &a_path_request(false)))
+        Kind::Path => vec![row("path", vec![interrupt()], move |terminal| {
+            format!(
+                "{:?}",
+                ask_path(terminal, wheel_rows, &a_path_request(false))
+            )
         })],
-        Kind::Host => vec![row("host", vec![interrupt()], |terminal| {
+        Kind::Host => vec![row("host", vec![interrupt()], move |terminal| {
             let request = HostRequest {
                 hosts: vec!["example.com".into()],
             };
-            format!("{:?}", ask_host(terminal, &request))
+            format!("{:?}", ask_host(terminal, wheel_rows, &request))
         })],
-        Kind::Hook => vec![row("hook", vec![interrupt()], |terminal| {
+        Kind::Hook => vec![row("hook", vec![interrupt()], move |terminal| {
             let request = bravebot_agent::confirm::HookRequest {
                 plugin: "demo-plugin".to_string(),
                 moment: "turn-started",
                 argv: vec!["/home/x/.bravebot/plugins/demo-plugin/hook.sh".to_string()],
                 records: true,
             };
-            format!("{:?}", ask_hook(terminal, &request))
+            format!("{:?}", ask_hook(terminal, wheel_rows, &request))
         })],
         Kind::Ask => vec![
             row(
@@ -307,8 +327,8 @@ fn a_question_with_rows() -> bravebot_core::ask::Asking {
 
 /// The questions that are not a reply to a turn: put by a command, at startup or at a credential
 /// read.
-fn other_questions() -> Vec<Row> {
-    let start = row("start a server", vec![interrupt()], |terminal| {
+fn other_questions(wheel_rows: u16) -> Vec<Row> {
+    let start = row("start a server", vec![interrupt()], move |terminal| {
         let declaration = bravebot_config::mcp::Declaration::http("https://example.com/mcp".into())
             .expect("a declaration");
         let question = bravebot_agent::servers::Question {
@@ -319,11 +339,11 @@ fn other_questions() -> Vec<Row> {
             changed: false,
             plugin: None,
         };
-        format!("{:?}", ask_to_start(terminal, &question))
+        format!("{:?}", ask_to_start(terminal, wheel_rows, &question))
     });
-    let remove = row("remove a checkout", vec![interrupt()], |terminal| {
+    let remove = row("remove a checkout", vec![interrupt()], move |terminal| {
         let request = a_checkout_forty_files_were_written_in();
-        format!("{:?}", ask_remove_checkout(terminal, &request))
+        format!("{:?}", ask_remove_checkout(terminal, wheel_rows, &request))
     });
     let trust = row(
         "trust the directory",
@@ -372,9 +392,12 @@ fn other_questions() -> Vec<Row> {
 }
 
 /// Every question there is, one row each.
-fn every_question() -> Vec<Row> {
-    let mut rows: Vec<Row> = KINDS.iter().flat_map(|kind| questions_of(*kind)).collect();
-    rows.extend(other_questions());
+fn every_question(wheel_rows: u16) -> Vec<Row> {
+    let mut rows: Vec<Row> = KINDS
+        .iter()
+        .flat_map(|kind| questions_of(*kind, wheel_rows))
+        .collect();
+    rows.extend(other_questions(wheel_rows));
     rows
 }
 
@@ -384,7 +407,7 @@ fn every_question() -> Vec<Row> {
 /// something other than the key that refuses it.
 #[test]
 fn no_pointer_event_answers_any_question() {
-    let rows = every_question();
+    let rows = every_question(crate::state::wheel_rows_named(None));
     let failures: Vec<String> = std::thread::scope(|scope| {
         let handles: Vec<_> = rows
             .iter()
@@ -443,7 +466,7 @@ fn a_pointer_crossing_the_screen_asks_for_no_frame_of_any_question() {
         })
         .collect();
     let mut asked_with_buttons = 0;
-    for row in every_question() {
+    for row in every_question(crate::state::wheel_rows_named(None)) {
         let calm: Vec<TermEvent> = row.before.iter().chain(&row.after).cloned().collect();
         let (_, _, _, frames) = asked(&row, calm);
         let reads_the_mouse_itself = READ_IN_THEIR_OWN_FILES
@@ -503,17 +526,19 @@ fn shown_after(row: &Row, events: Vec<TermEvent>) -> String {
 }
 
 /// MOUSE-46. Rejects: a turn of the wheel that does not move the body of a question that keys move,
-/// that moves it another way or another distance than a notch of the wheel is, that moves it past
-/// where the keys stop, or that answers: each question that scrolls under the keys shows the same
-/// screen after one notch down as after the keys of the same number of rows, and after the notch
-/// back up as after the keys that go back.
+/// that moves it another way or another distance than `tui.wheelRows` (tested with 4, distinct from
+/// the default 3), that moves it past where the keys stop, or that answers: each question that
+/// scrolls under the keys shows the same screen after one notch down as after the keys of the same
+/// number of rows, and after the notch back up as after the keys that go back.
 #[test]
 fn a_turn_of_the_wheel_moves_the_body_of_a_question_as_the_keys_do() {
     use MouseEventKind::{ScrollDown, ScrollUp};
-    let step = usize::from(crate::state::wheel_rows_named(None));
+    let configured: u16 = 4;
+    assert_ne!(configured, crate::state::wheel_rows_named(None));
+    let step = usize::from(configured);
     let wheel = |kind| at(kind, COLUMNS / 2, ROWS / 2, KeyModifiers::NONE);
     let mut scrolled = Vec::new();
-    for row in every_question() {
+    for row in every_question(configured) {
         let at_rest = shown_after(&row, Vec::new());
         // These read the terminal in files of their own and move a cursor among answers or edit a
         // line with the keys, which a body that scrolls does not. The wheel is not read in them.
@@ -567,6 +592,58 @@ fn a_turn_of_the_wheel_moves_the_body_of_a_question_as_the_keys_do() {
         scrolled.len() >= 5,
         "only {scrolled:?} scroll at {COLUMNS} by {ROWS}, so the table proves little"
     );
+}
+
+/// MOUSE-46. `TerminalConfirmer::new` takes `session.wheel_rows()` so a non-default
+/// `tui.wheelRows` (here 4 instead of 3) scrolls `confirm_write` by 4 rows per wheel notch.
+#[test]
+fn terminal_confirmer_scrolls_confirm_write_by_sessions_configured_wheel_rows() {
+    use MouseEventKind::ScrollDown;
+    use ratatui::backend::TestBackend;
+
+    let mut session = crate::state::Session::new("none");
+    session.adopt_wheel_rows(Some(4));
+    assert_eq!(session.wheel_rows(), 4);
+    assert_ne!(session.wheel_rows(), crate::state::wheel_rows_named(None));
+
+    let body: String = (0..40).map(|i| format!("line {i:02}\n")).collect();
+    let write = request(&body, None);
+    let run = |events: Vec<TermEvent>| {
+        let _script = input::script::hold(events);
+        let mut terminal = Terminal::new(TestBackend::new(COLUMNS, ROWS)).expect("terminal");
+        let mut confirmer = TerminalConfirmer::new(&mut terminal, session.wheel_rows());
+        let decision = confirmer.confirm_write(&write);
+        assert_eq!(decision, WriteDecision::reject());
+        assert_eq!(input::script::unread(), 0);
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+
+    let by_wheel = run(vec![
+        at(ScrollDown, COLUMNS / 2, ROWS / 2, KeyModifiers::NONE),
+        key(KeyCode::Esc),
+    ]);
+    let by_four_keys = run(vec![
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Esc),
+    ]);
+    let by_three_keys = run(vec![
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Down),
+        key(KeyCode::Esc),
+    ]);
+
+    assert_eq!(by_wheel, by_four_keys);
+    assert_ne!(by_wheel, by_three_keys);
 }
 
 /// Where the crate reads events from the terminal, how many calls each file makes in the code that

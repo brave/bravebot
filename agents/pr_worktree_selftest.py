@@ -22,6 +22,9 @@ pr_worktree = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr_worktree)
 
 # Nothing of the caller's git config applies: no signing key, no hooks, no default branch.
+# A session's scratch directory, which bravebot names to every program it runs, is not where the
+# tests that patch the temp directory look for the check log.
+os.environ.pop("BRAVEBOT_SCRATCH_DIR", None)
 os.environ.update(
     GIT_CONFIG_GLOBAL=os.devnull,
     GIT_CONFIG_NOSYSTEM="1",
@@ -59,6 +62,37 @@ def quietly(step, *args):
         except SystemExit as exit:
             code = exit.code
     return code, out.getvalue()
+
+
+CHECK_DEADLINE_SECONDS = 60
+
+
+@contextlib.contextmanager
+def check_deadline():
+    """Give each command `run_commands` launches in this block a deadline, which production runs do not have.
+
+    `subprocess.run` kills and reaps the child when its timeout passes. The test then fails naming
+    the command that stalled, and not by waiting for it.
+    """
+    original = subprocess.run
+
+    def bounded(command, *args, **kwargs):
+        kwargs.setdefault("timeout", CHECK_DEADLINE_SECONDS)
+        try:
+            return original(command, *args, **kwargs)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(
+                f"`{' '.join(command)}` did not exit within {CHECK_DEADLINE_SECONDS} seconds"
+            ) from None
+
+    with mock.patch.object(subprocess, "run", bounded):
+        yield
+
+
+def run_checks(tree, commands, log_name):
+    """`quietly(pr_worktree.run_commands, ...)` with a deadline on each command."""
+    with check_deadline():
+        return quietly(pr_worktree.run_commands, tree, commands, log_name)
 
 
 def sign_head(cwd):
@@ -855,14 +889,266 @@ def test_each_command_is_logged_and_only_a_failure_prints_its_tail():
         # The make line is more than 30 lines from the end, so only the filter for it can print it, and
         # the command text does not spell it out.
         failing = ["sh", "-c", "m=make; echo \"$m: *** [x] Error 1\"; seq 1 40; echo 'the last line'; exit 3"]
-        code, out = quietly(pr_worktree.run_commands, tree, [passing], "check.log")
-        assert code == 0 and out == f"passed: {' '.join(passing)}\n", out
-        code, out = quietly(pr_worktree.run_commands, tree, [passing, failing], "check.log")
+        code, out = run_checks(tree, [passing], "check.log")
+        assert code == 0, out
+        passed_line, named = out.splitlines()
+        assert passed_line == f"passed: {' '.join(passing)}" and named.startswith("full log "), out
+        Path(named.removeprefix("full log ")).unlink()
+        code, out = run_checks(tree, [passing, failing], "check.log")
         assert code == 1, out
         assert f"passed: {' '.join(passing)}" in out and "failed: sh -c" in out, out
         assert "make: *** [x] Error 1" in out.splitlines() and "the last line" in out, out
-        log = tree / ".git" / "check.log"
-        assert f"$ {' '.join(failing)}" in log.read_text() and f"full log {log}" in out, out
+        printed = re.search(r"\(full log (.+)\)", out)
+        assert printed, out
+        log = Path(printed[1])
+        assert f"$ {' '.join(failing)}" in log.read_text(), out
+        log.unlink()
+
+
+def test_a_check_that_does_not_exit_fails_at_the_test_deadline_naming_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        stalled = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(sys.modules[__name__], "CHECK_DEADLINE_SECONDS", 1):
+                try:
+                    run_checks(tree, [stalled], "x.log")
+                except AssertionError as failure:
+                    assert "time.sleep(30)" in str(failure) and "within 1 seconds" in str(failure), failure
+                else:
+                    raise AssertionError("a command that outlasts the deadline is not reported")
+
+
+def test_the_check_log_is_written_outside_the_git_directory_and_never_through_a_link():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        gitdir = tree / ".git"
+        before = sorted(one.name for one in gitdir.iterdir())
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            code, out = run_checks(tree, [[sys.executable, "-c", "pass"]], "x.log")
+            assert code == 0, out
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1 and f"full log {kept[0]}" in out.splitlines(), "a passing run keeps its log and names it"
+            kept[0].unlink()
+            code, out = run_checks(tree, [failing], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert list(Path(scratch).iterdir()) == [log], "a failing run keeps the one log it names"
+            assert gitdir not in log.resolve().parents, log
+            assert "broken" in log.read_text(), log
+        assert sorted(one.name for one in gitdir.iterdir()) == before
+        assert not list(gitdir.rglob("x.log"))
+
+    # A confined stage may plant anything in the temp directory. The log is a new file there, so a link
+    # at the first name `mkstemp` tries is skipped and its target is left alone.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        victim = tree / "victim"
+        victim.write_text("keep\n")
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(tempfile, "tempdir", scratch),
+            mock.patch.object(tempfile, "_get_candidate_names", lambda: iter(["planted", "fresh"])),
+        ):
+            (Path(scratch) / "x-planted.log").symlink_to(victim)
+            code, out = run_checks(tree, [["sh", "-c", "echo broken; exit 3"]], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert log.name == "x-fresh.log" and not log.is_symlink(), out
+            assert log.parent.resolve() == Path(scratch).resolve(), out
+            assert "broken" in log.read_text(), out
+        assert victim.read_text() == "keep\n"
+
+
+def test_a_command_that_cannot_be_launched_leaves_its_log_and_names_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        missing = ["bravebot-no-such-program-4891"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), check_deadline():
+                try:
+                    pr_worktree.run_commands(tree, [missing], "x.log")
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("a program that does not exist is not reported")
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1, "the log is left"
+            assert f"full log {kept[0]}" in out.getvalue().splitlines(), out.getvalue()
+            kept[0].unlink()
+            # A log that an earlier failure printed the path of is kept and named once.
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), check_deadline():
+                try:
+                    pr_worktree.run_commands(tree, [["sh", "-c", "exit 3"], missing], "x.log")
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise AssertionError("a program that does not exist is not reported")
+            assert len(list(Path(scratch).iterdir())) == 1, "the log an earlier failure named is kept"
+            assert out.getvalue().count("full log ") == 1, out.getvalue()
+
+def test_the_failure_tail_is_read_from_the_open_log_and_not_from_its_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path("decoy text\n")):
+                code, out = run_checks(tree, [failing], "x.log")
+            assert code == 1, out
+            assert "broken" in out.splitlines() and "decoy" not in out, out
+            # The path names the decoy, so it is not offered as the full log.
+            assert "(full log " not in out and "the full log is unavailable" in out, out
+            assert (Path(scratch) / "decoy.log").read_text() == "decoy text\n", out
+
+
+def returning_another_path(text):
+    """A `mkstemp` that opens a new file and returns its descriptor with the path `decoy.log` beside it.
+
+    That path names a file holding `text`, or nothing when `text` is None. The opened file is left in
+    place, since Windows refuses to remove a file that is open.
+    """
+    made = tempfile.mkstemp
+
+    def replaced(*args, **kwargs):
+        descriptor, path = made(*args, **kwargs)
+        decoy = Path(path).with_name("decoy.log")
+        if text is not None:
+            decoy.write_text(text)
+        return descriptor, str(decoy)
+
+    return replaced
+
+
+def test_a_passing_run_leaves_a_file_that_replaced_its_log_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        passing = [sys.executable, "-c", "print('fine')"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path("another file\n")):
+                code, out = run_checks(tree, [passing], "x.log")
+            assert code == 0, out
+            # The log path names a file this run did not make, so it is not offered as the log.
+            assert "the full log is unavailable" in out and "full log /" not in out, out
+            assert (Path(scratch) / "decoy.log").read_text() == "another file\n", out
+
+
+def test_a_passing_run_removes_nothing_and_names_its_log():
+    # A confined stage may replace any name in the log's directory, so no check of a name makes a removal
+    # safe. The run removes nothing, and the log it made is left with its path printed.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        removed = []
+        original = os.unlink
+
+        def recording(path, *args, **kwargs):
+            removed.append(path)
+            return original(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(os, "unlink", recording), mock.patch.object(os, "remove", recording):
+                code, out = run_checks(tree, [[sys.executable, "-c", "print('fine')"]], "x.log")
+            assert code == 0, out
+            assert removed == [], removed
+            kept = list(Path(scratch).iterdir())
+            assert len(kept) == 1 and f"full log {kept[0]}" in out.splitlines(), out
+            assert "$ " in kept[0].read_text(), "the log holds what ran"
+
+
+def test_a_failure_whose_log_path_is_gone_prints_its_tail_and_no_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(tempfile, "tempdir", scratch):
+            with mock.patch.object(tempfile, "mkstemp", returning_another_path(None)):
+                code, out = run_checks(tree, [failing], "x.log")
+            assert code == 1, out
+            assert "the full log is unavailable" in out and "(full log " not in out, out
+            assert "broken" in out.splitlines(), out
+
+
+def test_the_check_log_is_made_in_a_scratch_directory_whose_name_is_not_utf8():
+    # Only Linux takes a name that is not UTF-8; macOS and Windows refuse to create one.
+    if not sys.platform.startswith("linux"):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        original = os.path.join(os.fsencode(tmp), b"scratch-\xff")
+        lookalike = os.path.join(os.fsencode(tmp), "scratch-\ufffd".encode())
+        os.mkdir(original)
+        os.mkdir(lookalike)
+        failing = [sys.executable, "-c", "print('broken'); raise SystemExit(3)"]
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            mock.patch.object(tempfile, "tempdir", temp),
+            mock.patch.dict(os.environ, {"BRAVEBOT_SCRATCH_DIR": os.fsdecode(original)}),
+        ):
+            code, out = run_checks(tree, [failing], "x.log")
+            assert code == 1, out
+            assert os.listdir(temp) == [], "nothing is written to the temp directory"
+        logs = os.listdir(original)
+        assert len(logs) == 1, logs
+        with open(os.path.join(original, logs[0]), "rb") as log:
+            assert b"broken" in log.read(), logs
+        assert os.listdir(lookalike) == [], "nothing is written to the lookalike"
+
+
+def test_the_check_log_is_made_in_the_sessions_scratch_directory_when_one_is_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(tempfile, "tempdir", temp),
+            mock.patch.dict(os.environ, {"BRAVEBOT_SCRATCH_DIR": scratch}),
+        ):
+            code, out = run_checks(tree, [failing], "x.log")
+            assert code == 1, out
+            printed = re.search(r"\(full log (.+)\)", out)
+            assert printed, out
+            log = Path(printed[1])
+            assert log.parent == Path(scratch) and "broken" in log.read_text(), out
+            assert list(Path(temp).iterdir()) == [], "nothing is written to the temp directory"
+
+
+def test_the_check_log_is_made_in_the_temp_directory_when_no_scratch_directory_is_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp).resolve()
+        git("init", "-q", str(tree), cwd=tree)
+        failing = ["sh", "-c", "echo broken; exit 3"]
+        for named in [None, str(tree / "absent")]:
+            environment = {} if named is None else {"BRAVEBOT_SCRATCH_DIR": named}
+            with (
+                tempfile.TemporaryDirectory() as temp,
+                mock.patch.object(tempfile, "tempdir", temp),
+                mock.patch.dict(os.environ, environment),
+            ):
+                if named is None:
+                    os.environ.pop("BRAVEBOT_SCRATCH_DIR", None)
+                code, out = run_checks(tree, [failing], "x.log")
+                assert code == 1, out
+                printed = re.search(r"\(full log (.+)\)", out)
+                assert printed, out
+                log = Path(printed[1])
+                assert log.parent == Path(temp) and "broken" in log.read_text(), (named, out)
+        assert not (tree / "absent").exists()
 
 
 def test_a_pull_request_from_a_remote_this_clone_lacks_names_the_script_that_adds_it():
@@ -1176,6 +1462,202 @@ def test_what_git_said_is_cut_to_its_error_and_leaves_the_hints_behind():
     ]
     assert pr_worktree.stop_reason("") == []
     assert pr_worktree.stop_reason("plain words\nmore words\n") == ["more words"], "no error line: the last line"
+
+
+PRE_PUSH_CHECKS = HERE.parent / ".githooks" / "pre-push-checks"
+PRE_COMMIT = HERE.parent / ".githooks" / "pre-commit"
+
+
+def a_push_of(root, paths, remote=True, raw_paths=()):
+    """A clone with a first commit, a second commit that adds `paths`, and the stdin lines for pushing the second.
+
+    Returns the clone, a directory whose `cargo` appends its arguments to `cargo.log` (and fails when
+    `fail` or `fail-<subcommand>` exists there), and the stdin the pre-push hook would give. `remote` False makes a new
+    branch: the remote sha is all zeros and a remote-tracking ref holds the first commit."""
+    clone = a_plain_clone(root)
+    first = git("rev-parse", "HEAD", cwd=clone)
+    for path in paths:
+        (clone / path).parent.mkdir(parents=True, exist_ok=True)
+        (clone / path).write_text("two\n")
+        git("add", path, cwd=clone)
+    for raw in raw_paths:
+        # `raw` is bytes: a name that is not UTF-8 cannot be written through a str path.
+        full = os.path.join(os.fsencode(clone), raw)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as handle:
+            handle.write(b"two\n")
+    if raw_paths:
+        git("add", "-A", cwd=clone)
+    git("commit", "-q", "-m", "two", cwd=clone)
+    second = git("rev-parse", "HEAD", cwd=clone)
+    bin = root / "bin"
+    bin.mkdir()
+    cargo = bin / "cargo"
+    cargo.write_text(
+        '#!/bin/sh\necho "$*" >> "$(dirname "$0")/cargo.log"\n'
+        '[ ! -e "$(dirname "$0")/fail" ] && [ ! -e "$(dirname "$0")/fail-$1" ]\n'
+    )
+    cargo.chmod(0o755)
+    if remote:
+        stdin = f"refs/heads/main {second} refs/heads/main {first}\n"
+    else:
+        git("update-ref", "refs/remotes/origin/main", first, cwd=clone)
+        stdin = f"refs/heads/topic {second} refs/heads/topic {'0' * 40}\n"
+    return clone, bin, stdin
+
+
+def run_the_pre_push_checks(clone, bin, stdin, remote="origin"):
+    """Runs the script as a pre-push hook does: the remote's name and URL are its arguments."""
+    env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+    args = [remote, f"https://example.invalid/{remote}.git"] if remote else []
+    return subprocess.run(
+        [str(PRE_PUSH_CHECKS), *args], cwd=clone, env=env, input=stdin, capture_output=True, text=True
+    )
+
+
+def cargo_calls(bin):
+    log = bin / "cargo.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_push_of_rust_runs_fmt_and_clippy_and_a_push_of_only_prose_runs_neither():
+    for remote in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote)
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            calls = cargo_calls(bin)
+            assert done.returncode == 0, done.stderr
+            assert len(calls) == 2 and calls[0].startswith("fmt") and calls[1].startswith("clippy"), calls
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(
+                Path(tmp).resolve(), ["docs/development/a.md", "agents/b.py", "README.md"], remote
+            )
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            assert done.returncode == 0 and cargo_calls(bin) == [], (done.stderr, cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md", "Cargo.toml"])
+        run_the_pre_push_checks(clone, bin, stdin)
+        assert len(cargo_calls(bin)) == 2, "one path outside the prose list runs the checks"
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"])
+        deletion = f"(delete) {'0' * 40} refs/heads/gone {'1' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, deletion)
+        assert done.returncode == 0 and cargo_calls(bin) == [], "a deleted ref sends no paths"
+        run_the_pre_push_checks(clone, bin, "")
+        assert len(cargo_calls(bin)) == 2, "a run with no ref lines checks everything"
+
+
+def test_a_failing_fmt_or_clippy_makes_the_push_checks_exit_1_and_name_the_script():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        (bin / "fail-fmt").write_text("")
+        done = run_the_pre_push_checks(clone, bin, stdin)
+        assert done.returncode == 1, done.returncode
+        assert "pre-push-checks: formatting" in done.stderr, done.stderr
+        assert len(cargo_calls(bin)) == 1, "clippy does not run after fmt fails"
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        (bin / "fail-clippy").write_text("")
+        done = run_the_pre_push_checks(clone, bin, stdin)
+        assert done.returncode == 1, done.returncode
+        assert "pre-push-checks: clippy" in done.stderr, done.stderr
+        assert "pre-push-checks: formatting" not in done.stderr, done.stderr
+        calls = cargo_calls(bin)
+        assert len(calls) == 2 and calls[0].startswith("fmt") and calls[1].startswith("clippy"), calls
+
+
+def test_a_new_branch_is_measured_against_the_destination_remote_and_runs_the_checks_when_it_is_unnamed():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote=False)
+        second = stdin.split()[1]
+        git("update-ref", "refs/remotes/upstream/main", second, cwd=clone)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="origin")
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, (
+            "a Rust commit another remote tracks is new to the destination",
+            cargo_calls(bin),
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"], remote=False)
+        second = stdin.split()[1]
+        git("update-ref", "refs/remotes/upstream/main", second, cwd=clone)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="upstream")
+        assert done.returncode == 0 and cargo_calls(bin) == [], cargo_calls(bin)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        done = run_the_pre_push_checks(clone, bin, stdin, remote="")
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, "no remote name: no baseline"
+
+
+def test_a_new_branch_scans_a_root_commit_and_what_a_merge_changes():
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        git("checkout", "-q", "--orphan", "fresh", cwd=clone)
+        git("rm", "-rfq", ".", cwd=clone)
+        (clone / "crates").mkdir()
+        (clone / "crates" / "x.rs").write_text("x\n")
+        git("add", "crates/x.rs", cwd=clone)
+        git("commit", "-q", "-m", "root", cwd=clone)
+        root_sha = git("rev-parse", "HEAD", cwd=clone)
+        pushed = f"refs/heads/fresh {root_sha} refs/heads/fresh {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a root commit", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        first = git("rev-parse", "refs/remotes/origin/main", cwd=clone)
+        git("checkout", "-q", "-b", "side", first, cwd=clone)
+        (clone / "docs").mkdir(exist_ok=True)
+        (clone / "docs" / "b.md").write_text("b\n")
+        git("add", "docs/b.md", cwd=clone)
+        git("commit", "-q", "-m", "side", cwd=clone)
+        git("checkout", "-q", "main", cwd=clone)
+        git("merge", "-q", "--no-ff", "--no-commit", "side", cwd=clone)
+        (clone / "crates").mkdir()
+        (clone / "crates" / "evil.rs").write_text("x\n")
+        git("add", "crates/evil.rs", cwd=clone)
+        git("commit", "-q", "-m", "merge", cwd=clone)
+        merged = git("rev-parse", "HEAD", cwd=clone)
+        pushed = f"refs/heads/topic {merged} refs/heads/topic {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a merge", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"], remote=False)
+        pushed = f"refs/heads/topic {'f' * 40} refs/heads/topic {'0' * 40}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a failed rev-list", cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), ["docs/a.md"])
+        pushed = f"refs/heads/main {'f' * 40} refs/heads/main {stdin.split()[3]}\n"
+        done = run_the_pre_push_checks(clone, bin, pushed)
+        assert done.returncode == 0 and len(cargo_calls(bin)) == 2, ("a failed diff", cargo_calls(bin))
+
+
+def test_a_docs_name_that_is_not_utf8_or_holds_a_replacement_character_is_still_prose():
+    if not sys.platform.startswith("linux"):
+        return  # other file systems refuse or rewrite a name that is not UTF-8
+    raws = [b"docs/caf\xe9.md", "docs/caf\ufffd.md".encode()]
+    for remote in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            clone, bin, stdin = a_push_of(Path(tmp).resolve(), [], remote, raw_paths=raws)
+            done = run_the_pre_push_checks(clone, bin, stdin)
+            assert done.returncode == 0 and cargo_calls(bin) == [], (remote, done.stderr, cargo_calls(bin))
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, stdin = a_push_of(Path(tmp).resolve(), [], True, raw_paths=raws + [b"crates/caf\xe9.rs"])
+        run_the_pre_push_checks(clone, bin, stdin)
+        assert len(cargo_calls(bin)) == 2, "a Rust file with the same kind of name is not skipped"
+
+
+def test_a_commit_runs_no_cargo_command_and_the_checks_are_tracked_executable_scripts():
+    assert os.access(PRE_PUSH_CHECKS, os.X_OK), "the script is not executable"
+    assert os.access(PRE_COMMIT, os.X_OK)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone, bin, _ = a_push_of(Path(tmp).resolve(), ["crates/a/src/lib.rs"])
+        env = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+        git("add", ".", cwd=clone)
+        done = subprocess.run([str(PRE_COMMIT)], cwd=clone, env=env, capture_output=True, text=True)
+        assert done.returncode == 0 and cargo_calls(bin) == [], (done.stderr, cargo_calls(bin))
+    assert "cargo" not in "\n".join(
+        line for line in PRE_COMMIT.read_text().splitlines() if not line.lstrip().startswith("#")
+    )
 
 
 def main():

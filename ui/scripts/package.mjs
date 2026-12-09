@@ -103,6 +103,15 @@ export async function withDownloadRetries(run, {
   }
 }
 
+// The hashes `@electron/get` checks each Electron zip against, even one from its cache. Without
+// them it downloads the release's SHASUMS256.txt every time, so packaging needs the network, and
+// trusts a file fetched beside the zip it vouches for. The `electron` package ships the hashes of
+// its release, and the lockfile pins that package by its integrity.
+function electronChecksums() {
+  const result = JSON.parse(readFileSync('node_modules/electron/checksums.json', 'utf8'))
+  return result
+}
+
 // What builds the prebuilt pair for each platform the app is packaged for.
 const PREBUILT_TARGET = {
   darwin: 'make app-release',
@@ -276,6 +285,10 @@ async function main() {
     overwrite: true,
     prune: true,
     asar: true,
+    // Electron's installer caches the zips where electron_config_cache says. Packaging looks there
+    // too, so that it can use zips downloaded before it ran. XDG_CACHE_HOME would not do, because
+    // `@electron/get` ignores it on macOS.
+    download: { checksums: electronChecksums(), cacheRoot: process.env.electron_config_cache },
     extraResource: [profile.agent, profile.files, ...(platform === 'darwin' ? ['build/Assets.car'] : [])],
     // What not to carry. `target` is the Rust build directory and is gigabytes of object
     // files; `src` and `crates` are sources whose output is already in `out/`. Leaving any of

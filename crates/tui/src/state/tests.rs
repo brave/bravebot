@@ -9040,6 +9040,66 @@ fn a_stopped_prompt_comes_back_where_nothing_is_waiting() {
     assert_eq!(s.input(), "first");
 }
 
+/// MOUSE-32. Tab after `/panel task ` completes from the finished tasks of the plan the session
+/// holds, by their one-based place in it.
+#[test]
+fn tab_after_panel_task_completes_the_number_of_the_one_finished_task() {
+    use bravebot_core::todo::{Item, List, Status};
+
+    let mut s = session();
+    s.set_todos(bravebot_core::todo::rows(&List::new(vec![
+        Item::new("Still working on this task", Status::Active),
+        Item::new("Finished task", Status::Done),
+    ])));
+    for c in "/panel task ".chars() {
+        s.type_char(c);
+    }
+    assert_eq!(s.argument_completion().as_deref(), Some("/panel task 2"));
+}
+
+/// MOUSE-31. A plan task is linked to the delegate its own turn started, also where the turn took an
+/// interjection after starting that delegate, both while the plan is the one the turn in flight
+/// reported and once the turn ended and wrote it into the transcript.
+#[test]
+#[expect(clippy::expect_used, reason = "test fixture setup")]
+fn an_interjection_after_a_delegate_started_does_not_unlink_its_task() {
+    use bravebot_agent::report::{DelegateId, Delegation};
+    use bravebot_core::todo::{Item, List, Status};
+
+    let rows = || {
+        bravebot_core::todo::rows(&List::new(vec![
+            Item::new("Inspect parser", Status::Active).with_delegate(Some(1)),
+        ]))
+    };
+    let mut s = session();
+    for c in "first".chars() {
+        s.type_char(c);
+    }
+    s.submit().expect("submitted");
+    s.delegate_started(Delegation {
+        stop: Default::default(),
+        id: DelegateId::nth(1),
+        kind: "reader".to_string(),
+        task: "inspect the parser".to_string(),
+    });
+    for c in "second".chars() {
+        s.type_char(c);
+    }
+    s.queue();
+    s.interjected();
+    s.set_todos(rows());
+    assert!(
+        s.delegate_entry_for_task(0).is_some(),
+        "a task of the turn in flight lost its delegate to an interjection"
+    );
+
+    s.complete("done", Vec::new(), 0);
+    assert!(
+        s.delegate_entry_for_task(0).is_some(),
+        "a task of the turn that ended lost its delegate to an interjection"
+    );
+}
+
 /// An interjection the turn took is in the conversation the planner was given, so it is work
 /// on the screen like any other: lifting it back out would leave the transcript reading in an
 /// order that never happened, and handing the opening prompt back to the box would put one

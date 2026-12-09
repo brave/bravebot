@@ -1852,6 +1852,7 @@ fn program(request: &RunRequest) -> Vec<String> {
         confinement: confinement.as_ref(),
         ambient: &ambient,
         releases_private: request.releases_private(),
+        private_value: request.private_value,
         offers_remember: false,
         unconfined: request.unconfined,
     })
@@ -1919,6 +1920,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             &request.url,
             request.ambient_authority().is_some(),
             request.redirected_from.as_deref(),
+            request.private_value,
         );
         self.about(Held::Fetch);
         self.ask(&lines, t!(fetch_title))
@@ -4725,6 +4727,68 @@ mod tests {
         assert_eq!(lines[sentence + 1], "  ref:1", "{lines:?}");
     }
 
+    /// CRED-27: a run or a fetch carrying a registered value is asked about with the sentence that
+    /// says so, through the plain confirmer's own `confirm_run` and `confirm_fetch`, and the same
+    /// request unmarked is asked about without it. The regression it rejects is an adapter that
+    /// does not forward `private_value` to the lines, which the shared renderer's tests do not
+    /// reach.
+    #[test]
+    fn a_run_or_fetch_carrying_a_registered_value_is_asked_with_the_notice_and_another_is_not() {
+        let pipeline =
+            bravebot_core::command::Pipeline::new(vec![bravebot_core::command::Stage::new(
+                "curl",
+                vec!["https://a.example/".to_string()],
+            )]);
+        let run = |private_value: bool| {
+            let mut request =
+                RunRequest::from_pipeline(&pipeline, &["/usr/bin/curl".to_string()], "/work");
+            request.private_value = private_value;
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(b"n\n".to_vec())),
+                Vec::new(),
+            );
+            asking.confirm_run(&request);
+            String::from_utf8_lossy(&asking.output).into_owned()
+        };
+        let fetch = |private_value: bool| {
+            let request = FetchRequest {
+                private_value,
+                url: "https://a.example/?e=x".to_string(),
+                host: "a.example".to_string(),
+                redirected_from: None,
+                classified: Default::default(),
+                may_keep_host: false,
+            };
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(b"n\n".to_vec())),
+                Vec::new(),
+            );
+            asking.confirm_fetch(&request);
+            String::from_utf8_lossy(&asking.output).into_owned()
+        };
+
+        let marked = run(true);
+        assert!(
+            marked.contains(&t!(run_private_value).to_string()),
+            "a marked run is asked about with no notice: {marked}"
+        );
+        let unmarked = run(false);
+        assert!(
+            !unmarked.contains(&t!(run_private_value).to_string()),
+            "an unmarked run is asked about with the notice: {unmarked}"
+        );
+        let marked = fetch(true);
+        assert!(
+            marked.contains(&t!(fetch_private_value).to_string()),
+            "a marked fetch is asked about with no notice: {marked}"
+        );
+        let unmarked = fetch(false);
+        assert!(
+            !unmarked.contains(&t!(fetch_private_value).to_string()),
+            "an unmarked fetch is asked about with the notice: {unmarked}"
+        );
+    }
+
     /// A name that reached its file through a link is asked about with the link beside the file,
     /// since the link is what starts and an entry for the line is keyed on both.
     #[test]
@@ -5329,6 +5393,7 @@ mod tests {
     #[test]
     fn a_fetch_hop_is_asked_with_the_host_it_came_from() {
         let request = FetchRequest {
+            private_value: false,
             url: "https://other.example/a".to_string(),
             host: "other.example".to_string(),
             redirected_from: Some("example.com".to_string()),
@@ -5346,6 +5411,7 @@ mod tests {
             &request.url,
             false,
             Some("example.com"),
+            false,
         ) {
             assert!(drawn.contains(&line), "`{line}` is missing from: {drawn}");
         }
@@ -5715,6 +5781,7 @@ mod tests {
         assert_eq!(
             asked(&mut |asking| {
                 asking.confirm_fetch(&FetchRequest {
+                    private_value: false,
                     url: "https://example.com/a".to_string(),
                     host: "example.com".to_string(),
                     redirected_from: None,

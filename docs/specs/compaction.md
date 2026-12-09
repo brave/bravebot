@@ -51,6 +51,15 @@ what catches it.
 `verified-by: bravebot_agent::turn::a_summary_of_an_untrusted_conversation_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::compacting_on_request_an_untrusted_conversation_is_refused_and_leaves_no_line`
 
+**Not a retention guarantee.** This clause decides whether a summary is adopted. It does not say a
+summary keeps what the conversation held, and a summary may contradict a trusted `AGENTS.md` rule.
+A rule in `AGENTS.md` is composed into the system prompt of each turn from the file, so the request
+after a compaction is expected to hold the rule beside the summary. A regression test pins that: it
+adopts a summary stating the opposite of a refusal rule, sends a request for the forbidden action,
+and asserts that the request still holds the rule.
+
+`verified-by: bravebot_agent::turn::a_summary_that_contradicts_a_trusted_agents_rule_does_not_remove_the_rule_from_the_next_request`
+
 <a id="COMPACT-2"></a>
 ### COMPACT-2: the summariser is offered no tools
 
