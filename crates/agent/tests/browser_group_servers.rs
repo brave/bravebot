@@ -2759,6 +2759,40 @@ fn choosing_tools_with_chosen_number() -> Value {
     tools
 }
 
+/// [`choosing_tools_with_chosen_number`], `scroll_page` also listing `element_number` and
+/// `chosen_number`, as though it took a choice the same way `click_element` does. `scroll_page` is
+/// not one of the three tools the legacy read upgrades (BROWSER-29, ROUTE-10).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn choosing_tools_with_scroll_choosable() -> Value {
+    let mut tools = choosing_tools_with_chosen_number();
+    let scroll = tools
+        .as_array_mut()
+        .and_then(|tools| tools.iter_mut().find(|tool| tool["name"] == "scroll_page"))
+        .expect("scroll_page");
+    let number = json!({"type": "integer"});
+    scroll["inputSchema"]["properties"]["element_number"] = number.clone();
+    scroll["inputSchema"]["properties"]["chosen_number"] = number;
+    tools
+}
+
+/// [`choosing_tools_with_chosen_number`], `click_element` also listing `chosen_number_ref` of its
+/// own, a boolean, as [`choosing_tools_where_click_has_a_ref_of_its_own`] gives it
+/// `element_number_ref`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn choosing_tools_where_click_has_chosen_number_ref_of_its_own() -> Value {
+    let mut tools = choosing_tools_with_chosen_number();
+    let click = tools
+        .as_array_mut()
+        .and_then(|tools| {
+            tools
+                .iter_mut()
+                .find(|tool| tool["name"] == "click_element")
+        })
+        .expect("click_element");
+    click["inputSchema"]["properties"]["chosen_number_ref"] = json!({"type": "boolean"});
+    tools
+}
+
 /// A mock MCP server listing `tools`, which are [`choosing_tools`] for the tests that need no
 /// others. A call is answered with a sentence shaped as an instruction. Every body is reported.
 fn serve_listing(tools: Value) -> (String, mpsc::Receiver<String>) {
@@ -2806,6 +2840,17 @@ fn choices_declared() -> ChoiceArguments {
         .collect()
 }
 
+/// What a declaration naming `scroll_page` as taking a choice for `element_number` says,
+/// `scroll_page` being no tool [`choices_declared`] names and no tool the legacy read upgrades.
+fn choices_declared_scroll() -> ChoiceArguments {
+    [(
+        "scroll_page".to_string(),
+        BTreeSet::from(["element_number".to_string()]),
+    )]
+    .into_iter()
+    .collect()
+}
+
 /// A session reaching the stand-in server declared to ask every call and to take a choice for the
 /// arguments [`choices_declared`] names, and the channel its bodies are reported on, the
 /// handshake's drained.
@@ -2835,9 +2880,20 @@ fn session_listing(
     tools: Value,
     declare: impl FnOnce(Reached) -> Reached,
 ) -> (Session, mpsc::Receiver<String>) {
+    session_listing_as(scratch, "input", tools, declare)
+}
+
+/// [`session_listing`], the stand-in server declared under the alias of `group` rather than
+/// `input`.
+fn session_listing_as(
+    scratch: &Scratch,
+    group: &str,
+    tools: Value,
+    declare: impl FnOnce(Reached) -> Reached,
+) -> (Session, mpsc::Receiver<String>) {
     let (url, received) = serve_listing(tools);
     let session = Session::new(
-        vec![declare(reach("input", &url))],
+        vec![declare(reach(group, &url))],
         scratch.project(),
         Some(scratch.state()),
         true,
@@ -2849,14 +2905,24 @@ fn session_listing(
 
 /// A call to a tool of `input`, as the planner's reply.
 fn call_of(tool: &str, arguments: Value) -> String {
-    tool_request(&wire("input", tool), &arguments.to_string())
+    call_of_as("input", tool, arguments)
+}
+
+/// [`call_of`], a call to a tool of `group` rather than `input`.
+fn call_of_as(group: &str, tool: &str, arguments: Value) -> String {
+    tool_request(&wire(group, tool), &arguments.to_string())
 }
 
 /// The planner's replies for a turn that lists the page, has a processor choose from the list
 /// (the choice is `ref:3`, the listing `ref:1`), and then makes `calls`.
 fn choosing_replies(calls: &[(&str, Value)]) -> Vec<String> {
+    choosing_replies_as("input", calls)
+}
+
+/// [`choosing_replies`], `calls` made to tools of `group` rather than `input`.
+fn choosing_replies_as(group: &str, calls: &[(&str, Value)]) -> Vec<String> {
     let mut replies = vec![
-        call_of("list_page_elements", json!({"url": CART})),
+        call_of_as(group, "list_page_elements", json!({"url": CART})),
         tool_request(
             "spawn_processor",
             &json!({"reads": ["ref:1"], "instruction": CHOOSE_ASKING, "choose_upto": 40})
@@ -2866,7 +2932,7 @@ fn choosing_replies(calls: &[(&str, Value)]) -> Vec<String> {
     replies.extend(
         calls
             .iter()
-            .map(|(tool, arguments)| call_of(tool, arguments.clone())),
+            .map(|(tool, arguments)| call_of_as(group, tool, arguments.clone())),
     );
     replies.push(reply_with("done"));
     replies
@@ -3233,6 +3299,176 @@ fn an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled() {
             .contains(&("chosen_number_ref".to_string(), "\"ref:3\"".to_string())),
         "the question did not show the reference as written: {:?}",
         clicked.arguments
+    );
+}
+
+/// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. The server here is declared under an alias other
+/// than `brave-input`, lists `click_element` upgraded past the split
+/// ([`choosing_tools_with_chosen_number`]), and its declaration names `element_number` of
+/// `click_element` as taking a choice, exactly as [`choices_declared`] does for `brave-input`. The
+/// legacy read is written for `brave-input`'s own tools, so a server under another alias is
+/// offered no `chosen_number_ref` and a call naming it reaches the server as the words written.
+/// The regression this rejects: an upgrade read by tool and argument name alone, without the
+/// alias, which would upgrade the same tool and argument of any server.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_server_under_another_alias_sends_chosen_number_ref_as_written() {
+    let scratch = Scratch::new("choosing-another-alias");
+    let (session, bodies) = session_listing_as(
+        &scratch,
+        "automation",
+        choosing_tools_with_chosen_number(),
+        |reached| reached.asking_every_call(true).choosing(choices_declared()),
+    );
+    let (sent, _trail) = choosing_run(
+        &scratch,
+        session,
+        "3",
+        choosing_replies_as(
+            "automation",
+            &[(
+                "click_element",
+                json!({"url": CART, "chosen_number_ref": "ref:3"}),
+            )],
+        ),
+        |task| task,
+        &mut approving(),
+        &mut Conversation::new(),
+    );
+
+    assert_eq!(
+        heard(&bodies),
+        [
+            ("list_page_elements".to_string(), json!({"url": CART})),
+            (
+                "click_element".to_string(),
+                json!({"url": CART, "chosen_number_ref": "ref:3"})
+            ),
+        ],
+        "the server was sent a number resolved from a choice naming an alias the legacy read does not cover"
+    );
+
+    let offered_tools = offered(&sent[0]);
+    let click: Vec<String> = offered_tools
+        .iter()
+        .find(|offered| offered["function"]["name"] == wire("automation", "click_element"))
+        .expect("click_element offered")["function"]["parameters"]["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .cloned()
+        .collect();
+    assert!(
+        !click.contains(&"chosen_number_ref".to_string()),
+        "a server under another alias was offered the legacy choice: {click:?}"
+    );
+}
+
+/// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. The declaration names `element_number` of
+/// `scroll_page` as taking a choice, and the live schema lists `chosen_number` for it too
+/// ([`choosing_tools_with_scroll_choosable`]), exactly as an upgraded `click_element` does. The
+/// legacy read names three tools of `brave-input`, and `scroll_page` is not one of them, so it is
+/// offered no `chosen_number_ref` and a call naming it reaches the server as the words written.
+/// The regression this rejects: an upgrade read by argument name alone, without the tool, which
+/// would upgrade every tool a declaration names `element_number` of.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written() {
+    let scratch = Scratch::new("choosing-outside-table");
+    let (session, bodies) = session_listing(
+        &scratch,
+        choosing_tools_with_scroll_choosable(),
+        |reached| {
+            reached
+                .asking_every_call(true)
+                .choosing(choices_declared_scroll())
+        },
+    );
+    let (sent, _trail) = choosing_run(
+        &scratch,
+        session,
+        "3",
+        choosing_replies(&[(
+            "scroll_page",
+            json!({"url": CART, "chosen_number_ref": "ref:3"}),
+        )]),
+        |task| task,
+        &mut approving(),
+        &mut Conversation::new(),
+    );
+
+    assert_eq!(
+        heard(&bodies),
+        [
+            ("list_page_elements".to_string(), json!({"url": CART})),
+            (
+                "scroll_page".to_string(),
+                json!({"url": CART, "chosen_number_ref": "ref:3"})
+            ),
+        ],
+        "the server was sent a number resolved from a choice naming a tool the legacy read does not cover"
+    );
+
+    let offered_tools = offered(&sent[0]);
+    let scroll: Vec<String> = offered_tools
+        .iter()
+        .find(|offered| offered["function"]["name"] == wire("input", "scroll_page"))
+        .expect("scroll_page offered")["function"]["parameters"]["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .cloned()
+        .collect();
+    assert!(
+        !scroll.contains(&"chosen_number_ref".to_string()),
+        "a tool outside the legacy table was offered the choice: {scroll:?}"
+    );
+}
+
+/// MCP-14, SERVERS-22, BROWSER-29, ROUTE-10. The counterpart of
+/// [`a_server_that_lists_the_second_name_of_a_choice_itself_keeps_that_argument`] for the legacy
+/// read: `click_element` lists `chosen_number` ([`choosing_tools_with_chosen_number`]) and also
+/// its own `chosen_number_ref`, a boolean. That argument is the server's own and is not replaced
+/// by the offer of a choice, exactly as a server's own `element_number_ref` is not. A call naming
+/// `chosen_number_ref` is sent as the words written. The regression this rejects: the legacy read
+/// offering a reference over an argument the server already lists for itself.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_server_that_lists_chosen_number_ref_itself_keeps_that_argument() {
+    let ran = choosing_turn_listing(
+        choosing_tools_where_click_has_chosen_number_ref_of_its_own(),
+        "chosen-number-ref-shadowed",
+        "3",
+        choosing_replies(&[(
+            "click_element",
+            json!({"url": CART, "chosen_number_ref": true}),
+        )]),
+        approving(),
+        &mut Conversation::new(),
+    );
+
+    assert_eq!(
+        ran.heard,
+        [
+            ("list_page_elements".to_string(), json!({"url": CART})),
+            (
+                "click_element".to_string(),
+                json!({"url": CART, "chosen_number_ref": true})
+            ),
+        ],
+        "the server's own chosen_number_ref was read as a choice rather than sent as written"
+    );
+
+    let offered_tools = offered(&ran.sent[0]);
+    let click = offered_tools
+        .iter()
+        .find(|offered| offered["function"]["name"] == wire("input", "click_element"))
+        .expect("click_element offered")["function"]["parameters"]["properties"]
+        .clone();
+    assert_eq!(
+        click["chosen_number_ref"],
+        json!({"type": "boolean"}),
+        "the server's own argument was replaced by the offer of a choice: {click}"
     );
 }
 
