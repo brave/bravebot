@@ -72,7 +72,18 @@ pub(super) fn open(
         return Err(refused.to_string());
     }
     let needs_migration = row.definition.is_none();
-    let resume = conversation.and_then(|chosen| sessions::load(Path::new(&folder), &chosen.id));
+    let resume = match conversation {
+        Some(chosen) => {
+            let folder_path = Path::new(&folder);
+            let canonical =
+                std::fs::canonicalize(folder_path).unwrap_or_else(|_| folder_path.to_path_buf());
+            let Some(record) = sessions::load(&canonical, &chosen.id) else {
+                return Err(t!(bots_conversation_unreadable).to_string());
+            };
+            Some(record)
+        }
+        None => None,
+    };
     let map = resume
         .as_ref()
         .and_then(|record| record.trust_map(Path::new(&folder)));
@@ -118,16 +129,13 @@ fn move_to(workspace: &mut Workspace, folder: &str) -> Result<bool, String> {
     }
 }
 
-/// Put the definition's model in force, or put back the model it replaced, once.
+/// Put the definition's model in force, or clear it to the configured default.
 ///
 /// A definition that names no model, and never has during this session, leaves the session model
-/// alone. That is what lets `/model` stick. The snapshot is taken at the moment a definition model
-/// replaces whatever is in force, not at the first turn.
+/// alone. That is what lets `/model` stick. Clearing applies only while the definition's model is
+/// still the one in force, so a later pick is not replaced on the next turn.
 pub(super) fn settle_model_for_the_turn(session: &mut Session, named: Option<&str>) {
     let before = session.model().map(str::to_string);
-    if named.is_some() && session.model_from_the_definition().is_none() {
-        session.remember_model_beside_a_bot(before.clone());
-    }
     if let Some(named) = named {
         session.use_model(Some(named.to_string()));
         session.note_model_from_the_definition(named.to_string());
@@ -136,9 +144,7 @@ pub(super) fn settle_model_for_the_turn(session: &mut Session, named: Option<&st
     if session.model_from_the_definition().is_some()
         && session.model_from_the_definition().as_deref() == before.as_deref()
     {
-        if let Some(fallback) = session.model_beside_a_bot() {
-            session.use_model(fallback);
-        }
+        session.use_model(None);
         session.clear_model_from_the_definition();
     }
 }
@@ -239,15 +245,15 @@ pub(super) fn spelling_of_this_directory(root: &Path, recorded: &str) -> Option<
 /// The text a finished turn records, and the text `works_in` is given.
 ///
 /// The row's spelling when that spelling is this directory, so `lastHome` and the conversation
-/// entry match the row. Otherwise the workspace root in the ordinary spelling of a Windows drive
-/// path: `canonicalize` prefixes one with `\\?\`, and [`bots::is_absolute_path`] rejects that
+/// entry match the row. Otherwise the workspace root in the spelling a bot's row can hold:
+/// `canonicalize` prefixes a Windows path with `\\?\`, and [`bots::is_absolute_path`] rejects that
 /// prefix, so the turn would be refused and the record would not be written.
 pub(super) fn directory_to_record(root: &Path, row: &bots::Row) -> PathBuf {
     recorded_directory(root, row).unwrap_or_else(|| ordinary_drive_path(root))
 }
 
 fn ordinary_drive_path(root: &Path) -> PathBuf {
-    bravebot_sandbox::rules::without_verbatim_prefix(root.to_path_buf())
+    crate::state::spelling_a_bot_records(root.to_path_buf())
 }
 
 fn recorded_directory(root: &Path, row: &bots::Row) -> Option<PathBuf> {
@@ -332,6 +338,10 @@ fn data_folder() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #![expect(clippy::panic, reason = "a test fails by panicking")]
+    #![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
     use super::{
         TurnGate, blocks_the_definition, directory_to_record, gate_turn, prompt_ordinal,
         settle_model_for_the_turn,
@@ -516,7 +526,7 @@ mod tests {
         settle_model_for_the_turn(&mut session, Some("defined"));
         assert_eq!(session.model(), Some("defined"));
         settle_model_for_the_turn(&mut session, None);
-        assert_eq!(session.model(), Some("picked"));
+        assert_eq!(session.model(), None);
 
         session.use_model(Some("again".to_string()));
         settle_model_for_the_turn(&mut session, None);
@@ -529,6 +539,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test fails by panicking")]
     fn a_verbatim_drive_root_is_given_as_the_ordinary_spelling() {
         let row = bravebot_agent::bots::Row {
             slug: "keeper".to_string(),
@@ -565,6 +576,29 @@ mod tests {
         assert!(session.root_was_confirmed(&verbatim));
         assert!(session.root_was_confirmed(std::path::Path::new(r"C:\work")));
         assert!(!session.root_was_confirmed(std::path::Path::new(r"C:\other")));
+
+        let share = std::path::PathBuf::from(r"\\?\UNC\files\share\work");
+        let recorded = directory_to_record(&share, &row);
+        assert_eq!(recorded, std::path::PathBuf::from(r"\\files\share\work"));
+        assert!(bravebot_agent::bots::is_absolute_path(
+            recorded.to_str().expect("utf-8")
+        ));
+        session.note_confirmed_directory(share.clone());
+        assert!(session.root_was_confirmed(&share));
+        assert!(session.root_was_confirmed(std::path::Path::new(r"\\files\share\work")));
+
+        let long_body = "a".repeat(257);
+        let long = std::path::PathBuf::from(format!(r"\\?\C:\{long_body}"));
+        let ordinary = format!(r"C:\{long_body}");
+        let recorded = directory_to_record(&long, &row);
+        assert_eq!(recorded, std::path::PathBuf::from(&ordinary));
+        assert!(bravebot_agent::bots::is_absolute_path(
+            recorded.to_str().expect("utf-8")
+        ));
+        assert!(!recorded.to_str().expect("utf-8").starts_with(r"\\?\"));
+        session.note_confirmed_directory(long.clone());
+        assert!(session.root_was_confirmed(&long));
+        assert!(session.root_was_confirmed(std::path::Path::new(&ordinary)));
 
         let root = crate::testutil::scratch_dir("bot-verbatim");
         let _ = std::fs::remove_dir_all(&root);
@@ -633,10 +667,10 @@ mod tests {
         let elsewhere = Workspace::new(&scratch).expect("a workspace");
         let mut session = crate::state::Session::new("none");
         session.as_bot("missing".to_string());
-        write_bots(serde_json::json!([]));
+        write_bots(&serde_json::json!([]));
         refused(gate_turn(&mut session, &elsewhere), "no bot named");
 
-        write_bots(serde_json::json!([{
+        write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
@@ -651,7 +685,7 @@ mod tests {
             TurnGate::NotABot => panic!("the session was not a bot"),
         }
 
-        write_bots(serde_json::json!([{
+        write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
@@ -659,7 +693,7 @@ mod tests {
         }]));
         refused(gate_turn(&mut session, &home), "does not resolve");
 
-        write_bots(serde_json::json!([{
+        write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
@@ -676,7 +710,8 @@ mod tests {
         );
         refused(gate_turn(&mut session, &elsewhere), "has not been given");
 
-        #[cfg(unix)]
+        // macOS rejects the directory name before the gate can refuse it.
+        #[cfg(target_os = "linux")]
         {
             use std::os::unix::ffi::OsStringExt;
             let mut bytes = scratch.join("odd").into_os_string().into_vec();
@@ -708,7 +743,9 @@ mod tests {
         let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
         let first_text = text(&first);
         let second_text = text(&second);
-        write_bots(serde_json::json!([{
+        write_record(&first, "same");
+        write_record(&second, "same");
+        write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
@@ -751,7 +788,7 @@ mod tests {
             std::fs::create_dir_all(path).expect("a directory");
         }
         let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
-        write_bots(serde_json::json!([{
+        write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
@@ -837,7 +874,154 @@ mod tests {
         assert_eq!(chosen.directory, "/bots/second");
     }
 
-    fn write_bots(entries: serde_json::Value) {
+    fn write_record(directory: &std::path::Path, id: &str) {
+        use bravebot_session::sessions::{Front, Handle, Standing};
+        let canonical = std::fs::canonicalize(directory).expect("canonical");
+        let mut stored = Handle::begin_as(
+            id.to_string(),
+            &canonical,
+            Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let session = crate::state::Session::new("none");
+        let conversation = bravebot_agent::conversation::Conversation::new();
+        let trust = bravebot_core::trust::TrustStore::new(&canonical);
+        let programs = bravebot_core::programs::TrustedPrograms::new();
+        let snapshot = conversation.snapshot();
+        let history = session.turn_history();
+        let spend = session.spend_by_turn();
+        let timing = session.timing_by_turn();
+        let todos = session.todos_by_turn();
+        let rewind = session.rewind.points();
+        stored.save(
+            "kept",
+            Standing {
+                history: Some(history),
+                conversation: &snapshot,
+                turns: session.turns,
+                tokens: session.tokens,
+                split: session.split(),
+                spend,
+                timing,
+                model: None,
+                todos: &todos,
+                asides: &[],
+                trust: &trust,
+                programs: &programs,
+                directories: &[],
+                manifest: None,
+                rewind,
+                checkouts: &[],
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+    }
+
+    #[test]
+    fn a_chosen_conversation_whose_record_cannot_be_read_does_not_start() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bot-open-unreadable");
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("folder");
+        let home = root.join("home");
+        let elsewhere = root.join("elsewhere");
+        for path in [&folder, &home, &elsewhere] {
+            std::fs::create_dir_all(path).expect("a directory");
+        }
+        let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
+        let folder_text = text(&folder);
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": text(&home),
+            "conversations": [{"id": "kept", "directory": folder_text}],
+        }]));
+        let chosen = crate::state::ConversationAt {
+            id: "kept".to_string(),
+            directory: folder_text.clone(),
+        };
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let before = workspace.root().to_path_buf();
+        let refused = match super::open(&mut workspace, "keeper", Some(&chosen)) {
+            Err(refused) => refused,
+            Ok(opened) => panic!(
+                "opened {} instead of refusing an unreadable conversation",
+                opened.folder
+            ),
+        };
+        assert!(
+            refused.to_lowercase().contains("could not be read"),
+            "{refused}"
+        );
+        assert_eq!(workspace.root(), before);
+
+        write_record(&folder, "kept");
+        let canonical = std::fs::canonicalize(&folder).expect("canonical");
+        let store = bravebot_session::sessions::project_directory(&canonical).expect("the store");
+        std::fs::write(store.join("kept.json"), "{").expect("an unreadable record");
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let refused = match super::open(&mut workspace, "keeper", Some(&chosen)) {
+            Err(refused) => refused,
+            Ok(opened) => panic!("opened {} from a record that does not parse", opened.folder),
+        };
+        assert!(
+            refused.to_lowercase().contains("could not be read"),
+            "{refused}"
+        );
+
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let opened = super::open(&mut workspace, "keeper", None).expect("the home");
+        assert_eq!(opened.folder, text(&home));
+        assert!(opened.resume.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_reached_through_a_symlink_loads_the_record_of_the_canonical_directory() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bot-open-link");
+        let _ = std::fs::remove_dir_all(&root);
+        let real = root.join("real");
+        let home = root.join("home");
+        let elsewhere = root.join("elsewhere");
+        for path in [&real, &home, &elsewhere] {
+            std::fs::create_dir_all(path).expect("a directory");
+        }
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("a symlink");
+        write_record(&real, "kept");
+        let text = |path: &std::path::Path| path.to_str().expect("utf-8").to_string();
+        let link_text = text(&link);
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": text(&home),
+            "conversations": [{"id": "kept", "directory": link_text}],
+        }]));
+        let chosen = crate::state::ConversationAt {
+            id: "kept".to_string(),
+            directory: link_text.clone(),
+        };
+        let mut workspace = Workspace::new(&elsewhere).expect("a workspace");
+        let opened =
+            super::open(&mut workspace, "keeper", Some(&chosen)).expect("the linked folder");
+        assert_eq!(opened.folder, link_text);
+        assert!(
+            opened.resume.is_some(),
+            "the record saved at the canonical directory was not loaded"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_bots(entries: &serde_json::Value) {
         let home = bravebot_agent::home::directory().expect("the state directory");
         std::fs::create_dir_all(&home).expect("the state directory");
         std::fs::write(

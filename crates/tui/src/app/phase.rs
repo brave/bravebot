@@ -119,6 +119,10 @@ impl Phase {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #![expect(clippy::panic, reason = "a test fails by panicking")]
+    #![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
     use super::*;
     use crate::app::AskedFor;
     use bravebot_session::sessions::Record;

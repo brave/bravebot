@@ -2820,6 +2820,9 @@ fn new_session(
     // these are the words of the turns this process sends (CLI-19).
     session = session.with_system_prompts(prompts);
     session.use_confirmed_directories(confirmed_cd);
+    if matches!(layout, crate::layout::Layout::Bots) {
+        session = session.with_bots(crate::bots_pane::State::read());
+    }
 
     // The model outlived the session that chose it, so the window that came with it has to be asked
     // for again: it is reported by the listing and nowhere else, and nothing on disk remembers it.
@@ -3675,7 +3678,11 @@ fn event_loop(
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),
             Action::Note(text) => note_session(held.session, held.stored, &text),
             Action::ChangeDirectory(directory) => {
-                if let Some(ended) = held.change_directory_command(terminal, config, &directory) {
+                if let Some(ended) =
+                    held.change_directory_command(config, &directory, |asking, carried| {
+                        crate::trust_prompt::ask_granted(terminal, asking, carried)
+                    })
+                {
                     return Ok(ended);
                 }
             }

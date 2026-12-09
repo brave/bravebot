@@ -188,7 +188,8 @@ It differs in a locale that sorts a pair of letters as one letter, such as Czech
 Norwegian, Hungarian, Lithuanian, Estonian, Welsh and traditional Spanish. The GUI keeps sorting the
 list it draws with `localeCompare`, as it does today, so its list does not change, and the module
 needs no locale and no collation library. The layout lists the bots in use in the order the rows are
-returned and the archived ones most recently archived first. In a locale of the second kind the
+returned, and then the archived ones, most recently archived first. The module returns the rows in
+file order. In a locale of the second kind the
 terminal's order can differ from the GUI's for a slug that holds such a pair. A test pins the byte
 order, and compares it with `localeCompare`'s for slugs with digits and hyphens in the English locale.
 
@@ -223,6 +224,7 @@ it.
 `verified-by: bravebot_ui_bridge::bots::a_refused_make_edit_or_home_is_answered_with_the_reason_and_the_code_for_it`
 `verified-by: bravebot_ui_bridge::bots::a_null_name_purpose_or_avatar_is_a_bad_request_and_a_null_model_is_none`
 `verified-by: bravebot_ui_bridge::bots::what_a_read_dropped_and_a_file_it_could_not_use_are_answered_beside_the_rows`
+`verified-by: bravebot_tui::bots_pane::the_pane_lists_bots_in_use_in_file_order_and_archived_newest_first`
 `verified-by: by-construction (localeCompare is JavaScript's and a Rust test cannot run it, so ui/scripts/bot-rows-bridge.test.mjs writes slugs of digits and hyphens through the real bravebot-rpc and asserts that the file holds them in byte order and that this is the order localeCompare gives in English, that a hand-edited file is listed in file order, a repaired row is listed repaired and a Windows path is accepted, and that a dropped row and a row past the 100th are each reported; ui/scripts/bot-store.test.mjs asserts the report reaches the window as one text naming each entry with its reason, and the path of a file that could not be read; make check-ui runs both)`
 `verified-by: by-construction (the GUI does not validate a form itself, so ui/scripts/bot-operations-bridge.test.mjs runs the real bravebot-rpc and asserts that a make with a null character in the name or in the purpose is refused and writes no bots file and no definition, that the 101st make is refused with every row kept and no definition written for it, and that the refusal is shown with its reason; make check-ui runs it)`
 
@@ -609,8 +611,12 @@ naming a path ([MEMORY-7](definition-memory.md#MEMORY-7), which gives the same r
 The terminal has no folder chooser. `/cd` is available in the bots layout as it is in the default
 layout, takes a path the person types, and does what it does today ([TRUST-13](trust-map.md#TRUST-13)
 and [SESSION-13](sessions.md#SESSION-13)), with everything `/cd` does and nothing more. The folder
-counts as moved to in this run only after the agent confirms that `/cd` moved the session, so a
-folder a line or a window names does not count. A bot's home is refused when it is not a directory. A new conversation starts in the bot's home folder,
+counts as moved to in this run only when `/cd` moved the session and the rules question was
+accepted, or when that question was not put because the folder proposed no rules. Declining the
+question grants none of the proposed rules, as [PERM-15](permissions.md#PERM-15) says, the session
+continues in the folder, and the folder is not confirmed. Leaving at the question ends the session,
+and the folder is not confirmed. A folder a line or a window names does not count. A bot's home is
+refused when it is not a directory. A new conversation starts in the bot's home folder,
 and a person works in a project folder by typing `/cd` in it. The folders moved to in this run belong to
 the run, as the GUI's set of folders chosen does, so a folder moved to in one bot's session is allowed
 for another bot's in the same run and survives `/layout`.
@@ -634,7 +640,10 @@ the window, such as the folders in each row, and that check is not changed. The 
 moving to one, and the terminal's is `/cd`. The helper that
 reads the files in a folder is pinned only to a directory a person opened
 ([TRUST-20](trust-map.md#TRUST-20)), and that is not changed. A folder is accepted only as an
-absolute path under the test of [BOT-3](#BOT-3).
+absolute path under the test of [BOT-3](#BOT-3). A root spelled `\\?\C:\...` at any length is given
+to that check and remembered as `C:\...`. A root spelled `\\?\` plus the Universal Naming
+Convention prefix, `UNC\server\share\...`, is given and remembered as `\\server\share\...`. Any
+other spelling is kept.
 
 A folder is compared with the recorded folders as the system gives it, never through a lossy
 rendering ([PATH-001](../best-practices/paths.md#PATH-001)). A bot's turn is refused, with a line
@@ -661,7 +670,10 @@ already lets a bot take a project folder, and the terminal does the same.
 `verified-by: bravebot_ui_bridge::bots::a_turn_folder_checked_through_the_bridge_allows_only_the_three`
 `verified-by: bravebot_tui::app::bot::a_folder_that_holds_the_home_blocks_the_definition_and_the_home_itself_does_not`
 `verified-by: bravebot_tui::app::bot::a_turn_is_refused_when_the_row_is_gone_the_definition_is_missing_the_folder_holds_the_home_or_the_folder_is_not_one_of_the_three`
-`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-directory.test.mjs asserts that worksIn calls the bridge, that the home is allowed, a not-yet-chosen absolute path is refused, an undefined folder is refused, a folder chosen in this run is allowed and the one beside it is not, a recorded conversation folder is allowed after a fresh load, a cancelled picker leaves the path refused, an offered directory that mayOpenSessionIn accepts is refused, a path that differs by a trailing slash or a dot segment is refused, and a home that is not a directory is refused while another folder is not; ui/scripts/session-directory.test.mjs keeps its assertions on mayOpenSessionIn; make check-ui runs both. The terminal passes the folders a typed /cd confirmed to works_in, and passes the row's own spelling of the current directory when that spelling is the same directory and has no trailing slash or dot segment, where on Unix a backslash is part of the name, including a name that ends with one and a name that would be a parent segment only if a backslash were a separator, and on Windows a trailing backslash is a trailing separator and a backslash separates components, in crates/tui/src/app/bot.rs. A finished turn is recorded under that same spelling. A workspace root that is a \\?\ drive path is given and remembered without that prefix. A \\?\UNC path, and a drive path too long for the ordinary spelling, are not rewritten. The module refuses a folder whose name is not text with the same answer as a folder outside the three, and the bridge only receives text, so the GUI does not show a separate line for it. The terminal refuses a turn in a folder that holds the home directory, and a turn with that directory opened beside the session, and does not refuse a turn in the home directory itself)`
+`verified-by: bravebot_tui::app::bot::a_verbatim_drive_root_is_given_as_the_ordinary_spelling`
+`verified-by: bravebot_tui::app::actions::declining_the_rules_a_move_proposes_leaves_the_folder_unconfirmed_and_the_session_stays`
+`verified-by: bravebot_tui::app::actions::a_move_that_asks_nothing_confirms_the_folder_a_bot_turn_may_use`
+`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-directory.test.mjs asserts that worksIn calls the bridge, that the home is allowed, a not-yet-chosen absolute path is refused, an undefined folder is refused, a folder chosen in this run is allowed and the one beside it is not, a recorded conversation folder is allowed after a fresh load, a cancelled picker leaves the path refused, an offered directory that mayOpenSessionIn accepts is refused, a path that differs by a trailing slash or a dot segment is refused, and a home that is not a directory is refused while another folder is not; ui/scripts/session-directory.test.mjs keeps its assertions on mayOpenSessionIn; make check-ui runs both. The terminal passes the folders a typed /cd confirmed to works_in, and passes the row's own spelling of the current directory when that spelling is the same directory and has no trailing slash or dot segment, where on Unix a backslash is part of the name, including a name that ends with one and a name that would be a parent segment only if a backslash were a separator, and on Windows a trailing backslash is a trailing separator and a backslash separates components, in crates/tui/src/app/bot.rs. A finished turn is recorded under that same spelling. A workspace root spelled \\?\C:\... at any length is given and remembered as C:\.... A root spelled \\?\UNC\server\share\... is given and remembered as \\server\share\.... Any other spelling is kept. The module refuses a folder whose name is not text with the same answer as a folder outside the three, and the bridge only receives text, so the GUI does not show a separate line for it. The terminal refuses a turn in a folder that holds the home directory, and a turn with that directory opened beside the session, and does not refuse a turn in the home directory itself)`
 
 <a id="BOT-10"></a>
 ### BOT-10: every turn of a bot's session in the terminal addresses the bot's definition
@@ -671,6 +683,9 @@ turn after `--agent` does ([CLI-17](cli.md#CLI-17), which addresses every turn o
 definition). That includes typed lines, `/loop` ticks, `/goal` rounds and the turns the terminal
 composes. The name comes from the row the person chose, never from the line typed and never from a
 reply. A row whose definition does not resolve runs nothing and says so, naming the definition. A
+row that names no definition runs nothing and says so, naming the bot. A refusal before the turn
+is sent puts the prompt back in the box, leaves the session idle, and counts no turn, so the next
+Enter sends the prompt. A
 definition whose model needs a sign-in the machine has not made, or is written for a service that
 has no `provider` block, is refused
 ([ADDRESS-11](addressing-a-definition.md#ADDRESS-11), which refuses such a model).
@@ -679,7 +694,10 @@ A reply is drawn under the name the row gives, as the GUI draws it. A `/agent` l
 another definition addresses that one for one turn. Scheduling a next turn and watching a file
 are not offered to the run, as for any addressed run
 ([ADDRESS-8](addressing-a-definition.md#ADDRESS-8)). The model the definition
-names is the session's model, and `/model` is refused in the session and says why, as [CLI-17](cli.md#CLI-17) says.
+names is the session's model. When the definition names no model, and the session's model is still
+the one that definition put in force, the session model is cleared and the turn uses the configured
+default. A model chosen after that clear stays for a later turn whose definition still names none.
+`/model` is refused in the session and says why, as [CLI-17](cli.md#CLI-17) says.
 
 The layout writes no definition into the session record, as the GUI writes none, so the name
 that [ADDRESS-3](addressing-a-definition.md#ADDRESS-3) carries into a resume is never a bot's. A
@@ -699,6 +717,9 @@ the bot.
 `verified-by: bravebot_tui::app::layout_tests::bg_is_refused_in_a_bots_session`
 `verified-by: bravebot_tui::app::layout_tests::enter_on_a_bot_asks_to_begin_its_session`
 `verified-by: bravebot_tui::app::bot::a_turn_is_refused_when_the_row_is_gone_the_definition_is_missing_the_folder_holds_the_home_or_the_folder_is_not_one_of_the_three`
+`verified-by: bravebot_tui::app::bot::a_definition_model_is_put_back_once_and_a_later_pick_stays`
+`verified-by: bravebot_tui::app::actions::a_missing_bot_definition_returns_the_prompt_and_leaves_the_session_idle`
+`verified-by: bravebot_tui::app::actions::a_bot_definition_that_does_not_resolve_returns_the_prompt_and_leaves_the_session_idle`
 
 <a id="BOT-11"></a>
 ### BOT-11: a conversation is recorded in the row, and either surface can continue it
@@ -710,8 +731,14 @@ that is not absolute, is refused and the file is left as it was. A missing row i
 and is not an error, including when that session or directory would have been refused. A note that
 does not write the file leaves a failure already shown. A turn that fails records the identifier too, when the agent's answer to the
 failure carries one, as the GUI records it on `turn.error` as well as `turn.done`. The identifier
-is read off what the agent answered, never off anything the person typed. A session continued in the bots layout is the row's `session` or one chosen from the
-row's `conversations`, each shown with its folder.
+is read off what the agent answered, never off anything the person typed. A session continued in
+the bots layout is the row's `session`, opened in the home, or one conversation chosen from the
+row. The list shows each conversation with its folder. The choice is the identifier and the folder
+together, so the same identifier in two folders is two conversations. The record is loaded from the
+canonical folder of the chosen folder, and the workspace then moves to that folder's own spelling.
+When the record cannot be read, the session is not started and the workspace stays where it was.
+Opening the home, with no conversation chosen, starts a fresh session and does not require a
+record.
 
 A turn that ends in the home folder, and whose answer from the agent carries a prompt ordinal that is
 a non-negative whole number, sets `lastHome` to that conversation's identifier and that ordinal. A
@@ -749,7 +776,11 @@ lists to keep equal. A slug in the record is a product alternative this design l
 `verified-by: bravebot_agent::bots::operations::releasing_a_session_clears_it_and_keeps_the_conversation`
 `verified-by: bravebot_agent::bots::operations::forgetting_a_deleted_conversation_removes_it_from_every_row_that_lists_it`
 `verified-by: bravebot_agent::bots::operations::a_numbered_prompt_in_the_home_sets_last_home_and_any_other_turn_leaves_it`
-`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-operations-bridge.test.mjs runs the real bravebot-rpc and asserts that a recorded conversation sets the session and is added once, that a second note of the same pair does not add it again, that an archive length only rises, that a release sets session to none and archived to zero and keeps the conversation, and that a forgotten conversation is removed from every row that lists it and releases a row whose session equals that id, with updated stamped on each write and the definition bytes unchanged; ui/scripts/bot-store.test.mjs asserts that a note which does not write the file leaves a failure already shown; make check-ui runs both. The terminal records a finished turn through record_conversation, passing the row's spelling of the current directory when that spelling is the same directory, and otherwise the workspace root in the ordinary spelling of a Windows drive path. It passes the ordinal of the last recounted user message whose text is the prompt that was sent, and only when the turn did not fail. A prompt that is not one of those messages passes no ordinal. It continues a conversation chosen in the layout. It has no delete of a conversation)`
+`verified-by: bravebot_tui::app::bot::opening_the_chosen_directory_when_two_conversations_share_an_id`
+`verified-by: bravebot_tui::app::bot::a_chosen_conversation_whose_record_cannot_be_read_does_not_start`
+`verified-by: bravebot_tui::app::bot::a_conversation_reached_through_a_symlink_loads_the_record_of_the_canonical_directory`
+`verified-by: bravebot_tui::app::actions::a_finished_turn_records_the_workspace_the_failure_and_the_recounted_ordinal`
+`verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-operations-bridge.test.mjs runs the real bravebot-rpc and asserts that a recorded conversation sets the session and is added once, that a second note of the same pair does not add it again, that an archive length only rises, that a release sets session to none and archived to zero and keeps the conversation, and that a forgotten conversation is removed from every row that lists it and releases a row whose session equals that id, with updated stamped on each write and the definition bytes unchanged; ui/scripts/bot-store.test.mjs asserts that a note which does not write the file leaves a failure already shown; make check-ui runs both. The terminal records a finished turn through record_conversation. It passes the row's spelling of the current directory when that spelling is the same directory, and otherwise the workspace root with a \\?\ drive prefix of any length removed and a \\?\UNC prefix rewritten as an ordinary share path. It passes whether the turn failed, and the ordinal of the last recounted user message whose text is the prompt that was sent. That ordinal is left out of the record when the turn failed. A prompt that is not one of those messages passes no ordinal. It continues a conversation chosen in the layout. It has no delete of a conversation)`
 
 <a id="BOT-12"></a>
 ### BOT-12: a bot's session is refused with incognito
@@ -903,7 +934,11 @@ lines for the same span.
 The terminal's bot management is a second layout of the terminal interface, in the same crate and
 binary as the current one. The current layout stays the default and does not change. The bots layout
 shows the chat and the prompt input on the left and, on the right, panes that list the bots, the
-selected bot's conversations and the memory view of [BOT-13](#BOT-13). The panes arrive with the
+selected bot's conversations and the memory view of [BOT-13](#BOT-13). The bots list and the
+conversation list each keep the selected row on screen, in a window of their own. Switching
+between the lists, or moving to another bot, returns the conversation window to its first row. A
+session opened in the bots layout reads the bots file the same way the phase with no session does.
+A session the default layout opens does not read it. The panes arrive with the
 functions they present ([../PLAN.md](../PLAN.md)). At least one more layout is planned, so a layout
 is chosen by name and nothing assumes there are two.
 
@@ -959,7 +994,9 @@ drawn the hint does not name Esc.
 Below 100 columns the phase always draws the line about width, and draws a refusal or any other
 message on the rows under it, so a message never replaces that line. A message goes at the next key
 that reaches the screen, whichever pane has the focus. While the list has the focus a paste and a drop
-reach no prompt box, and Ctrl-C, Ctrl-D and the suspend chord ([INPUT-47](terminal-input.md#INPUT-47))
+reach no prompt box. A pasted picture is not attached, and the list does not answer with the paste
+chord. That chord is what an empty paste into the form is answered with. Ctrl-C, Ctrl-D and the
+suspend chord ([INPUT-47](terminal-input.md#INPUT-47))
 reach their handlers from the list. When rows still sit in `bravebot-ui.json` because they could not
 be moved ([BOT-4](#BOT-4)), the list does not say there are no bots and draws a line naming that file.
 
@@ -1116,11 +1153,14 @@ bot's session is addressed to the definition of its row and the flag would name 
 `verified-by: bravebot_tui::app::layout_tests::files_is_refused_with_its_own_line_where_a_file_was_written`
 `verified-by: bravebot_tui::app::layout_tests::the_default_layout_given_the_same_keys_opens_the_panel_and_saves_the_choice`
 `verified-by: bravebot_tui::app::layout_tests::the_pane_reads_the_bots_file_through_the_module`
+`verified-by: bravebot_tui::app::layout_tests::a_session_opened_in_the_bots_layout_reads_the_bots_file`
+`verified-by: bravebot_tui::bots_pane::the_selected_conversation_stays_in_the_window`
 `verified-by: bravebot_tui::app::layout_tests::an_idle_session_ends_into_the_layout_named`
 `verified-by: bravebot_tui::app::layout_tests::it_is_refused_with_a_line_while_a_turn_runs_lines_wait_or_a_loop_goal_or_after_is_pending`
 `verified-by: bravebot_tui::app::layout_tests::typed_mid_turn_it_is_refused_at_once_and_never_waits`
 `verified-by: bravebot_tui::app::layout_tests::the_layout_already_open_is_said_and_ends_nothing`
 `verified-by: bravebot_tui::app::layout_tests::a_session_working_under_an_agent_definition_is_refused_and_ends_nothing`
+`verified-by: bravebot_tui::app::layout_tests::a_bot_session_takes_layout_default`
 `verified-by: bravebot_tui::app::layout_tests::a_definition_the_agent_setting_chose_does_not_refuse_the_layout`
 `verified-by: bravebot_tui::app::layout_tests::the_command_is_in_the_table_and_spells_the_layouts`
 `verified-by: bravebot_tui::app::layout_tests::an_open_mode_keeps_its_keys_through_both_handlers`

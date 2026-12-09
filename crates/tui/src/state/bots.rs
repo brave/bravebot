@@ -89,7 +89,7 @@ impl Session {
     }
 
     pub fn note_confirmed_directory(&self, path: std::path::PathBuf) {
-        let path = bravebot_sandbox::rules::without_verbatim_prefix(path);
+        let path = spelling_a_bot_records(path);
         let mut confirmed = self.confirmed_cd.borrow_mut();
         if !confirmed.iter().any(|have| have == &path) {
             confirmed.push(path);
@@ -116,22 +116,23 @@ impl Session {
         self.before_the_bot.clone().unwrap_or(current)
     }
 
-    /// Whether a typed `/cd` confirmed `root`. An ordinary Windows drive path is compared with
-    /// the `\\?\` prefix removed from both sides. A network path and a path too long for that
-    /// spelling keep the prefix.
+    /// Whether a typed `/cd` confirmed `root`. A `\\?\` drive path of any length and a `\\?\UNC`
+    /// path are the same directory as the ordinary spelling.
     pub fn root_was_confirmed(&self, root: &std::path::Path) -> bool {
-        let root = bravebot_sandbox::rules::without_verbatim_prefix(root.to_path_buf());
+        let root = spelling_a_bot_records(root.to_path_buf());
         self.confirmed_directories()
             .iter()
-            .any(|path| bravebot_sandbox::rules::without_verbatim_prefix(path.clone()) == root)
+            .any(|path| spelling_a_bot_records(path.clone()) == root)
     }
 
-    pub fn remember_model_beside_a_bot(&mut self, model: Option<String>) {
-        self.model_beside_a_bot = Some(model);
-    }
-
-    pub fn model_beside_a_bot(&self) -> Option<Option<String>> {
-        self.model_beside_a_bot.clone()
+    /// A bot turn refused before it was sent is not a turn. The prompt goes back before the refusal
+    /// is noted: a note first is another transcript entry, and the prompt then stays sent.
+    pub fn unwind_a_refused_bot_turn(&mut self, prompt: &str, why: impl Into<String>) {
+        self.restore(prompt);
+        self.note(why);
+        self.turns = self.turn_start.turns;
+        self.turn_in_flight = false;
+        self.turn_places.remove(&(self.turn_start.turns + 1));
     }
 
     pub fn model_from_the_definition(&self) -> Option<String> {
@@ -148,6 +149,32 @@ impl Session {
 
     pub fn use_model(&mut self, model: Option<String>) {
         self.model = model;
+    }
+}
+
+/// The spelling a bot's row and its confirmed-folder list can hold.
+///
+/// Windows resolves a drive path as `\\?\C:\...` and a share as `\\?\UNC\server\share\...`.
+/// [`bravebot_agent::bots::is_absolute_path`] rejects the `\\?\` prefix, so a turn in that spelling
+/// would be refused and the conversation would not be recorded. The prefix comes off at any length.
+/// A path that is not one of those two stays as it is, including one that is not text.
+pub fn spelling_a_bot_records(path: std::path::PathBuf) -> std::path::PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{share}"));
+    }
+    let bytes = rest.as_bytes();
+    let drive =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    if drive {
+        std::path::PathBuf::from(rest)
+    } else {
+        path
     }
 }
 

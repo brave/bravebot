@@ -78,6 +78,7 @@ pub struct State {
     data_folder: Option<PathBuf>,
     selected: usize,
     first_shown: Cell<usize>,
+    conversation_first: Cell<usize>,
     focus: Focus,
     message: Option<String>,
     form: Option<Form>,
@@ -109,7 +110,7 @@ pub enum Pressed {
 impl State {
     pub fn listing(listing: Listing, file: Option<PathBuf>) -> Self {
         Self {
-            listing,
+            listing: in_the_order_the_pane_lists(listing),
             file,
             ..Self::default()
         }
@@ -501,7 +502,12 @@ impl State {
             WhichList::Bots => WhichList::Conversations,
             WhichList::Conversations => WhichList::Bots,
         };
+        self.back_to_the_first_conversation();
+    }
+
+    fn back_to_the_first_conversation(&mut self) {
         self.conversation_at = 0;
+        self.conversation_first.set(0);
     }
 
     fn move_selection(&mut self, step: isize) {
@@ -512,7 +518,7 @@ impl State {
                     return;
                 }
                 self.selected = Self::index_after(self.selected, step, count);
-                self.conversation_at = 0;
+                self.back_to_the_first_conversation();
             }
             WhichList::Conversations => {
                 let count = self
@@ -597,7 +603,7 @@ impl State {
             .rows
             .get(self.selected)
             .map(|row| row.slug.clone());
-        self.listing = bravebot_agent::bots::list(&folder);
+        self.listing = in_the_order_the_pane_lists(bravebot_agent::bots::list(&folder));
         if self.listing.rows.is_empty() {
             self.selected = 0;
             return;
@@ -622,6 +628,19 @@ impl State {
             first = self.selected + 1 - visible;
         }
         self.first_shown.set(first);
+        first
+    }
+
+    fn conversation_window(&self, count: usize, visible: usize) -> usize {
+        let visible = visible.max(1);
+        let last_start = count.saturating_sub(visible);
+        let mut first = self.conversation_first.get().min(last_start);
+        if self.conversation_at < first {
+            first = self.conversation_at;
+        } else if self.conversation_at >= first + visible {
+            first = self.conversation_at + 1 - visible;
+        }
+        self.conversation_first.set(first);
         first
     }
 
@@ -732,6 +751,18 @@ pub fn lines_without_the_list(state: &State, width: usize) -> Vec<Line<'static>>
         .collect()
 }
 
+fn in_the_order_the_pane_lists(mut listing: Listing) -> Listing {
+    listing.rows.sort_by(
+        |left, right| match (left.retired == 0.0, right.retired == 0.0) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (true, true) => std::cmp::Ordering::Equal,
+            (false, false) => right.retired.total_cmp(&left.retired),
+        },
+    );
+    listing
+}
+
 pub fn line_about_width() -> String {
     t!(bots_need_width, columns = NARROWEST).to_string()
 }
@@ -755,7 +786,9 @@ fn draw_conversations(buffer: &mut Buffer, area: Rect, state: &State, focused: b
             Style::default().fg(theme::muted()),
         )));
     } else {
-        for (index, conversation) in conversations.iter().enumerate() {
+        let room = usize::from(area.height).saturating_sub(1).max(1);
+        let first = state.conversation_window(conversations.len(), room);
+        for (index, conversation) in conversations.iter().enumerate().skip(first).take(room) {
             let mark = if focused && index == state.conversation_at {
                 MARKER
             } else {
@@ -1499,4 +1532,161 @@ fn ctrl_c_on_an_open_form(session: &mut Session) -> Option<Action> {
     }
     session.offered_to_leave = true;
     Some(Action::Redraw)
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
+    use super::*;
+    use bravebot_agent::bots::{Conversation, Listing, Row};
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Rect;
+
+    fn row(slug: &str, name: &str, retired: f64, conversations: Vec<Conversation>) -> Row {
+        Row {
+            slug: slug.to_string(),
+            name: name.to_string(),
+            purpose: "does a thing".to_string(),
+            avatar: slug.to_string(),
+            model: None,
+            home: format!("/home/{slug}"),
+            definition: None,
+            session: None,
+            conversations,
+            last_home: None,
+            archived: u64::from(retired != 0.0),
+            retired,
+            created: 1.0,
+            updated: 1.0,
+        }
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn drawn(state: &State, width: u16, height: u16) -> String {
+        let area = Rect::new(0, 0, width, height);
+        let mut terminal =
+            ratatui::Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame.buffer_mut(), area, state, true))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_selected_conversation_stays_in_the_window() {
+        let conversations = (0..12)
+            .map(|n| Conversation {
+                id: "same".to_string(),
+                directory: format!("/talk/{n:02}"),
+            })
+            .collect();
+        let mut state = State::listing(
+            Listing {
+                rows: vec![row("keeper", "Keeper", 0.0, conversations)],
+                ..Listing::default()
+            },
+            None,
+        );
+        state.set_focus(Focus::Panes);
+        state.press(key(KeyCode::Tab));
+        for _ in 0..11 {
+            state.press(key(KeyCode::Char('j')));
+        }
+        let text = drawn(&state, 40, 6);
+        assert!(
+            text.contains("/talk/11"),
+            "the selected conversation was not drawn:\n{text}"
+        );
+        assert!(
+            !text.contains("/talk/00"),
+            "a conversation above the window was drawn:\n{text}"
+        );
+        assert!(
+            text.contains('\u{276f}'),
+            "the selected conversation was not marked:\n{text}"
+        );
+
+        state.press(key(KeyCode::Tab));
+        state.press(key(KeyCode::Tab));
+        let text = drawn(&state, 40, 6);
+        assert!(
+            text.contains("/talk/00"),
+            "switching back did not return to the first conversation:\n{text}"
+        );
+        assert!(
+            !text.contains("/talk/11"),
+            "switching back kept the old window:\n{text}"
+        );
+    }
+
+    fn names_of(state: &State) -> Vec<String> {
+        state
+            .listing
+            .rows
+            .iter()
+            .map(|row| row.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_pane_lists_bots_in_use_in_file_order_and_archived_newest_first() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let home = bravebot_agent::home::directory().expect("a state directory");
+        std::fs::create_dir_all(&home).expect("the state directory");
+        let entry = |slug: &str, name: &str, retired: u64| {
+            serde_json::json!({
+                "slug": slug,
+                "name": name,
+                "purpose": "does a thing",
+                "avatar": slug,
+                "home": format!("/home/{slug}"),
+                "retired": retired,
+                "created": 1,
+                "updated": 1,
+            })
+        };
+        std::fs::write(
+            bravebot_agent::bots::bots_file(&home),
+            serde_json::json!({
+                "bots": [
+                    entry("zeta", "Zeta", 0),
+                    entry("old", "Old", 1),
+                    entry("alpha", "Alpha", 0),
+                    entry("new", "New", 9),
+                ]
+            })
+            .to_string(),
+        )
+        .expect("the bots file");
+
+        let wanted = ["Zeta", "Alpha", "New", "Old"];
+        let mut state = State::read();
+        assert_eq!(
+            names_of(&state),
+            wanted,
+            "the file was listed in file order"
+        );
+        state.listing.rows.reverse();
+        state.reread();
+        assert_eq!(
+            names_of(&state),
+            wanted,
+            "reading the file again kept file order"
+        );
+    }
 }

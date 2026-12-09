@@ -88,6 +88,8 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
     use super::*;
     use crate::app::handle_key;
     use crate::select::Pane;

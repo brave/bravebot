@@ -7216,6 +7216,7 @@ bots-incognito = A bot's session is not started with --incognito, because the co
 bots-no-data-folder = This bot's home folder cannot be named on this machine, so the session was not started.
 bots-no-such-bot = There is no bot named { $slug }.
 bots-conversation-gone = That conversation is no longer in this bot's list, so the session was not started.
+bots-conversation-unreadable = That conversation could not be read, so the session was not started.
 bots-folder-unusable = The session was not started in { $directory }: { $problem }
 bots-definition-missing = { $definition } does not resolve, so this turn runs nothing.
 bots-home-held = { $definition } cannot be read from a folder that holds the home directory, so this turn runs nothing.

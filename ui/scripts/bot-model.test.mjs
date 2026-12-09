@@ -159,18 +159,19 @@ test('saves from a window run one at a time and an edit changes only the fields 
 // would let a window address a turn to any definition on the machine (MEMORY-10).
 test('a window cannot name the definition a turn is addressed to', () => {
   const main = readFileSync('src/main/index.ts', 'utf8')
+  const sender = readFileSync('src/main/bot-send.ts', 'utf8')
   const strip = readFileSync('src/main/sanitise.ts', 'utf8')
   assert.match(strip, /definition: _definition/, 'the strip no longer removes `definition` from a window’s turn.send')
-  const sets = [...main.matchAll(/params\.definition\s*=/g)]
-  assert.equal(sets.length, 1, 'more than one place sets the definition a turn is addressed to')
-  const sender = main.slice(main.indexOf('async function sendBotTurn('), main.indexOf('async function consolidate('))
+  assert.equal([...main.matchAll(/params\.definition\s*=/g)].length, 0, 'the entry point sets a definition a window could have named')
+  assert.equal([...sender.matchAll(/params\.definition\s*=/g)].length, 1, 'more than one place in the bot send sets the definition')
+  assert.match(main, /return deliverBotTurn\(/, 'the entry point does not send through sendBotTurn')
   assert.match(sender, /params\.definition = held\.definition/, 'the definition is not the bot row’s')
   assert.equal(/\bground\(/.test(sender), false, 'sendBotTurn calls ground')
   for (const name of ['nudgeDue', 'noteBotNudged', 'noteBotMemory', 'keepingMemoryMark']) {
     assert.equal(main.includes(name), false, `${name} still counts a quiet turn`)
   }
   const refusal = sender.indexOf('not_this_bots_folder')
-  const send = sender.indexOf("bridge.request('turn.send'")
+  const send = sender.indexOf("services.request('turn.send'")
   assert.ok(refusal !== -1 && send !== -1 && refusal < send, 'a folder outside the three is refused before the turn is sent')
   assert.match(sender, /carryStillOwed\(held\.slug, folder\)/)
   assert.match(sender, /if \(held\.definition === null\) \{[\s\S]*?definitionForTurn\(held\.slug\)/, 'a bot that already has a definition is not migrated on the way into the turn')

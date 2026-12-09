@@ -1,5 +1,7 @@
 //! BOT-17.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
 use super::*;
 use bravebot_tui::layout::Layout;
 

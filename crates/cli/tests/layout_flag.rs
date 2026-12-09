@@ -1,6 +1,9 @@
 //! BOT-17.
 
 #![allow(clippy::disallowed_methods, reason = "the test names its program")]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

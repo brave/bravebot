@@ -364,13 +364,34 @@ test('the data folder Electron names is sent with each method that makes, edits,
   } finally { clean() }
 })
 
-test('a delete that waited on the write queue is refused when a turn of that bot starts during the wait', async () => {
+function untilSignal(signal, message) {
+  let timer
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), 1000)
+  })
+  return Promise.race([signal, deadline]).finally(() => clearTimeout(timer))
+}
+
+test('a delete that waited on the write queue is refused when a turn of that bot starts during the lookup', async () => {
   const { file, main, clean } = fixture([botRow({ slug: 'custodian' })])
+  let release = () => {}
+  let releaseList = () => {}
   try {
-    let release
     const gate = new Promise((resolve) => { release = resolve })
     let markStarted
     const started = new Promise((resolve) => { markStarted = resolve })
+    const listGate = new Promise((resolve) => { releaseList = resolve })
+    let markListed
+    const listed = new Promise((resolve) => { markListed = resolve })
+    let holdList = true
+    main.useBotsBridge(async (method, params) => {
+      if (holdList && method === 'bot.list') {
+        holdList = false
+        markListed()
+        await listGate
+      }
+      return file.request(method, params)
+    })
     const blocking = main.writeThroughBridge(async () => {
       markStarted()
       await gate
@@ -378,15 +399,69 @@ test('a delete that waited on the write queue is refused when a turn of that bot
     })
     let running = false
     const deleting = main.removeBot('custodian', () => running)
-    await started
-    running = true
+    await untilSignal(started, 'the queue-start signal was not sent')
     release()
+    await untilSignal(listed, 'the bot.list signal was not sent')
+    running = true
+    releaseList()
     await assert.rejects(
       deleting,
       (error) => error.message === 'Stop this bot’s running conversations before deleting it.',
     )
     await blocking
     assert.equal(file.calls.some(([method]) => method === 'bot.delete'), false)
+  } finally {
+    release()
+    releaseList()
+    clean()
+  }
+})
+
+test('a list that cannot be read does not archive or restore, and a missing bot still sends nothing', async () => {
+  const { profile, file, main, clean } = fixture([botRow({ slug: 'custodian' })])
+  try {
+    file.unreadable = { path: join(profile, 'bots.json'), reason: 'the lock was held' }
+    const calls = file.calls.length
+    const unread = (action) => new RegExp(`Could not ${action} this bot because its list could not be read \\(.*\\), so try again once the bots file can be read\\.`)
+    await assert.rejects(main.retireBot('custodian', true), unread('archive'))
+    await assert.rejects(main.retireBot('custodian', false), unread('restore'))
+    assert.equal(file.calls.slice(calls).some(([method]) => method === 'bot.archive' || method === 'bot.restore'), false)
+
+    file.unreadable = null
+    const after = file.calls.length
+    assert.equal(await main.retireBot('no-such-bot', true), null)
+    assert.equal(await main.retireBot('no-such-bot', false), null)
+    assert.equal(file.calls.slice(after).some(([method]) => method === 'bot.archive' || method === 'bot.restore'), false)
+
+    main.useBotsBridge(async () => { throw new Error('the agent exited') })
+    await assert.rejects(main.retireBot('custodian', true), /the agent exited/)
+    assert.equal(file.calls.some(([method]) => method === 'bot.archive' || method === 'bot.restore'), false)
+  } finally { clean() }
+})
+
+test('a finished home turn records the prompt ordinal and a failed turn records the conversation without one', async () => {
+  const home = '/tmp/bot-homes/custodian'
+  const { file, main, clean } = fixture([botRow({ slug: 'custodian', home, lastHome: null })])
+  const session = '11111111-1111-4111-8111-111111111111'
+  try {
+    await main.recordCompletedTurn({ event: 'turn.error', data: { id: session, prompt: 4 } }, 'custodian', home)
+    const failed = file.rows.find((row) => row.slug === 'custodian')
+    assert.equal(failed.session, session)
+    assert.equal(failed.lastHome, null)
+    assert.deepEqual(file.calls.filter(([method]) => method === 'bot.record_conversation').map(([, params]) => params.prompt), [null])
+
+    const again = '22222222-2222-4222-8222-222222222222'
+    await main.recordCompletedTurn({ event: 'turn.done', data: { id: again, prompt: 4, archived: 0 } }, 'custodian', home)
+    const done = file.rows.find((row) => row.slug === 'custodian')
+    assert.deepEqual(done.lastHome, { id: again, prompt: 4 })
+
+    const index = readFileSync('src/main/index.ts', 'utf8')
+    const doneAt = index.indexOf("message.event === 'turn.done'")
+    const failedAt = index.indexOf("message.event === 'turn.error'")
+    assert.ok(doneAt > 0 && failedAt > doneAt)
+    assert.match(index.slice(doneAt, failedAt), /recordCompletedTurn\(message, slug, folder\)/)
+    assert.match(index.slice(failedAt), /recordCompletedTurn\(message, slug, folder\)/)
+    assert.equal(index.includes('noteBotSession('), false)
   } finally { clean() }
 })
 

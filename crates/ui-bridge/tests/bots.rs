@@ -415,6 +415,7 @@ fn a_bot_made_edited_and_given_a_model_through_the_bridge_is_listed_after_a_rest
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_refused_make_edit_or_home_is_answered_with_the_reason_and_the_code_for_it() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -509,6 +510,7 @@ fn a_refused_make_edit_or_home_is_answered_with_the_reason_and_the_code_for_it()
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_set_model_request_without_a_model_is_refused_and_leaves_the_bots_model_alone() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -610,6 +612,7 @@ fn a_bot_archived_restored_and_deleted_through_the_bridge() {
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_bad_slug_or_a_missing_row_refuses_before_a_folder_is_removed() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -666,6 +669,7 @@ fn legacy(
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_legacy_bot_migrated_through_the_bridge_keeps_the_definition_and_a_failure_leaves_the_row() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -739,6 +743,7 @@ fn a_legacy_bot_migrated_through_the_bridge_keeps_the_definition_and_a_failure_l
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_turn_folder_checked_through_the_bridge_allows_only_the_three() {
     if !test_profile::in_isolated_profile() {
         return;

@@ -855,6 +855,10 @@ fn make_home(folder: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #![expect(clippy::panic, reason = "a test fails by panicking")]
+    #![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
     use super::*;
     use serde_json::{Value, json};
 
@@ -1447,6 +1451,26 @@ mod tests {
             .map(|_| ()),
             set_model_in(&scratch.home(), &folder, "keep", Some("m"), NOW, WAIT).map(|_| ()),
             ensure_home_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            archive_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            restore_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            delete_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            record_conversation_in(
+                &scratch.home(),
+                &folder,
+                "keep",
+                "s",
+                "/work",
+                None,
+                NOW,
+                WAIT,
+            )
+            .map(|_| ()),
+            record_archived_in(&scratch.home(), &folder, "keep", 1.0, NOW, WAIT).map(|_| ()),
+            release_session_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            forget_conversation_in(&scratch.home(), &folder, "s", "/work", NOW, WAIT).map(|_| ()),
+            migrate_in(&scratch.home(), &folder, "keep", NOW, WAIT).map(|_| ()),
+            owes_carry_over_in(&scratch.home(), &folder, "keep", "/work").map(|_| ()),
+            works_in_in(&scratch.home(), &folder, "keep", Path::new("/work"), &[]).map(|_| ()),
         ];
 
         for refused in refusals {
@@ -2654,6 +2678,8 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::cast_possible_truncation, reason = "a test fails by panicking")]
+    #[expect(clippy::cast_sign_loss, reason = "a test fails by panicking")]
     fn an_archive_length_only_rises() {
         let scratch = Scratch::new("record-archived");
         let before = made_with_memory(&scratch);
@@ -2783,6 +2809,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "a test fails by panicking")]
     fn forgetting_a_deleted_conversation_removes_it_from_every_row_that_lists_it() {
         let scratch = Scratch::new("forget-conversation");
         for name in ["Keeper", "Listed", "Pointed", "Untouched"] {

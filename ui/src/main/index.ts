@@ -10,7 +10,6 @@
 import { saveHooks } from './agent-settings'
 import { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker } from 'electron'
 import { openExternal, useOpenerJudge } from './external-open'
-import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Bridge, BridgeError } from './bridge'
@@ -31,10 +30,9 @@ import {
   bot,
   bots,
   ensureBotHome,
-  worksIn,
   memory,
   noteBotArchived,
-  noteBotSession,
+  recordCompletedTurn,
   releaseBotSession,
   retireBot,
   removeBot,
@@ -49,6 +47,8 @@ import {
   consolidationPrompt,
   AFTER_COMPACTION,
 } from './bots'
+import { sendBotTurn as deliverBotTurn } from './bot-send'
+import { forwardPreparedSession } from './session-home'
 import { botFolders, isServerSelection, type Bot } from '../shared/bots'
 import { isSessionId, parseForkResult } from '../shared/forks'
 import { conversationKey } from '../shared/experience'
@@ -229,21 +229,7 @@ const keyEntry = new KeyEntry<BrowserWindow>({
 })
 
 
-/**
- * Send a turn as a bot, which is the only path that may name a file.
- *
- * Two callers and one composition on purpose. `turn.send` takes two lists of paths and admits both
- * to the planner as trusted context, so *where* those paths come from is the whole security story
- * of this feature — a window that could name one would be a window that could have the planner read
- * anything on the machine. Both callers hand over a bot; neither hands over a path.
- *
- * The definition a turn is addressed to is the row's. A window does not name it.
- *
- * `composed` says this process wrote the prompt rather than a person typing it, and is the whole
- * of what makes a reopened transcript draw it as house-keeping. It is a tag on the record and not
- * a word in the prompt, so nothing a person can type into the composer can earn that row.
- */
-async function sendBotTurn(
+function sendBotTurn(
   session: string,
   held: Bot,
   prompt: string,
@@ -256,75 +242,21 @@ async function sendBotTurn(
     shown?: unknown
   },
 ): Promise<Answer> {
-  const { recall = true, model, attachments, composed, staged, shown } = options
-  if (!bridge) return { error: { code: 'no_bridge', message: 'the agent is not running' } }
-
-  // The folder the agent confirmed this session runs in, never one the window named.
-  const folder = rootForSession(session)
-  let allowed = false
-  try {
-    allowed = await worksIn(held, folder)
-  } catch (error) {
-    return { error: { code: 'internal', message: String(error) } }
-  }
-  if (folder === undefined || !allowed) {
-    return { error: { code: 'not_this_bots_folder', message: `${held.name} has not been given this folder` } }
-  }
-
-  // A bot that already has a definition is sent as it is. Asking the module again would take the
-  // lock and, if that wait failed, refuse the turn as a migration that this bot does not need.
-  let owes = false
-  if (held.definition === null) {
-    // A bot made before definitions is given one first, and its old memory is recorded as untrusted
-    // (MEMORY-11). Nothing is sent until that has happened. The carry-over is the answer from before
-    // that.
-    try {
-      owes = await carryStillOwed(held.slug, folder)
-    } catch (error) {
-      return { error: { code: 'internal', message: String(error) } }
-    }
-    try {
-      held = await definitionForTurn(held.slug)
-    } catch (error) {
-      return { error: { code: 'no_definition', message: `${held.name} could not be given a definition: ${String(error)}` } }
-    }
-  }
-  botHandles.set(session, held.slug)
-  if (owes) owedCarryOver.add(session)
-
-  // Each call is one send, and the agent requires a new id for each (RPCVIEW-10).
-  const params: Record<string, unknown> = { session, prompt, messageId: randomUUID() }
-  // `recall` is left off entirely in the ordinary case rather than sent as `true`. The agent
-  // defaults it that way, and a parameter that only ever appears when it is doing something is a
-  // parameter somebody reading the wire can see the point of.
-  if (!recall) params.recall = recall
-  // Left off entirely for the ordinary case, for the same reason `recall` is: a person typed it,
-  // and the agent's default for an absent tag says exactly that.
-  if (composed) params.composed = composed
-  // The line as the window's box showed it, where the bridge reads the `@` names (NAME-12). It can
-  // only narrow them: the bridge keeps no name the prompt does not also give.
-  if (typeof shown === 'string') params.shown = shown
-  const selectedModel = held.model ?? model
-  if (selectedModel !== undefined) params.model = selectedModel
-  // The row has a definition. A bot that lacked one was migrated above. The name is the row's,
-  // judged a slug when it was stored, and never anything a window or a reply said.
-  params.definition = held.definition
-
-  try {
-    // The bridge adds the files the prompt names with `@`, and none for a prompt `composed` says
-    // this process wrote.
-    params.files = [...((params.files as string[] | undefined) ?? []), ...attachmentPaths(session, attachments)]
-    const carried = withPastes(session, staged?.pastes, withDrops(session, staged?.drops, params))
-    return { ok: await bridge.request('turn.send', carried) }
-  } catch (error) {
-    if (error instanceof SendRefused) {
-      return { error: { code: 'bad_request', message: error.message } }
-    }
-    if (error instanceof BridgeError) {
-      return { error: { code: error.code, message: error.message } }
-    }
-    return { error: { code: 'internal', message: String(error) } }
-  }
+  return deliverBotTurn({
+    request: bridge ? (method, params) => bridge!.request(method, params) : null,
+    folderOf: rootForSession,
+    adopt: (handle, slug) => { botHandles.set(handle, slug) },
+    noteCarry: (handle) => { owedCarryOver.add(handle) },
+    carry: (handle, params, staged) => {
+      params.files = [...((params.files as string[] | undefined) ?? []), ...attachmentPaths(handle, staged.attachments)]
+      return withPastes(handle, staged.pastes, withDrops(handle, staged.drops, params))
+    },
+    failure: (error) => {
+      if (error instanceof SendRefused) return { code: 'bad_request', message: error.message }
+      if (error instanceof BridgeError) return { code: error.code, message: error.message }
+      return { code: 'internal', message: String(error) }
+    },
+  }, session, held, prompt, options)
 }
 
 /**
@@ -373,14 +305,18 @@ function summonServices(): Services {
     folderOf: rootForSession,
     ownerOf: async (handle, folder) => botHandles.get(handle) ?? (await bots()).find((each) => each.home === folder)?.slug,
     adopt: (handle, slug) => { botHandles.set(handle, slug) },
-    migrate: migrateBot,
-    host: async (handle, slug, folder, request) => {
+    migrate: async (held, _request) => {
+      if (held.definition === null) return definitionForTurn(held.slug)
+      return held
+    },
+    host: async (handle, slug, folder, _request) => {
       const held = await bot(slug)
       if (!held) return null
+      if (held.definition !== null) return held
       // As `sendBotTurn` does: the old notes are recorded before a definition replaces them, and
       // are asked about once the turn that gave the bot one has ended.
-      const owes = owesCarryOver(held, folder)
-      const migrated = await migrateBot(held, request)
+      const owes = await carryStillOwed(held.slug, folder)
+      const migrated = await definitionForTurn(held.slug)
       if (owes) owedCarryOver.add(handle)
       return migrated
     },
@@ -458,7 +394,7 @@ async function record(message: BridgeEvent): Promise<(() => void) | void> {
     const { id, prompt } = message.data
     if (folder && id && typeof prompt === 'number') noteTurnEnded({ directory: folder, id }, prompt, pending, message.data.reply)
     if (slug && folder) {
-      if (message.data.id) await recorded(noteBotSession(slug, message.data.id, folder, prompt ?? undefined))
+      if (message.data.id) await recorded(recordCompletedTurn(message, slug, folder))
       // Read before `noteBotArchived` moves it, because the comparison *is* the signal: the
       // archive rises exactly once per compaction that actually happened, which is the only
       // reliable way to learn that one did. See the note on `Bot.archived`.
@@ -494,7 +430,7 @@ async function record(message: BridgeEvent): Promise<(() => void) | void> {
     summoning.abandon(handle)
     const slug = botHandles.get(handle)
     const folder = rootForSession(handle)
-    if (slug && folder && message.data.id) await recorded(noteBotSession(slug, message.data.id, folder))
+    if (slug && folder && message.data.id) await recorded(recordCompletedTurn(message, slug, folder))
     if (consolidating.delete(handle)) {
       after = () => ended(handle, botHandles.get(handle) ?? null)
     }
@@ -830,6 +766,7 @@ if (primary) app.whenReady().then(() => {
     if (!bridge) {
       return { error: { code: 'no_bridge', message: 'the agent is not running' } }
     }
+    const agent = bridge
     // A session's directory becomes the root the file helper is pinned to, so the renderer may
     // open one only in a folder it was given (TRUST-20), whatever shape the string it sends has.
     // A delete, a purge and an import name a directory too, and change what is kept for it, so they
@@ -861,29 +798,32 @@ if (primary) app.whenReady().then(() => {
       if (refused) return refused
     }
     // A bot's home is made when a conversation is started or reopened in it, not when the bots are listed.
-    if (method === 'session.new' || method === 'session.open') {
-      const directory = (params as { directory?: unknown } | null)?.directory
-      const owner = (await bots()).find((each) => each.home === directory)
-      if (owner && !(await ensureBotHome(owner.slug))) {
-        return { error: { code: 'bad_request', message: `could not make the folder for ${owner.name}` } }
-      }
-    }
     try {
       const session = (params as { session?: unknown } | null)?.session
-      const ok = method === 'models.list'
-        ? await listModels(rootForSession(typeof session === 'string' ? session : ''))
-        // The level a checkout's settings name outranks a pick there (BACKEND-43), so the picker is
-        // told about the folder its session works in, which the window names by session alone. The
-        // handle goes too, so the bridge can name the level that session began with (CHATGPT-10).
-        : method === 'effort.get'
-          ? await bridge.request(method, typeof session === 'string'
-            ? { directory: rootForSession(session), session }
-            : { directory: rootForSession('') })
-        : method === 'language.get'
-          // The system's languages answer only where nothing else names one (LOCALE-8), and are
-          // read here, since the window cannot ask the system and the bridge has no other way to.
-          ? await bridge.request(method, { system: app.getPreferredSystemLanguages() })
-          : await bridge.request(method, sanitised(method, params))
+      const opened = method === 'session.new' || method === 'session.open'
+        ? await forwardPreparedSession(method, params, {
+            bots,
+            ensureBotHome,
+            request: (next, forwarded) => agent.request(next, sanitised(next, forwarded)),
+          })
+        : null
+      if (opened?.error) return opened
+      const ok = opened
+        ? opened.ok
+        : method === 'models.list'
+          ? await listModels(rootForSession(typeof session === 'string' ? session : ''))
+          // The level a checkout's settings name outranks a pick there (BACKEND-43), so the picker is
+          // told about the folder its session works in, which the window names by session alone. The
+          // handle goes too, so the bridge can name the level that session began with (CHATGPT-10).
+          : method === 'effort.get'
+            ? await bridge.request(method, typeof session === 'string'
+              ? { directory: rootForSession(session), session }
+              : { directory: rootForSession('') })
+            : method === 'language.get'
+              // The system's languages answer only where nothing else names one (LOCALE-8), and are
+              // read here, since the window cannot ask the system and the bridge has no other way to.
+              ? await bridge.request(method, { system: app.getPreferredSystemLanguages() })
+              : await bridge.request(method, sanitised(method, params))
       // A sign-out changes what the pickers may list.
       if (method === 'accounts.signOut') modelListing = null
       // The directories the agent reports are folders somebody opened, and the window draws them

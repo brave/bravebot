@@ -1,5 +1,9 @@
 //! BOT-17, BOT-18.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(clippy::let_underscore_must_use, reason = "a test fails by panicking")]
+
 use super::bots_screen::{self, Step};
 use super::phase::{Carrying, Phase, Screen};
 use super::*;
@@ -162,6 +166,7 @@ mod drawing {
         )
     }
 
+    #[expect(clippy::cast_possible_truncation, reason = "a test fails by panicking")]
     fn assert_face_drawn_at(buffer: &Buffer, seed: &str, top: u16, left: u16) {
         let face = expected_face(seed);
         assert_eq!(face.len(), crate::avatar::ROWS);
@@ -183,6 +188,7 @@ mod drawing {
 
     /// BOT-18.
     #[test]
+    #[expect(clippy::cast_possible_truncation, reason = "a test fails by panicking")]
     fn each_bot_is_drawn_with_the_face_its_seed_describes_and_is_as_tall_as_the_face() {
         let mut session = without_a_session(three_bots(), 120);
         let buffer = drawn(&mut session, 120, 40);
@@ -1292,27 +1298,41 @@ mod no_session {
                 "a paste with the prompt focused went nowhere: {text}"
             );
         }
-    }
 
-    /// BOT-17.
-    #[test]
-    fn a_picture_pasted_while_the_list_has_the_keys_names_no_chord() {
         let mut session = without_a_session(three_bots(), 120);
         drawn(&mut session, 120, 30);
-        assert_eq!(handle_paste(&mut session, ""), Action::None);
-        assert!(session.bots().message().is_none());
         take_from_clipboard(
             &mut session,
             crate::clipboard::Pasted::Text("/layout default".into()),
         );
         assert_eq!(session.input(), "");
-
         handle_key(&mut session, alt('p'));
         take_from_clipboard(
             &mut session,
             crate::clipboard::Pasted::Text("/layout default".into()),
         );
         assert_eq!(session.input(), "/layout default");
+    }
+
+    /// BOT-17. A picture is not text, so a test that pastes a line does not say whether the list
+    /// swallowed it. The list having the keys has to drop the picture before it can be attached,
+    /// and it must not answer with the paste chord, which is for an empty paste into the form.
+    #[test]
+    fn a_picture_pasted_while_the_list_has_the_keys_names_no_chord() {
+        let mut session = without_a_session(three_bots(), 120);
+        drawn(&mut session, 120, 30);
+        assert!(session.panes_have_the_keys());
+        take_from_clipboard(
+            &mut session,
+            crate::clipboard::Pasted::Image(crate::clipboard::Image {
+                media_type: "image/png",
+                bytes: b"pixels".to_vec(),
+            }),
+        );
+        assert_eq!(session.pasted_count(), 0);
+        assert!(session.attached().is_empty());
+        assert_eq!(session.input(), "");
+        assert!(session.bots().message().is_none());
     }
 
     /// BOT-17, INPUT-4.
@@ -2093,6 +2113,88 @@ mod commands_in_the_bots_layout {
                 unbroken.contains("bots.json"),
                 "no line about the dropped entry"
             );
+        });
+    }
+
+    /// BOT-17. The screen reads the file itself. A session the layout opens is a different
+    /// entry, and one that skips that read draws an empty list over a file that has bots.
+    #[test]
+    fn a_session_opened_in_the_bots_layout_reads_the_bots_file() {
+        isolated(|| {
+            let home = bravebot_agent::home::directory().expect("a state directory");
+            std::fs::create_dir_all(&home).expect("the state directory");
+            let entry = |slug: &str, name: &str| {
+                serde_json::json!({
+                    "slug": slug,
+                    "name": name,
+                    "purpose": "does a thing",
+                    "avatar": slug,
+                    "home": "/home/bots",
+                    "created": 1,
+                    "updated": 1,
+                })
+            };
+            std::fs::write(
+                bravebot_agent::bots::bots_file(&home),
+                serde_json::json!({
+                    "bots": [entry("zeta", "Zeta"), entry("alpha", "Alpha"), {"slug": "Bad Slug"}]
+                })
+                .to_string(),
+            )
+            .expect("the bots file");
+            let root = home.join("session-root");
+            std::fs::create_dir_all(&root).expect("a workspace");
+            let workspace = bravebot_agent::Workspace::new(&root).expect("a workspace");
+            let settings = bravebot_config::Settings::default();
+            let mut config = Config::from_lookup(|name| match name {
+                bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+                bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+                _ => None,
+            })
+            .expect("a config that does not wait on Brave");
+            assert!(!config.serves_aichat());
+            let asked = AskedFor {
+                model: None,
+                effort: None,
+            };
+            let basis = |layout| super::super::SessionBasis {
+                confinement: "none".into(),
+                sockets_with_a_path_reachable: false,
+                sandbox: crate::sandbox_command::Sandboxed::typed(
+                    bravebot_sandbox::SandboxMode::ReadOnly,
+                ),
+                layout,
+                skip_permissions: false,
+                asked_for_auto: false,
+                from_link: false,
+                prompts: bravebot_agent::turn::SystemPrompts::default(),
+                confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            };
+            let mut bots = super::super::new_session(
+                &mut config,
+                &settings,
+                &workspace,
+                &asked,
+                crate::state::Servers::default(),
+                basis(Layout::Bots),
+            );
+            assert_eq!(bots.bots().row_count(), 2);
+            assert_eq!(
+                bots.bots_mut().press(key(KeyCode::Enter)),
+                bots_pane::Pressed::Begin {
+                    slug: "zeta".into(),
+                    conversation: None,
+                }
+            );
+            let plain = super::super::new_session(
+                &mut config,
+                &settings,
+                &workspace,
+                &asked,
+                crate::state::Servers::default(),
+                basis(Layout::Default),
+            );
+            assert_eq!(plain.bots().row_count(), 0);
         });
     }
 }

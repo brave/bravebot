@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 mod accounts;
 mod attachments;
 mod bots;
-pub use bots::ConversationAt;
+pub use bots::{ConversationAt, spelling_a_bot_records};
 mod completion;
 mod editing;
 mod entry;
@@ -720,11 +720,8 @@ pub struct Session {
     confirmed_cd: Rc<RefCell<Vec<std::path::PathBuf>>>,
     /// The workspace from before this session moved into a bot's folder. A later `/cd` is not this.
     before_the_bot: Option<bravebot_agent::Workspace>,
-    /// The model in force just before a bot's definition replaced it. Put back once, when that
-    /// definition no longer names a model.
-    model_beside_a_bot: Option<Option<String>>,
-    /// The model the bot's definition last put in force. Cleared when that model is put back, so a
-    /// later pick is not replaced on the next turn.
+    /// The model the bot's definition last put in force. Cleared when that model leaves, so a later
+    /// pick is left alone.
     model_from_the_definition: Option<String>,
     /// The MCP servers this session started, which is what makes the confinement above one it is
     /// using rather than one it has on offer.
@@ -1564,7 +1561,6 @@ impl Session {
             return_to_the_list: false,
             confirmed_cd: Rc::new(RefCell::new(Vec::new())),
             before_the_bot: None,
-            model_beside_a_bot: None,
             model_from_the_definition: None,
             servers: Servers::default(),
             language_servers: bravebot_agent::lsp::Roster::default(),

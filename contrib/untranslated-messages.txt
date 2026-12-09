@@ -26,6 +26,7 @@ fr:bots-archive-question
 fr:bots-bg-refused
 fr:bots-choose-a-bot-first
 fr:bots-conversation-gone
+fr:bots-conversation-unreadable
 fr:bots-conversations
 fr:bots-definition-missing
 fr:bots-delete-only-archived

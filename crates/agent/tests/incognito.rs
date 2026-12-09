@@ -1078,6 +1078,11 @@ fn a_private_session_refuses_to_make_edit_or_ensure_a_bot_and_writes_nothing() {
         bravebot_agent::bots::set_model(&data_folder, "dev", None).map(|_| ()),
         bravebot_agent::bots::ensure_home(&data_folder, "dev").map(|_| ()),
         bravebot_agent::bots::migrate(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::record_conversation(&data_folder, "dev", "s", "/work", None)
+            .map(|_| ()),
+        bravebot_agent::bots::record_archived(&data_folder, "dev", 1.0).map(|_| ()),
+        bravebot_agent::bots::release_session(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::forget_conversation(&data_folder, "s", "/work").map(|_| ()),
     ];
 
     for refused in refusals {
@@ -1096,6 +1101,11 @@ fn a_private_session_refuses_to_archive_restore_or_delete_a_bot_and_writes_nothi
         bravebot_agent::bots::archive(&data_folder, "dev").map(|_| ()),
         bravebot_agent::bots::restore(&data_folder, "dev").map(|_| ()),
         bravebot_agent::bots::delete(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::record_conversation(&data_folder, "dev", "s", "/work", None)
+            .map(|_| ()),
+        bravebot_agent::bots::record_archived(&data_folder, "dev", 1.0).map(|_| ()),
+        bravebot_agent::bots::release_session(&data_folder, "dev").map(|_| ()),
+        bravebot_agent::bots::forget_conversation(&data_folder, "s", "/work").map(|_| ()),
     ];
 
     for refused in refusals {
