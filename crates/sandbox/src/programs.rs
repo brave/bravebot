@@ -1772,7 +1772,9 @@ fn pyenv_shims_over_a_row(
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
 /// `shims` that is `PYENV_ROOT` as `pyenv_root` gives it, or is called `.pyenv`. Names are compared
-/// without regard to case, as [`is_version_manager_shim`] compares them.
+/// without regard to case, as [`is_version_manager_shim`] compares them. `PYENV_ROOT` is the root
+/// when it is the same name, resolves to the same name, or reaches the same directory, so a
+/// `PYENV_ROOT` that is a link to the root a `PATH` entry names is the root too.
 fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_root: Option<&OsStr>) -> Option<&'a Path> {
     let root = directory.parent()?;
     if !directory.file_name()?.eq_ignore_ascii_case("shims") {
@@ -1781,8 +1783,22 @@ fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_root: Option<&OsStr>) -> O
     let is_pyenvs = root
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(".pyenv"))
-        || pyenv_root.is_some_and(|named| Path::new(named) == root);
+        || pyenv_root.is_some_and(|named| names_the_directory(Path::new(named), root));
     is_pyenvs.then_some(root)
+}
+
+/// Whether `named`, as written or as resolved, is `root` as written or as resolved, or reaches the
+/// same directory. A name that does not exist is compared by the nearest part of it that does
+/// ([`resolve_existing`]).
+fn names_the_directory(named: &Path, root: &Path) -> bool {
+    if named == root {
+        return true;
+    }
+    let (named_resolved, root_resolved) = (resolve_existing(named), resolve_existing(root));
+    if named_resolved.is_some() && named_resolved == root_resolved {
+        return true;
+    }
+    identity_of(named).is_some_and(|wanted| identity_of(root) == Some(wanted))
 }
 
 /// Whether `candidate` lies within a row a stage holds where the account can write, and the account
@@ -2870,6 +2886,70 @@ mod tests {
             is_searched_with(&asdf_shims, &asdf_out, &held, None),
             "an asdf root was left out"
         );
+    }
+
+    /// SANDBOX-30, PATH-003. The regression it rejects: comparing the `PYENV_ROOT` of this process
+    /// with the root of a `shims` directory by name only, so a `PYENV_ROOT` that is a link to the root
+    /// (`/opt/py` to `/data/pyenv`) leaves the `shims` directory searched with a row below the root.
+    /// The `PATH` entry is written through the real root and through the link, and a root whose name
+    /// is not text is tried as well where the volume holds one. The controls are a link to another
+    /// directory and a link to a root that holds no row, which leave the entry searched.
+    #[cfg(unix)]
+    #[test]
+    fn a_shims_directory_is_left_out_for_a_pyenv_root_that_is_a_link_to_its_root() {
+        #[cfg(target_os = "linux")]
+        use std::os::unix::ffi::OsStrExt;
+        let base = scratch_dir("programs-pyenv-root-link");
+        let held = Rows::new(Vec::new());
+
+        // APFS refuses a name that is not UTF-8, so that name is tried where the volume holds it.
+        #[cfg(target_os = "linux")]
+        let names = [OsStr::new("moved"), OsStr::from_bytes(b"moved-\xff")];
+        #[cfg(not(target_os = "linux"))]
+        let names = [OsStr::new("moved")];
+
+        for (case, name) in names.into_iter().enumerate() {
+            let parent = base.join(format!("case-{case}"));
+            let root = parent.join(name);
+            let row = root.join("versions").join("3.14").join("bin");
+            std::fs::create_dir_all(&row).unwrap();
+            let shims = root.join("shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            let link = parent.join("link");
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            let out = Rows::new(kept_out(std::slice::from_ref(&row)));
+            let searched = |entry: &Path, pyenv_root: &Path| {
+                is_searched_with(entry, &out, &held, Some(pyenv_root.as_os_str()))
+            };
+
+            assert!(!searched(&shims, &link), "{name:?}: entry through the root");
+            assert!(
+                !searched(&link.join("shims"), &link),
+                "{name:?}: entry through the link"
+            );
+            assert!(
+                !searched(&link.join("shims"), &root),
+                "{name:?}: PYENV_ROOT is the root, the entry is through the link"
+            );
+
+            let other = parent.join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            let to_other = parent.join("to-other");
+            std::os::unix::fs::symlink(&other, &to_other).unwrap();
+            assert!(
+                searched(&shims, &to_other),
+                "{name:?}: PYENV_ROOT is a link to another directory"
+            );
+
+            let bare = parent.join("bare");
+            std::fs::create_dir_all(bare.join("shims")).unwrap();
+            let to_bare = parent.join("to-bare");
+            std::os::unix::fs::symlink(&bare, &to_bare).unwrap();
+            assert!(
+                is_searched_with(&bare.join("shims"), &out, &held, Some(to_bare.as_os_str())),
+                "{name:?}: a root that holds no row"
+            );
+        }
     }
 
     /// SANDBOX-30: a caller searching a `PATH` of its own gets the rows a stage given the whole
