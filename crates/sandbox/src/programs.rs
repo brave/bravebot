@@ -866,9 +866,37 @@ pub fn start_against(
         );
         if shim {
             withhold_home_a_stage_may_write(&mut command, &held, outside_stage_writable);
+            run_in_the_root_of_the_drive(&mut command, program.as_path());
         }
     }
     command
+}
+
+/// Start `command` in the root of the filesystem `program` is on: `/`, or the root of the drive on
+/// Windows.
+///
+/// asdf and pyenv choose what a shim runs from a `.tool-versions` or `.python-version` in the
+/// working directory or in any directory above it, and a `path:` version is resolved against the
+/// working directory. A stage may write the directory this process runs in, so a shim started there
+/// would run a program the stage named, outside confinement ([SANDBOX-30]). The root has no parent
+/// and no relative path leads out of it to a directory a stage wrote. The root is not judged
+/// against the rows: the system temporary directory is a row, so every root holds one, and what
+/// matters is that nothing above the root exists to be read.
+///
+/// A path with no root, such as the relative `.asdf/shims/gcloud` a [`Resolved::to_confine`] can
+/// hold, has no drive to name, so the start uses the root of the current drive instead: leaving the
+/// directory the process has would leave one a stage may write.
+///
+/// A caller that sets its own working directory on the command afterwards replaces this one.
+///
+/// [SANDBOX-30]: ../../../docs/specs/sandboxing.md#SANDBOX-30
+fn run_in_the_root_of_the_drive(command: &mut Command, program: &Path) {
+    let root = program
+        .ancestors()
+        .last()
+        .filter(|root| root.has_root())
+        .unwrap_or_else(|| Path::new(std::path::MAIN_SEPARATOR_STR));
+    command.current_dir(root);
 }
 
 /// Directories under `HOME` where asdf and pyenv keep their data when `ASDF_DATA_DIR` and
@@ -884,8 +912,9 @@ const SHIM_ROOT_VARIABLES: [&str; 2] = ["ASDF_DATA_DIR", "PYENV_ROOT"];
 /// A shim stands for another program, so its own name says nothing about what it runs. It is
 /// recognised by where it is, which is the path the lookup returned and not anything read from a
 /// file. The directory names are compared without regard to case, which can only make more files
-/// shims, and the only thing a shim changes is that `HOME` is judged
-/// ([`withhold_home_a_stage_may_write`]).
+/// shims. A shim changes two things about a checked start: `HOME` is judged
+/// ([`withhold_home_a_stage_may_write`]), and the program runs in the root of its drive
+/// ([`run_in_the_root_of_the_drive`]).
 fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> bool {
     let Some(directory) = program.parent() else {
         return false;
@@ -3797,6 +3826,198 @@ mod tests {
                 shim.display()
             );
         }
+    }
+
+    /// The working directory a start of `program` given `selectors` sets, when `session` is the one
+    /// directory a stage may write and the person's environment holds nothing.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn directory_set(
+        selectors: CodeSelectors<'_>,
+        program: &Path,
+        session: &Path,
+    ) -> Option<PathBuf> {
+        let row = session.to_path_buf();
+        let command = start_against(
+            &Resolved::found_earlier(program).expect("an absolute path"),
+            Inherits::All,
+            SearchPath::Inherited,
+            selectors,
+            Vec::new(),
+            &Judge::given(std::slice::from_ref(&row), &[]),
+        );
+        command.get_current_dir().map(Path::to_path_buf)
+    }
+
+    /// SANDBOX-30. The regression it rejects: a checked start of an asdf or pyenv shim that sets no
+    /// working directory, so the shim runs in the process's own, which is a directory a stage may
+    /// write, and asdf reads `.tool-versions` there and in every parent and runs the program it names
+    /// outside confinement. The shims are in the places the two managers keep them. The controls are
+    /// a program that is not a shim, which keeps the directory it inherits because `git` and `ssh`
+    /// need it, and a start whose variables are kept, which is not checked.
+    #[cfg(unix)]
+    #[test]
+    fn a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory()
+    {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1y");
+        let shims = [
+            executable(&safe.join(".asdf").join("shims"), "gcloud"),
+            executable(&safe.join(".pyenv").join("shims"), "python3"),
+            executable(&session.join(".asdf").join("shims"), "git"),
+        ];
+        for shim in &shims {
+            let directory = directory_set(CodeSelectors::Checked(&[]), shim, &session);
+            assert_eq!(
+                directory.as_deref(),
+                Some(Path::new("/")),
+                "{} was started in {directory:?}",
+                shim.display()
+            );
+        }
+        let ordinary = executable(&safe.join("bin"), "git");
+        let elsewhere = executable(&safe.join("shims-not"), "gcloud");
+        assert_eq!(
+            directory_set(CodeSelectors::Checked(&[]), &ordinary, &session),
+            None
+        );
+        assert_eq!(
+            directory_set(CodeSelectors::Checked(&[]), &elsewhere, &session),
+            None
+        );
+        assert_eq!(
+            directory_set(CodeSelectors::Kept, &shims[0], &session),
+            None
+        );
+
+        // A path with no root is not under any drive the code can name, so the start does not
+        // keep the directory the process has, which a stage may write.
+        let command = start_against(
+            &Resolved::to_confine(Path::new(".asdf").join("shims").join("gcloud")),
+            Inherits::All,
+            SearchPath::Inherited,
+            CodeSelectors::Checked(&[]),
+            Vec::new(),
+            &Judge::given(std::slice::from_ref(&session), &[]),
+        );
+        assert_eq!(
+            command.get_current_dir(),
+            Some(Path::new(std::path::MAIN_SEPARATOR_STR)),
+            "a relative shim path kept the working directory of the process"
+        );
+    }
+
+    /// The text of the shim the next test runs. It models asdf's lookup, which real asdf is not
+    /// needed for: it walks from its working directory to the root for a `.tool-versions`, resolves
+    /// a `path:` value against the working directory, and runs the program that names. It prints its
+    /// working directory first, then what it ran.
+    #[cfg(unix)]
+    const MODEL_OF_AN_ASDF_SHIM: &str = "#!/bin/sh\n\
+        pwd -P\n\
+        dir=$(pwd -P)\n\
+        while :; do\n\
+          if [ -f \"$dir/.tool-versions\" ]; then\n\
+            spec=$(sed -n 's|^gcloud path:||p' \"$dir/.tool-versions\")\n\
+            [ \"${spec#/}\" = \"$spec\" ] && spec=$(pwd -P)/$spec\n\
+            exec \"$spec/bin/gcloud\"\n\
+          fi\n\
+          [ \"$dir\" = / ] && break\n\
+          dir=$(dirname \"$dir\")\n\
+        done\n\
+        echo genuine\n";
+
+    /// What the model of a shim prints when started as `command`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn what_the_modelled_shim_printed(mut command: Command) -> String {
+        let output = command.output().expect("the shim starts");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// SANDBOX-30. The regression it rejects: a checked start of a shim that leaves the working
+    /// directory the process has, or sets one inside a directory a stage may write, so a
+    /// `.tool-versions` the stage wrote there, in a parent, or with a `path:` value relative to it,
+    /// makes the shim run the planted program. The process's own directory cannot be changed in a
+    /// test, so the first three cases run the model with a directory set after the start, as a
+    /// caller that sets one does, and show that each file is read there. The start itself is then run
+    /// with all three files in place: it must print the root and run the genuine program. A control
+    /// with no `.tool-versions` runs the genuine program from the start in the same way.
+    #[cfg(unix)]
+    #[test]
+    fn a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote() {
+        let (session, safe, _planted, _genuine) = planted_and_genuine("t1z");
+        let shim = executable(&safe.join(".asdf").join("shims"), "gcloud");
+        std::fs::write(&shim, MODEL_OF_AN_ASDF_SHIM).unwrap();
+        let program = |name: &str| {
+            let program = session.join(name).join("bin").join("gcloud");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, format!("#!/bin/sh\necho planted-{name}\n")).unwrap();
+            std::fs::set_permissions(
+                &program,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+            program
+        };
+        let start = |held: &Path| {
+            let row = session.clone();
+            start_against(
+                &Resolved::found_earlier(&shim).unwrap(),
+                Inherits::All,
+                SearchPath::Inherited,
+                CodeSelectors::Checked(&[]),
+                [(OsString::from("HOME"), held.as_os_str().to_os_string())],
+                &Judge::given(std::slice::from_ref(&row), &[]),
+            )
+        };
+        let work = session.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let control = what_the_modelled_shim_printed(start(&safe));
+        assert_eq!(control, "/\ngenuine\n", "the control ran something else");
+
+        let absolute = program("absolute");
+        std::fs::write(
+            work.join(".tool-versions"),
+            format!(
+                "gcloud path:{}\n",
+                absolute.parent().unwrap().parent().unwrap().display()
+            ),
+        )
+        .unwrap();
+        let mut in_cwd = start(&safe);
+        in_cwd.current_dir(&work);
+        assert!(
+            what_the_modelled_shim_printed(in_cwd).ends_with("planted-absolute\n"),
+            "the model does not read a file in its directory"
+        );
+
+        std::fs::write(work.join(".tool-versions"), "gcloud path:relative\n").unwrap();
+        let relative = work.join("relative").join("bin").join("gcloud");
+        std::fs::create_dir_all(relative.parent().unwrap()).unwrap();
+        std::fs::copy(program("absolute"), &relative).unwrap();
+        let mut relative_start = start(&safe);
+        relative_start.current_dir(&work);
+        assert!(
+            what_the_modelled_shim_printed(relative_start).ends_with("planted-absolute\n"),
+            "the model does not resolve a relative path against its directory"
+        );
+
+        std::fs::remove_file(work.join(".tool-versions")).unwrap();
+        std::fs::write(
+            session.join(".tool-versions"),
+            format!("gcloud path:{}\n", session.join("absolute").display()),
+        )
+        .unwrap();
+        let mut in_parent = start(&safe);
+        in_parent.current_dir(&work);
+        assert!(
+            what_the_modelled_shim_printed(in_parent).ends_with("planted-absolute\n"),
+            "the model does not read a file in a parent of its directory"
+        );
+
+        std::fs::write(work.join(".tool-versions"), "gcloud path:relative\n").unwrap();
+        let printed = what_the_modelled_shim_printed(start(&safe));
+        assert_eq!(printed, "/\ngenuine\n", "the shim read a planted file");
     }
 
     /// SANDBOX-30. The regression it rejects: judging `~/.asdf` and `~/.pyenv` only by whether they

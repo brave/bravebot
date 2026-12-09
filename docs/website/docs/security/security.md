@@ -552,7 +552,10 @@ directory a stage may write below either of them or below the root the variable 
 last case the variable itself is removed as well. The program the shim stands for then runs with no
 `HOME` (and no such variable) and finds no configuration there. A pyenv shim that is inside such a
 root sets its own `PYENV_ROOT`, so removing the variable does not stop it. This is left unfixed and
-tracked in [#5028](https://github.com/brave/bravebot/issues/5028).
+tracked in [#5028](https://github.com/brave/bravebot/issues/5028). A checked start of such a shim
+also runs in the root of the filesystem, so a `.tool-versions` that a stage wrote in the directory
+Brave Bot runs in or above it does not choose what the shim runs. A shim that needs the directory
+of its caller, such as `git` reading a repository's remote, gets the root instead.
 
 The AWS CLI that Brave Bot starts for a Bedrock sign-in has `AWS_CONFIG_FILE`,
 `AWS_SHARED_CREDENTIALS_FILE`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_ENGINES`,
