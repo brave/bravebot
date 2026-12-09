@@ -1193,7 +1193,7 @@ mod tests {
         let (model, said) = in_force(&config, &settings);
         assert_eq!(model, None);
         let said = said.expect("no sentence named the refused pick");
-        assert!(said.starts_with(prefix), "{said}");
+        let why = said.strip_prefix(prefix).expect("the sentence did not name the pick");
         // Why it was set aside: the managed file that denies it, named after the prefix, so a
         // shared formatter that dropped the reason leaves both consumers' sentences failing here.
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1201,7 +1201,7 @@ mod tests {
             .join("ui-bridge-models")
             .join("managed.json");
         assert!(
-            said[prefix.len()..].contains(&file.display().to_string()),
+            why.contains(&file.display().to_string()),
             "the sentence did not say the managed file refused the pick: {said}"
         );
 
