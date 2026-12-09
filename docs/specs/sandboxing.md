@@ -8077,6 +8077,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::the_gcloud_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_bedrock::credentials::the_aws_start_turns_off_the_user_site_when_a_stage_directory_is_inside_the_user_base`
 `verified-by: bravebot_tui::opener::a_home_is_removed_when_a_stage_directory_is_inside_what_the_opener_reads_under_it`
+`verified-by: bravebot_tui::opener::a_directory_name_is_removed_when_its_directory_holds_a_directory_a_stage_may_write`
+`verified-by: bravebot_tui::powershell::a_module_path_entry_that_holds_a_directory_a_stage_may_write_is_removed`
+`verified-by: bravebot_cli::push_identity::a_directory_that_holds_a_directory_a_stage_may_write_is_never_handed_to_the_start`
+`verified-by: bravebot_schedule::schedule::a_directory_that_holds_a_directory_a_stage_may_write_is_removed_from_a_scheduler_start`
 `verified-by: bravebot_bedrock::credentials::a_pager_the_cli_runs_for_its_help_is_kept_only_when_it_is_an_installed_program`
 `verified-by: bravebot_bedrock::credentials::a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_configuration_from`
 `verified-by: bravebot_bedrock::credentials::a_python_warning_filter_or_botocore_plugin_is_removed_whatever_it_holds`

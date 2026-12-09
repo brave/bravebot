@@ -997,6 +997,37 @@ mod tests {
         }
     }
 
+    /// SANDBOX-30. The regression it rejects: a directory name of this start's list judged only by
+    /// whether it lies inside a directory a stage may write, so a directory that holds one is kept
+    /// and `ssh` or `git` reads what the stage wrote below it. The directory beside the row is the
+    /// control for each name.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_holds_a_directory_a_stage_may_write_is_never_handed_to_the_start() {
+        let scratch = crate::test_support::Scratch::new("push-identity-holds-row");
+        let holder = scratch.directory("holder");
+        let row = holder.join("stage");
+        std::fs::create_dir_all(&row).unwrap();
+        let beside = scratch.directory("beside");
+
+        for name in [
+            "DEVELOPER_DIR",
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_RUNTIME_DIR",
+        ] {
+            assert!(withheld(name, &holder, &row), "{name} holding a row");
+            assert!(!withheld(name, &beside, &row), "{name} beside the row");
+        }
+        let holding = std::env::join_paths([&beside, &holder]).unwrap();
+        for name in ["XDG_DATA_DIRS", "XDG_CONFIG_DIRS"] {
+            assert!(
+                withheld(name, Path::new(&holding), &row),
+                "{name}: an entry holding a row"
+            );
+        }
+    }
+
     /// The regression it rejects: starting `ssh` with `SSH_ASKPASS` as the person set it, so a
     /// program a stage wrote is run to ask for a passphrase, outside confinement. The variable
     /// names a program this command has no use for, so it is taken off whatever it holds.
