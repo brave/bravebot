@@ -62,6 +62,18 @@ test('an option the library does not offer is refused, under any spelling, so it
   }
 })
 
+test('a tools list with a missing slot is refused by both builders and is never written as an empty tool name', () => {
+  const sparse: string[] = ['read_file']
+  sparse.length = 3
+  sparse[2] = 'list_files'
+  const onlyHole: string[] = []
+  onlyHole.length = 1
+  for (const tools of [sparse, onlyHole]) {
+    assert.throws(() => runArguments('ok', { tools }), ArgumentError)
+    assert.throws(() => sessionArguments({ tools }), ArgumentError)
+  }
+})
+
 test('a value that starts with a dash is refused before anything is started, so it can never be read as a flag', async () => {
   const stand = fake('echo')
   try {

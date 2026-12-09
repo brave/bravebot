@@ -69,11 +69,13 @@ function flagsOf(options: CommonOptions): string[] {
   if (options.maxTokens !== undefined) flags.push('--max-tokens', count('maxTokens', options.maxTokens))
   if (options.tools !== undefined) {
     if (!Array.isArray(options.tools) || options.tools.length === 0) throw new ArgumentError('tools must list at least one name')
-    const names = options.tools.map((name) => {
-      const word = text('a tool name', name)
+    // `map` skips a hole in a sparse array and `join` writes it as an empty name, so every index is read.
+    const names: string[] = []
+    for (let at = 0; at < options.tools.length; at += 1) {
+      const word = text('a tool name', options.tools[at])
       if (word.includes(',')) throw new ArgumentError('a tool name must not hold a comma')
-      return word
-    })
+      names.push(word)
+    }
     flags.push('--tools', names.join(','))
   }
   if (options.noShell === true) flags.push('--no-shell')
