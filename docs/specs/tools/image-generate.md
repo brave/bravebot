@@ -112,7 +112,7 @@ request and leaves the destination untouched.
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_checks_reach_prompts_with_model_host_path_and_respects_decline`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_asks_person_in_accept_edits_auto_and_accept_runs`
-`verified-by: bravebot_tui::confirm::write::tests::an_approval_that_sends_a_request_shows_where_and_every_line_of_it`
+`verified-by: bravebot_tui::confirm::write::an_approval_that_sends_a_request_shows_where_and_every_line_of_it`
 
 <a id="IMAGEGEN-7"></a>
 ### IMAGEGEN-7: POST to `/images/generations` through egress and atomic staged write bounded by cap
