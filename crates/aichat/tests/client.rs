@@ -1778,6 +1778,72 @@ fn a_request_refused_on_its_contents_is_asked_again_without_the_breakpoints() {
     assert!(second.body.contains(r#""content":"hi""#), "{}", second.body);
 }
 
+/// The answer in front of the last user turn carries a breakpoint of its own, which makes its
+/// content a block list. A service that refuses the request over the breakpoint is asked again
+/// with no breakpoint anywhere, and the answer goes back as the bare string it was stored as, so
+/// the retry is the conversation and not a rewritten copy of it.
+///
+/// Rejects a retry that keeps the mark on the answer, and one that leaves the answer's content as
+/// a block list.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_request_carrying_the_answers_mark_is_asked_again_with_the_answer_unmarked() {
+    let (endpoint, received) = serve_attempts(vec![
+        Attempt::Status(400),
+        Attempt::Frames(vec![
+            frame(r#"{"model":"served-model","choices":[{"delta":{"content":"ok"}}]}"#),
+            frame("[DONE]"),
+        ]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut client = AichatClient::new(&config, &egress);
+    let request = ChatRequest::new(
+        "a-model-that-refuses-the-answers-breakpoint",
+        vec![
+            Message::user("hi"),
+            Message::assistant("hello"),
+            Message::user("and again"),
+        ],
+    );
+    client
+        .complete_streaming(&mut policy, &request, |_| {})
+        .expect("the turn survives the refusal");
+    assert_eq!(client.attempts(), 2);
+
+    let first = received.recv().expect("a first request");
+    let second = received.recv().expect("a second request");
+    let first_body: serde_json::Value = serde_json::from_str(&first.body).expect("json body");
+    let second_body: serde_json::Value = serde_json::from_str(&second.body).expect("json body");
+
+    assert_eq!(
+        first_body["messages"][1]["content"],
+        serde_json::json!([{"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}]),
+        "the first request did not mark the answer: {}",
+        first.body
+    );
+    assert!(
+        !second.body.contains("cache_control"),
+        "the retry still carries a breakpoint: {}",
+        second.body
+    );
+    assert_eq!(
+        second_body["messages"][1]["content"],
+        serde_json::json!("hello"),
+        "the retry did not restore the answer's content: {}",
+        second.body
+    );
+}
+
 /// What a service refused outlives the client that found out. A client is built per request, so a
 /// refusal remembered only by that client would be re-learned every turn, and the round trip this
 /// spends once would be spent on every request instead.

@@ -575,8 +575,8 @@ impl ChatRequest {
     /// writes the schemas again along with the prompt (BACKEND-32).
     ///
     /// `lifetimes` says what each breakpoint asks for: `prefix` on the last tool and the system
-    /// prompt, `conversation` on the last thing the user said, `None` being the service's own
-    /// default.
+    /// prompt, `conversation` on the last thing the user said and on the answer before it, `None`
+    /// being the service's own default.
     pub fn marked_body(&self, lifetimes: CacheLifetimes) -> Result<Value, serde_json::Error> {
         let mut body = serde_json::to_value(self)?;
         if let Some(last) = body
@@ -672,9 +672,10 @@ impl<'a> From<&'a Part> for MarkedPart<'a> {
     }
 }
 
-/// Which messages carry a breakpoint: the system prompt, and the last thing the user said.
+/// Which messages carry a breakpoint: the system prompt, the last thing the user said, and the
+/// last assistant message in front of it that has words.
 ///
-/// Those are the two prefixes that outlive a request. The system prompt and the tool schemas in
+/// Those are the prefixes that outlive a request. The system prompt and the tool schemas in
 /// front of it are the same bytes every turn, and the conversation up to the last user turn is the
 /// same bytes for every round of that turn, since what a round adds is a call and its result on
 /// the end. So the rounds within one turn read the whole conversation back and pay only for what
@@ -683,11 +684,26 @@ impl<'a> From<&'a Part> for MarkedPart<'a> {
 /// The last user turn is marked wherever it sits, so a round that ends in a call and its result
 /// still carries the mark that the first round of the turn wrote.
 ///
-/// A result or a call is not marked. Marking one would mean sending a `tool` message's content as
-/// a list of blocks, which not every service that reads this wire format accepts, and a service
-/// that rejects it costs the system prompt's breakpoint too.
+/// The answer in front of the last user turn is where the cache entry for the previous turn is
+/// written. The last user turn's own mark is not enough: the driver puts notes of its own between
+/// an answer and the next thing a person types (a note on resuming, the session's directory), and
+/// a note a later request no longer sends moves the user turn, so the bytes in front of it differ
+/// from the next request's and the entry written at that mark is not read back. The previous turn's
+/// call, result and answer sit after the last mark of the request before and are then written
+/// again by every turn. A mark on the answer is in front of those notes, so the next turn reads
+/// everything up to the answer and writes only what came after it. The message is the newest
+/// assistant message in front of the last user turn that has words; a message with none has no
+/// block to carry a mark and is passed over for the one before it.
 ///
-/// The conversation's own breakpoint goes on only where a later request sends that conversation
+/// A result is not marked. Marking one would mean sending a `tool` message's content as a list of
+/// blocks, which not every service that reads this wire format accepts, and a service that rejects
+/// it costs the system prompt's breakpoint too. A call after the last user turn is not marked
+/// either: with the tool schemas the four marks are the schemas, the prompt, that answer and the
+/// last user turn, which is as many as a service allows.
+///
+/// The choice of message is made from roles and positions and never from the words.
+///
+/// The conversation's own breakpoints go on only where a later request sends that conversation
 /// again. A request that gives its exchange up once it answers would be paying a cache write, which
 /// costs more than the tokens it covers, for a prefix nothing can read back.
 fn breakpoints(messages: &[Message], conversation_is_sent_again: bool) -> Vec<usize> {
@@ -698,10 +714,16 @@ fn breakpoints(messages: &[Message], conversation_is_sent_again: bool) -> Vec<us
         .iter()
         .rposition(|message| matches!(message.role, Role::User))
         .filter(|_| conversation_is_sent_again);
+    let answer = last.and_then(|user| {
+        messages[..user]
+            .iter()
+            .rposition(|message| matches!(message.role, Role::Assistant) && ends_in_words(message))
+    });
     system
         .into_iter()
         .chain(last)
         .filter(|&at| ends_in_words(&messages[at]))
+        .chain(answer)
         .collect()
 }
 
@@ -3002,8 +3024,10 @@ mod tests {
             }
         }
 
-        /// The two prefixes the next request will send again: the system prompt, which the tool
-        /// schemas sit in front of, and the conversation up to the last thing the user said.
+        /// The prefixes the next request will send again: the system prompt, which the tool
+        /// schemas sit in front of, the conversation up to the last thing the user said, and the
+        /// answer the previous turn ended in, which the notes the driver adds in front of the next
+        /// thing a person types do not move.
         #[test]
         fn the_system_prompt_and_the_last_thing_the_user_said_are_marked() {
             let request = ChatRequest::new(
@@ -3026,9 +3050,13 @@ mod tests {
                 messages[3]["content"],
                 json!([{"type": "text", "text": "make a game", "cache_control": {"type": "ephemeral"}}])
             );
-            // Everything between them is the request it always was, down to the bare string.
+            // The earlier user turn is the request it always was, down to the bare string, and the
+            // answer after it carries the third mark.
             assert_eq!(messages[1]["content"], json!("hi"));
-            assert_eq!(messages[2]["content"], json!("hello"));
+            assert_eq!(
+                messages[2]["content"],
+                json!([{"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}])
+            );
         }
 
         /// A request that gives its conversation up once it answers has no next request to read the
@@ -3087,6 +3115,386 @@ mod tests {
             assert_eq!(
                 messages[1]["content"],
                 json!([{"type": "text", "text": "read it", "cache_control": {"type": "ephemeral"}}])
+            );
+        }
+
+        /// The answer the previous turn ended in is marked, though the user has spoken since: the
+        /// driver puts notes of its own in front of what the person typed (a resume note, the
+        /// session's directory), so the bytes in front of the newest user turn are not the bytes the
+        /// next request starts with, and the mark on the user turn is not read back past them.
+        /// A mark on the answer sits in front of those notes, so the next turn reads the previous
+        /// turn's call, result and answer from the cache as the native wire reads its last block.
+        /// The result is a `tool` message and stays a bare string, as do the notes and the user
+        /// turns that are not the last.
+        ///
+        /// Rejects a request that marks no earlier assistant message (the cost of #4524: the call,
+        /// the result and the answer of the previous turn are written again by every turn), one that
+        /// marks the `tool` message by sending its content as blocks, and one that marks the notes.
+        #[test]
+        fn the_answer_the_previous_turn_ended_in_is_marked_in_front_of_the_notes_after_it() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                    Message::assistant("it holds words"),
+                    Message::user("this session was resumed"),
+                    Message::user("scratch is here"),
+                    Message::user("what is on line 3"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            let mark = json!({"type": "ephemeral"});
+            assert_eq!(messages[0]["content"][0]["cache_control"], mark);
+            assert_eq!(
+                messages[4]["content"],
+                json!([{"type": "text", "text": "it holds words", "cache_control": {"type": "ephemeral"}}]),
+                "{body}"
+            );
+            assert_eq!(
+                messages[7]["content"],
+                json!([{"type": "text", "text": "what is on line 3", "cache_control": {"type": "ephemeral"}}])
+            );
+            assert_eq!(messages[1]["content"], json!("read it"));
+            assert_eq!(messages[2]["content"], json!(""));
+            assert_eq!(messages[3]["content"], json!("the file"));
+            assert_eq!(messages[5]["content"], json!("this session was resumed"));
+            assert_eq!(messages[6]["content"], json!("scratch is here"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                3,
+                "{body}"
+            );
+        }
+
+        /// Of several earlier answers the newest carries the mark, which is what rolls it forward
+        /// from one turn to the next, and the older ones are sent as they were. Four marks in all
+        /// with a tool list: the last tool, the prompt, that answer and the user turn, which is the
+        /// most a service allows. A call with words after the user turn takes no mark of its own,
+        /// since that would be a fifth.
+        ///
+        /// Rejects a request that marks every assistant message (past the four a service allows),
+        /// one that leaves the mark on an older answer, and one that also marks a call of the
+        /// turn in progress.
+        #[test]
+        fn the_mark_rolls_to_the_newest_answer_and_the_request_never_passes_four() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant("first answer"),
+                    Message::user("second question"),
+                    Message::assistant("second answer"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                ],
+            )
+            .with_tools(vec![Tool::function("read", "reads", json!({}))]);
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[2]["content"], json!("first answer"));
+            assert_eq!(
+                messages[4]["content"],
+                json!([{"type": "text", "text": "second answer", "cache_control": {"type": "ephemeral"}}])
+            );
+            assert_eq!(messages[6]["content"], json!("reading it"), "{body}");
+            assert_eq!(messages[7]["content"], json!("the file"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                4,
+                "{body}"
+            );
+        }
+
+        /// A turn's round that ends in a call and its result marks the prompt and the user turn
+        /// and nothing between, when no earlier answer exists to carry a mark: the call is not
+        /// marked, and the result is a `tool` message that is never sent as blocks.
+        ///
+        /// Rejects a request that marks the turn's own call or its result.
+        #[test]
+        fn a_round_in_the_first_turn_marks_the_prompt_and_the_user_turn_alone() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[2]["content"], json!("reading it"), "{body}");
+            assert_eq!(messages[3]["content"], json!("the file"));
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                2,
+                "{body}"
+            );
+        }
+
+        /// An answer with no words has no block to carry a mark, and an empty block is one a service
+        /// is entitled to reject. The mark goes on the newest earlier assistant message that has
+        /// words instead, and none is placed where no earlier message has any.
+        ///
+        /// Rejects a request that sends an empty block to carry the mark, and one that marks nothing
+        /// once the newest earlier assistant message is empty.
+        #[test]
+        fn an_earlier_assistant_message_with_no_words_is_passed_over_for_one_that_has_some() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant("first answer"),
+                    Message::user("second question"),
+                    Message::assistant(""),
+                    Message::user("third question"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[4]["content"], json!(""));
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
+            );
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                3,
+                "{body}"
+            );
+
+            let silent = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("first question"),
+                    Message::assistant(""),
+                    Message::user("second question"),
+                ],
+            );
+            assert_eq!(
+                silent
+                    .marked_body(CacheLifetimes::NONE)
+                    .unwrap()
+                    .to_string()
+                    .matches("cache_control")
+                    .count(),
+                2
+            );
+        }
+
+        /// A request that gives its conversation up marks the prompt alone, though an earlier answer
+        /// exists: the write on that message would be charged for a prefix no later request sends.
+        #[test]
+        fn a_request_giving_up_its_conversation_marks_no_assistant_message() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("summarise what you are shown"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user("summarise everything above"),
+                ],
+            )
+            .giving_up_its_conversation();
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+
+            assert_eq!(
+                body.to_string().matches("cache_control").count(),
+                1,
+                "{body}"
+            );
+            assert_eq!(
+                body["messages"][0]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"})
+            );
+            assert_eq!(body["messages"][2]["content"], json!("hello"));
+        }
+
+        /// The answer's mark is the conversation's, so it asks for the conversation's lifetime and
+        /// not the prompt's: nothing by default, and the person's choice where one was made.
+        /// `states_a_lifetime` reads the same placement, so a refusal of a lifetime is retried for
+        /// a body whose only lifetime is on that message.
+        ///
+        /// Rejects a mark on the answer that carries the prompt's hour by default.
+        #[test]
+        fn the_answers_mark_asks_for_the_conversations_lifetime() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user("and again"),
+                ],
+            );
+
+            let defaulted = request
+                .marked_body(CacheLifetimes::for_setting(None))
+                .unwrap();
+            assert_eq!(
+                defaulted["messages"][0]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "1h"})
+            );
+            assert_eq!(
+                defaulted["messages"][2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{defaulted}"
+            );
+
+            let chosen = CacheLifetimes::for_setting(Some(CacheTtl::FiveMinutes));
+            let body = request.marked_body(chosen).unwrap();
+            assert_eq!(
+                body["messages"][2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "5m"}),
+                "{body}"
+            );
+            assert!(request.states_a_lifetime(chosen));
+        }
+
+        /// A turn that ended on a result with no answer after it, because it was cut short, leaves a
+        /// `tool` message in front of the next thing the user said. That message is never the one
+        /// marked, and is never sent as blocks: the mark goes on the assistant message with words
+        /// in front of it.
+        ///
+        /// Rejects a request that marks the `tool` message nearest the user turn.
+        #[test]
+        fn a_result_in_front_of_the_user_turn_is_passed_over_for_the_assistant_message_before_it() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("read it"),
+                    Message::assistant_calling("reading it", vec![]),
+                    Message::tool_result("call-1", "the file"),
+                    Message::user("never mind"),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(messages[3]["content"], json!("the file"), "{body}");
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
+            );
+        }
+
+        /// A lifetime asked of the conversation alone is a lifetime stated, and a refusal of it is
+        /// retried: the prompt and the tools state none here, so only the marks on the conversation
+        /// can make the request state one. A request that gives its conversation up states none.
+        ///
+        /// Rejects `states_a_lifetime` reading only the prompt's and the tools' marks.
+        #[test]
+        fn a_lifetime_asked_of_the_conversation_alone_is_a_lifetime_stated() {
+            let lifetimes = CacheLifetimes {
+                prefix: None,
+                conversation: Some(CacheTtl::FiveMinutes),
+            };
+            let messages = vec![
+                Message::user("hi"),
+                Message::assistant("hello"),
+                Message::user("and again"),
+            ];
+
+            let request = ChatRequest::new(DEFAULT_MODEL, messages.clone());
+            assert!(request.states_a_lifetime(lifetimes));
+            assert!(!request.states_a_lifetime(CacheLifetimes::NONE));
+
+            let given_up = ChatRequest::new(DEFAULT_MODEL, messages).giving_up_its_conversation();
+            assert!(!given_up.states_a_lifetime(lifetimes));
+        }
+
+        /// A lifetime asked of the conversation is a lifetime stated when the answer's mark is the
+        /// only one on the conversation. The last user turn ends in a picture and is left
+        /// unmarked, and the prompt and the tools carry no lifetime, so the request states one
+        /// only through the mark on the assistant message.
+        ///
+        /// Rejects `states_a_lifetime` counting the marks on user messages alone.
+        #[test]
+        fn a_lifetime_asked_of_the_answers_mark_alone_is_a_lifetime_stated() {
+            let lifetimes = CacheLifetimes {
+                prefix: None,
+                conversation: Some(CacheTtl::FiveMinutes),
+            };
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user_parts(vec![
+                        Part::Text {
+                            text: "what is this".into(),
+                        },
+                        picture(),
+                    ]),
+                ],
+            );
+
+            let body = request.marked_body(lifetimes).unwrap();
+            assert_eq!(
+                body["messages"][1]["content"][0]["cache_control"],
+                json!({"type": "ephemeral", "ttl": "5m"}),
+                "{body}"
+            );
+            assert_eq!(body.to_string().matches("cache_control").count(), 1);
+
+            assert!(request.states_a_lifetime(lifetimes));
+            assert!(!request.states_a_lifetime(CacheLifetimes::NONE));
+        }
+
+        /// A user turn that ends in a picture is left unmarked, and the answer in front of it keeps
+        /// its own mark: that one sits on words, and what precedes the picture is the prefix it
+        /// covers.
+        #[test]
+        fn a_picture_in_the_last_user_turn_does_not_stop_the_answer_before_it_being_marked() {
+            let request = ChatRequest::new(
+                DEFAULT_MODEL,
+                vec![
+                    Message::system("be brief"),
+                    Message::user("hi"),
+                    Message::assistant("hello"),
+                    Message::user_parts(vec![
+                        Part::Text {
+                            text: "what is this".into(),
+                        },
+                        picture(),
+                    ]),
+                ],
+            );
+
+            let body = request.marked_body(CacheLifetimes::NONE).unwrap();
+            let messages = &body["messages"];
+
+            assert_eq!(
+                messages[3]["content"][0].get("cache_control"),
+                None,
+                "{body}"
+            );
+            assert_eq!(messages[3]["content"][1]["type"], json!("image_url"));
+            assert_eq!(
+                messages[2]["content"][0]["cache_control"],
+                json!({"type": "ephemeral"}),
+                "{body}"
             );
         }
 
