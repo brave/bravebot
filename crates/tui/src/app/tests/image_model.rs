@@ -347,6 +347,54 @@ fn image_model_picker_opened_for_real_lists_only_eligible_rows() {
     );
 }
 
+/// A model the machine settings deny, and one no configured provider serves, are refused by the
+/// typed command: neither the session's own choice nor `config.image_model` changes, and a denied
+/// model is told in the managed-refusal words.
+#[test]
+fn image_model_command_refuses_a_denied_model_and_an_unconfigured_provider() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let managed = dir.path().join("managed.json");
+    std::fs::write(&managed, r#"{"models": {"deny": ["openai/gpt-image-1"]}}"#)
+        .expect("write managed");
+    let mut config = test_config();
+    config.models = bravebot_config::Managed::at(&managed).models().clone();
+    config.image_model = Some("openai/custom-artist".to_string());
+    let mut session = Session::new("test");
+
+    let last_note = |session: &Session| {
+        session
+            .transcript
+            .iter()
+            .rev()
+            .find(|entry| entry.speaker == crate::state::Speaker::System)
+            .map(|entry| entry.text.clone())
+            .expect("a note")
+    };
+
+    set_image_model(&mut session, &mut config, "openai/gpt-image-1");
+    assert_eq!(session.image_model(), None, "a denied model was accepted");
+    assert_eq!(config.image_model(), Some("openai/custom-artist"));
+    let denied = last_note(&session);
+    assert!(
+        denied.contains("no request is made for openai/gpt-image-1"),
+        "expected the managed refusal note, got: {denied}"
+    );
+
+    set_image_model(&mut session, &mut config, "unknown-provider/foo");
+    assert_eq!(
+        session.image_model(),
+        None,
+        "an unserved model was accepted"
+    );
+    assert_eq!(config.image_model(), Some("openai/custom-artist"));
+    let unserved = last_note(&session);
+    assert!(
+        unserved.contains("unknown-provider/foo")
+            && unserved.contains("does not use an OpenAI-style API-key provider"),
+        "expected the not-supported note, got: {unserved}"
+    );
+}
+
 #[test]
 fn image_model_command_sets_model_and_turns_off() {
     let mut config = test_config();
