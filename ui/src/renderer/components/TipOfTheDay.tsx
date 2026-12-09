@@ -2,11 +2,24 @@ import { useState } from 'react'
 import type { TipOfTheDayReport } from '../../shared/protocol'
 import { t } from '../i18n'
 import { Button, Icon } from '../nala'
+import { changeUsagePing, type Switch } from '../usage-ping'
 import { IconButton } from './IconButton'
 
 /** Resolve the active tip index given a bridge-supplied starting index, navigation offset, and catalog length. */
 export function tipIndexAt(baseIndex: number, offset: number, total: number): number {
   return ((baseIndex + offset) % total + total) % total
+}
+
+/**
+ * Persist turning Tip of the Day off through the shared `changeUsagePing` outcome helper so the
+ * welcome card and General Settings interpret `saved: false` and rejections identically.
+ */
+export async function turnOffTip(
+  request: (enabled: boolean) => Promise<{ ok?: Switch<null> & { saved: boolean }; error?: { code: string; message: string } }>,
+  report: TipOfTheDayReport,
+): Promise<{ report: TipOfTheDayReport; unsaved: boolean }> {
+  const next = await changeUsagePing(request, report, false)
+  return { report: { ...report, enabled: next.report.enabled }, unsaved: next.unsaved }
 }
 
 /**

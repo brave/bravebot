@@ -35,8 +35,9 @@ import { Notice, releaseNotesNotice, type ReleaseNotes } from './components/Noti
 import { TooltipLayer } from './components/TooltipLayer'
 import { useEvent, useStableValue } from './hooks'
 import { About, type AboutInfo } from './components/About'
-import { TipOfTheDay } from './components/TipOfTheDay'
+import { TipOfTheDay, turnOffTip } from './components/TipOfTheDay'
 import { t as i18n } from './i18n'
+import type { Switch } from './usage-ping'
 import { BugReport } from './components/BugReport'
 import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
@@ -204,14 +205,16 @@ export function App(): React.JSX.Element {
     }).catch(() => {})
   }, [])
   const turnOffTipOfTheDay = useCallback(() => {
-    setTipReport((old) => old ? { ...old, enabled: false } : old)
-    void call<{ saved?: boolean }>('tip_of_the_day.set', { enabled: false }).then((answer) => {
-      if (answer?.saved === true) return
-      setTipReport((old) => old ? { ...old, enabled: true } : old)
-      setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
-    }, () => {
-      setTipReport((old) => old ? { ...old, enabled: true } : old)
-      setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
+    setTipReport((current) => {
+      if (!current) return current
+      void turnOffTip(
+        (enabled) => window.bravebot.request<Switch<null> & { saved: boolean }>('tip_of_the_day.set', { enabled }),
+        current,
+      ).then(({ report, unsaved }) => {
+        setTipReport(report)
+        if (unsaved) setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
+      })
+      return { ...current, enabled: false }
     })
   }, [])
   const handleTipOfTheDayChanged = useCallback((enabled: boolean) => {

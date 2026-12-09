@@ -718,6 +718,8 @@ doctor-settings-attribution-ignored =
 # ouverte. Une ligne qui ne fait rien mérite qu'on le dise.
 doctor-settings-retention-ignored =
     retentionDays dans { $path } n'est pas appliqué : il n'est lu que dans ~/.bravebot/settings.json
+doctor-settings-tip-of-the-day-ignored =
+    tipOfTheDay dans { $path } n'est pas appliqué : il n'est lu que dans le fichier de réglages personnel
 # Une clé qu'une copie de travail ne peut pas nommer et qui n'a pas de message propre ci-dessus, de
 # sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-home-only-ignored =
@@ -3475,8 +3477,8 @@ session-usage-ping-off = signal d'usage désactivé : rien n'est envoyé
 session-usage-ping-locked = signal d'usage désactivé ({ $reason }), donc non modifiable ici
 session-tip-of-the-day-on = conseil du jour activé : affiché sur l'écran d'accueil
 session-tip-of-the-day-off = conseil du jour désactivé : masqué sur l'écran d'accueil
-session-tip-of-the-day-unsaved-on = conseil du jour activé pour cette session uniquement (impossible d'enregistrer ~/.bravebot/settings.json)
-session-tip-of-the-day-unsaved-off = conseil du jour désactivé pour cette session uniquement (impossible d'enregistrer ~/.bravebot/settings.json)
+session-tip-of-the-day-unsaved-on = conseil du jour activé pour cette session uniquement (le réglage n'a pas pu être enregistré)
+session-tip-of-the-day-unsaved-off = conseil du jour désactivé pour cette session uniquement (le réglage n'a pas pu être enregistré)
 session-effort-set = réflexion à { $effort }
 session-model-session-cleared = modèle de session effacé ; utilisation de { $model }
 session-model-session-not-set = aucun modèle de session n'est défini
@@ -4400,7 +4402,7 @@ tip-skills-and-instructions-body = Placez un fichier AGENTS.md dans votre dépô
 tip-reasoning-effort-title = Ajustez l'effort de raisonnement avec /effort
 tip-reasoning-effort-body = Augmentez l'effort de raisonnement pour le débogage complexe ou l'architecture, ou réduisez-le pour les modifications simples et rapides.
 tip-local-models-title = Exécutez localement avec Ollama, LM Studio ou llama-server
-tip-local-models-body = Connectez Bravebot à un serveur de modèle local pour garder chaque prompt et fichier source sur votre machine.
+tip-local-models-body = Connectez Bravebot à un serveur de modèle local afin que les requêtes traitées par ce modèle restent sur votre machine.
 tip-prompt-queue-and-vi-title = Mettez des prompts en file et éditez en mode vi
 tip-prompt-queue-and-vi-body = Ajoutez des prompts suivants pendant qu'un tour s'exécute, ou passez aux raccourcis vi dans /config pour l'édition modale.
 tip-headless-automation-title = Automatisez Bravebot sans interface ou depuis un éditeur

@@ -910,6 +910,8 @@ doctor-settings-attribution-ignored =
 # records are deleted would delete them by being opened. A line that does nothing is worth saying so.
 doctor-settings-retention-ignored =
     retentionDays in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
+doctor-settings-tip-of-the-day-ignored =
+    tipOfTheDay in { $path } is not obeyed: it is read from the home settings file only
 # A key a checkout may not name that has no message of its own above, so a key added to the table is
 # reported before its words are written.
 doctor-settings-home-only-ignored =
@@ -4791,8 +4793,8 @@ session-usage-ping-off = usage ping off: nothing is sent
 session-usage-ping-locked = usage ping off ({ $reason }), so it cannot be changed here
 session-tip-of-the-day-on = tip of the day on: shown on the opening screen
 session-tip-of-the-day-off = tip of the day off: hidden on the opening screen
-session-tip-of-the-day-unsaved-on = tip of the day on for this session only (could not save ~/.bravebot/settings.json)
-session-tip-of-the-day-unsaved-off = tip of the day off for this session only (could not save ~/.bravebot/settings.json)
+session-tip-of-the-day-unsaved-on = tip of the day on for this session only (the preference could not be saved)
+session-tip-of-the-day-unsaved-off = tip of the day off for this session only (the preference could not be saved)
 session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
@@ -5968,7 +5970,7 @@ tip-skills-and-instructions-body = Add an AGENTS.md file in your repository for 
 tip-reasoning-effort-title = Tune reasoning effort with /effort
 tip-reasoning-effort-body = Raise reasoning effort for hard debugging or architecture work, or lower it for fast, routine edits.
 tip-local-models-title = Run locally with Ollama, LM Studio, or llama-server
-tip-local-models-body = Point Bravebot at a local model server to keep every prompt and source file on your own machine.
+tip-local-models-body = Point Bravebot at a local model server so requests handled by that model stay on your own machine.
 tip-prompt-queue-and-vi-title = Queue follow-ups and edit in vi mode
 tip-prompt-queue-and-vi-body = Queue follow-up prompts while a turn is still running, or switch to vi keybindings in /config for modal prompt editing.
 tip-headless-automation-title = Script Bravebot in headless mode or from editors
