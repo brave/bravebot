@@ -189,7 +189,7 @@ fn run_in(mode: PermissionMode, method: &str, params: &Value) -> Seen {
 
 /// One `method` request to `bridge`, and its answer.
 #[expect(clippy::panic, reason = "a test fails by panicking")]
-fn dispatched(bridge: &mut Bridge, method: &str, params: Value) -> Value {
+fn dispatched(bridge: &mut Bridge, method: &str, params: &Value) -> Value {
     let line = json!({"id": 1, "method": method, "params": params}).to_string();
     bridge
         .dispatch(&Request::parse(&line).unwrap())
@@ -245,7 +245,7 @@ fn a_mode_chosen_while_servers_start_decides_the_servers_after_it() {
         let _ = sender.send(event);
     }))
     .with_settings(Some(settings));
-    let opened = dispatched(&mut bridge, "session.new", json!({"directory": project}));
+    let opened = dispatched(&mut bridge, "session.new", &json!({"directory": project}));
     let session = opened["session"].clone();
     let handle = session.as_str().unwrap().to_string();
     bridge.open[&handle]
@@ -254,11 +254,11 @@ fn a_mode_chosen_while_servers_start_decides_the_servers_after_it() {
     dispatched(
         &mut bridge,
         "trust.reply",
-        json!({"session": session, "trusted": true}),
+        &json!({"session": session, "trusted": true}),
     );
     let mut params = crate::message_ids::with_fresh(json!({"prompt": "say hello"}));
     params["session"] = session.clone();
-    dispatched(&mut bridge, "turn.send", params);
+    dispatched(&mut bridge, "turn.send", &params);
 
     let (mut asked, mut started) = (Vec::new(), Value::Null);
     let deadline = Instant::now() + PATIENCE;
@@ -275,7 +275,7 @@ fn a_mode_chosen_while_servers_start_decides_the_servers_after_it() {
                 dispatched(
                     &mut bridge,
                     "mcp-server.reply",
-                    json!({"session": session, "request": event.data["request"],
+                    &json!({"session": session, "request": event.data["request"],
                         "decision": "reject"}),
                 );
             }
