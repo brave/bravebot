@@ -102,6 +102,7 @@ The bindings export the presenter's screens as the platform sees them, each valu
 `verified-by: bravebot_session_bindings::tests::a_send_or_reply_the_host_refuses_says_why_and_its_control_works_again`
 `verified-by: bravebot_session_bindings::tests::an_answer_begun_for_a_card_that_went_says_so`
 `verified-by: bravebot_session_bindings::tests::the_fixtures_are_exported_whole`
+`verified-by: bravebot_session_bindings::tests::a_run_or_fetch_card_says_whether_it_carries_a_private_value`
 `verified-by: bravebot_session_bindings::tests::the_answers_sent_are_the_ones_the_card_shows`
 `verified-by: bravebot_session_bindings::tests::the_answers_are_worked_out_as_the_reply_starts`
 `verified-by: bravebot_session_bindings::tests::the_drawer_lists_opens_and_says_what_failed`

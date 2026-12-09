@@ -1265,6 +1265,72 @@ fn a_listener_may_call_back_into_the_presenter() {
     assert_eq!(told[told.len() - 2..], [false, true]);
 }
 
+/// A command the host's session waits on, as the bridge sends one.
+fn waiting_run(private_value: bool) -> Value {
+    json!({
+        "request": 7,
+        "stages": [{
+            "program": "npm", "resolved": "/usr/local/bin/npm", "binary": "/usr/local/bin/node",
+            "shownBinary": "/usr/local/bin/node", "startedAs": "/usr/local/bin/npm",
+            "args": ["test"], "display": "npm test",
+        }],
+        "directory": "/work/storefront", "shownDirectory": "/work/storefront",
+        "line": "npm test", "plan": "npm test", "writes": [], "shownWrites": [],
+        "protected": false, "stdin": null, "releasesPrivate": false,
+        "privateValue": private_value, "requestedScopes": [], "canBeRemembered": true,
+        "ambient": [], "vouches": [],
+        "confinement": {
+            "heading": "Limited to", "directories": ["/work/storefront"],
+            "shownDirectories": ["/work/storefront"], "sentences": ["Cannot reach the network."],
+        },
+        "notSandboxed": null, "unconfined": false, "unconfinedNote": null,
+        "notRememberedNote": null, "summary": "Run the project's tests",
+    })
+}
+
+/// An address the host's session waits on, as the bridge sends one.
+fn waiting_fetch(private_value: bool) -> Value {
+    json!({
+        "request": 7, "url": "https://releases.example.net/2.4", "host": "releases.example.net",
+        "redirectedFrom": null, "maySession": true, "privateValue": private_value,
+        "ambient": [], "summary": "Fetch the release notes",
+    })
+}
+
+/// A command or an address that carries a value the person registered as private says so on the
+/// card the platform is given, and one that does not says it does not.
+#[test]
+fn a_run_or_fetch_card_says_whether_it_carries_a_private_value() {
+    for private_value in [true, false] {
+        for kind in ["run", "fetch"] {
+            let data = if kind == "run" {
+                waiting_run(private_value)
+            } else {
+                waiting_fetch(private_value)
+            };
+            let phone = phone();
+            let Presented {
+                screens,
+                presenter: _presenter,
+                connection: _connection,
+                ..
+            } = presented_with(&phone, &["run", "fetch"], |wire| {
+                *wire.waiting.lock().expect("the question") = (kind.into(), data);
+            });
+            let carried = screens.last().and_then(|screen| match screen.card?.body {
+                CardBody::Run { card } => Some(card.private_value),
+                CardBody::Fetch { card } => Some(card.private_value),
+                _ => None,
+            });
+            assert_eq!(
+                carried,
+                Some(private_value),
+                "a {kind} card with privateValue {private_value}"
+            );
+        }
+    }
+}
+
 /// A write the host's session waits on, as the bridge sends one.
 fn waiting_write() -> Value {
     json!({
