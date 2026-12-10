@@ -3252,6 +3252,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_mcp::stdio::the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound`
 `verified-by: bravebot_core::policy::a_servers_request_for_input_is_recorded_as_its_field_count_and_a_fixed_reason`
 `verified-by: bravebot_tui::ask::a_servers_form_is_cancelled_by_escape_and_by_ctrl_c_whatever_was_typed`
+`verified-by: bravebot_tui::ask::the_keys_of_a_servers_form_say_that_escape_cancels_the_form`
 `verified-by: bravebot_tui::ask::a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it`
 `verified-by: bravebot_tui::ask::a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach`
 `verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`

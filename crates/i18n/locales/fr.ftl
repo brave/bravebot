@@ -2995,6 +2995,7 @@ ask-key-skip = passer
 ask-key-skip-question = passer la question
 ask-key-back-to-options = revenir aux options
 ask-key-back = retour
+ask-key-cancel-form = annuler le formulaire
 ask-key-send = envoyer
 ask-key-change = modifier une réponse
 ask-review-title = vérifiez vos réponses

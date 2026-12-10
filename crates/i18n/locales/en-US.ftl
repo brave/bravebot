@@ -3903,6 +3903,7 @@ ask-key-skip = skip
 ask-key-skip-question = skip the question
 ask-key-back-to-options = back to the options
 ask-key-back = back
+ask-key-cancel-form = cancel the form
 ask-key-send = send
 ask-key-change = change an answer
 ask-review-title = review your answers

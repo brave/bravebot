@@ -1281,7 +1281,14 @@ impl<'a> Picker<'a> {
                 .fg(theme::fail())
                 .add_modifier(Modifier::BOLD),
         ));
-        spans.push(Span::raw(format!(" {}", t!(ask_key_skip))));
+        spans.push(Span::raw(format!(
+            " {}",
+            match self.is_a_servers_form() {
+                // Esc leaves a server's form whole, so the hint says that and not that it skips.
+                true => t!(ask_key_cancel_form),
+                false => t!(ask_key_skip),
+            }
+        )));
         spans
     }
 
@@ -1305,10 +1312,13 @@ impl<'a> Picker<'a> {
                     .fg(theme::fail())
                     .add_modifier(Modifier::BOLD),
             ),
-            // Escape goes back to the options where there are any, and out where there are none.
+            // Escape goes back to the options where there are any, and out where there are none. On a
+            // server's form it leaves the whole form.
             Span::raw(format!(
                 " {}",
-                if self.prompt().rows.is_empty() {
+                if self.is_a_servers_form() {
+                    t!(ask_key_cancel_form)
+                } else if self.prompt().rows.is_empty() {
                     t!(ask_key_skip_question)
                 } else {
                     t!(ask_key_back_to_options)
@@ -3780,6 +3790,28 @@ mod tests {
             })
             .collect();
         form
+    }
+
+    /// SERVERS-28: Esc leaves a server's whole form, so the hint on a list question and on a typed
+    /// field says it cancels the form and never that it skips the question or goes back. A
+    /// question of the model's keeps its own words. Rejects: the hint of a skip on a key that
+    /// cancels, which sends a person who wants to skip one optional field out with no answers.
+    #[test]
+    fn the_keys_of_a_servers_form_say_that_escape_cancels_the_form() {
+        for form in [a_servers_list(false), a_servers_form(false, None)] {
+            let list = rows_after(&form, &[], 100, 24).join("\n");
+            if form.prompts[0].rows.is_empty() {
+                let field = rows_after(&form, &[KeyCode::Char('a')], 100, 24).join("\n");
+                assert!(field.contains("esc cancel the form"), "{field}");
+                assert!(!field.contains("skip the question"), "{field}");
+            }
+            assert!(list.contains("esc cancel the form"), "{list}");
+            assert!(!list.contains("esc skip"), "{list}");
+            assert!(!list.contains("back to the options"), "{list}");
+        }
+        let model = rendered(&prompt(false));
+        assert!(model.contains("esc skip"), "{model}");
+        assert!(!model.contains("cancel the form"), "{model}");
     }
 
     /// SERVERS-28: Delete and Backspace leave a list question empty only where the server did not
