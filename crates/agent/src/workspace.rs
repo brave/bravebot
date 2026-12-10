@@ -5596,7 +5596,9 @@ mod tests {
         let doubled = base.path().join("doubled");
         let chained = base.path().join("chained");
         std::os::unix::fs::symlink(&real, &plain).unwrap();
-        std::os::unix::fs::symlink(format!("/{}", real.display()), &doubled).unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&real);
+        std::os::unix::fs::symlink(&doubled_target, &doubled).unwrap();
         // A relative link to the one above: the second link is the one that holds the share.
         std::os::unix::fs::symlink("doubled", &chained).unwrap();
 

@@ -2063,6 +2063,16 @@ fn holds_skill_file(
 mod tests {
     use super::*;
 
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path. The result is a network path to a Windows host and an ordinary path to
+    /// a Unix one.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
     /// A home skill reached through a link whose target is a network path is taken to go through the
     /// workspace, so it is not read as the person's own, and one reached through a link to a local
     /// directory outside the workspace is not. The target is `//<a real directory>`, which a Unix
@@ -2082,7 +2092,7 @@ mod tests {
         let plain = outside.join("plain");
         let doubled = outside.join("doubled");
         std::os::unix::fs::symlink(&real, &plain).unwrap();
-        std::os::unix::fs::symlink(format!("/{}", real.display()), &doubled).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled).unwrap();
 
         assert!(!goes_through_the_workspace(&workspace, &plain.join("one")));
         assert!(goes_through_the_workspace(&workspace, &doubled.join("one")));
@@ -2103,11 +2113,7 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let real = std::fs::canonicalize(real).unwrap();
         std::os::unix::fs::symlink(&real, project.join(".claude/skills")).unwrap();
-        std::os::unix::fs::symlink(
-            format!("/{}", real.display()),
-            project.join(".agents/skills"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), project.join(".agents/skills")).unwrap();
         let workspace = Workspace::new(&project).unwrap();
 
         let mut sink = bravebot_core::event::RecordingSink::new();
@@ -2152,7 +2158,6 @@ mod tests {
         )
         .unwrap();
         std::fs::write(real.join("one/reference.md"), "x").unwrap();
-        let doubled_of = |target: &Path| format!("/{}", target.display());
 
         // The root of the skills is the link.
         let plain_root = base.path().join("plain");

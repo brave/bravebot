@@ -1654,6 +1654,15 @@ fn pointer_target(text: &str, from: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
     /// An instruction file, the directory that holds one and a `.git` marker are not asked about
     /// through a link whose target is a network path. The target is `//<a real path>`, which a Unix
     /// host reads as that path, so a lookup that follows the link before reading its target finds
@@ -1667,7 +1676,6 @@ mod tests {
         std::fs::create_dir_all(real.join(".git")).unwrap();
         std::fs::write(real.join(AGENTS_FILE), "x").unwrap();
         std::fs::write(real.join("CLAUDE.md"), "x").unwrap();
-        let doubled_of = |target: &Path| format!("/{}", target.display());
 
         // The file is the link.
         let by_file = base.path().join("by_file");

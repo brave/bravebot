@@ -729,8 +729,10 @@ fn a_pointer_and_an_import_through_a_link_to_a_network_path_are_not_followed() {
     std::fs::create_dir_all(&real).unwrap();
     std::fs::write(real.join("x.md"), "LINKED-RULES").unwrap();
     std::os::unix::fs::symlink(&real, project.join("plain")).unwrap();
-    std::os::unix::fs::symlink(format!("/{}", real.display()), project.join("doubled")).unwrap();
-    let workspace = Workspace::new(&project).expect("workspace");
+    let mut doubled_target = std::ffi::OsString::from("/");
+    doubled_target.push(&real);
+    std::os::unix::fs::symlink(&doubled_target, project.join("doubled")).unwrap();
+    let workspace = Workspace::new(&project).unwrap();
 
     let compose = || {
         let mut sink = RecordingSink::new();

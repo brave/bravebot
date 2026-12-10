@@ -1615,6 +1615,15 @@ pub fn servers_of(home: &Path, name: &str) -> Result<ServerChoice, RedefineRefus
 mod tests {
     use super::*;
 
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
     /// A definitions directory and a definition file are not read through a link whose target is a
     /// network path. The target is `//<a real directory>`, which a Unix host reads as that
     /// directory, so a loader that follows the link before reading its target lists the file and one
@@ -1627,7 +1636,6 @@ mod tests {
         let real = base.path().join("real");
         std::fs::create_dir_all(&real).unwrap();
         std::fs::write(real.join("a.md"), "x").unwrap();
-        let doubled_of = |target: &Path| format!("/{}", target.display());
 
         let plain_root = base.path().join("plain");
         let doubled_root = base.path().join("doubled");

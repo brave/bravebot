@@ -990,11 +990,9 @@ mod tests {
         // apart is a link into the tree.
         let inside = scratch.path.join("crates");
         std::os::unix::fs::symlink(&inside, scratch.path.join("alias")).unwrap();
-        std::os::unix::fs::symlink(
-            format!("/{}", inside.display()),
-            scratch.path.join("share_in"),
-        )
-        .unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&inside);
+        std::os::unix::fs::symlink(&doubled_target, scratch.path.join("share_in")).unwrap();
         assert_eq!(
             paths(&matching(&scratch.path, "alias/", &[])),
             vec!["alias/tui/"]
@@ -1005,6 +1003,9 @@ mod tests {
         // A root that is the link.
         assert!(matching(&scratch.path.join("share_in"), "", &[]).is_empty());
         assert!(!matching(&scratch.path.join("alias"), "", &[]).is_empty());
+        // A non-empty name is looked for beneath the root, which is where the root is read.
+        assert!(matching(&scratch.path.join("share_in"), "lib", &[]).is_empty());
+        assert!(!matching(&scratch.path.join("alias"), "lib", &[]).is_empty());
     }
 
     /// A scratch workspace, removed with the test.

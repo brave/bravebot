@@ -334,8 +334,9 @@ mod tests {
         let real = root.join(DIRECTORY).join("real.md");
         let prompts = root.join(DIRECTORY);
         std::os::unix::fs::symlink(&real, prompts.join("local.md")).unwrap();
-        std::os::unix::fs::symlink(format!("/{}", real.display()), prompts.join("share.md"))
-            .unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&real);
+        std::os::unix::fs::symlink(&doubled_target, prompts.join("share.md")).unwrap();
         assert_eq!(
             project.file_named("local.md"),
             Some(prompts.join("local.md"))
