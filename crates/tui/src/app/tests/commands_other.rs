@@ -3956,6 +3956,81 @@ fn the_directory_change_command_reads_the_new_projects_pick_only_where_it_moved(
     bravebot_session::store::clear_project_model(&there_canonical);
 }
 
+/// CMD-17, BACKEND-22, BACKEND-27: a `/cd` that reads another project's pick asks again about the
+/// model in force only where the model that answers a request changed, and then settles the flags
+/// the configuration answers at once.
+///
+/// Rejects: a guard that compares the optional picks, which reads a pick naming the configured
+/// default as a switch and forgets a known no-effort flag, and a move that switches the model and
+/// leaves the cache-breakpoint warning of the model it left.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_change_refreshes_the_model_flags_only_where_the_model_that_answers_changed() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let there = crate::test_profile::project("project-cd-flags-there");
+    let here = crate::test_profile::project("project-cd-flags-here");
+    std::fs::create_dir_all(&there).expect("the directory moved to");
+    std::fs::create_dir_all(&here).expect("the directory moved from");
+    let there_canonical = there.canonicalize().expect("canonical");
+    let config = a_config_needing_no_sign_in();
+    let settings = bravebot_config::Settings::default();
+    let to = there.to_str().expect("utf-8 path");
+    let start = || {
+        let workspace = Workspace::new(&here).expect("a workspace");
+        let mut session = Session::new("none")
+            .in_workspace(workspace.root())
+            .with_stored_history();
+        session.adopt_model(&settings, &config);
+        let trust = TrustStore::new(workspace.root());
+        let rules = starting_rules(&mut session, &here.join("state"), workspace.root());
+        let answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+        (workspace, session, answers)
+    };
+
+    // A project whose saved pick names the configured default, entered from a session with no pick:
+    // the same model answers, so a known no-effort flag stays.
+    bravebot_session::store::save_project_model(&there_canonical, &config.default_model);
+    let (mut workspace, mut session, mut answers) = start();
+    assert_eq!(session.model(), None);
+    session.note_model_reads_effort(false);
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(session.model(), Some(config.default_model.as_str()));
+    assert!(
+        !session.model_reads_effort(),
+        "the move forgot that the model in force reads no level"
+    );
+
+    // A project whose saved pick is another model: the flags of the model left are refreshed from
+    // the configuration before any listing is adopted.
+    bravebot_session::store::save_project_model(&there_canonical, "the-projects-model");
+    let (mut workspace, mut session, mut answers) = start();
+    let _held = crate::app::models::scripted_breakpoints::refuse(&[config.default_model.as_str()]);
+    session.note_breakpoints_given_up(true);
+    change_directory_by_command(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        &settings,
+        &config,
+        to,
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+    assert!(
+        !session.breakpoints_given_up(),
+        "the move left the cache-breakpoint warning of the model it left"
+    );
+    bravebot_session::store::clear_project_model(&there_canonical);
+}
+
 /// CMD-17, CMD-35: `/model project clear` and `/effort project clear` remove the saved record of
 /// the project whether or not the record is in force in this session, which `--model`, `--effort`
 /// and a setting that outranks a pick all prevent, and say so only where something was set or
