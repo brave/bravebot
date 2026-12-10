@@ -1,4 +1,4 @@
-use super::arguments::{Scratch, told, with_tools, with_tools_over};
+use super::arguments::{Scratch, told, with_tools};
 use super::*;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::delegate::{Kind, NEVER_DELEGATED};
@@ -482,7 +482,7 @@ fn asking_server_called_as(
     .expect("policy");
     let mut confirmer = crate::mcp::tests::can();
     let mut reporter = crate::report::RecordingReporter::default();
-    let output = with_tools_over(
+    let output = super::arguments::with_tools_over(
         &workspace,
         &[],
         &crate::skills::Catalogue::default(),

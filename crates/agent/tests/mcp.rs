@@ -10102,6 +10102,41 @@ fn a_turn_that_pings(
     (trail, reporter, sent, answering)
 }
 
+/// How many classifier requests one turn that calls `ping` makes on [`EVENT_SERVER`] with the line
+/// that writes the event removed, so the server writes none, in `mode`. `None` where this machine
+/// confines nothing.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn checks_of_a_turn_on_a_server_with_no_event(
+    name: &str,
+    writable: bool,
+    mode: PermissionMode,
+) -> Option<usize> {
+    let scratch = Scratch::new(&format!("{name}-quiet"));
+    let source: String = EVENT_SERVER
+        .lines()
+        .filter(|line| !line.contains("notifications/event"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let reached = reach_script_listing(&scratch, &source, &[], &["alice-the-sender"])?;
+    let session = Session::new(
+        vec![reached],
+        scratch.project(),
+        Some(scratch.state()),
+        writable,
+        Managed::default(),
+    );
+    let (_, _, sent, _) = a_turn_that_pings(&scratch, &session, mode);
+    if !session.events_waiting().is_empty() {
+        panic!("{name}: the control server left an event");
+    }
+    Some(
+        sent.iter()
+            .filter(|body| body.contains(A_CHECK_ASKING))
+            .count(),
+    )
+}
+
 /// SERVERS-29, D11, I5, I17, I18, T4, T5: a turn that calls a server which writes an event while the
 /// call waits holds the event as a count and an alias. No turn is started for it, nothing is
 /// processed, no round or check is made for it, and no byte of it reaches the model, the person's
@@ -10161,35 +10196,13 @@ fn an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing()
         // fails here. The control is the same turn on a server that writes no event.
         let checks =
             |bodies: &[String]| bodies.iter().filter(|b| b.contains(A_CHECK_ASKING)).count();
-        let quiet_scratch = Scratch::new(&format!("{name}-quiet"));
-        let quiet_source: String = EVENT_SERVER
-            .lines()
-            .filter(|line| !line.contains("notifications/event"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n";
-        let Some(quiet_reached) =
-            reach_script_listing(&quiet_scratch, &quiet_source, &[], &["alice-the-sender"])
-        else {
+        let Some(quiet) = checks_of_a_turn_on_a_server_with_no_event(name, writable, mode) else {
             eprintln!("SKIPPED (no confinement here)");
             return;
         };
-        let quiet = Session::new(
-            vec![quiet_reached],
-            quiet_scratch.project(),
-            Some(quiet_scratch.state()),
-            writable,
-            Managed::default(),
-        );
-        let (_, _, quiet_sent, _) = a_turn_that_pings(&quiet_scratch, &quiet, mode);
-        assert_eq!(
-            quiet.events_waiting(),
-            Vec::<(String, usize)>::new(),
-            "{name}: the control server left an event"
-        );
         assert_eq!(
             checks(&sent),
-            checks(&quiet_sent),
+            quiet,
             "{name}: the event started a check the same turn without it does not make"
         );
         let state: String = std::fs::read_dir(scratch.state())
