@@ -139,3 +139,18 @@ test('a rewind puts back what the conversation has met, either way, and holds a 
   assert.equal(back.awaitingOrdinal, null)
   assert.equal(back.contextTokens, 40)
 })
+
+// MODE-5: the bypass notice is the window's, not the conversation's, so a rewind to before anything was said keeps it
+// over the composer while bypass holds. The rejected fault is a rewind that redraws the entries from what was said alone.
+test('a rewind to an empty conversation keeps the bypass notice while bypass holds, and only then', () => {
+  const notice = { kind: 'narration', id: 'n1', text: 'Bypass is on with auto-vetting.', modeNotice: true }
+  const old = (permissionMode) => ({
+    handle: 's1', permissionMode, entries: [notice, { kind: 'user', id: 'u1', text: 'first' }], turns: { 1: {} }, todos: [], running: false,
+    context: 'untrusted', awaitingOrdinal: null, focus: null, queued: [], queuePaused: false, bot: null,
+  })
+  const rewound = (said) => ({ turn: 1, text: 'first', refused: [], gaps: [], said, context: 'untrusted', contextTokens: 0, archived: 0, todos: {}, trust: { rules: null }, rewind: [] })
+  assert.deepEqual(rewoundLive(old('bypass'), rewound([])).entries, [notice], 'the notice stands over the fresh composer')
+  assert.deepEqual(rewoundLive(old('ask'), rewound([])).entries, [], 'a notice of a mode left is not brought back')
+  const kept = rewoundLive(old('bypass'), rewound([{ kind: 'user', text: 'kept' }])).entries
+  assert.equal(kept.some((entry) => entry.modeNotice), false, 'a conversation with something said is redrawn from it alone')
+})

@@ -1,6 +1,6 @@
 import type { RewindGap, RewindPoint, RewoundSession } from '../shared/protocol'
 import type { Live } from './live'
-import { fromSaid, type Entry } from './transcript'
+import { fromSaid, isModeNotice, nothingSaid, type Entry } from './transcript'
 
 /** What a rewind of `steps` turns would do, worked out before anybody is asked to confirm it. */
 export interface RewindPlan {
@@ -98,11 +98,17 @@ export function rewindFailure(error: unknown): string {
 /**
  * The session as the agent says it stands after a rewind, redrawn rather than patched, as opening a
  * saved session is: what is on screen afterwards is what the next turn will be working from.
+ *
+ * The mode the session is in is not part of what was said, and stays. So does its notice, which is
+ * the window's and not the conversation's: a rewind to before anything was said keeps the last one
+ * while bypass holds, so the warning still stands over the composer (MODE-5).
  */
 export function rewoundLive(old: Live, rewound: RewoundSession): Live {
+  const said = fromSaid(rewound.said)
+  const notice = old.permissionMode === 'bypass' ? old.entries.filter(isModeNotice).at(-1) : undefined
   return {
     ...old,
-    entries: fromSaid(rewound.said),
+    entries: notice && nothingSaid(said) ? [...said, notice] : said,
     turns: Object.fromEntries(Object.entries(old.turns).filter(([turn]) => Number(turn) < rewound.turn)),
     todos: Object.values(rewound.todos).flat(),
     contextTokens: rewound.contextTokens,
