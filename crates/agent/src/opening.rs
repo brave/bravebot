@@ -649,9 +649,13 @@ mod tests {
         );
 
         // An ordinary name reaches the resolver, so the count above is the refusal's and not a
-        // resolver that is never called.
-        let ordinary = named_to_open(&workspace, &["/opt/other".to_string()], None);
-        assert_eq!(ordinary.paths, ["/opt/other"]);
+        // resolver that is never called. The name is a sibling of the workspace, which is absolute
+        // on every host, where `/opt/other` has no drive on Windows and is joined to the
+        // workspace's.
+        let sibling = root.with_file_name("opening-named-network-other");
+        let sibling_name = sibling.display().to_string();
+        let ordinary = named_to_open(&workspace, std::slice::from_ref(&sibling_name), None);
+        assert_eq!(ordinary.paths, [sibling_name]);
         assert_eq!(RESOLVED.load(Ordering::SeqCst), 1);
 
         std::fs::remove_dir_all(&root).ok();

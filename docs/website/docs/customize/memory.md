@@ -30,6 +30,12 @@ Where your file and the project's disagree, the project's wins, and the system p
 project is named by its origin once you have vouched for the workspace, and by its path before. See
 [Instructions](instructions.md) for how the files are found and sized.
 
+A linked worktree or submodule whose `.git` file names its git directory by a network path (a share on
+another machine) is named by its path and not followed, from the release after 0.25.0. Rules and facts
+kept for it under its origin are not deleted and are not read there. To keep them under the path,
+move `~/.bravebot/projects/<id>` for the origin to the directory for the path, if that one does not
+exist yet. The `id` file in each says which project it is for.
+
 The planner can propose a rule with [`propose_rule`](../reference/tools.md#propose_rule). You are
 asked, shown the text, the file and the reason, and only your yes writes it. You can type your own
 wording instead. Each rule is one line, `- <text> (<date>) why: <reason>`, and `/undo` takes it back.

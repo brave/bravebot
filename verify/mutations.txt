@@ -1353,3 +1353,15 @@ replace: swarm && integrity == Integrity::Trusted => integrity == Integrity::Tru
 mutation: a_team_may_act lets a team act from a context that has met something untrusted
 file: crates/core/src/policy.rs
 replace: swarm && integrity == Integrity::Trusted => swarm
+
+mutation: is_network_path reads only a backslash as a separator, so //host/share is a name on this machine
+file: crates/core/src/spelling.rs
+replace: backslash || c == '/' => backslash
+
+mutation: is_network_path refuses the verbatim form of a drive, which the platform spells a directory on this machine with
+file: crates/core/src/spelling.rs
+replace: && names_a_drive_at(chars, 4); => && false;
+
+mutation: is_network_path lets the native form of a share through, as a name on this machine
+file: crates/core/src/spelling.rs
+replace: && !names_a_drive_at(chars, 4) => && false

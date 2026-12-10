@@ -18,6 +18,9 @@ use std::path::{Component, Path};
 
 use crate::trust::canonical_key;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// `path` with `/` between its segments, for a name below a root.
 ///
 /// A name that carries a root of its own is left exactly as it arrived, because this changes the
@@ -160,36 +163,75 @@ pub fn own_share_drive_path(path: &str) -> Option<String> {
 /// it as the drive path it names asks [`own_share_drive_path`] first. A host that separates with
 /// `/` alone reads `//x` as the ordinary path `/x`, and this answers `true` for it all the same, so
 /// that a name is refused alike wherever it is read.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_network_path(path@),
+))]
 pub fn is_network_path(path: &str) -> bool {
-    if let Some(rest) = path
-        .strip_prefix(is_separator)
-        .and_then(|rest| rest.strip_prefix(is_separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(is_separator))
-            .is_some_and(starts_at_a_drive);
+    let chars = crate::trust::chars_of(path);
+    is_network_path_of(&chars)
+}
+
+/// [`is_network_path`] over the characters of a name.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_network_path(chars@),
+))]
+fn is_network_path_of(chars: &[char]) -> bool {
+    if chars.len() >= 2 && is_separator(chars[0]) && is_separator(chars[1]) {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let verbatim_drive = chars.len() >= 4
+            && chars[2] == '?'
+            && is_separator(chars[3])
+            && names_a_drive_at(chars, 4);
         return !verbatim_drive;
     }
-    path.strip_prefix(is_separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(is_separator))
-        .is_some_and(|tail| !starts_at_a_drive(tail))
+    chars.len() >= 4
+        && is_separator(chars[0])
+        && chars[1] == '?'
+        && chars[2] == '?'
+        && is_separator(chars[3])
+        && !names_a_drive_at(chars, 4)
 }
 
+/// Whether `c` separates the segments of a name in some spelling a host reads.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_separator(c),
+))]
 fn is_separator(c: char) -> bool {
-    c == '\\' || c == '/'
+    // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+    let backslash = c == '\\';
+    backslash || c == '/'
 }
 
-/// Whether `text` begins with a drive letter and its colon, and then ends or goes on at a
-/// separator.
-fn starts_at_a_drive(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .is_some_and(|letter| letter.is_ascii_alphabetic())
-        && chars.next() == Some(':')
-        && chars.next().is_none_or(is_separator)
+/// Whether `c` is an ASCII letter, which names a drive.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads a comparison and not a range, and this function's contract is proved"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::is_drive_letter(c),
+))]
+fn is_drive_letter(c: char) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// Whether `chars` names a drive from offset `at`: a drive letter and its colon, and then the end
+/// or a separator.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::names_a_drive_at(chars@, at as int),
+))]
+fn names_a_drive_at(chars: &[char], at: usize) -> bool {
+    if chars.len() < 2 || at > chars.len() - 2 {
+        return false;
+    }
+    if !is_drive_letter(chars[at]) || chars[at + 1] != ':' {
+        return false;
+    }
+    at + 2 == chars.len() || is_separator(chars[at + 2])
 }
 
 /// The drive path a name on this machine's own administrative share names: `C:\work` for
