@@ -194,8 +194,13 @@ pub enum EventReadError {
     Refused(bravebot_core::policy::Denial),
     /// No event waits for the server, or the run may not take one.
     NothingWaiting(String),
-    /// The processor did not run or failed. The event is back in the queue.
-    Processor(crate::processor::ProcessorError),
+    /// The processor did not run or failed. The event is back in the queue. `substituted` is the
+    /// model the person wrote, where a question that completed before the failure was answered by
+    /// another model (PROC-13).
+    Processor {
+        error: Box<crate::processor::ProcessorError>,
+        substituted: Option<String>,
+    },
 }
 
 impl fmt::Display for EventReadError {
@@ -209,7 +214,7 @@ impl fmt::Display for EventReadError {
                     t!(mcp_event_nothing_waiting, alias = alias.as_str())
                 )
             }
-            Self::Processor(error) => write!(f, "{error}"),
+            Self::Processor { error, .. } => write!(f, "{error}"),
         }
     }
 }
@@ -288,7 +293,12 @@ pub fn read_an_event<S: Sink>(
             }
             Err(error) => {
                 session.put_back_event(alias, taken);
-                return Err(EventReadError::Processor(error));
+                return Err(EventReadError::Processor {
+                    error: Box::new(error),
+                    substituted: answers
+                        .iter()
+                        .find_map(|read: &EventRead| read.substituted.clone()),
+                });
             }
         }
     }
@@ -515,6 +525,17 @@ fn read_and_tell<S: Sink, R: crate::report::Reporter>(
                 }
             }
         }
-        Err(error) => reporter.notice(error.to_string()),
+        Err(error) => {
+            // A question that completed on another model before the failure is said too, once.
+            if let EventReadError::Processor {
+                substituted: Some(written),
+                ..
+            } = &error
+            {
+                reporter
+                    .notice(t!(processor_model_substituted, model = written.as_str()).to_string());
+            }
+            reporter.notice(error.to_string());
+        }
     }
 }

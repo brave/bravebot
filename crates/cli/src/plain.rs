@@ -372,12 +372,16 @@ impl<R: std::io::Read> BufRead for Buffered<R> {
 }
 
 /// The look a form's clock is kept by: a line the reader already holds is there at once, and the
-/// descriptor is waited on only where it holds none (SERVERS-28).
+/// descriptor is waited on only where it holds none and time is left. With none left the descriptor
+/// is not looked at, since a look of no length still reports input that is waiting, and reading it
+/// would take what was typed after the form closed (SERVERS-28).
 fn ready_unless_buffered(
     whole_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
     wait: impl Fn(std::time::Duration) -> bool + Send + 'static,
 ) -> impl Fn(std::time::Duration) -> bool + Send + 'static {
-    move |limit| whole_line.load(std::sync::atomic::Ordering::SeqCst) || wait(limit)
+    move |limit| {
+        whole_line.load(std::sync::atomic::Ordering::SeqCst) || (!limit.is_zero() && wait(limit))
+    }
 }
 
 /// What the session says before anything is asked: the opening line naming `model`, the mode of a
@@ -7137,6 +7141,36 @@ mod tests {
         input.read_line(&mut line).expect("a line");
         assert_eq!(line, "first\n");
         assert!(!ready(std::time::Duration::ZERO), "half a line was ready");
+    }
+
+    /// SERVERS-28, CLI-14: once no time is left the descriptor is not looked at, so input that is
+    /// waiting on it is not taken after the form closed, while a whole line the reader already holds
+    /// still is. Rejects: a look of no length on the descriptor, which reports waiting input as
+    /// ready.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_time_left_does_not_look_at_the_descriptor_but_a_buffered_whole_line_is_still_taken() {
+        use std::io::BufRead;
+        let always_input = |_: std::time::Duration| true;
+        let (_input, nothing_buffered) = Buffered::over(std::io::Cursor::new(""));
+        let ready = ready_unless_buffered(nothing_buffered, always_input);
+        assert!(
+            !ready(std::time::Duration::ZERO),
+            "waiting input was read late"
+        );
+        assert!(
+            ready(std::time::Duration::from_secs(1)),
+            "input was not read with time left"
+        );
+
+        let (mut input, whole_line) = Buffered::over(std::io::Cursor::new("a\nb\n"));
+        let ready = ready_unless_buffered(whole_line, |_| false);
+        let mut line = String::new();
+        input.read_line(&mut line).expect("a line");
+        assert!(
+            ready(std::time::Duration::ZERO),
+            "a whole line held in the buffer was refused"
+        );
     }
 }
 

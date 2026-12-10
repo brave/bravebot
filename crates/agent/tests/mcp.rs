@@ -13007,6 +13007,54 @@ fn an_event_whose_processor_request_failed_is_put_back_and_the_planner_is_not_to
     }
 }
 
+/// SERVERS-29, PROC-13: where a rule has two questions about one event and the first completed on
+/// another model than `processorModel` named before the second failed, the person is told of the
+/// model that answered, once, and the event is put back and no answer reaches the planner.
+///
+/// A wrong implementation reports the substitution only where every question completed, so a
+/// person whose setting was not honoured for a request that was paid for is told nothing of it.
+#[test]
+fn a_substituted_model_is_said_though_a_later_question_of_the_batch_failed() {
+    let said = "A processor asked for a-model-the-service-does-not-hold and was answered by a \
+                different model";
+    let scratch = Scratch::new("event-substituted-then-failed");
+    let Some(session) = a_session_with_an_event_waiting(&scratch, true) else {
+        eprintln!("SKIPPED (no confinement here)");
+        return;
+    };
+    let chat = serve_chat_by_marker(vec![
+        (EVENT_WORDS[0], vec![reply_with("2")]),
+        ("what next", vec![reply_with("done")]),
+    ]);
+    let later = a_later_turn_configured(
+        &scratch,
+        &session,
+        (PermissionMode::Ask, true),
+        chat,
+        ("what next", false),
+        |config| config.processor_model = Some("a-model-the-service-does-not-hold".to_string()),
+        |task| {
+            task.with_permissions(event_rules(
+                &[],
+                &[],
+                &["Event(weather:actionable)", "Event(weather:urgency)"],
+            ))
+        },
+    );
+    let count = later
+        .reporter
+        .notices
+        .iter()
+        .filter(|notice| notice.as_str() == said)
+        .count();
+    assert_eq!(count, 1, "{:?}", later.reporter.notices);
+    assert_eq!(
+        session.events_waiting(),
+        [("weather".to_string(), 1)],
+        "the event was not put back"
+    );
+}
+
 /// SERVERS-29, I6, PROC-13: a rule that names two questions has two processor requests made for
 /// the one event. When the second fails, the first completed and was paid for, so its cost is
 /// charged to the turn although its answer is not used and the event is put back.
