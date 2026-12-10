@@ -286,6 +286,17 @@ test('Turn off tips restores the card and shows the save error when the bridge a
   assert.match(view.text('problem'), unsavedLine)
 })
 
+test('a failed Turn off tips brings the card back on the tip the person had browsed to', async (context) => {
+  context.after(closeWindow)
+  const { view } = await openWindow({ saves: () => false })
+  assert.equal(view.text('.tip-title'), 'Second tip', 'the bridge starts on its own index')
+  view.find('tip-next').props.onClick()
+  assert.equal(view.text('.tip-title'), 'Third tip')
+  view.find('tip-turn-off').props.onClick()
+  await until(() => view.find('tip-of-the-day') && view.find('problem'), 'the card restored with the save error')
+  assert.equal(view.text('.tip-title'), 'Third tip', 'the card came back on the tip being read and not on the bridge\'s own index')
+})
+
 test('Turn off tips restores the card and shows the save error when the request is rejected', async (context) => {
   context.after(closeWindow)
   const { view, calls } = await openWindow({

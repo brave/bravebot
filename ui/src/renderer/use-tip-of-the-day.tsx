@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TipOfTheDayReport } from '../shared/protocol'
 import { TipOfTheDay, turnOffTip } from './components/TipOfTheDay'
 import { t as i18n } from './i18n'
@@ -18,6 +18,9 @@ export function useTipOfTheDay(setProblem: (problem: string | null) => void): {
   onTipOfTheDayChanged: (enabled: boolean) => void
 } {
   const [tipReport, setTipReport] = useState<TipOfTheDayReport | null>(null)
+  // The tip the person browsed to, kept here because the card unmounts while a save is in flight and
+  // a failed save puts it back where they were reading.
+  const browsed = useRef(0)
   useEffect(() => {
     void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
       if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
@@ -38,13 +41,15 @@ export function useTipOfTheDay(setProblem: (problem: string | null) => void): {
   const onTipOfTheDayChanged = useCallback((enabled: boolean) => {
     setTipReport((old) => old ? { ...old, enabled } : old)
     if (enabled) {
+      browsed.current = 0
       void call<TipOfTheDayReport>('tip_of_the_day.get').then((answer) => {
         if (answer && typeof answer.enabled === 'boolean' && answer.tip) setTipReport(answer)
       }).catch(() => {})
     }
   }, [])
   const tipOfTheDayCard = useMemo(() => tipReport?.enabled
-    ? <TipOfTheDay report={tipReport} onTurnOff={turnOffTipOfTheDay} />
+    ? <TipOfTheDay report={tipReport} onTurnOff={turnOffTipOfTheDay}
+        initialOffset={browsed.current} onOffset={(offset) => { browsed.current = offset }} />
     : null, [tipReport, turnOffTipOfTheDay])
   return { tipOfTheDayCard, onTipOfTheDayChanged }
 }
