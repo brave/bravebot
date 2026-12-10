@@ -639,7 +639,10 @@ host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the c
 written roots that runs at startup, ahead of the settings load, so no call on the name is made
 before the refusal. This machine's own share, `\\localhost\C$\work`, is resolved as the drive path
 it names, and the count takes the same decision (one function, `is_refused_as_a_typed_network_path`),
-so it is counted under that drive path as the name is opened.
+so it is counted as the name is opened. On Windows it is counted under the drive path it names, the
+root it is recorded under; on any other host `//localhost/C$/work` is an absolute native path and
+`\\localhost\C$\work` a relative filename, so the name is counted as it is and the count names the
+directory that is opened.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
 ([TRUST-26](trust-map.md#TRUST-26)), a kept answer ([TRUST-23](trust-map.md#TRUST-23)) or the

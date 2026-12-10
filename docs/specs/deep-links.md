@@ -84,21 +84,24 @@ for them. A session the person then opens with `/resume` reads the setting as an
 <a id="LINK-3"></a>
 ### LINK-3: a link starts in the directory it names only where a person already vouched for it
 
-`dir` must be an absolute path, and not a network or device path. A `dir` that starts with two
-separators, each `\` or `/` in any mix, which covers a share (`\\host\share`), the verbatim form of one
-(`\\?\UNC\host\share`) and a device path (`\\.\pipe\x`), is refused with the link ([LINK-1](#LINK-1)),
-before a path is made of it and before any file-system call, so the refusal does not repeat it. It is
-told from the text by `bravebot_core::spelling::is_network_path`, the same on every host, because on
-Windows `is_dir` and `canonicalize` of a share connect to the host it names, and `Path` knows those
-prefixes only where it is compiled for Windows. The verbatim form of a drive (`\\?\C:\work`) is a
-directory on this machine and is not refused for that. `//host/share` is refused on a host that reads
-it as an ordinary path as well, so a link is refused alike wherever it is read. `place` asks neither
-`listed` nor the file system about a network path. For any other directory it asks `listed` before it
-makes a file-system call of its own, so `place` makes none on a directory nobody vouched for. The
-lookup `listed` stands for, `bravebot_agent::trusted::honoured`, resolves the directory to find the
-record of an answer about it, which is a call on a directory of this machine: a kept answer is
-compared with the directory as it is now, and resolving it is how its identity and the root of its
-worktree are found. The session starts there only when it is a
+`dir` must be an absolute path, and not a network or device path. A `dir` that
+[TRUST-18](trust-map.md#TRUST-18) defines as one, which covers a share (`\\host\share`), the verbatim
+form of one (`\\?\UNC\host\share`), a device path (`\\.\pipe\x`) and the native `\??\` forms, is refused
+with the link ([LINK-1](#LINK-1)), before a path is made of it and before any file-system call, so the
+refusal does not repeat it. It is told from the text by `bravebot_core::spelling::is_network_path`,
+the same on every host, because on Windows `is_dir` and `canonicalize` of a share connect to the host it
+names, and `Path` knows those prefixes only where it is compiled for Windows. The verbatim form of a
+drive (`\\?\C:\work`) is a directory on this machine and is not refused for that. `//host/share` is
+refused on a host that reads it as an ordinary path as well, so a link is refused alike wherever it is
+read. `place` asks neither `listed` nor the file system about a network path. For any other directory
+it asks `listed` before it makes a file-system call of its own, so `place` makes none on a directory
+nobody vouched for. The lookup `listed` stands for, `bravebot_agent::trusted::honoured`, resolves the
+directory to find the record of an answer about it: a kept answer is compared with the directory as it
+is now, and resolving it is how its identity and the root of its worktree are found. It resolves a name
+that passed the text check, which is not a guarantee that the name stays on this machine: a drive
+letter that the machine maps to a share cannot be told from its text, and resolving it may connect to
+the host the drive maps to (the known cost in [TRUST-18](trust-map.md#TRUST-18)). The session starts
+there only when it is a
 directory that a kept answer to the startup question covers ([TRUST-23](trust-map.md#TRUST-23)), that
 is the answer a session started there by hand would have settled on without asking. Otherwise the
 session starts in the person's home directory, and its first line says that the link named a directory that is not
