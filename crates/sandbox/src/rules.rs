@@ -1216,6 +1216,44 @@ fn without_verbatim_prefix_up_to(path: PathBuf, longest: usize) -> PathBuf {
     stripped.unwrap_or(path)
 }
 
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which is
+/// a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path and is not one.
+///
+/// Windows connects to the host a network path names when the path is opened, resolved or its type
+/// is asked for, and offers the person's credentials to it, so a path that is one is refused
+/// before any such call. It is judged from the text alone, on every host, so that a name is
+/// refused alike wherever it is read: a host that separates with `/` only reads `//x` as `/x`.
+pub fn names_a_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
+}
+
 /// `path` spelled for a comparison with another: the prefix comes off whatever the length, since
 /// the result is compared and never handed to the system, so the limit that keeps a long path
 /// nameable does not apply.
@@ -4042,6 +4080,43 @@ mod tests {
                     "{refused} under {state:?}"
                 );
             }
+        }
+    }
+
+    /// Rejects a network-path test that misses a share spelling, including the spellings of this
+    /// machine's own share of a drive, or refuses a drive path spelled in its verbatim form or a
+    /// path that is rooted in one separator only.
+    #[test]
+    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\/host/share",
+            r"/\host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\UNC\host\share",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            r"//?/UNC/host/share",
+            r"\\localhost\C$\work\a.png",
+            r"\\127.0.0.1\C$\work\a.png",
+            r"\\?\UNC\localhost\C$\work\a.png",
+            "//",
+        ] {
+            assert!(names_a_network_path(named), "{named}");
+        }
+        for named in [
+            "/home/me/a.png",
+            "/home//me/a.png",
+            r"C:\work\a.png",
+            r"C:/work/a.png",
+            r"\work\a.png",
+            r"\\?\C:\work\a.png",
+            r"\??\C:\work\a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!names_a_network_path(named), "{named}");
         }
     }
 
