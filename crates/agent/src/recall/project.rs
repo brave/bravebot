@@ -602,6 +602,15 @@ mod tests {
     }
 
     #[test]
+    fn the_directory_for_a_path_is_the_first_sixteen_hex_of_the_sha256_of_its_bytes() {
+        // `printf %s /recall-doc-check/repo | shasum -a 256 | cut -c1-16` prints the same name, which
+        // the memory guide gives a person for finding the directory a path-named project uses.
+        let path = Path::new("/recall-doc-check/repo");
+        let project = ProjectId::hashed(path.as_os_str().as_encoded_bytes(), "unused");
+        assert_eq!(project.dir, "8b6564904b4277f9");
+    }
+
+    #[test]
     fn the_directory_name_is_sixteen_hex_of_the_ids_hash() {
         // SHA-256("abc") begins ba7816bf8f01cfea.
         let project = ProjectId::named("abc");
