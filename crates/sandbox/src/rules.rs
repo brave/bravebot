@@ -510,23 +510,10 @@ pub fn judged_request(
     if confines_nothing(&path, Some(&home)) {
         return Err(RequestRefusal::Rule(Reason::ConfinesNothing));
     }
-    // A location is compared where it stands and where its links lead: a credential directory
-    // that is a link into a dotfiles repository resolves there, and so does `path`.
-    if credential_spellings_for(
-        &home,
-        moved,
-        reads_readable_state(&path, &home, moved, write),
-    )
-    .iter()
-    .any(|location| path.starts_with(location) || location.starts_with(&path))
-    {
+    if meets_a_credential_location(&path, &home, moved, write) {
         return Err(RequestRefusal::CredentialLocation);
     }
-    if write
-        && persistence_spellings(&home)
-            .iter()
-            .any(|location| path.starts_with(location) || location.starts_with(&path))
-    {
+    if write && meets_a_persistence_location(&path, &home) {
         return Err(RequestRefusal::PersistenceLocation);
     }
     if !path.exists() {
@@ -536,6 +523,35 @@ pub fn judged_request(
         true => Err(RequestRefusal::Denied),
         false => Ok(path),
     }
+}
+
+/// Whether `path` is at or inside `location`, or `location` is inside `path`, whichever spelling
+/// each is in ([`under`]): a resolved path keeps the `\\?\` prefix where it is too long for the
+/// ordinary spelling, and a location the same length as its ancestor does not.
+fn meets(path: &Path, location: &Path) -> bool {
+    under(path, location) || under(location, path)
+}
+
+/// Whether the resolved `path` meets a credential location, in the spelling it has under `home` and
+/// where its links lead: a credential directory that is a link into a dotfiles repository resolves
+/// there, and so does `path`.
+fn meets_a_credential_location(
+    path: &Path,
+    home: &Path,
+    moved: Option<&Path>,
+    write: bool,
+) -> bool {
+    credential_spellings_for(home, moved, reads_readable_state(path, home, moved, write))
+        .iter()
+        .any(|location| meets(path, location))
+}
+
+/// Whether the resolved `path` meets a persistence location, in the spelling it has under `home`
+/// and where its links lead.
+fn meets_a_persistence_location(path: &Path, home: &Path) -> bool {
+    persistence_spellings(home)
+        .iter()
+        .any(|location| meets(path, location))
 }
 
 /// Whether a name of `path` holds `*` or `?`. Only a name counts (`Component::Normal`): the root and
@@ -1026,11 +1042,11 @@ fn refused_for_adding_reach(
     write: bool,
 ) -> Option<Reason> {
     home.and_then(|home| {
-        if path.starts_with(home.join(".ssh")) || path.starts_with(resolved(&home.join(".ssh"))) {
+        if under(path, &home.join(".ssh")) || under(path, &resolved(&home.join(".ssh"))) {
             Some(Reason::PrivateKey)
         } else if state_directories(home, moved)
             .iter()
-            .any(|state| path.starts_with(state) || path.starts_with(resolved(state)))
+            .any(|state| under(path, state) || under(path, &resolved(state)))
             && !reads_readable_state(path, home, moved, write)
         {
             Some(Reason::StateDirectory)
@@ -3779,6 +3795,51 @@ mod tests {
         assert!(!same_path(&long, location));
         assert!(!under(&long, Path::new(r"C:\us")));
         assert!(!under(&long, Path::new(r"D:\u")));
+    }
+
+    /// A source of `MAX_PATH` characters or more beneath a protected place that is short. The long
+    /// path keeps its `\\?\` prefix when it is resolved and the short place has none, so a
+    /// comparison of the components as they stand finds neither beneath the other. The refusals of a
+    /// request ([`judged_request`] and the rows a list adds) compare as [`under`] does, so the long
+    /// path is found at a credential location, in `~/.ssh`, in the state directory and at a
+    /// persistence location, and a sibling whose name starts the same way is not. The names are built
+    /// with `join`, so they nest on any host.
+    #[test]
+    fn a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place() {
+        let home = PathBuf::from(r"C:\u");
+        let long_home = PathBuf::from(r"\\?\C:\u");
+        let long = "a".repeat(MAX_PATH);
+        for (place, credential, persistence) in [
+            (".aws", true, false),
+            (".aws-other", false, false),
+            (".config/fish", false, true),
+            (".config/fish-other", false, false),
+        ] {
+            let path = long_home.join(place).join(&long).join("x");
+            assert_eq!(
+                meets_a_credential_location(&path, &home, None, false),
+                credential,
+                "credential: {place}"
+            );
+            assert_eq!(
+                meets_a_persistence_location(&path, &home),
+                persistence,
+                "persistence: {place}"
+            );
+        }
+        for (place, expected) in [
+            (".ssh", Some(Reason::PrivateKey)),
+            (".bravebot", Some(Reason::StateDirectory)),
+            (".ssh-other", None),
+            (".bravebot-other", None),
+        ] {
+            let path = long_home.join(place).join(&long).join("x");
+            assert_eq!(
+                refused_for_adding_reach(&path, Some(&home), None, false),
+                expected,
+                "{place}"
+            );
+        }
     }
 
     /// A name that is not text has no ordinary spelling to be given: reading it lossily and taking

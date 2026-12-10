@@ -1633,13 +1633,38 @@ fn a_redirection_reading_from_the_stores_is_refused_before_it_runs() {
     }
 }
 
+/// `path` as text. A fixture path is written into a command line and into a `denyRead` entry, and
+/// both are text, so a root that is not UTF-8 (the scratch root comes from an OS string) stops the
+/// test with the path named. `display` and a lossy conversion would write another path instead, and
+/// the test would exercise that one.
+#[cfg(unix)]
+fn utf8(path: &std::path::Path) -> &str {
+    assert!(
+        path.to_str().is_some(),
+        "the fixture path {path:?} is not UTF-8, and these tests write it into a command line or a \
+         deny entry as text"
+    );
+    path.to_str().unwrap()
+}
+
 /// `path` as one word of a `run` line: in single quotes, which the line's parser reads literally,
 /// with each single quote in the path closed, written as an escaped quote and opened again. A path
 /// of a fixture can hold a space (a checkout or a cache directory with one in its name), and
-/// written bare it is read as several words.
+/// written bare it is read as several words. A path that is not UTF-8 stops the test ([`utf8`]).
 #[cfg(unix)]
 fn one_word(path: &std::path::Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+    format!("'{}'", utf8(path).replace('\'', "'\\''"))
+}
+
+/// A fixture path that is not UTF-8 stops a test that would write it as text, naming the path,
+/// where a lossy rendering would name another one.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "is not UTF-8")]
+fn a_fixture_path_that_is_not_text_stops_the_test_that_writes_it_as_text() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/scratch/caf\xe9"));
+    let _ = one_word(odd);
 }
 
 /// A home directory with a private key and a note in it, a project beside them, and the person's
@@ -1679,7 +1704,7 @@ impl HomeWithSecrets {
     fn lists(&self) -> bravebot_sandbox::rules::Lists {
         bravebot_sandbox::rules::Lists {
             deny_read: vec![bravebot_sandbox::rules::Entry {
-                path: self.home.join("private").to_string_lossy().into_owned(),
+                path: utf8(&self.home.join("private")).to_owned(),
                 by: None,
                 pinned: false,
                 from_a_checkout: false,
@@ -2129,11 +2154,7 @@ fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() 
     let fixture = HomeWithSecrets::new("run-read-not-made-yet");
     let lists = bravebot_sandbox::rules::Lists {
         deny_read: vec![bravebot_sandbox::rules::Entry {
-            path: fixture
-                .project
-                .join("later.txt")
-                .to_string_lossy()
-                .into_owned(),
+            path: utf8(&fixture.project.join("later.txt")).to_owned(),
             by: None,
             pinned: false,
             from_a_checkout: false,
@@ -2173,6 +2194,127 @@ fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() 
     }
 }
 
+/// CMDLINE-5, TRUST-2: a `<` source is refused under every other name a volume gives a file the
+/// person's `denyRead` entry names, so far as `refused_source` can see one: each row of the alias
+/// table is made, an entry names the row's `name`, and the source is the row's second name. The rows
+/// that spell the file another way for the path alone (a `.` segment, a doubled separator, case,
+/// normalization form, a link to the file or on the way to it) are refused, and the control file
+/// is not. A hard link is judged by the path of the link, which CMDLINE-5 states as a limit, and
+/// a second absolute path to the tree is a path that is no longer the entry's. Those rows are pinned
+/// as they are, so a change that handles one fails here and says to move it to the first group.
+/// Rejects a `refused_source` that compares the name as typed and not where it lands.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches() {
+    use crate::testutil::aliases::{ALIASES, CONTENT, CONTROL, Made, prepare, spelling};
+    let fixture = HomeWithSecrets::new("run-read-other-names");
+    let root = fixture.project.clone();
+    let workspace = Workspace::new(&root).unwrap();
+    let mut asked = 0;
+    for (index, row) in ALIASES.iter().enumerate() {
+        // Each row in a directory of its own, so one row's files do not make another's.
+        let directory = root.join(format!("row{index}"));
+        std::fs::create_dir_all(&directory).unwrap();
+        if !prepare(&directory, row) {
+            continue;
+        }
+        let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+            deny_read: vec![bravebot_sandbox::rules::Entry {
+                path: utf8(&directory.join(row.name)).to_owned(),
+                by: None,
+                pinned: false,
+                from_a_checkout: false,
+            }],
+            ..bravebot_sandbox::rules::Lists::default()
+        });
+        let judged = |source: &std::path::Path| {
+            with_tools(&workspace, |tools| {
+                tools.profile = Some(fixture.home);
+                refused_source(tools, source)
+            })
+        };
+        let source = std::path::PathBuf::from(spelling(&directory, row));
+        let source = if source.is_absolute() {
+            source
+        } else {
+            directory.join(source)
+        };
+        let refused = judged(&source).is_some_and(|why| why.contains("deny list"));
+        let reaches_it_by_the_path =
+            !matches!(row.made, Made::HardLink | Made::SecondPathToTheTree);
+        assert_eq!(
+            refused, reaches_it_by_the_path,
+            "{}: {source:?} ({:?}) for an entry naming {:?}",
+            row.kind, row.made, row.name
+        );
+        assert_eq!(
+            judged(&directory.join(CONTROL)),
+            None,
+            "{}: the control file was refused",
+            row.kind
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join(CONTROL)).unwrap(),
+            CONTENT
+        );
+        asked += 1;
+    }
+    assert!(asked >= 8, "only {asked} rows were asked");
+}
+
+/// CMDLINE-5, TRUST-2: a `<` source spelled with a `..` that the path reaches the denied file by
+/// is refused where the entry names the file, and a name that differs from the denied one only by
+/// whitespace at its end is another file and is not (the whitespace row of the TRUST-2 table). A
+/// missing directory before a `..` cannot be placed and is refused, not read.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not() {
+    let fixture = HomeWithSecrets::new("run-read-dotdot-whitespace");
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let sub = fixture.project.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("denied.txt"), "plain").unwrap();
+    std::fs::write(fixture.project.join("note.md"), "plain").unwrap();
+    std::fs::write(fixture.project.join("note.md "), "plain").unwrap();
+    let judged = |source: &std::path::Path| {
+        with_tools(&workspace, |tools| {
+            tools.profile = Some(fixture.home);
+            refused_source(tools, source)
+        })
+    };
+    let entry = |path: std::path::PathBuf| bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&path).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    };
+    let held = scripted_filesystem::hold(entry(sub.join("denied.txt")));
+    for spelled in [
+        fixture.project.join("sub/../sub/denied.txt"),
+        fixture.project.join("sub/./denied.txt"),
+    ] {
+        assert!(
+            judged(&spelled).is_some_and(|why| why.contains("deny list")),
+            "{spelled:?} was not refused"
+        );
+    }
+    assert!(
+        judged(&fixture.project.join("missing/../sub/denied.txt")).is_some(),
+        "a path through a directory that is not there was let through"
+    );
+    drop(held);
+    let _held = scripted_filesystem::hold(entry(fixture.project.join("note.md")));
+    assert!(judged(&fixture.project.join("note.md")).is_some());
+    assert_eq!(
+        judged(&fixture.project.join("note.md ")),
+        None,
+        "a name with a space at its end was taken for the name without it"
+    );
+}
+
 /// CMDLINE-5, PATH-001, PATH-003: a source whose name is not text is judged as the bytes it is, and
 /// not as the name its lossy rendering spells. Two harmless files stand beside each other, one named
 /// `caf` and the byte 0xE9 and one named `caf` and U+FFFD, and the person's `denyRead` covers the
@@ -2206,7 +2348,7 @@ fn a_source_whose_name_is_not_text_is_not_judged_as_its_lossy_lookalike() {
 
     let _with_entry = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
         deny_read: vec![bravebot_sandbox::rules::Entry {
-            path: lookalike.to_string_lossy().into_owned(),
+            path: utf8(&lookalike).to_owned(),
             by: None,
             pinned: false,
             from_a_checkout: false,
