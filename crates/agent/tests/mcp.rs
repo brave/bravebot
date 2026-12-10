@@ -12337,16 +12337,39 @@ fn a_later_turn_against(
 
 /// [`a_later_turn_against`] for a turn whose prompt is the first of `prompt`, run under a trust map
 /// that vouches for the project where the second is true, so a skill the project holds is in force.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_later_turn_saying(
     scratch: &Scratch,
     session: &Session,
     mode: PermissionMode,
     can_ask: bool,
-    (endpoint, chat): (String, mpsc::Receiver<String>),
-    (prompt, trusted): (&str, bool),
+    served: (String, mpsc::Receiver<String>),
+    said: (&str, bool),
     adjust: impl FnOnce(Task) -> Task,
 ) -> Later {
+    a_later_turn_configured(
+        scratch,
+        session,
+        (mode, can_ask),
+        served,
+        said,
+        |_| {},
+        adjust,
+    )
+}
+
+/// [`a_later_turn_saying`] where `configure` changes the settings the turn runs under.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_later_turn_configured(
+    scratch: &Scratch,
+    session: &Session,
+    (mode, can_ask): (PermissionMode, bool),
+    (endpoint, chat): (String, mpsc::Receiver<String>),
+    (prompt, trusted): (&str, bool),
+    configure: impl FnOnce(&mut Config),
+    adjust: impl FnOnce(Task) -> Task,
+) -> Later {
+    let mut config = config_for(&endpoint);
+    configure(&mut config);
     let workspace = Workspace::new(scratch.project()).expect("workspace");
     let mut answering = Answering::new(Decision::Approve, CallDecision::approve());
     answering.can_ask = can_ask;
@@ -12360,7 +12383,7 @@ fn a_later_turn_saying(
     {
         let mut confining = bravebot_agent::Confining::new(&mut answering, mode, false);
         turns::run_cancellable(
-            &config_for(&endpoint),
+            &config,
             &Egress::new(),
             &workspace,
             &task,
@@ -12606,6 +12629,56 @@ fn the_planner_is_told_the_same_words_whatever_the_processor_answered() {
             notices, first_notices,
             "what the person is told depends on the answer"
         );
+    }
+}
+
+/// SERVERS-29, PROC-13: an event read answered by a model other than the one `processorModel` named
+/// says so to the person, naming the model as the setting wrote it, once for the server's reads. A
+/// processor answered by the model it was asked for says nothing.
+///
+/// A wrong implementation drops the processor's report of the model that answered, so a person
+/// whose setting was not honoured is told the event was read and nothing else.
+#[test]
+fn an_event_read_answered_by_another_model_than_the_configured_one_says_so() {
+    let said = "A processor asked for a-model-the-service-does-not-hold and was answered by a \
+                different model";
+    for (configured, told) in [
+        (Some("a-model-the-service-does-not-hold"), true),
+        (None, false),
+    ] {
+        let scratch = Scratch::new("event-read-substituted");
+        let Some(session) = a_session_with_an_event_waiting(&scratch, true) else {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        };
+        let (endpoint, chat) = serve_chat(event_answers("3"));
+        let later = a_later_turn_configured(
+            &scratch,
+            &session,
+            (PermissionMode::Ask, true),
+            (endpoint, chat),
+            ("what next", false),
+            |config| config.processor_model = configured.map(str::to_string),
+            |task| task.with_event_read(Some(("weather".to_string(), KIND))),
+        );
+        let count = later
+            .reporter
+            .notices
+            .iter()
+            .filter(|notice| notice.as_str() == said)
+            .count();
+        assert_eq!(
+            count,
+            usize::from(told),
+            "{configured:?}: {:?}",
+            later.reporter.notices
+        );
+        for word in EVENT_WORDS {
+            assert!(
+                !later.reporter.notices.join("\n").contains(word),
+                "{word} reached the notices"
+            );
+        }
     }
 }
 

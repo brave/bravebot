@@ -504,6 +504,10 @@ fn read_and_tell<S: Sink, R: crate::report::Reporter>(
 ) {
     match read_an_event(session, policy, chat, account, alias, questions, asked) {
         Ok(reads) => {
+            // Said once for the server's reads: every question went to the same processor model.
+            if let Some(written) = reads.iter().find_map(|read| read.substituted.as_deref()) {
+                reporter.notice(t!(processor_model_substituted, model = written).to_string());
+            }
             for read in reads {
                 match tell_the_planner(policy, conversation, alias, read) {
                     Ok(told) => reporter.notice(told),

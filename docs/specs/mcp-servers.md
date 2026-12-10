@@ -3340,7 +3340,9 @@ takes that is not a prompt ([CLI-14](cli.md#CLI-14)).
 for each question it names: `Event(weather:actionable)` ([PERM-1](permissions.md#PERM-1)). The oldest
 event of that server is read in the next turn by a processor with that fixed question and no
 capability, and the planner is told one sentence whatever the answer was
-([PROC-17](processors.md#PROC-17)). A rule's reading happens only where a person could be asked: not
+([PROC-17](processors.md#PROC-17)). Where a model other than the one `processorModel` names
+answered, the person is told so, naming the model as the setting wrote it
+([PROC-13](processors.md#PROC-13)). A rule's reading happens only where a person could be asked: not
 in bypass, not in an incognito session, not in a delegate, not in a plan run and not where no
 question can be put. Where it cannot, the event stays held and is read by no one.
 
@@ -3394,6 +3396,7 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
 `verified-by: bravebot_agent::mcp::a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_told_one_sentence`
 `verified-by: bravebot_agent::mcp::a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_somebody_can_be_asked`
+`verified-by: bravebot_agent::mcp::an_event_read_answered_by_another_model_than_the_configured_one_says_so`
 `verified-by: bravebot_agent::mcp::a_delegate_reads_no_event_whatever_it_is_given`
 `verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`
 `verified-by: bravebot_core::policy::a_servers_event_is_recorded_as_its_alias_its_label_its_length_and_the_counts`
