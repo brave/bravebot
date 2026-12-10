@@ -181,7 +181,7 @@ a pick applies to the session only and changes no inherited default
 ([INCOG-2](../incognito.md#INCOG-2)). `/image-model <model>` selects a supported model directly, and
 `/image-model off` disables `image_generate` for the current session.
 
-`verified-by: bravebot_aichat::models::supports_image_generation_checks_output_modalities_and_known_ids`
+`verified-by: bravebot_aichat::models::a_model_is_offered_only_for_a_family_the_request_gets_base64_from_whatever_it_advertises`
 `verified-by: bravebot_aichat::models::every_offered_image_family_is_one_the_request_gets_base64_from`
 `verified-by: bravebot_config::settings::the_named_layers_image_model_is_what_the_loader_admitted_of_it`
 `verified-by: bravebot_config::settings::a_named_file_that_states_no_usable_image_model_leaves_the_home_choice_in_force`

@@ -2718,8 +2718,11 @@ mod tests {
         assert!(LISTING_TIMEOUTS.reply < Timeouts::default().reply);
     }
 
+    /// A model is offered only for a family the request gets base64 from, whatever modalities it
+    /// advertises. A host that replies with a URL bills the call and leaves a response that
+    /// `image_generate` cannot save.
     #[test]
-    fn supports_image_generation_checks_output_modalities_and_known_ids() {
+    fn a_model_is_offered_only_for_a_family_the_request_gets_base64_from_whatever_it_advertises() {
         let model_with = |key: &str, inputs: &[&str], outputs: &[&str]| Model {
             key: key.to_string(),
             display_name: key.to_string(),
