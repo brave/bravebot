@@ -2298,7 +2298,7 @@ mod tests {
             std::thread::spawn(move || {
                 let mut bytes = Vec::new();
                 if let Some(mut pipe) = pipe {
-                    let _ = pipe.read_to_end(&mut bytes);
+                    pipe.read_to_end(&mut bytes).ok();
                 }
                 bytes
             })
@@ -2367,8 +2367,9 @@ mod tests {
             CodeSelectors::Kept,
         );
         ends.arg("done");
-        let output = output_within(&mut ends, std::time::Duration::from_secs(60))
-            .unwrap_or_else(|| panic!("echo did not end within a minute"));
+        let output = output_within(&mut ends, std::time::Duration::from_secs(60));
+        assert!(output.is_some(), "echo did not end within a minute");
+        let output = output.unwrap();
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
     }
@@ -3524,8 +3525,12 @@ mod tests {
             if let Some(home) = home {
                 child.env("HOME", home);
             }
-            let output = output_within(&mut child, std::time::Duration::from_secs(120))
-                .unwrap_or_else(|| panic!("{case}: the child test did not end within 120 seconds"));
+            let output = output_within(&mut child, std::time::Duration::from_secs(120));
+            assert!(
+                output.is_some(),
+                "{case}: the child test did not end within 120 seconds"
+            );
+            let output = output.unwrap();
             assert!(mark.exists(), "{case}: the child did not run the test");
             assert!(
                 output.status.success(),
