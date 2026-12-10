@@ -61,17 +61,39 @@ pub fn stdin_has_input_within(limit: Duration) -> bool {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
         let stdin = io::stdin();
-        let Ok(timeout) = Timespec::try_from(limit) else {
-            return true;
-        };
-        let mut look = [PollFd::new(&stdin, PollFlags::IN)];
-        // An interrupted or failed wait is not a reason to close the form, so it reads as input.
-        poll(&mut look, Some(&timeout)).map_or(true, |ready| ready > 0)
+        wait_until_ready(limit, |left| {
+            let timeout = Timespec::try_from(left).map_err(|_| rustix::io::Errno::INVAL)?;
+            let mut look = [PollFd::new(&stdin, PollFlags::IN)];
+            poll(&mut look, Some(&timeout)).map(|ready| ready > 0)
+        })
     }
     #[cfg(not(unix))]
     {
         let _ = limit;
         true
+    }
+}
+
+/// Ask `look` whether input is there, again with what is left of `limit` each time a signal
+/// interrupts it, and say no once the time is spent or the wait fails for any other reason.
+///
+/// A wait that failed says nothing about whether a byte can be read, so it is never taken for
+/// input: the read that follows a yes has no limit of its own.
+#[cfg(unix)]
+fn wait_until_ready(
+    limit: Duration,
+    mut look: impl FnMut(Duration) -> Result<bool, rustix::io::Errno>,
+) -> bool {
+    let Some(deadline) = std::time::Instant::now().checked_add(limit) else {
+        return false;
+    };
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match look(left) {
+            Ok(ready) => return ready,
+            Err(rustix::io::Errno::INTR) if !left.is_zero() => {}
+            Err(_) => return false,
+        }
     }
 }
 
@@ -1092,5 +1114,38 @@ mod tests {
             assert_eq!(read().expect("a report was queued"), expected);
         }
         assert!(pending().is_empty());
+    }
+
+    /// SERVERS-28: the wait for a form's input is repeated after a signal interrupts it, with what
+    /// is left of the original time, and a wait that fails otherwise is not input. A failed wait
+    /// taken for input sends the line read that follows into a wait with no limit.
+    /// Rejects: a failure or an interruption answered yes, and a repeat that starts the whole time
+    /// again.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_wait_for_input_is_repeated_and_a_failed_one_is_not_input() {
+        use rustix::io::Errno;
+        let limit = Duration::from_secs(60);
+
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(limit, |left| {
+            looks.push(left);
+            match looks.len() {
+                1 | 2 => Err(Errno::INTR),
+                _ => Ok(true),
+            }
+        });
+        assert!(ready, "the repeated wait found input");
+        assert_eq!(looks.len(), 3, "each interruption was waited on again");
+        assert!(
+            looks.iter().all(|left| *left <= limit),
+            "a repeat was given more than the original time: {looks:?}"
+        );
+        assert!(looks.windows(2).all(|pair| pair[1] <= pair[0]));
+
+        // Only interruptions repeat, and an interruption that has used the time up says no.
+        assert!(!wait_until_ready(limit, |_| Err(Errno::BADF)));
+        assert!(!wait_until_ready(limit, |_| Ok(false)));
+        assert!(!wait_until_ready(Duration::ZERO, |_| Err(Errno::INTR)));
     }
 }
