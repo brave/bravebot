@@ -669,11 +669,13 @@ fn in_a_terminal_cancelling_the_list(
     (ran.shown, ran.code)
 }
 
-/// The command of a shell that prints a marker and ends while a process it started holds the
-/// terminal's output open for longer than any bound the tests below put on reading it.
+/// A shell that prints a marker and ends while a process it started holds the terminal's output
+/// open for as long as the terminal's input stays open: the process is a `cat` of the input, which
+/// ends when the `Terminal` is dropped after the drain, also while a test unwinds. The output stays
+/// open for exactly the time the test reads it, whatever the scheduling.
 fn a_run_that_leaves_its_output_open() -> Terminal {
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", "sleep 12 & echo shown-before-the-end"]);
+    command.args(["-c", "exec 3<&0; cat <&3 & echo shown-before-the-end"]);
     Terminal::start(command)
 }
 
