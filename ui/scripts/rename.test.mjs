@@ -118,6 +118,15 @@ test('the Chat menu offers Rename Chat… next to Add Note…, on an open chat, 
   assert.match(readFileSync('src/main/menu.ts', 'utf8'), /item\('session\.note'\),\s*item\('session\.rename'\)/)
 })
 
+test('a row names an open chat by its handle when the dialog opens, and a rename drops the Undo points', () => {
+  const app = readFileSync('src/renderer/App.tsx', 'utf8')
+  // A draft chat whose first turn ends while the dialog is up gets an id the row did not have.
+  assert.match(app, /onRename=\{askRename\}/)
+  assert.match(app, /const askRename = useCallback\(\(summary: SessionSummary\) => \{\s*const open = [^\n]*\(item\.summary\.id \?\? item\.draftId\) === summary\.id[^\n]*\n\s*setRenaming\(open \? \{ handle: open\.handle,/)
+  // The bridge closes the rewind points on a rename (SESSION-19), so the window offers none.
+  assert.match(app, /updateSession\(open\.handle, \(old\) => \(old \? \{ \.\.\.old, rewind: \[\], summary: \{ \.\.\.old\.summary, title \} \}/)
+})
+
 test('the router sends the right-click and the menu item to their rename actions', () => {
   let listener = null
   globalThis.window = { bravebot: { onCommand: (handler) => { listener = handler; return () => {} } } }

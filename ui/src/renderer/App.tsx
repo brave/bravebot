@@ -639,6 +639,14 @@ export function App(): React.JSX.Element {
    */
   const [renaming, setRenaming] = useState<Renaming | null>(null)
   /**
+   * Ask to rename a row's conversation. One the window has open is named by its handle, taken now,
+   * so a chat with no record yet stays the one renamed after its first turn gives it an id.
+   */
+  const askRename = useCallback((summary: SessionSummary) => {
+    const open = [...openedLives.current.values()].find((item) => (item.summary.id ?? item.draftId) === summary.id && item.summary.directory === summary.directory)
+    setRenaming(open ? { handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: summary.title } : summary)
+  }, [])
+  /**
    * Give a conversation a new name. A conversation the window has open is renamed through its
    * handle, so a rename during a turn is written when the turn saves. One it does not have open is
    * renamed by directory and id, which the bridge refuses while another process holds the record.
@@ -652,7 +660,8 @@ export function App(): React.JSX.Element {
       const { title } = open
         ? await call<RenamedSession>('session.rename', { session: open.handle, name })
         : await call<RenamedSession>('session.rename', { directory: summary.directory, id: summary.id, name })
-      if (open) updateSession(open.handle, (old) => (old ? { ...old, summary: { ...old.summary, title } } : old))
+      // The bridge gives up the rewind points with the old name (SESSION-19), so Undo is not offered.
+      if (open) updateSession(open.handle, (old) => (old ? { ...old, rewind: [], summary: { ...old.summary, title } } : old))
       await refresh()
       return true
     } catch (error) {
@@ -1204,7 +1213,7 @@ export function App(): React.JSX.Element {
     copyProjectPath,
     renameSession: (id) => {
       const found = sessions.find((session) => session.id === id)
-      if (found) return setRenaming(found)
+      if (found) return askRename(found)
       // An open chat with no record yet is listed under its draft id, which no saved session has.
       const open = [...openedLives.current.values()].find((item) => item.summary.id === null && item.draftId === id)
       if (open) setRenaming({ handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: open.summary.title })
@@ -1330,7 +1339,7 @@ export function App(): React.JSX.Element {
         forked={forked}
         onOpen={stableShowSession}
         onDelete={deleteConversation}
-        onRename={setRenaming}
+        onRename={askRename}
         onNew={stableCreate}
         onPurge={askPurge}
         onImport={askImport}
