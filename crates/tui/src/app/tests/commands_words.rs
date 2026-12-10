@@ -2199,6 +2199,49 @@ fn the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word() 
     }
 }
 
+/// SERVERS-29: the loop at rest looks at the servers' pipes and asks for a redraw when what it took
+/// in changes what the hint line says, with no key pressed for it. `next_idle_action` is driven
+/// with a key scripted in place of the terminal, so it returns after its look, and a session whose
+/// server wrote an event from a listed sender.
+///
+/// The wrong implementations it rejects: an idle loop that never looks at the servers, so the event
+/// is not counted, and one that looks and does not set `needs_draw`, so the hint line stays stale
+/// until the next key.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_loop_at_rest_looks_for_events_and_asks_for_a_redraw() {
+    let Some(mut session) =
+        crate::mcp_command::tests::holding_a_stdio_server_that_wrote(&["alice"], &["alice"])
+    else {
+        eprintln!("skipped: confinement is unavailable, so the server cannot be started");
+        return;
+    };
+    let root = a_workspace_with_a_readme();
+    let workspace = Workspace::new(root.path()).expect("a workspace");
+    let trust = TrustStore::new(root.path());
+    // One key, so the wait for input ends at once and the step returns. It is Esc on an empty box,
+    // which does nothing the test reads.
+    let _held = crate::input::script::hold([TermEvent::Key(key(KeyCode::Esc))]);
+    let mut face_held = crate::avatar::look_now();
+    let mut needs_draw = false;
+
+    let step = next_idle_action(
+        &mut session,
+        &workspace,
+        &trust,
+        false,
+        false,
+        Instant::now(),
+        &mut face_held,
+        &mut needs_draw,
+    );
+
+    assert!(step.is_ok(), "{step:?}");
+    assert_eq!(session.events_waiting(), [("weather".to_string(), 1)]);
+    assert!(needs_draw, "the hint line was not asked to be drawn again");
+}
+
 /// SERVERS-29: words that are not a server and one question of the closed set set no read and are
 /// answered in the driver's words: a question outside the set, a missing question and a third
 /// word. The question is compared whole and as typed, so another case is no question.

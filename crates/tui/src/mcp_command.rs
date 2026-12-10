@@ -2008,7 +2008,10 @@ pub(crate) mod tests {
     /// over from. `None` where this machine confines nothing.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn holding_a_stdio_server_that_wrote(senders: &[&str], listed: &[&str]) -> Option<Session> {
+    pub(crate) fn holding_a_stdio_server_that_wrote(
+        senders: &[&str],
+        listed: &[&str],
+    ) -> Option<Session> {
         use std::os::unix::fs::PermissionsExt;
         if !bravebot_sandbox::confinement_works_here() {
             return None;
