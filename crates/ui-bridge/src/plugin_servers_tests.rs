@@ -350,11 +350,13 @@ fn the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_s
 
     let answered_at_once = answered.recv_timeout(Duration::from_secs(20));
     drop(turn);
-    let held = page.join().expect("the page's thread");
+    // Checked before the worker is joined, so a dispatch that never returns fails here at the
+    // deadline and the test does not wait for it again.
     assert!(
         answered_at_once.is_ok(),
         "the page waited for the turn's state"
     );
+    let held = page.join().expect("the page's thread");
 
     let (after, _, _) = the_next_turn_starts(&held);
     assert!(
