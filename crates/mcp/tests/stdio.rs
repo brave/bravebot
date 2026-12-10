@@ -2137,6 +2137,7 @@ fn a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_hand
 /// bound. A transport that reported the failure only to the next request would hold this call until
 /// the bound and stop the server as a timeout.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_call_to_a_server_that_closed_its_input_fails_when_the_write_fails_and_not_at_its_bound() {
     let _spawning = one_at_a_time();
     let Some(sandbox) = sandbox_or_skip() else {

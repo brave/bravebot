@@ -424,14 +424,24 @@ impl StdioServer {
     }
 
     /// One line the server wrote while nothing was waiting for a reply.
+    ///
+    /// The reader stops after an error it sends, so one that says a line could not be used is kept:
+    /// without it a request would find only a closed channel and report the server as gone, where
+    /// the line was a reply this client could not use (MCP-13).
     fn take_idle_line(&mut self, line: std::io::Result<String>) {
-        if let Ok(line) = line {
-            let incoming = classify(&line);
-            self.note(&incoming, &line);
-            if let Incoming::Request { id, method } = incoming {
-                self.answer_request::<NullSink>(id, &method, &line, None)
-                    .ok();
+        match line {
+            Ok(line) => {
+                let incoming = classify(&line);
+                self.note(&incoming, &line);
+                if let Incoming::Request { id, method } = incoming {
+                    self.answer_request::<NullSink>(id, &method, &line, None)
+                        .ok();
+                }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                self.unusable = true;
+            }
+            Err(_) => {}
         }
     }
 
@@ -557,18 +567,19 @@ impl StdioServer {
                 "the server was stopped after a request ran out of time".into(),
             ));
         }
-        if self.unusable {
-            return Err(McpError::Unusable(
-                "an earlier reply could not be read, so nothing more is read from this server"
-                    .into(),
-            ));
-        }
         // What the server wrote before this request is idle output, whichever call is made next: a
         // request in it is answered as one that arrived with nothing outstanding, so a form is
         // never put to a person under a call that did not exist when the server asked (MCP-4). A
         // call with no handler answers every request `cancel` in its own loop, so it needs no look.
         if asking.is_some() && !self.read_all_idle_lines(Instant::now() + self.bound) {
             return Err(self.time_out(method));
+        }
+        // Read after the look above, which may have found the line that stopped the reader.
+        if self.unusable {
+            return Err(McpError::Unusable(
+                "an earlier reply could not be read, so nothing more is read from this server"
+                    .into(),
+            ));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -591,6 +602,13 @@ impl StdioServer {
             if Instant::now() >= deadline {
                 return Err(self.time_out(method));
             }
+            // A line that could not be written is never answered, so the call ends now and not at
+            // its bound, however often the server writes something else meanwhile.
+            if self.writer.has_failed() {
+                return Err(McpError::Transport(format!(
+                    "could not send {method}: the server's input is closed"
+                )));
+            }
             let line = match self.lines.recv_timeout(
                 deadline
                     .saturating_duration_since(Instant::now())
@@ -612,14 +630,8 @@ impl StdioServer {
                     ));
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    // Nothing came in this slice. A line that could not be written is never
-                    // answered, so the call ends now and not at its bound.
-                    if self.writer.has_failed() {
-                        return Err(McpError::Transport(format!(
-                            "could not send {method}: the server's input is closed"
-                        )));
-                    }
-                    // The deadline is looked at before the next line is taken.
+                    // Nothing came in this slice. The deadline and the writer are looked at before
+                    // the next line is taken.
                     continue;
                 }
             };
