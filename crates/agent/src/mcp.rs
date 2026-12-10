@@ -2208,6 +2208,10 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
         }
         reply_for(&request, &answers)
     }
+
+    fn unasked(&mut self, why: NobodyToAsk) {
+        self.told.borrow_mut().push(Told::Unasked(why));
+    }
 }
 
 /// What a form is drawn as: one question for each field, and a last one that sends the answers or
@@ -3684,6 +3688,40 @@ pub(crate) mod tests {
             ],
             forms: Vec::new(),
         }
+    }
+
+    /// SERVERS-28: a request that is not a form is answered `cancel` by the transport, and the call
+    /// is still told it, so the person gets the notice that names the alias and the reason. Rejects:
+    /// a handler that leaves the notice list empty for it, which ends the call with nothing said.
+    #[test]
+    fn a_request_that_is_not_a_form_is_told_to_the_person_with_its_reason() {
+        let mut confirmer = can();
+        let told = RefCell::new(Vec::new());
+        ElicitationHandler::<RecordingSink>::unasked(
+            &mut Putting {
+                confirmer: &mut confirmer,
+                alias: "weather",
+                caller: Caller::Turn,
+                limit: Duration::from_secs(300),
+                told: &told,
+            },
+            NobodyToAsk::NotAForm,
+        );
+        assert_eq!(
+            told.borrow().as_slice(),
+            [Told::Unasked(NobodyToAsk::NotAForm)]
+        );
+        let mut reporter = crate::report::RecordingReporter::default();
+        say_what_was_told(&mut reporter, "weather", told);
+        assert_eq!(
+            reporter.notices,
+            [t!(
+                mcp_elicit_unasked,
+                alias = "weather",
+                reason = t!(mcp_elicit_why_not_a_form)
+            )]
+        );
+        assert!(confirmer.forms.is_empty(), "a form was put");
     }
 
     /// SERVERS-28, E13 to E15, E36: where nobody can be asked, a request is answered `cancel` and

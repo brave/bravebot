@@ -476,8 +476,11 @@ impl StdioServer {
                     }
                     // A request that is not a form this client can put is recorded as answered
                     // unasked, with no word of what it asked.
-                    (Some((policy, _)), None) if self.elicitation => {
+                    // The handler is told the fixed reason and not the request, so the person
+                    // hears of it without a word of the server's reaching anything.
+                    (Some((policy, handler)), None) if self.elicitation => {
                         policy.record_elicitation_unasked(&self.name, None, NobodyToAsk::NotAForm);
+                        handler.unasked(NobodyToAsk::NotAForm);
                         ElicitationReply::Cancel
                     }
                     // One with no call waiting, from a server not offered it, or with no handler,

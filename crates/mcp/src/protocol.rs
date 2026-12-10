@@ -8,7 +8,7 @@
 use bravebot_core::event::Sink;
 use bravebot_core::invisible::draws_as_nothing;
 use bravebot_core::label::Label;
-use bravebot_core::policy::{Carried, Policy};
+use bravebot_core::policy::{Carried, NobodyToAsk, Policy};
 use bravebot_core::value::Labelled;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1195,6 +1195,11 @@ pub trait ElicitationHandler<S: Sink> {
         policy: &mut Policy<'_, S>,
         request: ElicitationRequest,
     ) -> ElicitationReply;
+
+    /// A request the transport answered `cancel` itself and did not hand to [`Self::elicit`], for
+    /// the fixed reason `why`. The request is not given, so a handler that tells the person learns
+    /// the reason and nothing the server wrote. Does nothing unless a handler says otherwise.
+    fn unasked(&mut self, _why: NobodyToAsk) {}
 }
 
 impl<S: Sink, F: FnMut(ElicitationRequest) -> ElicitationReply> ElicitationHandler<S> for F {

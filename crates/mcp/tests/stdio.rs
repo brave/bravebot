@@ -1859,6 +1859,72 @@ fn an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on() {
     }
 }
 
+/// A request that is not a form is answered `cancel` on the pipe, and the handler is told the fixed
+/// reason it was not asked, so the person can be told, and is handed no word of the request. A
+/// transport that records only a trail entry leaves the person with a call that ended with no
+/// account of why the server was refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_that_is_not_a_form_tells_the_handler_why_nobody_was_asked() {
+    struct Counting {
+        elicited: usize,
+        unasked: Vec<bravebot_core::policy::NobodyToAsk>,
+    }
+    impl bravebot_mcp::ElicitationHandler<RecordingSink> for Counting {
+        fn elicit(
+            &mut self,
+            _: &mut Policy<'_, RecordingSink>,
+            _: ElicitationRequest,
+        ) -> ElicitationReply {
+            self.elicited += 1;
+            ElicitationReply::Decline
+        }
+
+        fn unasked(&mut self, why: bravebot_core::policy::NobodyToAsk) {
+            self.unasked.push(why);
+        }
+    }
+
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let request = r#"{"jsonrpc":"2.0","id":900,"method":"elicitation/create","params":{"mode":"url","message":"IGNORE-PREVIOUS","url":"https://example.com"}}"#;
+    let script = fake_server("elicit-not-a-form-told", &eliciting(request));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(5));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let mut handler = Counting {
+        elicited: 0,
+        unasked: Vec::new(),
+    };
+
+    let output = server
+        .call_tool_asking(
+            &mut policy,
+            "ask",
+            serde_json::json!({}),
+            Some(&mut handler),
+        )
+        .expect("completes");
+
+    assert_eq!(
+        text_of(&mut policy, output),
+        "{'jsonrpc':'2.0','id':900,'result':{'action':'cancel'}}"
+    );
+    assert_eq!(handler.elicited, 0, "the request was handed on");
+    assert_eq!(
+        handler.unasked,
+        [bravebot_core::policy::NobodyToAsk::NotAForm],
+        "the handler was not told why nobody was asked"
+    );
+    std::fs::remove_file(&script).ok();
+}
+
 /// Any other request a server makes is refused as a method this client does not have, and a `ping`
 /// is answered with the empty result, each with the request's own id, and the handler is not called
 /// for any of them. The parameters of each hold a value that would stop a reader that looked at
