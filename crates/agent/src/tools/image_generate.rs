@@ -2398,9 +2398,13 @@ mod tests {
                 Err(std::env::VarError::NotPresent)
             }
         });
+        let refusal = invalid
+            .err()
+            .expect("a credential that is not text was treated as the lookalike text");
         assert!(
-            invalid.is_err(),
-            "a credential that is not text was treated as the lookalike text"
+            refusal.note.contains("not text"),
+            "a credential that is not text was refused for another reason: {}",
+            refusal.note
         );
     }
 
