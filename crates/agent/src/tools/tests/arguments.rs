@@ -2202,7 +2202,7 @@ fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() 
 /// is not. A hard link is judged by the path of the link, which CMDLINE-5 states as a limit, and
 /// a second absolute path to the tree is a path that is no longer the entry's. Those rows are pinned
 /// as they are, so a change that handles one fails here and says to move it to the first group.
-/// Rejects a `refused_source` that compares the name as typed and not where it lands.
+/// Rejects a `refused_source` that skips the `denyRead` comparison for these spellings.
 #[cfg(unix)]
 #[test]
 fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches() {
