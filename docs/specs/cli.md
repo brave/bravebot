@@ -1126,8 +1126,9 @@ person's own file or by `--agent`.
 <a id="CLI-18"></a>
 ### CLI-18: `auth login` lists every way to sign in to a model service and runs the one picked
 
-`bravebot auth login` with no way named lists the ways this program signs in to a model service,
-each by a number and by the word that names it:
+`bravebot auth login` with no way named presents an interactive list of the ways this program signs
+in to a model service (or a numbered list when raw mode is unavailable or `TERM=dumb`), each by the
+word that names it:
 
 - `brave` stores a key for Brave's premium service, typed at a prompt that shows nothing
   ([PREM-16](premium-credentials.md#PREM-16)).
@@ -1153,9 +1154,12 @@ that a session signs in with the CLI. The CLI is asked for a token and never for
 list waits for it at most five seconds, and it is not started where no such project is configured. The
 credential itself is never printed.
 
-The answer is a number or a name, in any case. If nothing is typed, or the input ends, the command exits
-successfully having run nothing. An answer that names no listed way is refused with the argument
-status (CLI-6).
+In the interactive list, arrows or `j`/`k` move the selection, a digit `1`-`9` moves the highlight
+to the way with that number and is ignored past the end of the list, Enter runs the highlighted
+way, and Esc, `q`, Ctrl-C or Ctrl-D exits successfully having run nothing. In the line-based
+fallback, the answer is a number or a name, in any case, nothing typed or end of input exits
+successfully having run nothing, and an answer that names no listed way is refused with the
+argument status (CLI-6).
 
 `bravebot auth login <way>` runs that way without the list. A word that names no way, `leo` among
 them, is refused, and so is any word after `brave`, `bedrock`, `import`, `chatgpt`, `xai` or `google`. The list needs a terminal on stdin and on stderr. Without one, the
@@ -1204,9 +1208,9 @@ gateways they read as they do without it, and where it names none nothing is off
 is the configuration status naming the file. A configuration that lacks only the Brave credentials
 names no gateway, and the known services are offered under it as under any other, but `auth status`
 reads what a session reads, so in that build it reports the configuration failure [CLI-23](#CLI-23)
-describes. With no id, one service offered is used, and several are listed to be picked by number or
-id. Everything that needs no answer is checked before the key is asked for, and each refusal writes
-nothing:
+describes. With no id, one service offered is used, and several are shown in an interactive list (or listed to
+be picked by number or id when raw mode is unavailable or `TERM=dumb`). Everything that needs no
+answer is checked before the key is asked for, and each refusal writes nothing:
 
 - an incognito session, with the failure status;
 - no gateway offered, which is where the machine-level layer names none, with the configuration
@@ -1510,6 +1514,10 @@ and was told of none.
 `verified-by: bravebot_ui_bridge::key_entry_tests::vertex_ai_no_entry_names_is_refused_before_the_key_and_one_an_entry_names_is_stored`
 `verified-by: bravebot_config::provider::the_entry_a_sign_in_records_reaches_the_host_it_names`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+`verified-by: bravebot_tui::inline_select::navigation_moves_clamps_and_confirms`
+`verified-by: bravebot_cli::running::auth_login_interactive_selection_dispatches_nondefault_way`
+`verified-by: bravebot_cli::running::auth_login_gateway_interactive_selection_stores_key_under_selected_id`
+`verified-by: bravebot_cli::running::auth_login_gateway_cancel_in_interactive_list_writes_nothing`
 `verified-by: by-construction (the main process is not a crate this workspace compiles, so ui/scripts/key-entry.test.mjs drives its own key gate with a stand-in bridge and key window: an ask is dropped for a way that takes no key, a foreign sender, an unfocused window, a row the bridge does not mark as taking a key, a second ask while a key window is open and in the seconds after a cancel; the bridge is asked before anything is typed; whether to replace comes from the bridge and not the page; the key goes to the bridge alone and the page is told only how the key window ended; a refusal keeps the key window open; and closing it, the main window closing or quitting stores nothing; make check-ui runs the test)`
 
 <a id="CLI-19"></a>
