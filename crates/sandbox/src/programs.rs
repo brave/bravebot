@@ -1827,7 +1827,9 @@ fn pyenv_shims_over_a_row(
 
 /// Whether a stage may write something inside `root`: a row recorded for it lies inside, a row held
 /// where the account can write lies inside and the account can write it or something inside it, or
-/// `root` lies inside such a row and the account can write it or something inside it.
+/// `root` lies inside such a row and the account can write it or something inside it. A root that
+/// is a link is walked as the directory it leads to only where that directory lies inside such a
+/// row, and as written only where the link does.
 fn a_root_holds_what_a_stage_may_write(
     root: &Path,
     out: &Rows,
@@ -1840,7 +1842,8 @@ fn a_root_holds_what_a_stage_may_write(
     let walked = |row: &Path| a_part_of_a_row_may_be_written(row, writes, ROW_WALK_LIMIT);
     let resolved = resolve_existing(root).unwrap_or_else(|| root.to_path_buf());
     holds_any(root, &resolved, where_the_account_can, &walked)
-        || (within_any(root, where_the_account_can) && walked(&resolved))
+        || (within_any(&resolved, where_the_account_can) && walked(&resolved))
+        || (within_any(root, where_the_account_can) && walked(root))
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
@@ -3458,48 +3461,121 @@ mod tests {
         );
     }
 
-    /// SANDBOX-30, PATH-004. The regression it rejects: walking a root that is a link, when it lies
-    /// inside a row held where the account can write, as the link and not as the directory it leads
-    /// to, so a writable entry below the target is not found and the `shims` directory stays searched.
-    /// The `PATH` entry is written through the link `home/.pyenv`, which is the root by its name, and
-    /// the directory it leads to is inside the enclosing row and is not called `.pyenv`, so the
-    /// resolved spelling is not recognised as a pyenv root on its own. The account can write only the
-    /// file called `mine`, below the target. The controls are the same tree with no writable entry,
-    /// which stays searched, and an entry in a directory the account can write beside the target.
+    /// SANDBOX-30, PATH-003, PATH-004. The regression it rejects: walking a root that is a link, when
+    /// it lies inside a row held where the account can write, as the link and not as the directory it
+    /// leads to, so a writable entry below the target is not found and the `shims` directory stays
+    /// searched. The `PATH` entry is written through the link `home/.pyenv`, which is the root by its
+    /// name, and the directory it leads to is inside the enclosing row and is not called `.pyenv`, so
+    /// the resolved spelling is not recognised as a pyenv root on its own. The account can write only
+    /// the file called `mine`, below the target. The controls are the same tree with no writable
+    /// entry, which stays searched, and an entry in a directory the account can write beside the
+    /// target. Where the volume holds a name that is not text, the target is called by one, and a
+    /// directory called by its lossy rendering holds a writable entry that must not count.
     #[cfg(unix)]
     #[test]
     fn a_pyenv_root_that_is_a_link_into_a_machine_row_is_walked_where_it_leads() {
+        #[cfg(target_os = "linux")]
+        use std::os::unix::ffi::OsStrExt;
         let base = scratch_dir("programs-pyenv-linked-root-in-a-row");
-        let tree = base.join("tree");
-        let target = tree.join("data").join("python-versions");
-        let versions = target.join("versions").join("3.14");
-        std::fs::create_dir_all(&versions).unwrap();
-        std::fs::create_dir_all(target.join("shims")).unwrap();
-        let beside = tree.join("beside");
-        std::fs::create_dir_all(&beside).unwrap();
-        let home = base.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        std::os::unix::fs::symlink(&target, home.join(".pyenv")).unwrap();
-        let shims = home.join(".pyenv").join("shims");
-        let out = Rows::new(kept_out(&[]));
-        let held = Rows::new(vec![tree]);
-        let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
-        let searched =
-            |writes: fn(&Path) -> bool| is_searched_with(&shims, &out, &held, &[], writes);
+        #[cfg(target_os = "linux")]
+        let names = [
+            OsStr::new("python-versions"),
+            OsStr::from_bytes(b"python-versions-\xff"),
+        ];
+        #[cfg(not(target_os = "linux"))]
+        let names = [OsStr::new("python-versions")];
 
+        for (case, name) in names.into_iter().enumerate() {
+            let tree = base.join(format!("case-{case}")).join("tree");
+            let target = tree.join("data").join(name);
+            let versions = target.join("versions").join("3.14");
+            // A volume that holds only text names refuses the second name. Only that refusal skips
+            // the case, so another error still fails the test.
+            #[cfg(target_os = "linux")]
+            if let Err(refused) = std::fs::create_dir_all(&versions) {
+                assert!(
+                    name.to_str().is_none()
+                        && matches!(refused.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)),
+                    "{name:?}: {refused}"
+                );
+                eprintln!("{name:?}: the volume refuses a name that is not text, skipped");
+                continue;
+            }
+            #[cfg(not(target_os = "linux"))]
+            std::fs::create_dir_all(&versions).unwrap();
+            std::fs::create_dir_all(target.join("shims")).unwrap();
+            let beside = tree.join("beside");
+            std::fs::create_dir_all(&beside).unwrap();
+            let home = base.join(format!("case-{case}")).join("home");
+            std::fs::create_dir_all(&home).unwrap();
+            std::os::unix::fs::symlink(&target, home.join(".pyenv")).unwrap();
+            let shims = home.join(".pyenv").join("shims");
+            let out = Rows::new(kept_out(&[]));
+            let held = Rows::new(vec![tree.clone()]);
+            let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
+            let searched =
+                |writes: fn(&Path) -> bool| is_searched_with(&shims, &out, &held, &[], writes);
+
+            // The directory called by the lossy rendering of the target's name holds a writable
+            // entry and is not the root.
+            if name.to_str().is_none() {
+                let lookalike = tree.join("data").join(name.to_string_lossy().as_ref());
+                let held_below = lookalike.join("versions").join("3.14");
+                std::fs::create_dir_all(&held_below).unwrap();
+                std::fs::write(held_below.join("mine"), "").unwrap();
+            }
+
+            assert!(
+                searched(only_mine),
+                "{name:?}: no entry the account can write in the root: the shims were left out"
+            );
+            std::fs::write(beside.join("mine"), "").unwrap();
+            assert!(
+                searched(only_mine),
+                "{name:?}: a writable entry beside the target, outside the root, left the shims out"
+            );
+            std::fs::write(versions.join("mine"), "").unwrap();
+            assert!(
+                !searched(only_mine),
+                "{name:?}: a writable entry below the root the link leads to was missed"
+            );
+        }
+    }
+
+    /// SANDBOX-30, CMP-001. The regression it rejects: walking the directory a root leads to because
+    /// the link is written inside a row held where the account can write, though the directory it
+    /// leads to is in no row. The link `home/.pyenv` is inside the row `home` and leads to a root
+    /// outside it, which holds an entry the account can write. A stage may write nothing there, so
+    /// the `shims` directory stays searched. The control is the same link leading into the row, which
+    /// is left out.
+    #[cfg(unix)]
+    #[test]
+    fn a_pyenv_root_that_is_a_link_out_of_a_machine_row_is_not_walked_where_it_leads() {
+        let base = scratch_dir("programs-pyenv-linked-root-out-of-a-row");
+        let home = base.join("home");
+        let outside_root = base.join("elsewhere").join("python-versions");
+        let inside_root = home.join("python-versions");
+        for root in [&outside_root, &inside_root] {
+            std::fs::create_dir_all(root.join("versions").join("3.14")).unwrap();
+            std::fs::create_dir_all(root.join("shims")).unwrap();
+            std::fs::write(root.join("versions").join("3.14").join("mine"), "").unwrap();
+        }
+        let out = Rows::new(kept_out(&[]));
+        let held = Rows::new(vec![home.clone()]);
+        let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
+        let searched = |entry: &Path| is_searched_with(entry, &out, &held, &[], only_mine);
+        let shims = home.join(".pyenv").join("shims");
+
+        std::os::unix::fs::symlink(&outside_root, home.join(".pyenv")).unwrap();
         assert!(
-            searched(only_mine),
-            "no entry the account can write: the shims were left out"
+            searched(&shims),
+            "a writable entry in a root outside every row left the shims out"
         );
-        std::fs::write(beside.join("mine"), "").unwrap();
+        std::fs::remove_file(home.join(".pyenv")).unwrap();
+        std::os::unix::fs::symlink(&inside_root, home.join(".pyenv")).unwrap();
         assert!(
-            searched(only_mine),
-            "a writable entry beside the target, outside the root, left the shims out"
-        );
-        std::fs::write(versions.join("mine"), "").unwrap();
-        assert!(
-            !searched(only_mine),
-            "a writable entry below the root the link leads to was missed"
+            !searched(&shims),
+            "a writable entry in a root inside the row was missed"
         );
     }
 
