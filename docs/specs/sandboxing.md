@@ -4919,6 +4919,27 @@ file. A new spawn that looks a name up through
   (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
   `<root>/shims` or a directory above it.
 
+  A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
+  drive the program is on, on Windows; for a program path with no root, the root of the current
+  drive), because asdf and pyenv choose what a shim runs from a
+  `.tool-versions` or `.python-version` in the working directory or in any directory above it, and
+  resolve a `path:` version against the working directory. A stage may write the directory this
+  process runs in, so a shim started there would run the program a file the stage wrote names,
+  outside confinement. The root has no parent, so no file above it is read, and a relative `path:`
+  value is read against it. The root is not judged against the directories a stage may write, since
+  the system temporary directory is one and every root holds it. A start that is not a shim, and a
+  kept start, sets no working directory and keeps the one the process has. The token, login and
+  revoke starts of `gcloud` go through the same start, so they all have it. The `git` start of
+  `doctor --push-identity` names the repository directory itself with `-C`, so a `git` found as a
+  shim reads the repository the command was run in and not the root's
+  ([SANDBOX-16](#SANDBOX-16)). The Known cost below remains.
+
+  **Known cost: a caller that sets its own working directory is not covered.** A working directory
+  set on the command after the start replaces the root, so a shim started that way reads a
+  `.tool-versions` or `.python-version` in that directory. The usability suite sets the session
+  directory (`crates/agent/src/usability.rs`) and the plug-in `git` start sets the staging directory
+  (`crates/agent/src/plugin_git.rs`). Neither is covered by this rule.
+
   A directory variable (`Names::Directory`, and each entry of a list, `Names::Directories`) is
   kept only when it lies outside every directory a stage may write and holds none, links
   followed, because a program started with it reads what a stage wrote below it: the standard
@@ -6095,7 +6116,12 @@ shown by running the program, or not entirely:
     ran), `ASDF_<TOOL>_VERSION=path:<dir>` (ran `<dir>/bin/<tool>`; `ASDF_FOO_VERSION=2.0.0` ran
     nothing; the name holds the tool, so it is matched by shape in `CODE_SELECTOR_PATTERNS`) and
     `HOME` (with a `.tool-versions`, `~/.asdf/installs/<tool>/<version>/bin/<tool>` ran). Nothing
-    ran under `ASDF_DIR`, `ASDF_CONCURRENCY` or `ASDF_TOOL_VERSIONS_FILENAME`. `HOME` is in
+    ran under `ASDF_DIR`, `ASDF_CONCURRENCY` or `ASDF_TOOL_VERSIONS_FILENAME`. A `.tool-versions` in
+    the working directory or a parent, and a relative `path:` value, were not run with asdf. No run
+    with a real asdf is recorded for the working directory rule. The tests of the working directory model
+    asdf's lookup with a `#!/bin/sh` script in `.asdf/shims`, which walks up from its working
+    directory and resolves a relative `path:` against it, so they show where a start runs the shim
+    and not what the real binary reads. `HOME` is in
     the AWS CLI's list and the opener's and in no other list, because gcloud, `ssh` and `git` need it,
     so a checked start judges it for an asdf or pyenv shim alone, as the paragraph after the generic
     table states.
@@ -8003,6 +8029,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_judged_for_a_shim_by_the_bytes_of_the_root_a_row_is_below_and_not_a_lossy_form`
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
+`verified-by: bravebot_sandbox::programs::a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory`
+`verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
+`verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
+`verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
@@ -8111,6 +8141,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_this_agents_credentials_removed`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_has_the_generic_code_selectors_removed_as_well`
 `verified-by: bravebot_agent::gcloud::a_started_gcloud_is_given_a_path_the_lookup_has_reduced`
+`verified-by: bravebot_agent::gcloud::the_token_login_and_revoke_starts_of_a_shim_run_in_the_filesystem_root`
 `verified-by: by-construction (the desktop main process is not a crate this workspace compiles, so the deletion of the eighteen names before each call of electron shell is pinned instead by ui/scripts/external-open.test.mjs, which asserts that the eighteen names are the ones the opener scripts read, that each of openExternal, openPath and showItemInFolder reaches electron with them already deleted, that PATH, EDITOR and HOME are left alone, and that no other file in ui/src/main calls the opening functions of shell; make check-ui runs it)`
 `verified-by: by-construction (the same deletion is pinned against Electron itself on Linux by ui/scripts/external-open-electron.test.mjs, which asserts that openExternal, openPath and showItemInFolder each start xdg-open without the eighteen names where Electron's own shell starts it with all eighteen; its showItemInFolder case is a test case of its own, asserts a start of xdg-open and passed on Linux in CI run 43104226342; the ui job of CI runs it through make check-ui-build on ubuntu-latest and fails on Linux when Electron or xvfb-run is missing)`
 `verified-by: bravebot_agent::workspace::each_alias_in_the_table_that_spells_a_directory_is_removed_from_a_browser_or_xdg_value_unless_it_is_a_listed_gap`
