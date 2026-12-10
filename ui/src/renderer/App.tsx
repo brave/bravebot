@@ -31,7 +31,7 @@ import { TrustPrompt } from './components/TrustPrompt'
 import { FolderPrompt, RulesPrompt } from './components/ProjectQuestions'
 import { Unconfigured } from './components/Unconfigured'
 import { PickAccountModel } from './components/PickAccountModel'
-import { Declined, parseStartOn, shouldAsk } from './account-model-ask'
+import { Declined, parseStartOn, shouldAsk, withAsk, type Asks } from './account-model-ask'
 import { setAccountModelOffer, setAccountModelUnserved } from './account-model-offer'
 import { t as words } from './i18n'
 import { visibleFormatting } from './visible-text'
@@ -556,10 +556,16 @@ export function App(): React.JSX.Element {
   const declinedAccountModel = useRef(new Declined(0))
   /** Conversations the bridge already answered for in this accounts revision, so each lists the accounts once. */
   const askedAccountModel = useRef(new Declined(0))
-  /** The question while it is out, kept for its conversation's handle. */
-  const [accountModelAsk, setAccountModelAsk] = useState<{
+  /**
+   * The questions while they are out, each kept under its conversation's handle, so switching to
+   * another conversation and back still offers the first one's question.
+   */
+  const [accountModelAsks, setAccountModelAsks] = useState<Asks<{
     handle: string; keys: readonly string[]; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[]
-  } | null>(null)
+  }>>({})
+  /** The open conversation's question, where one is out. */
+  const accountModelAsk = (live && accountModelAsks[live.handle]) || null
+  const dropAccountModelAsk = (handle: string) => setAccountModelAsks((asks) => withAsk(asks, handle, null))
   /** The accounts revision under which the window last said that no account offered a model. */
   const toldNoAccountModel = useRef<number | null>(null)
   /**
@@ -580,7 +586,7 @@ export function App(): React.JSX.Element {
   }), [checkBackend])
   // A question asked under accounts that have since changed may list a model no longer offered.
   // Nor is a reason no account offered a model known to hold under them.
-  useEffect(() => { setAccountModelAsk(null); setAccountModelUnserved(null) }, [accountsRevision])
+  useEffect(() => { setAccountModelAsks({}); setAccountModelUnserved(null) }, [accountsRevision])
   // Asked when a conversation opens with no model picked and after Settings change, never on a
   // poll: `models.startOn` lists the accounts, which can renew or remove a sign-in.
   useEffect(() => {
@@ -597,7 +603,7 @@ export function App(): React.JSX.Element {
       const warnings = answer.warnings ?? []
       const now = liveRef.current
       if (!answer.asks) {
-        setAccountModelAsk((old) => old?.handle === current.handle ? null : old)
+        dropAccountModelAsk(current.handle)
         // Where no account offered a row there is nothing to choose, so nothing waits on the person:
         // why is said in a toast, once for these accounts and not for each conversation, and the
         // model picker says it again with the way to sign in for as long as these accounts stand.
@@ -614,10 +620,10 @@ export function App(): React.JSX.Element {
       if (!now || now.handle !== current.handle) return
       const asked = askedAs(now)
       if (!shouldAsk(asked, declinedAccountModel.current.at(revision))) return
-      setAccountModelAsk({
+      setAccountModelAsks((asks) => withAsk(asks, current.handle, {
         handle: current.handle, keys: asked.keys, heading: answer.heading, rows: answer.rows,
         warnings, warningCommands: answer.warningCommands,
-      })
+      }))
     }).catch(() => {})
     return () => { stale = true }
   }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, accountsRevision, settings])
@@ -625,11 +631,11 @@ export function App(): React.JSX.Element {
   const pickAccountModel = useCallback((model: string) => {
     const ask = accountModelAsk
     const now = liveRef.current
-    if (!ask || now?.handle !== ask.handle) { setAccountModelAsk(null); return }
+    if (!ask || now?.handle !== ask.handle) return
     // A turn sent while the dialog was open (from the Chat menu, say) makes the conversation one
     // that is not asked; the question stays unanswered and is shown again once the turn ends.
     if (!mayAskNow(now)) return
-    setAccountModelAsk(null)
+    dropAccountModelAsk(ask.handle)
     const name = visibleFormatting(ask.rows.find((row) => row.id === model)?.name ?? model)
     // The model picker's button shows the name the dialog showed before its own list is loaded.
     nameModel(model, name)
@@ -641,8 +647,9 @@ export function App(): React.JSX.Element {
     })
   }, [accountModelAsk, chooseModel, accountsRevision])
   const declineAccountModel = useCallback(() => {
-    if (accountModelAsk) declinedAccountModel.current.add(accountsRevision, accountModelAsk.keys)
-    setAccountModelAsk(null)
+    if (!accountModelAsk) return
+    declinedAccountModel.current.add(accountsRevision, accountModelAsk.keys)
+    dropAccountModelAsk(accountModelAsk.handle)
   }, [accountModelAsk, accountsRevision])
   /**
    * The conversation whose question is out, which the composer offers beside its model picker. The

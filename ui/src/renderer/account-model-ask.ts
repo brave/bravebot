@@ -67,6 +67,20 @@ export class Declined {
   }
 }
 
+/**
+ * The questions still out, one per conversation's handle, so a reply for one conversation does not
+ * replace another's that the person has not answered yet.
+ */
+export type Asks<T> = Readonly<Record<string, T>>
+
+/** `asks` with `handle`'s question set to `ask`, or dropped where `ask` is `null`. */
+export function withAsk<T>(asks: Asks<T>, handle: string, ask: T | null): Asks<T> {
+  if (ask !== null) return { ...asks, [handle]: ask }
+  if (!(handle in asks)) return asks
+  const { [handle]: _dropped, ...rest } = asks
+  return rest
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

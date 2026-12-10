@@ -114,7 +114,25 @@ test('an answer that does not ask but says why an account offered nothing is sai
   assert.match(branch, /warnings\.length > 0 && toldNoAccountModel\.current !== revision/, 'the reason is not said, or said for every conversation')
   assert.match(branch, /toldNoAccountModel\.current = revision/, 'saying it is not recorded for the revision')
   assert.match(branch, /showToast\(words\.uiPickAccountModelNoneTitle\(\), warnings\.join\(' '\), 'note'\)/, 'the reason is not a toast')
-  assert.doesNotMatch(branch, /setAccountModelAsk\(\{/, 'an answer with nothing to choose opens the dialog')
+  assert.doesNotMatch(branch, /withAsk\(asks, current\.handle, \{/, 'an answer with nothing to choose opens the dialog')
+})
+
+// Each conversation's question is its own: a reply for a second conversation does not replace the
+// first one's while neither is answered, so switching back still offers the first.
+test('a question is kept per conversation, and answering one leaves the others out', () => {
+  const { withAsk } = load('src/renderer/account-model-ask.ts')
+  const a = { handle: 'a' }
+  const b = { handle: 'b' }
+  const both = withAsk(withAsk({}, 'a', a), 'b', b)
+  assert.equal(both.a, a, "the second conversation's reply replaced the first's question")
+  assert.equal(both.b, b)
+  const left = withAsk(both, 'b', null)
+  assert.deepEqual(left, { a }, 'answering one dropped another, or kept the answered one')
+  assert.equal(withAsk(left, 'z', null), left, 'dropping a question that is not out changed the others')
+  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /const accountModelAsk = \(live && accountModelAsks\[live\.handle\]\) \|\| null\n/,
+    'the open conversation does not read its own question')
+  assert.doesNotMatch(app, /setAccountModelAsks\(\{ handle/, 'a reply replaces every question with its own')
 })
 
 // A turn sent from the Chat menu while the dialog is out makes the conversation one that is not
@@ -131,7 +149,7 @@ test('the question is shown and answered only while its conversation may be aske
   assert.match(composer, /onClick=\{accountModel\.offer\.open\}/)
   const pick = app.match(/const pickAccountModel = useCallback\([\s\S]*?\n {2}\}, \[/)?.[0] ?? ''
   assert.ok(pick.indexOf('if (!mayAskNow(now)) return') >= 0, 'Use does not recheck the conversation')
-  assert.ok(pick.indexOf('if (!mayAskNow(now)) return') < pick.lastIndexOf('setAccountModelAsk(null)'),
+  assert.ok(pick.indexOf('if (!mayAskNow(now)) return') < pick.lastIndexOf('dropAccountModelAsk(ask.handle)'),
     'Use drops the question before it rechecks the conversation')
 })
 
@@ -258,7 +276,7 @@ test('the model picker adds why no account offered a model to its own warnings, 
 // and cleared when the accounts change.
 test('the window keeps why no account offered a model only under the accounts it was said for', () => {
   const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
-  assert.match(app, /setAccountModelAsk\(null\); setAccountModelUnserved\(null\) \}, \[accountsRevision\]\)/)
+  assert.match(app, /setAccountModelAsks\(\{\}\); setAccountModelUnserved\(null\) \}, \[accountsRevision\]\)/)
   assert.match(app, /setAccountModelUnserved\(warnings\.length > 0/)
   assert.equal((app.match(/setAccountModelUnserved\(/g) ?? []).length, 3)
   // The picker is the store's one reader of the kept reasons, and draws them with its own warnings.
