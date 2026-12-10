@@ -645,6 +645,7 @@ fn in_a_terminal_adjusted(
 /// `xai` is a row label in every language, so the wait does not depend on the locale. A command that
 /// has not drawn the list, or has not ended after it was cancelled, fails with what the terminal
 /// showed.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_cancelling_the_list(
     home: &Home,
     stand_in: &impl Serves,
