@@ -794,6 +794,14 @@ export interface VetRequest {
 export interface ConfirmRequest {
   remark?: { preview: string[]; lines: number; label: string; labelAxes: LabelAxes } | null
   /**
+   * What approving also sends to an external service: where it goes and the text sent. Drawn above
+   * the diff, since the answer is about the request that leaves the machine as much as the file.
+   * `heading` and `attribution` are the sentences around the text in the catalog's words, and
+   * `text` is a display copy with the characters that draw as nothing written out, so the window
+   * composes none of them and the request itself is unchanged.
+   */
+  outgoing?: { to: string; heading: string; text: string; attribution: string } | null
+  /**
    * What the credential scan inferred about this body, where it inferred anything: the reason a
    * write the path's own rule would have let through unasked is being asked about. Each entry is
    * already a kind, a location and a masked preview, so drawing one repeats no part of the value.

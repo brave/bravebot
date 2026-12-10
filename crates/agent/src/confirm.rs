@@ -144,6 +144,26 @@ pub struct WriteRequest {
     ///
     /// [WRITE-7]: ../../../docs/specs/tools/write-file.md
     pub may_edit: bool,
+    /// What approving this write also sends to an external service, where it sends anything.
+    ///
+    /// `Some` for a call that spends the person's account at a model: the text of the request that
+    /// leaves the machine once the person says yes. It is the matter being approved, so a front end
+    /// draws it with the destination ([PROMPT-1]) and a front end that cannot draw it does not put
+    /// the question to a device. It does not change what the approval is bound to, which is the
+    /// path. Its presence keeps the question off a connected device, which cannot draw it
+    /// (`local_only` in the UI bridge).
+    ///
+    /// [PROMPT-1]: ../../../docs/specs/prompting.md
+    pub outgoing: Option<Outgoing>,
+}
+
+/// The request an approved write sends to an external service, as the person is shown it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    /// The service the request goes to, as the model and host the person chose.
+    pub to: String,
+    /// The text sent, released for the screen the approval is read on.
+    pub text: String,
 }
 
 /// What a processor said about the document it produced, released for the screen an approval is
@@ -1377,6 +1397,26 @@ pub fn printable_spelled_with_tab_pictured(text: &str) -> String {
     bravebot_core::invisible::spelled(printable_with_tab_pictured(text)).text
 }
 
+/// What closes the last line of a sent text that ends in a line feed, pictured as `␊`.
+pub const FINAL_LINE_FEED: char = '\u{240a}';
+
+/// The lines of a text a write's approval sends, split at line feeds only and not otherwise
+/// changed, so a front end spells and draws each as it draws the rest.
+///
+/// A carriage return before a line feed stays in its line, so `a\r\nb` does not read as `a\nb`. A
+/// final line feed ends the last line and adds no empty one, and is pictured as [`FINAL_LINE_FEED`]
+/// at the end of that line, so `a\nb\n` and `a\nb` are drawn differently as they are sent
+/// differently. A display copy: the request carries the text as it is.
+pub fn sent_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text.split_terminator('\n').map(str::to_string).collect();
+    if text.ends_with('\n')
+        && let Some(last) = lines.last_mut()
+    {
+        last.push(FINAL_LINE_FEED);
+    }
+    lines
+}
+
 /// How many characters in `words` [`bravebot_core::invisible::draws_as_nothing`] holds, which are
 /// the characters [`bravebot_core::invisible::spelled`] writes out in [`printable_spelled`] and
 /// [`printable_spelled_with_tab_pictured`].
@@ -2559,6 +2599,17 @@ pub trait Confirmer {
     /// after a person was. A confirmer that is not a mode, and a wrapper that does not forward
     /// this, answers `None`, and the caller falls back on the mode it read before asking.
     fn confirm_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        (self.confirm_write(request), None)
+    }
+
+    /// Ask a person about a write that edit/auto/run mode shortcuts do not answer (`IMAGEGEN-6`).
+    ///
+    /// `Plan` still refuses unasked and `Bypass` still answers unasked (`MODE-4`); `Ask`,
+    /// `AcceptEdits`, `Auto`, and `AcceptRuns` all forward the question to the person.
+    fn confirm_personal_write_noting_the_mode(
         &mut self,
         request: &WriteRequest,
     ) -> (WriteDecision, Option<WhoAnswered>) {
@@ -3837,6 +3888,13 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.timing(|inner| inner.confirm_write_noting_the_mode(request))
     }
 
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<WhoAnswered>) {
+        self.timing(|inner| inner.confirm_personal_write_noting_the_mode(request))
+    }
+
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
         self.timing(|inner| inner.confirm_run(request))
     }
@@ -4806,6 +4864,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -5552,6 +5611,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 

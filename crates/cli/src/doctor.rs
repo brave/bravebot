@@ -284,6 +284,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "provider" => t!(doctor_settings_provider_ignored, path = path),
         "model" => t!(doctor_settings_model_ignored, path = path),
         "advisorModel" => t!(doctor_settings_advisor_ignored, path = path),
+        "imageModel" => t!(doctor_settings_image_model_ignored, path = path),
         "fallbackModel" => t!(doctor_settings_fallback_ignored, path = path),
         "summaryModel" => t!(doctor_settings_summary_ignored, path = path),
         "planModel" => t!(doctor_settings_plan_ignored, path = path),
@@ -1778,7 +1779,13 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
         return provider
             .models
             .iter()
-            .map(|model| model.id.as_str())
+            .map(|model| {
+                if model.key == model.id {
+                    model.key.clone()
+                } else {
+                    format!("{} ({})", model.key, model.id)
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
     }
@@ -5183,6 +5190,27 @@ mod tests {
             }}}"#,
         );
         assert_eq!(gateway_models(&names_one), "google/gemini-3-flash-preview");
+    }
+
+    /// BACKEND-76: a key that differs from the sent id is shown as `key (sent id)`. A key that is
+    /// the sent id, including one whose `modelID` repeats the key, is shown as the key alone.
+    #[test]
+    fn doctor_shows_a_sent_id_beside_the_key_only_when_they_differ() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gw.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o"},
+                    "from-id": {"id": "gpt-4o"},
+                    "plain": {},
+                    "same": {"modelID": "same"}
+                }
+            }}}"#,
+        );
+        assert_eq!(
+            gateway_models(&provider),
+            "coding-default (gpt-4o), from-id (gpt-4o), plain, same"
+        );
     }
 
     /// BACKEND-68: `doctor` says how many ids each list names, and nothing where there is none.

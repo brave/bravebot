@@ -2666,6 +2666,7 @@ impl Workspace {
             record: None,
             written_since_checkout: false,
             may_edit: false,
+            outgoing: None,
         };
         if confirmer.confirm_write(&request).approved() {
             Ok(())

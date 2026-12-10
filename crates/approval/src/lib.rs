@@ -12,7 +12,9 @@
 
 #![forbid(unsafe_code)]
 
-use bravebot_agent::confirm::{hidden_in, printable, printable_spelled, shown_argument};
+use bravebot_agent::confirm::{
+    hidden_in, printable, printable_spelled, sent_lines, shown_argument,
+};
 use bravebot_agent::diff::Change;
 use bravebot_i18n::t;
 
@@ -103,6 +105,9 @@ pub struct Write<'a> {
     pub removed: usize,
     /// The change, already condensed to the context the caller wants around each run.
     pub changes: &'a [Change],
+    /// Where approving sends a request, and the text it sends, for a write that spends an account
+    /// at an external service.
+    pub outgoing: Option<(&'a str, &'a str)>,
 }
 
 /// The lines a proposed write is read before approving: the note on where the body came from,
@@ -111,6 +116,15 @@ pub fn write_lines(write: &Write<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     if write.untrusted {
         lines.push(t!(write_untrusted).to_string());
+    }
+    // What approving sends out, before anything about the file: the person answers for the
+    // request that leaves the machine as much as for the path it is saved to. The text is the
+    // planner's, so it goes behind the margin and is not drawn as the driver's own words. Every
+    // line of it, because a yes sends all of it, and with the characters that draw as nothing
+    // written out, since a prompt is read here before it is sent as it is.
+    if let Some((to, text)) = write.outgoing {
+        lines.push(outgoing_heading(to));
+        lines.extend(outgoing_rows(text));
     }
     // What the isolated processor that produced the body said about it, beside the diff rather than
     // somewhere up the scrollback: a remark saying a typo was fixed is only a claim worth anything
@@ -397,6 +411,46 @@ pub fn output_lines(summary: &str, check: Check, output: &str, hidden: usize) ->
 /// the catalog's words so a front end that draws it carries no copy of its own (SHARE-001).
 pub fn hidden_note(hidden: usize) -> Option<String> {
     (hidden > 0).then(|| t!(hidden_characters, count = hidden))
+}
+
+/// The sentence over the text a write's approval sends to an external service, saying where it goes,
+/// in the catalog's words so no front end carries a copy of its own (SHARE-001).
+pub fn outgoing_heading(to: &str) -> String {
+    t!(write_outgoing, to = printable_spelled(to)).to_string()
+}
+
+/// The sentence under the text a write's approval sends, saying it is the model's own and is sent as
+/// it is, in the catalog's words (SHARE-001).
+pub fn outgoing_attribution() -> String {
+    t!(write_outgoing_attribution).to_string()
+}
+
+/// The text a write's approval sends, as the person reads it: each line behind the margin with its
+/// control characters pictured and the characters that draw as nothing (a bidirectional control, a
+/// zero-width character, a tag character) written out as `‹U+XXXX›`. None of it is left out, because
+/// a yes sends all of it.
+///
+/// A display copy: the request carries the text as it is.
+pub fn outgoing_rows(text: &str) -> Vec<String> {
+    sent_lines(text)
+        .iter()
+        .map(|line| spelled_behind_the_margin_plain(line))
+        .collect()
+}
+
+/// The text a write's approval sends as the lines a front end draws in its own box: the same
+/// lines and spelling [`outgoing_rows`] gives, without the margin that front end draws itself. A
+/// final line feed is pictured at the end of the last line, as [`sent_lines`] gives it.
+pub fn outgoing_display(text: &str) -> String {
+    sent_lines(text)
+        .iter()
+        .map(|line| printable_spelled(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn spelled_behind_the_margin_plain(line: &str) -> String {
+    format!("{QUARANTINE_BAR} {}", printable_spelled(line))
 }
 
 /// The sentence over a write's rows in which `hidden` characters draw as nothing, or none where none
@@ -1763,6 +1817,7 @@ mod tests {
             added: 0,
             removed: 0,
             changes,
+            outgoing: None,
         }
     }
 
@@ -1802,6 +1857,89 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(!write_lines(&write(&changes)).contains(&said));
         assert_eq!(write_hidden_note(0), None);
+    }
+
+    /// IMAGEGEN-6, PROMPT-1: a write that sends a request out draws where it goes and every line of
+    /// the text, ahead of the rows about the file, with the characters that draw as nothing written
+    /// out and a control character pictured. A prompt past the forty-line preview is not counted in
+    /// place of shown, since a yes sends all of it, and the display copy keeps the line breaks.
+    #[test]
+    fn a_write_that_sends_a_request_draws_where_and_all_of_what_it_sends_before_the_change() {
+        let mut text: String = (1..=MOST_CONTENT_LINES + 7)
+            .map(|n| format!("prompt {n}\n"))
+            .collect();
+        text.push_str("tail\u{202e}end\u{1b}[2J");
+        let changes = [Change::Added("body".to_string())];
+        let lines = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", &text)),
+            ..write(&changes)
+        });
+        assert_eq!(
+            lines[0],
+            outgoing_heading("gpt-image-1 @ api.example"),
+            "{lines:?}"
+        );
+        assert_eq!(lines.len(), 1 + MOST_CONTENT_LINES + 7 + 1 + 1, "{lines:?}");
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("+ body"),
+            "the outgoing rows were not ahead of the change: {lines:?}"
+        );
+        let last = &lines[lines.len() - 2];
+        assert_eq!(
+            last,
+            &format!("{QUARANTINE_BAR} tail\u{2039}U+202E\u{203a}end\u{241b}[2J"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.contains(&t!(transcript_more_lines, count = 8).to_string()),
+            "{lines:?}"
+        );
+        let display = outgoing_display(&text);
+        assert_eq!(display.lines().count(), MOST_CONTENT_LINES + 8);
+        assert!(display.ends_with("tail\u{2039}U+202E\u{203a}end\u{241b}[2J"));
+        assert_ne!(outgoing_attribution(), String::new());
+    }
+
+    /// A prompt with `\r\n` and one with `\n` are sent as different bytes, so they are drawn
+    /// differently: the carriage return is pictured, in the rows and in the display copy. A line
+    /// splitter that drops it makes the two indistinguishable.
+    #[test]
+    fn a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured() {
+        let changes = [Change::Added("body".to_string())];
+        let with_cr = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\r\nsecond")),
+            ..write(&changes)
+        });
+        let without = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\nsecond")),
+            ..write(&changes)
+        });
+        assert_ne!(with_cr, without, "{with_cr:?}");
+        assert_eq!(
+            with_cr[1],
+            format!("{QUARANTINE_BAR} first\u{240d}"),
+            "{with_cr:?}"
+        );
+        assert_eq!(outgoing_display("first\r\nsecond"), "first\u{240d}\nsecond");
+        assert_ne!(
+            outgoing_display("first\r\nsecond"),
+            outgoing_display("first\nsecond")
+        );
+        assert_eq!(outgoing_display("one\ntwo\n"), "one\ntwo\u{240a}");
+        // A prompt that ends in a line feed is sent as different bytes from one that does not, so
+        // the rows and the display copy differ, and a lone line feed is not drawn as nothing.
+        assert_ne!(outgoing_display("one\ntwo\n"), outgoing_display("one\ntwo"));
+        assert_ne!(outgoing_rows("one\ntwo\n"), outgoing_rows("one\ntwo"));
+        assert_eq!(
+            outgoing_rows("one\n"),
+            vec![format!("{QUARANTINE_BAR} one\u{240a}")]
+        );
+        assert_eq!(
+            outgoing_rows("\n"),
+            vec![format!("{QUARANTINE_BAR} \u{240a}")]
+        );
+        assert!(outgoing_rows("").is_empty());
     }
 
     #[test]

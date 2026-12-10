@@ -710,6 +710,30 @@ impl Unasked {
         }
     }
 
+    /// Construct a view for a single mode snapshot, so a confirmer that does not report
+    /// [`crate::confirm::WhoAnswered`] is answered by the same personal-write policy as `Confining`.
+    pub(crate) fn for_mode(mode: PermissionMode) -> Self {
+        Self {
+            mode: LiveMode::new(mode),
+            auto_vetting: false,
+            sandbox: crate::LiveSandbox::new(bravebot_sandbox::SandboxMode::default()),
+        }
+    }
+
+    /// The answer to a write that requires personal per-call approval (`IMAGEGEN-6`), or `None`
+    /// where a person is to be asked. Only `Plan` (refuses) and `Bypass` (approves, `MODE-4`)
+    /// answer unasked; `Ask`, `AcceptEdits`, `Auto`, and `AcceptRuns` all ask the person.
+    pub fn personal_write_noting_the_mode(&self) -> Option<(WriteDecision, &'static str)> {
+        match self.mode.get() {
+            mode @ PermissionMode::Plan => Some((WriteDecision::reject(), mode.name())),
+            mode @ PermissionMode::Bypass => Some((WriteDecision::approve(), mode.name())),
+            PermissionMode::Ask
+            | PermissionMode::AcceptEdits
+            | PermissionMode::Auto
+            | PermissionMode::AcceptRuns => None,
+        }
+    }
+
     /// See [`Confining::confirm_run`].
     pub fn run(&self, request: &RunRequest) -> Option<RunDecision> {
         self.mode
@@ -932,6 +956,19 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
         request: &WriteRequest,
     ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
         match self.unasked.write_noting_the_mode(request) {
+            Some((answer, mode)) => (answer, Some(crate::confirm::WhoAnswered::Mode(mode))),
+            None => (
+                self.asking().confirm_write(request),
+                Some(crate::confirm::WhoAnswered::Person),
+            ),
+        }
+    }
+
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
+        match self.unasked.personal_write_noting_the_mode() {
             Some((answer, mode)) => (answer, Some(crate::confirm::WhoAnswered::Mode(mode))),
             None => (
                 self.asking().confirm_write(request),
@@ -1271,6 +1308,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -2001,6 +2039,32 @@ mod tests {
                 Some(crate::confirm::WhoAnswered::Mode("plan"))
             )
         );
+    }
+
+    /// A write that needs the person themselves (`IMAGEGEN-6`) is answered by the mode alone under
+    /// Plan and Bypass, and the confirmer the wrapper holds is never put the question. Reached
+    /// directly on `Confining`, the confirmer a turn uses when nothing is lent, since the lent
+    /// path answers from its own copy of the policy without calling this method. Rejects: the
+    /// `Some` arm asking the held confirmer, which would turn a Plan refusal into whatever the
+    /// held confirmer says and put a Bypass approval to a person.
+    #[test]
+    fn plan_and_bypass_answer_a_personal_write_unasked_and_name_the_mode() {
+        for (mode, answer, named) in [
+            (PermissionMode::Plan, WriteDecision::reject(), "plan"),
+            (PermissionMode::Bypass, WriteDecision::approve(), "bypass"),
+        ] {
+            let mut inner = ApprovesAndCounts::default();
+            let mut confining = Confining::new(&mut inner, mode, false);
+            assert_eq!(
+                confining.confirm_personal_write_noting_the_mode(&a_write()),
+                (answer, Some(crate::confirm::WhoAnswered::Mode(named))),
+                "{named}"
+            );
+            assert_eq!(
+                inner.writes, 0,
+                "{named} put the personal write to the confirmer it holds"
+            );
+        }
     }
 
     /// Plan mode refuses rather than asks, so a write does not happen even where the wrapped

@@ -29,12 +29,13 @@ guards:
       - crates/aichat/src/anthropic.rs: 6
       - crates/aichat/src/call.rs: 1
       - crates/aichat/src/generate_content.rs: 5
+      - crates/aichat/src/images.rs: 1
       - crates/aichat/src/responses.rs: 4
       - crates/aichat/src/lib.rs: 8
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/policy.rs: 158
+      - crates/core/src/policy.rs: 161
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -55,6 +56,7 @@ guards:
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/tools.rs: 30
+      - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
       - crates/agent/src/tools/tests/delegate_offers.rs: 1
@@ -71,7 +73,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 82
+      - crates/core/src/policy.rs: 83
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/http.rs: 6
       - crates/mcp/tests/openshell.rs: 1
@@ -112,7 +114,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 76
+      - crates/core/src/policy.rs: 77
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -164,6 +166,7 @@ guards:
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
+      - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 15
       - crates/core/src/policy.rs: 11
   - symbol: Policy::render_in_place
@@ -265,6 +268,7 @@ guards:
       - crates/aichat/src/anthropic.rs: 2
       - crates/aichat/src/embeddings.rs: 2
       - crates/aichat/src/generate_content.rs: 2
+      - crates/aichat/src/images.rs: 1
       - crates/aichat/src/responses.rs: 1
       - crates/aichat/src/lib.rs: 3
       - crates/aichat/src/models.rs: 2
@@ -284,6 +288,10 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 1
       - crates/core/src/policy.rs: 6
+  - symbol: Policy::before_image_generate
+    sites:
+      - crates/agent/src/tools/image_generate.rs: 1
+      - crates/core/src/policy.rs: 4
   - symbol: Policy::before_processor
     sites:
       - crates/agent/src/commit_message.rs: 1

@@ -66,6 +66,7 @@ fn changelog() -> Value {
         "lineEndings": null,
         "hidden": 0,
         "hiddenNote": null,
+        "outgoing": null,
         "existing": true,
         "added": 3,
         "removed": 0,
@@ -312,6 +313,7 @@ fn a_missing_or_mistyped_field_leaves_the_question_unanswerable() {
         "credentials",
         "writtenSinceCheckout",
         "hidden",
+        "outgoing",
     ] {
         assert!(
             card("confirm", &without(&changelog(), key)).is_none(),

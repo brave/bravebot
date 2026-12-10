@@ -2325,6 +2325,7 @@ fn every_command_carried_out_mid_turn_answers_in_the_transcript() {
             // say nothing. `/redraw` answers by drawing the screen again, so it says nothing either.
             _ if [
                 CONFIG_COMMAND,
+                IMAGE_MODEL_COMMAND,
                 MODEL_COMMAND,
                 REDRAW_COMMAND,
                 SANDBOX_COMMAND,

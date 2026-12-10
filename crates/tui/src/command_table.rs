@@ -31,6 +31,12 @@ pub(crate) const ADVISOR_COMMAND: &str = "/advisor";
 /// The word after `/advisor` that drops the session's own choice.
 pub(crate) const ADVISOR_OFF: &str = "off";
 
+/// The line that opens the image-filtered model picker, names an image model, or turns it off.
+pub(crate) const IMAGE_MODEL_COMMAND: &str = "/image-model";
+
+/// The word after `/image-model` that turns image generation off for this session.
+pub(crate) const IMAGE_MODEL_OFF: &str = "off";
+
 /// The line that lists the output styles, picks one by name, or clears the pick.
 pub(crate) const STYLE_COMMAND: &str = "/style";
 
@@ -574,6 +580,12 @@ pub fn commands() -> Vec<Command> {
             mid_turn: MidTurn::Changes,
         },
         Command {
+            name: IMAGE_MODEL_COMMAND,
+            argument: "[model | off]",
+            description: t!(command_image_model),
+            mid_turn: MidTurn::Changes,
+        },
+        Command {
             name: LIMIT_COMMAND,
             argument: "[<amount> | off]",
             description: t!(command_limit),
@@ -994,6 +1006,13 @@ pub(crate) fn complete_argument(line: &str, skills: &[&str]) -> Option<String> {
     if let Some(typed) = line.strip_prefix(MODEL_COMMAND) {
         return complete_word(MODEL_COMMAND, typed, &[MODEL_SESSION_WORD]);
     }
+    if let Some(typed) = line.strip_prefix(IMAGE_MODEL_COMMAND) {
+        return complete_word(
+            IMAGE_MODEL_COMMAND,
+            typed,
+            &[MODEL_SESSION_WORD, IMAGE_MODEL_OFF],
+        );
+    }
     if let Some(typed) = line.strip_prefix(MODE_COMMAND) {
         return complete_exact_word(MODE_COMMAND, typed, skills);
     }
@@ -1294,7 +1313,8 @@ enum Acts {
 fn acts_on(command: &str) -> Acts {
     match command {
         ISSUE_COMMAND | PR_COMMAND => Acts::Link,
-        MODEL_COMMAND | EFFORT_COMMAND | VARIANT_COMMAND | ADVISOR_COMMAND => Acts::Choice,
+        MODEL_COMMAND | EFFORT_COMMAND | VARIANT_COMMAND | ADVISOR_COMMAND
+        | IMAGE_MODEL_COMMAND => Acts::Choice,
         NOTE_COMMAND | RENAME_COMMAND => Acts::NotesAndName,
         STYLE_COMMAND => Acts::Style,
         FORGET_TRUST_COMMAND => Acts::KeptAnswer,
@@ -1384,6 +1404,7 @@ const LEAVES_NOTES_AND_NAME_ALONE: &[&str] = &[
     EFFORT_COMMAND,
     VARIANT_COMMAND,
     ADVISOR_COMMAND,
+    IMAGE_MODEL_COMMAND,
 ];
 
 /// The commands that neither start a turn, start, switch to or leave a session, move the working
@@ -1437,6 +1458,7 @@ const LEAVES_THE_STYLE_ALONE: &[&str] = &[
     EFFORT_COMMAND,
     VARIANT_COMMAND,
     ADVISOR_COMMAND,
+    IMAGE_MODEL_COMMAND,
 ];
 
 /// The commands that neither start a turn, start a session here, leave for another one, move the
@@ -1488,6 +1510,7 @@ const LEAVES_THE_KEPT_ANSWER_ALONE: &[&str] = &[
     EFFORT_COMMAND,
     VARIANT_COMMAND,
     ADVISOR_COMMAND,
+    IMAGE_MODEL_COMMAND,
 ];
 
 /// Whether a waiting line holds back a command whose rule names the commands that leave what it acts
@@ -2039,6 +2062,33 @@ mod tests {
         assert_eq!(complete_argument("/schedule add --cron", &[]), None);
     }
 
+    /// Tab after `/image-model ` completes `session` and `off` from their first letter, and leaves
+    /// a typed model id and a second word alone. Rejects an argument completer with no branch for
+    /// `/image-model`, which leaves Tab doing nothing there, and a branch that completes the words
+    /// of another command.
+    #[test]
+    fn tab_completes_the_image_model_words() {
+        assert_eq!(
+            complete_argument("/image-model s", &[]),
+            Some("/image-model session".to_string())
+        );
+        assert_eq!(
+            complete_argument("/image-model o", &[]),
+            Some("/image-model off".to_string())
+        );
+        assert_eq!(
+            complete_argument("/image-model OF", &[]),
+            Some("/image-model off".to_string())
+        );
+        assert_eq!(complete_argument("/image-model session", &[]), None);
+        assert_eq!(
+            complete_argument("/image-model openai/gpt-image-1", &[]),
+            None
+        );
+        assert_eq!(complete_argument("/image-model session o", &[]), None);
+        assert_eq!(complete_argument("/image-model ", &[]), None);
+    }
+
     /// Tab after `/panel task ` offers only the numbers of finished tasks, the ones the command
     /// opens, and steps through them where several are finished. Rejects offering an unfinished
     /// task's number, completing a number the plan lacks, and doing nothing where more than one
@@ -2139,6 +2189,7 @@ mod tests {
             (EFFORT_COMMAND, false, true, false, false, false),
             (VARIANT_COMMAND, false, true, false, false, false),
             (ADVISOR_COMMAND, false, true, false, false, false),
+            (IMAGE_MODEL_COMMAND, false, true, false, false, false),
             (RENAME_COMMAND, false, false, false, false, false),
             (NOTE_COMMAND, false, false, false, false, false),
             (STYLE_COMMAND, false, false, false, false, false),

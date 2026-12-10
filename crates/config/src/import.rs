@@ -1559,8 +1559,6 @@ fn gateway(
     })
 }
 
-/// One model entry, holding only what bravebot reads of one: `limit` for either kind, `name` for an
-/// AWS entry, and `options` for a gateway's, where they are merged into the request.
 fn model_entry(stated: &Value, aws: bool) -> Map<String, Value> {
     let mut kept = Map::new();
     let Some(stated) = stated.as_object() else {
@@ -1568,6 +1566,13 @@ fn model_entry(stated: &Value, aws: bool) -> Map<String, Value> {
     };
     if aws && let Some(name) = string(stated.get("name")) {
         kept.insert("name".to_string(), Value::String(name));
+    }
+    if !aws {
+        for field in ["modelID", "id", "name"] {
+            if let Some(value) = string(stated.get(field)) {
+                kept.insert(field.to_string(), Value::String(value));
+            }
+        }
     }
     // Kept where bravebot's own reading takes either half from it: both halves stated, and one of
     // them above zero.
@@ -1828,6 +1833,22 @@ impl Destination {
             crate::settings::CRASH_REPORTS_KEY.to_string(),
             Value::Bool(enabled),
         );
+    }
+
+    /// Set `imageModel` in the person's own settings file, or remove it when `model` is `None`.
+    /// Every other key in the file is kept.
+    pub fn set_image_model(&mut self, model: Option<&str>) {
+        match model {
+            Some(model) => {
+                self.root.0.insert(
+                    crate::settings::IMAGE_MODEL_KEY.to_string(),
+                    Value::String(model.to_string()),
+                );
+            }
+            None => {
+                self.root.0.remove(crate::settings::IMAGE_MODEL_KEY);
+            }
+        }
     }
 
     /// Set `retrieval.enabled`, making the block where there is none, and say whether it went in.
@@ -2990,16 +3011,22 @@ mod tests {
                     "whitelist": ["m"],
                     "blacklist": ["old", 7, " "],
                     "options": {"baseURL": "https://gw.invalid/v1", "headers": {"X-Sent": "yes"}, "timeout": 5},
-                    "models": {"m": {
-                        "name": "Model",
-                        "cost": {"input": 1},
-                        "limit": {"context": 1000, "output": 100},
-                        "options": {"reasoning": {"effort": "high"}}
-                    }}
+                    "models": {
+                        "m": {
+                            "name": "Model",
+                            "modelID": "gpt-4o",
+                            "id": "other",
+                            "variants": {"fast": {"temperature": 0}},
+                            "cost": {"input": 1},
+                            "limit": {"context": 1000, "output": 100},
+                            "options": {"reasoning": {"effort": "high"}}
+                        },
+                        "blank": {"modelID": " ", "id": "", "name": " "}
+                    }
                 },
                 "amazon-bedrock": {
                     "options": {"region": "us-west-2", "profile": "work", "endpoint": "https://vpc.invalid"},
-                    "models": {"arn:m": {"name": "Named", "options": {"x": 1}, "limit": {"context": 5}}}
+                    "models": {"arn:m": {"name": "Named", "modelID": "other-arn", "id": "also", "options": {"x": 1}, "limit": {"context": 5}}}
                 }
             }}"#,
         );
@@ -3014,10 +3041,16 @@ mod tests {
                 "whitelist": ["m"],
                 "blacklist": ["old"],
                 "options": {"baseURL": "https://gw.invalid/v1"},
-                "models": {"m": {
-                    "limit": {"context": 1000, "output": 100},
-                    "options": {"reasoning": {"effort": "high"}}
-                }}
+                "models": {
+                    "blank": {},
+                    "m": {
+                        "id": "other",
+                        "modelID": "gpt-4o",
+                        "name": "Model",
+                        "limit": {"context": 1000, "output": 100},
+                        "options": {"reasoning": {"effort": "high"}}
+                    }
+                }
             })
         );
         assert_eq!(
@@ -3833,6 +3866,39 @@ mod tests {
         std::fs::write(&path, r#"{"retrieval": null}"#).expect("settings");
         let mut destination = Destination::open(&path).expect("a document");
         assert!(destination.set_retrieval(true));
+    }
+
+    /// IMAGEGEN-10: setting or clearing `imageModel` leaves every other key in the file intact.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_destination_sets_and_clears_image_model_and_keeps_other_keys() {
+        let home = Scratch::new("destination-image-model");
+        let path = home.path.join("settings.json");
+        std::fs::write(&path, r#"{"model": "m", "download": {"maxBytes": 4096}}"#)
+            .expect("settings");
+        let mut destination = Destination::open(&path).expect("a document");
+        destination.set_image_model(Some("openai/gpt-image-1"));
+        let written: Value =
+            serde_json::from_str(destination.text().expect("text").expose()).expect("json");
+        assert_eq!(written["imageModel"], "openai/gpt-image-1");
+        assert_eq!(written["model"], "m");
+        assert_eq!(written["download"]["maxBytes"], 4096);
+
+        destination.set_image_model(None);
+        let cleared: Value =
+            serde_json::from_str(destination.text().expect("text").expose()).expect("json");
+        assert!(cleared.get("imageModel").is_none());
+        assert_eq!(cleared["model"], "m");
+        assert_eq!(cleared["download"]["maxBytes"], 4096);
+
+        let mut absent = Destination::open(&home.path.join("absent.json")).expect("empty");
+        absent.set_image_model(Some("openai/dall-e-3"));
+        let created: Value =
+            serde_json::from_str(absent.text().expect("text").expose()).expect("json");
+        assert_eq!(
+            created,
+            serde_json::json!({"imageModel": "openai/dall-e-3"})
+        );
     }
 
     /// RETRIEVE-33: selecting another service keeps what was written for the one before it, and a

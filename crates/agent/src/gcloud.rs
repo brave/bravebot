@@ -149,6 +149,11 @@ fn installed_in(path: &OsStr) -> PathBuf {
 /// selects code, generic or in [`CODE_SELECTORS`], that names a path a stage may write. The rest of
 /// the environment stays, since the other `CLOUDSDK_*` values are what the CLI is run to read.
 ///
+/// A `program` that is an asdf or pyenv shim is started in the root of its drive, so a
+/// `.tool-versions` a stage wrote in this process's directory or above it does not choose what the
+/// shim runs ([SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30)). The token, login and
+/// revoke starts all come through here.
+///
 /// `None` for a `program` with no path separator, which is the empty path [`installed`] gives where
 /// no `gcloud` was found. Only a path [`installed`] returned is started (SANDBOX-30).
 fn command_for(program: &Path, args: &[&str]) -> Option<Command> {
@@ -566,15 +571,24 @@ mod tests {
 
     /// The token, login and revoke starts of `gcloud` when the person's environment is `held` and
     /// `writable` is the one directory a stage may write.
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn starts_against(held: &[(OsString, OsString)], writable: &Path) -> Vec<Command> {
+        starts_for_program(Path::new("/usr/bin/gcloud"), held, writable)
+    }
+
+    /// [`starts_against`] for the program `gcloud`, which a test of a shim names.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn starts_for_program(
+        gcloud: &Path,
+        held: &[(OsString, OsString)],
+        writable: &Path,
+    ) -> Vec<Command> {
         let row = writable.to_path_buf();
         let rows = std::slice::from_ref(&row);
         [TOKEN_ARGS, LOGIN_ARGS, REVOKE_ARGS]
             .into_iter()
             .map(|args| {
                 command_for_with(
-                    Path::new("/usr/bin/gcloud"),
+                    gcloud,
                     args,
                     held.iter().cloned(),
                     &bravebot_sandbox::programs::Judge::given(rows, &[]),
@@ -582,6 +596,26 @@ mod tests {
                 .expect("an absolute path")
             })
             .collect()
+    }
+
+    /// SANDBOX-30. The regression it rejects: setting the working directory for the token start
+    /// alone, so a `.tool-versions` a stage wrote in the directory bravebot runs in makes the shim
+    /// run the program it names when the person logs in or signs out. The three starts of a shim
+    /// all have the filesystem root, and the three starts of a program that is not a shim have none.
+    #[test]
+    fn the_token_login_and_revoke_starts_of_a_shim_run_in_the_filesystem_root() {
+        let session = scratch_dir("gcloud-shim-cwd-session");
+        let safe = scratch_dir("gcloud-shim-cwd-safe");
+        let held = [(OsString::from("HOME"), safe.as_os_str().to_os_string())];
+        let shim = safe.join(".asdf").join("shims").join("gcloud");
+        let plain = safe.join("bin").join("gcloud");
+
+        for command in starts_for_program(&shim, &held, &session) {
+            assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+        }
+        for command in starts_for_program(&plain, &held, &session) {
+            assert_eq!(command.get_current_dir(), None);
+        }
     }
 
     /// The answer of each of the token, login and revoke starts to `asks`, which must be the same

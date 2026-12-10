@@ -380,6 +380,7 @@ fr:servers-plugin-shadowed
 fr:servers-plugin-stopped-changed
 fr:servers-program-not-text
 fr:session-advisor-unconfigured
+fr:session-image-model-set-but-masked
 fr:session-link-not-opened
 fr:session-path-not-a-file
 fr:session-preview-denied
@@ -653,3 +654,5 @@ fr:unfinished-uncommitted
 fr:verb-web-search
 fr:watching-back
 fr:watching-outputs-title
+fr:write-outgoing
+fr:write-outgoing-attribution

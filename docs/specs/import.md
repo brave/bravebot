@@ -644,16 +644,29 @@ After an approved write, the configuration is read again from disk, exactly as a
 it, every settings layer and `managed.json` included. Then the decision whether to refuse is taken
 again.
 
+- Where the settings read back configure a service, nothing serves the model in force, no model was
+  named on the command line and a person can be asked, the start asks which of the configured
+  models to use, under the conditions [BACKEND-39](backends.md#BACKEND-39) gives for a start with a
+  Bedrock or gateway block already configured, including that the configured service lists at least
+  one model the machine-level layer allows. The pick is recorded as a `/model` pick is, and what it
+  puts in force is read for everything below. A service whose roster cannot be listed, because its
+  key is not exported, offers nothing to choose from, so nothing is asked.
 - If the model the session would run on is served by a written entry whose variable is not set in
-  this environment, the start ends before the session opens and names the variable to export.
+  this environment, the start ends before the session opens and names the variable to export. A
+  pick served by such an entry ends the start the same way.
 - If a service now answers, the session opens, after one line saying what was imported and where
-  from. A written entry that serves another model and whose variable is not set gets a line naming
-  the variable, and does not stop the session: its models answer once the variable is exported,
-  since a gateway's credential is read when a request needs it ([backends.md](backends.md)).
-- Otherwise the refusal for that case is shown. Where the source named no default model, that is
-  the one naming the `model` key. The exception is an import that turns Bedrock on with a valid
-  region and no tier model: the account then holds no model, and the refusal is the one for that
-  case, which names the tier variables and the import remedy.
+  from, and the lines the question above put where it was asked. A written entry that serves
+  another model and whose variable is not set gets a line naming the variable, and does not stop the
+  session: its models answer once the variable is exported, since a gateway's credential is read
+  when a request needs it ([backends.md](backends.md)).
+- Otherwise the refusal for that case is shown: a decline, where the question above was put and
+  answered with neither a row nor nothing to run on; a service that lists no model, where the
+  source named no default model and the question above had nothing to list either; or a pick the
+  start does not read back, which [BACKEND-39](backends.md#BACKEND-39) says is not said to be
+  remembered and ends the start as a decline does. Either way it is the refusal naming the `model`
+  key. The exception is an import that turns Bedrock on with a valid region and no tier model: the
+  account then holds no model, and the refusal is the one for that case, which names the tier
+  variables and the import remedy.
 
 **Why.** It re-reads rather than using what it just built, because the file on disk is what every
 later start reads. The first session then runs on the same configuration as the ones after it, and
@@ -661,10 +674,19 @@ a write that did not produce a working configuration is found now rather than ne
 session's own model decides whether it ends: an entry the session does not use cannot stop it
 working, and ending over one would refuse a service that answers.
 
+Asking which model to use is the same question [BACKEND-39](backends.md#BACKEND-39) puts to a start
+that already has a Bedrock or gateway block configured, reused rather than restated: a service this
+write just configured is no different from one configured before this start, once the write is on
+disk and read back. Put before the unset-variable check, so a pick served by an entry whose
+variable is not set is named the same way a model named any other way would be.
+
 `verified-by: bravebot_cli::running::an_approved_import_opens_the_session_on_the_file_it_wrote`
 `verified-by: bravebot_cli::running::an_unset_variable_after_an_import_is_named_before_the_session_opens`
 `verified-by: bravebot_cli::running::an_unset_variable_for_another_entry_is_said_and_the_session_opens`
+`verified-by: bravebot_cli::running::a_pick_served_by_an_entry_whose_variable_is_not_set_ends_the_start_naming_it`
 `verified-by: bravebot_cli::running::an_import_that_leaves_no_model_to_run_ends_with_the_refusal_for_that_case`
+`verified-by: bravebot_cli::running::an_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
+`verified-by: bravebot_cli::running::a_pick_after_an_approved_import_opens_the_session_on_it`
 `verified-by: bravebot_cli::running::an_import_that_leaves_bedrock_with_no_tier_model_ends_with_the_refusal_for_that_case`
 
 <a id="IMPORT-10"></a>
@@ -869,10 +891,6 @@ the owner's decision.
   exported under a known variable name as it offers any other, after showing the variable and the
   host. A key exported beside its service's host variable is left. A key restricted to a project or a
   model that this program does not use is offered all the same, and its requests fail.
-- **A start that imports an exported key ends in the refusal for a missing model.** The key names no
-  model, so the start that wrote the entry ends as [IMPORT-9](#IMPORT-9) says, and so does every start after it until `model` is set,
-  since nothing yet asks which model to use ([#3440](https://github.com/brave/bravebot/issues/3440)).
-
 - **Two copies of the configuration.** After an import the two tools drift apart, and bravebot does
   not follow later edits to the other tool's files. The alternative, reading them at every start,
   is a fallback to another program's configuration under another name.

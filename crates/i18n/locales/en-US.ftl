@@ -836,6 +836,8 @@ doctor-settings-default-model-ignored =
     { $name } in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-advisor-ignored =
     advisorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-image-model-ignored =
+    imageModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-fallback-ignored =
     fallbackModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-summary-ignored =
@@ -2736,6 +2738,8 @@ theme-picker-title = themes
 theme-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
 model-picker-heading-every-session = Select model · every session
 model-picker-heading-this-session = Select model · this session only
+image-model-picker-heading-every-session = Select image model · every session
+image-model-picker-heading-this-session = Select image model · this session only
 model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
 model-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 model-picker-keys = ↑↓ PgUp PgDn choose  ·  ←→ fold  ·  Esc keep current
@@ -2864,6 +2868,9 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Under a question's body in place of the scroll hint when the question has more rows than can be
+# counted, so no yes is taken however far it is read and it can only be refused.
+prompt-too-long-to-approve = This is too long to approve. Answer no.
 
 
 ## Approving a write
@@ -2883,6 +2890,10 @@ write-hidden-characters = { $count ->
    *[other] { $count } characters in the lines this changes draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The file is written with them as they are.
     }
 write-untrusted = untrusted: nobody has read this, and the model never saw it
+write-outgoing =
+    approving sends this request to { $to }. The text below is what is sent, and it is the model's own
+write-outgoing-attribution =
+    This text is the model's own and is sent as it is.
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =
@@ -4264,6 +4275,7 @@ command-theme = Choose which theme paints the interface
 command-effort = Choose how hard to think before answering
 command-variant = Pick a named set of options the model offers, list them, or drop the pick
 command-advisor = Name the model the planner may consult, say which it may, or drop the choice
+command-image-model = Choose which model generates images, or turn it off
 command-style = Choose how the planner answers: list the styles, pick one, or clear the pick
 command-mode = Keep a skill applied to every turn: list skills, pick one, or leave
 session-mode-set = the { $skill } skill is in force from the next turn, until you leave it with /mode off
@@ -4704,6 +4716,18 @@ session-advisor-nothing-serves = nothing is configured to answer { $model }, so 
 # The advisor named for a service bravebot knows, where no `provider` block has that id.
 session-advisor-unconfigured = no provider block named { $id } is configured, so { $model } cannot advise. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
+session-image-model-set = image generation now uses { $model }
+session-image-model-set-for-session = image generation uses { $model } for this session only
+session-image-model-set-but-masked = image generation uses { $model } for this session and is saved to ~/.bravebot/settings.json, but the file named with --settings sets imageModel to { $named } and outranks it, so sessions opened from this one and a restart with the same arguments use { $named }
+session-image-model-off = image generation turned off for this session
+session-image-model-off-setting-remains = image generation turned off for this session; the imageModel setting still names { $model }
+session-image-model-not-supported = { $model } does not use an OpenAI-style API-key provider for image generation
+session-image-model-save-failed = image generation uses { $model } for this session, but saving ~/.bravebot/settings.json failed: { $problem }
+session-image-model-settings-not-document = settings.json does not hold a valid JSON object
+session-image-model-settings-too-large = settings.json is larger than the settings reader reads
+session-image-model-settings-changed = settings.json changed before it could be saved
+session-image-model-settings-write-failed = could not write settings.json: { $error }
+session-image-model-home-not-found = could not locate the ~/.bravebot directory
 session-style-set = answering in the { $style } style from the next turn
 session-style-in-force = style: { $style }; available: { $styles }
 session-style-none = no style; available: { $styles }
@@ -5797,6 +5821,7 @@ verb-vet-content = Vet
 verb-fetch-url = Fetch
 verb-web-search = Search
 verb-download-url = Download
+verb-image-generate = Generate image
 verb-job-output = Job
 verb-spawn-agent = Delegate
 verb-schedule-next = Schedule

@@ -345,6 +345,60 @@ pub(super) fn set_advisor(session: &mut Session, config: &Config, word: &str) {
     }
 }
 
+/// Handle `/image-model <model | off>`: turn off image generation for this session or set a
+/// specific OpenAI-style API-key model by name.
+pub fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
+    let word = word.trim();
+    if word == IMAGE_MODEL_OFF {
+        session.choose_image_model(Some(String::new()));
+        session.note(match config.image_model() {
+            Some(model) => t!(session_image_model_off_setting_remains, model = model),
+            None => t!(session_image_model_off).to_string(),
+        });
+        return;
+    }
+    let model = config.model_named(word);
+    if let Err(err) = config.image_provider_for(&model) {
+        match err {
+            bravebot_config::ImageProviderError::Refused(file, why) => {
+                let reason = bravebot_agent::backend::refusal_reason(file, why);
+                session.note(t!(
+                    managed_model_refused,
+                    model = model.as_str(),
+                    reason = reason
+                ));
+            }
+            bravebot_config::ImageProviderError::NonApiKeyRoute
+            | bravebot_config::ImageProviderError::NoProvider
+            | bravebot_config::ImageProviderError::UnsupportedProtocol => {
+                session.note(t!(
+                    session_image_model_not_supported,
+                    model = model.as_str()
+                ));
+            }
+        }
+        return;
+    }
+    match apply_image_model(
+        session,
+        config,
+        &model,
+        crate::model_prompt::Scope::EverySession,
+    ) {
+        Ok(Applied::Masked { named }) => session.note(t!(
+            session_image_model_set_but_masked,
+            model = model.as_str(),
+            named = named.as_str()
+        )),
+        Ok(Applied::Plain) => session.note(t!(session_image_model_set, model = model.as_str())),
+        Err(problem) => session.note(t!(
+            session_image_model_save_failed,
+            model = model.as_str(),
+            problem = problem
+        )),
+    }
+}
+
 /// What the session has spent, counted in `unit`.
 pub(super) fn spent_in(session: &Session, unit: bravebot_config::limit::Unit) -> u64 {
     bravebot_agent::spend_limit::spent_in(unit, session.spend_limit(), session.spent_tokens())

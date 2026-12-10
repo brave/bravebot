@@ -124971,3 +124971,63 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
         "a log, which reads no reflog, was closed by a rule over the reflog: {log}"
     );
 }
+
+/// IMAGEGEN-2, IMAGEGEN-6. A turn whose effective image model is set carries it to the tools of
+/// each call, so an `image_generate` call the planner makes reaches the handler and puts its
+/// approval to the person, and a turn with the tool turned off for the session answers the same
+/// call as an unknown tool. The fault it rejects is the turn's image model never reaching the
+/// tools of a call, which answers every real call as an unknown tool while the offer and dispatch
+/// tests, which build the tools by hand, stay green.
+#[test]
+fn an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_model_is_in_force() {
+    let scratch = Scratch::new("image-generate-wired");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let call = r#"{"path":"out.png","prompt":"a cat","why":"test"}"#;
+    let mut told = Vec::new();
+    let mut asked = Vec::new();
+    for session_model in ["openai/gpt-image-1", ""] {
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("image_generate", call),
+            reply_with("understood"),
+        ]);
+        let mut config = config_for(&endpoint);
+        // The image service is a local address nothing listens on: the approval is declined, so no
+        // request is sent to it.
+        let root = serde_json::json!({"provider": {"openai": {
+            "options": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "SYNTHETIC_TOKEN"},
+            "models": {"gpt-image-1": {}}
+        }}});
+        config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+        let mut confirmer = RecordingConfirmer::rejecting();
+        let mut sink = RecordingSink::new();
+        turns::run(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("draw a cat")
+                .offering_every_tool_in_full()
+                .with_image_model(Some(session_model.to_string())),
+            &mut confirmer,
+            &mut sink,
+        )
+        .unwrap();
+        let _first = received.recv().unwrap();
+        told.push(newest_tool_result(received.recv().unwrap()));
+        asked.push(confirmer.seen);
+    }
+
+    assert_eq!(
+        asked[0].len(),
+        1,
+        "the call did not reach its approval: {}",
+        told[0]
+    );
+    assert_eq!(
+        asked[0][0].outgoing.as_ref().map(|sent| sent.text.as_str()),
+        Some("a cat"),
+        "the approval did not carry the prompt it sends"
+    );
+    assert!(told[0].contains("did not approve"), "{}", told[0]);
+    assert!(asked[1].is_empty(), "a person was asked with the tool off");
+    assert!(told[1].contains("no such tool"), "{}", told[1]);
+}

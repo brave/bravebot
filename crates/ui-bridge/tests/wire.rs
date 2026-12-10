@@ -4,7 +4,7 @@
 //! only "approve" approves, and the one that says the prose is not the contract. Both
 //! guard against a change that would look like a tidy-up.
 
-use bravebot_agent::confirm::{Decision, Intent, WriteRequest};
+use bravebot_agent::confirm::{Decision, Intent, Outgoing, WriteRequest};
 use bravebot_agent::conversation::{Composed, Said};
 use bravebot_agent::diff::{Change, Diff};
 use bravebot_agent::report::{Activity, Landing, Phase, Reach, Shown};
@@ -226,6 +226,7 @@ fn released_content_crosses_the_transport_with_the_label_it_was_released_under()
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             },
         )["remark"]
             .clone()
@@ -845,6 +846,7 @@ fn a_write_request_carries_whether_the_path_was_written_since_the_checkout() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     assert_eq!(
         wire::write_request(1, &request(true))["writtenSinceCheckout"],
@@ -874,6 +876,7 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let hidden = wire::write_request(
         1,
@@ -891,6 +894,72 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
     let plain = wire::write_request(1, &request(Diff::compute("mine\n", "theirs\n").spelled()));
     assert_eq!(plain["hidden"], json!(0));
     assert_eq!(plain["hiddenNote"], json!(null));
+}
+
+/// IMAGEGEN-6: the desktop is handed where an approval sends a request and the text it sends, with
+/// the sentences around the text in the catalog's words and the text spelled for a person, and null
+/// where the write sends nothing. The request's own text is not what is spelled.
+#[test]
+fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
+    let request = |outgoing: Option<Outgoing>| WriteRequest {
+        written_since_checkout: false,
+        path: "out.png".into(),
+        contents: String::new(),
+        existing: None,
+        diff: Diff::compute("", ""),
+        intent: Intent::Create,
+        untrusted: true,
+        remark: None,
+        protected: false,
+        credentials: Vec::new(),
+        may_always: false,
+        record: None,
+        may_edit: false,
+        outgoing,
+    };
+    let sent = Outgoing {
+        to: "gpt-image-1 @ api.example".into(),
+        text: "first line\nsecond\u{202e}line".into(),
+    };
+    let value = wire::write_request(1, &request(Some(sent)));
+    assert_eq!(value["outgoing"]["to"], json!("gpt-image-1 @ api.example"));
+    assert_eq!(
+        value["outgoing"]["heading"],
+        json!(bravebot_approval::outgoing_heading(
+            "gpt-image-1 @ api.example"
+        ))
+    );
+    assert_eq!(
+        value["outgoing"]["attribution"],
+        json!(bravebot_approval::outgoing_attribution())
+    );
+    assert_eq!(
+        value["outgoing"]["text"],
+        json!("first line\nsecond\u{2039}U+202E\u{203a}line"),
+        "the text was not carried whole and spelled"
+    );
+    assert_eq!(
+        wire::write_request(1, &request(None))["outgoing"],
+        json!(null)
+    );
+    // A carriage return before a line feed is sent, so it is pictured and the text does not read as
+    // the same prompt with a bare line feed.
+    let crlf = |text: &str| {
+        wire::write_request(
+            1,
+            &request(Some(Outgoing {
+                to: "gpt-image-1 @ api.example".into(),
+                text: text.into(),
+            })),
+        )["outgoing"]["text"]
+            .clone()
+    };
+    assert_eq!(crlf("first\r\nsecond"), json!("first\u{240d}\nsecond"));
+    assert_ne!(crlf("first\r\nsecond"), crlf("first\nsecond"));
+    // A final line feed is sent, so it is pictured and the text does not read as the same prompt
+    // without it.
+    assert_eq!(crlf("first\nsecond\n"), json!("first\nsecond\u{240a}"));
+    assert_ne!(crlf("first\nsecond\n"), crlf("first\nsecond"));
 }
 
 /// PROMPT-1: the desktop is handed the name of a write and of a credential read already spelled,
@@ -916,6 +985,7 @@ fn a_write_and_a_credential_read_carry_the_name_spelled_for_a_person() {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             },
         )
     };
@@ -959,6 +1029,7 @@ fn a_write_request_says_what_happens_to_the_line_endings() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     assert_eq!(
         wire::write_request(1, &request("a\r\nb\r\n", "a\r\nc\r\n"))["lineEndings"],
@@ -991,6 +1062,7 @@ fn a_write_request_sends_the_diff_and_never_the_body() {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
 
     let value = wire::write_request(3, &request);
@@ -1030,6 +1102,7 @@ fn a_created_file_says_nothing_would_be_lost() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(value["existing"], json!(false));
@@ -1072,6 +1145,7 @@ fn what_the_scan_inferred_reaches_the_front_end_that_draws_the_question() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(
@@ -1096,6 +1170,7 @@ fn what_the_scan_inferred_reaches_the_front_end_that_draws_the_question() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(quiet["credentials"], json!([]), "an empty list, not absent");
@@ -2268,6 +2343,7 @@ fn approval_evidence_is_kept_beside_the_decision() {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         },
     );
     assert_eq!(write["remark"]["lines"], 9);
