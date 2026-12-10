@@ -9,8 +9,8 @@
 //! nor any upstream prose (such as `revised_prompt` or server error text) ever reach the planner.
 
 use super::{
-    Produced, Purpose, Tools, confirmed, keep_the_note, named_argument, path_argument, what_next,
-    workspace_failure, write_is_protected,
+    Produced, Purpose, Tools, confirmed, keep_the_note, named_argument, names, path_argument,
+    what_next, workspace_failure, write_is_protected,
 };
 use crate::confirm::{Confirmer, Intent, WriteRequest};
 use crate::diff::Diff;
@@ -458,7 +458,9 @@ pub(super) fn image_generate<S: Sink, C: Confirmer>(
     configured_model: &str,
     arguments: &Value,
 ) -> Produced {
-    if named_argument(arguments, "path_ref").is_some() {
+    // Decided on the call as it arrived: a reference of any type is a reference, and reading it
+    // as text first would turn a value that is not a string into an absent one.
+    if names(arguments, "path_ref") {
         return Produced::problem(
             "error: image_generate takes 'path' and no reference: name the file to save to",
         );
@@ -1241,6 +1243,31 @@ mod tests {
                 serde_json::json!({
                     "path": "out.png",
                     "path_ref": "ref:1",
+                    "prompt": "a cat",
+                    "why": "test"
+                }),
+                "image_generate takes 'path' and no reference",
+            ),
+            // A `path_ref` that is not a string is a reference too, not an absent one.
+            (
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                serde_json::json!({
+                    "path": "out.png",
+                    "path_ref": 123,
+                    "prompt": "a cat",
+                    "why": "test"
+                }),
+                "image_generate takes 'path' and no reference",
+            ),
+            (
+                crate::PermissionMode::default(),
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                serde_json::json!({
+                    "path": "out.png",
+                    "path_ref": ["ref:1"],
                     "prompt": "a cat",
                     "why": "test"
                 }),
