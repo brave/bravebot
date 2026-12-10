@@ -1478,6 +1478,7 @@ fn a_started_server_keeps_a_different_yes_another_session_saved_while_its_questi
 ///
 /// Rejects a write that checks only that the alias started, and writes back the yes the removal
 /// withdrew.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes() {
     let root = root("plugin-server-removed-before-write");
@@ -1501,6 +1502,7 @@ fn a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes() {
 ///
 /// Rejects a persisted approval digest that leaves out the install token, and a write that does
 /// not compare the install it was given for with the one the plugin has now.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written() {
     let root = root("plugin-server-reinstall-asks");
