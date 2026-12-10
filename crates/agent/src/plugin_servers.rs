@@ -532,6 +532,7 @@ pub(crate) mod tests {
     }
 
     /// Commits an update of `demo` whose files differ, as `/plugin update` does.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn update_demo(root: &Path, home: &Path, script: &str) {
         std::fs::write(root.join("src-demo").join("server.sh"), script).expect("edit the source");
         assert_eq!(
@@ -548,6 +549,7 @@ pub(crate) mod tests {
     /// new record, and the guard says yes for the connection of the old install. Here the update
     /// commits after the record was read and the binding matched, and the held server is refused.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on() {
         let root = fresh("plugin-servers-one-record");
         let home = install(&root, "home", "demo", SERVERS);
@@ -579,6 +581,7 @@ pub(crate) mod tests {
     /// Rejects a guard that reads the record once and never again: the update commits after the
     /// hash matched, and the old connection is held by a record that is no longer the plugin's.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_record_that_changes_while_a_held_server_is_validated_refuses_it() {
         let root = fresh("plugin-servers-record-changes");
         let home = install(&root, "home", "demo", SERVERS);
