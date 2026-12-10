@@ -228,19 +228,29 @@ pub(crate) fn add_dir_values(args: &[String]) -> Vec<String> {
 }
 
 /// [`count_written_roots`] for the names `--add-dir` gave, which skips every name that is a
-/// network or device path ([`bravebot_core::spelling::is_network_path`]).
+/// network or device path ([`bravebot_core::spelling::is_network_path`]) other than this machine's
+/// own share, which [`open_directories`] opens as the drive path it names
+/// ([`bravebot_core::spelling::own_share_drive_path`]).
 ///
 /// The text decides, before the name is joined to the working directory or resolved, because on
 /// Windows `canonicalize` of `\\host\share` connects to the host it names, and this runs before
-/// [`open_directories`] refuses the name (CLI-11, TRUST-18). A name skipped here is still refused
-/// there, which says why.
+/// [`open_directories`] refuses the name (CLI-11, TRUST-18). The condition is the one
+/// `existing_directory` applies, so a name skipped here is refused there, which says why, and a
+/// name counted here is one that is opened.
 pub(crate) fn count_added_directories(names: &[String]) {
     let local: Vec<String> = names
         .iter()
-        .filter(|name| !bravebot_core::spelling::is_network_path(name))
+        .filter(|name| is_counted_at_startup(name))
         .cloned()
         .collect();
     count_written_roots(&local, false);
+}
+
+/// Whether the startup count looks at an `--add-dir` name: every name that is not a network or
+/// device path, and this machine's own share, which is opened as the drive path it names.
+fn is_counted_at_startup(name: &str) -> bool {
+    !bravebot_core::spelling::is_network_path(name)
+        || bravebot_core::spelling::own_share_drive_path(name).is_some()
 }
 
 /// Record the directories the command line names as ones a stage may write, before the settings
@@ -417,6 +427,21 @@ mod tests {
         assert!(counted.contains(&real), "{counted:?}");
         assert!(!counted.contains(&spelled), "{counted:?}");
         assert!(!counted.contains(&missing), "{counted:?}");
+    }
+
+    /// CLI-11, TRUST-18: the startup count looks at a name `open_directories` will open, which
+    /// includes this machine's own share and not a share on another host. The count and
+    /// `existing_directory` apply the same condition, so a name opened is a name recorded as a
+    /// written root before the settings load (#2599).
+    ///
+    /// The failure this rejects is the count skipping every network path, which leaves the own
+    /// share to be opened without having been recorded.
+    #[test]
+    fn the_startup_count_looks_at_this_machines_own_share_and_not_another_host() {
+        assert!(is_counted_at_startup(r"\\localhost\C$\work"));
+        assert!(is_counted_at_startup(r"C:\work"));
+        assert!(!is_counted_at_startup(r"\\attacker-host\share\x"));
+        assert!(!is_counted_at_startup(r"\\.\pipe\x"));
     }
 
     /// CLI-11, TRUST-18: a name `--add-dir` gave that is a network or device path is not looked at
