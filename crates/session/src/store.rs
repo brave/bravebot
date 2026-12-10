@@ -2310,6 +2310,32 @@ and this?
         record_model_where_it_decides(&config, Some(&without), &settings, "proj-served");
         assert_eq!(load_project_model(&without), None);
         assert_eq!(load_model().as_deref(), Some("proj-served"));
+
+        // Settings that outrank a pick leave the project's record out of force, so the choice goes
+        // to the global record and the project's record is left as it was.
+        let root = crate::testutil::scratch_dir("bravebot-store-choice-outranked");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("scratch");
+        let named = root.join("named.json");
+        std::fs::write(&named, r#"{"model": "configured-default"}"#).expect("named file");
+        let outranking = bravebot_config::Settings::layered(None, None, Some(&named));
+        assert!(
+            outranking.model_outranks_a_pick(),
+            "the fixture needs settings that outrank a pick"
+        );
+        save_project_model(&with_a_record, "proj-pick");
+        record_model_where_it_decides(
+            &config,
+            Some(&with_a_record),
+            &outranking,
+            "configured-default",
+        );
+        assert_eq!(
+            load_project_model(&with_a_record).as_deref(),
+            Some("proj-pick"),
+            "the project's record was rewritten under settings that outrank a pick"
+        );
+        assert_eq!(load_model().as_deref(), Some("configured-default"));
     }
 
     /// BACKEND-43: a project's effort record decides the level over the global one, including a
