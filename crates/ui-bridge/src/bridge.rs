@@ -5255,6 +5255,12 @@ fn dropped_paths(request: &Request) -> Result<Vec<String>, Failure> {
     };
     let mut paths = Vec::new();
     for named in entries.iter().filter_map(Value::as_str) {
+        // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
+        if crate::attached::names_a_network_path(named) {
+            return Err(Failure::bad_request(format!(
+                "{named} is a network path, and dropping one is refused"
+            )));
+        }
         let path = std::path::Path::new(named);
         if !path.is_absolute() {
             return Err(Failure::bad_request(format!(
@@ -7486,6 +7492,30 @@ pub(crate) mod test_profile;
 #[cfg(test)]
 mod coverage_tests {
     use super::*;
+
+    /// A network path in `dropped` is refused for being one, before the file system is asked
+    /// whether it is a directory or a file. On Windows that question connects to the host, and on
+    /// any host the answer for a share would otherwise read "names no file to drop".
+    #[test]
+    fn a_dropped_network_path_is_refused_before_the_file_system_is_asked() {
+        for named in [
+            "//host/share/x.txt",
+            r"\\host\share\x.txt",
+            r"\\?\UNC\host\share\x",
+        ] {
+            let request = Request {
+                id: 1,
+                method: "turn.send".to_string(),
+                params: json!({ "dropped": [named] }),
+            };
+            let failure = dropped_paths(&request).unwrap_err();
+            assert_eq!(failure.code, ErrorCode::BadRequest);
+            assert!(
+                failure.message.contains("network path"),
+                "{named}: {failure:?}"
+            );
+        }
+    }
 
     /// An aside charged to a session that already holds the largest count the gateway can state
     /// leaves the count there, where an unchecked sum panics in a debug build and wraps to a small

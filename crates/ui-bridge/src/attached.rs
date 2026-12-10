@@ -237,7 +237,50 @@ pub fn dropped(request: &Request) -> Result<Vec<(String, &'static str)>, Failure
         .collect()
 }
 
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
+/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is a directory on this machine and is not one.
+///
+/// Windows connects to the host a network path names when the path is opened or its type is asked
+/// for, so a path that is one is refused before `is_dir`, `is_file` or `metadata` is called on it.
+/// It is judged from the text alone, on every host, so that a name is refused alike wherever it
+/// is read: a host that separates with `/` only reads `//x` as `/x`.
+pub(crate) fn names_a_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
+}
+
 fn dropped_attachment(named: &str) -> Result<&'static str, Failure> {
+    if names_a_network_path(named) {
+        return Err(Failure::bad_request(format!(
+            "{named} is a network path, and dropping one is refused"
+        )));
+    }
     let path = Path::new(named);
     if !path.is_absolute() {
         return Err(Failure::bad_request(format!(
@@ -431,6 +474,53 @@ mod tests {
                 failure.code,
                 crate::protocol::ErrorCode::BadRequest,
                 "{params}"
+            );
+        }
+    }
+
+    /// Rejects a network-path test that misses a share spelling or refuses a drive's own
+    /// verbatim form, which names a directory on this machine.
+    #[test]
+    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\/host/share",
+            r"/\host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\UNC\host\share",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            r"//?/UNC/host/share",
+            "//",
+        ] {
+            assert!(names_a_network_path(named), "{named}");
+        }
+        for named in [
+            "/home/me/a.png",
+            "/home//me/a.png",
+            r"C:\work\a.png",
+            r"C:/work/a.png",
+            r"\work\a.png",
+            r"\\?\C:\work\a.png",
+            r"\??\C:\work\a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!names_a_network_path(named), "{named}");
+        }
+    }
+
+    /// Rejects a `dropped_attachment` that asks the file system about a network path first. The
+    /// answer is the refusal for a share, not the one for a file that is not there.
+    #[test]
+    fn a_dropped_picture_on_a_network_path_is_refused_as_one() {
+        for named in ["//host/share/a.png", r"\\host\share\a.png"] {
+            let failure = dropped_attachment(named).unwrap_err();
+            assert_eq!(failure.code, crate::protocol::ErrorCode::BadRequest);
+            assert!(
+                failure.message.contains("network path"),
+                "{named}: {failure:?}"
             );
         }
     }

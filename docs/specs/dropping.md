@@ -335,12 +335,24 @@ larger than the agent will carry, so the send fails rather than the turn. That r
 the note a front end shows for the file, the one `drops.classify` gives ([DROP-12](#DROP-12)). `attachments` that is not
 a list of strings is refused too.
 
+A path that starts with two separators, each `\` or `/`, is a network path on Windows (`\\host\share`,
+`//host/share`, `\\?\UNC\host\share`, `\\.\pipe\x`, `\??\UNC\host\share`), and asking the file
+system about it connects to the host the path names. It is refused from its text, on every host and
+before `is_dir`, `is_file` or `metadata` is called, in `dropped` and in `attachments`. The verbatim
+form of a drive (`\\?\C:\work`) names a directory on this machine and is not refused for that. An
+ACP `resource_link` whose decoded path is one (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`)
+names no path, as a link to another host does, so the prompt is refused before it reaches either list.
+
 **Why a refusal rather than an entry left out.** A turn that lost the file it was sent with is not
 a smaller turn: it answers without what it was asked about, and reports success. The caller knows
 what the path was for and can say so; the turn cannot.
 
 `verified-by: bravebot_ui_bridge::dispatch::a_dropped_path_that_names_no_file_is_refused`
 `verified-by: bravebot_ui_bridge::dispatch::a_relative_dropped_path_is_refused`
+`verified-by: bravebot_ui_bridge::bridge::a_dropped_network_path_is_refused_before_the_file_system_is_asked`
+`verified-by: bravebot_ui_bridge::attached::a_dropped_picture_on_a_network_path_is_refused_as_one`
+`verified-by: bravebot_ui_bridge::attached::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_ui_bridge::acp::a_file_link_spelling_a_network_path_names_no_path`
 `verified-by: bravebot_ui_bridge::dispatch::a_turn_may_name_files_or_none_and_none_is_the_default`
 `verified-by: bravebot_ui_bridge::attaching::a_dropped_picture_and_pdf_reach_the_model_before_a_pasted_picture`
 `verified-by: bravebot_ui_bridge::attaching::a_picture_the_bridge_cannot_carry_refuses_the_send`
