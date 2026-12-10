@@ -820,10 +820,9 @@ work lands, in the same commit as the code.
   new session, so a running delegate keeps the earlier session and its connection to a replaced server
   until it ends. The refusal at each call and prompt and the tools left out by `Session::offer` are
   what keep it from the earlier server ([PLUGIN-7](#PLUGIN-7)).
-- A plugin's record gained an `install` line, the install token ([PLUGIN-5](#PLUGIN-5)). A build from
-  before the line reads a record that has one as no record, so it lists the plugin as not installed and
-  offers none of its parts. A person who goes back to such a build installs the plugin again with it. A
-  build that reads the line reads an older record as before.
+- A record holding an `install` line ([PLUGIN-5](#PLUGIN-5)) is not read by an earlier build: it reads
+  the record as no record, lists the plugin as not installed and offers none of its parts, so a person
+  who goes back to one installs the plugin again with it.
 - The sentences for a server stopped as updated name the routes that ask in the same session: in the
   terminal client `/mcp disable <alias>` and then `/mcp reconnect <alias>`, because `/mcp reconnect`
   alone refuses a server the session still holds, and on the desktop the next turn. A session in
