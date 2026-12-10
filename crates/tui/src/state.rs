@@ -1263,6 +1263,9 @@ pub struct Session {
     /// Kept for the session only: the `advisorModel` setting is the saved route, and a turn that
     /// finds none here leaves it to that.
     advisor: Option<String>,
+    /// The image-generation model `/image-model` chose for this session, or `Some("")` when
+    /// `/image-model off` turned it off for this session. `None` inherits `config.image_model()`.
+    image_model: Option<String>,
     /// The named option set `/variant` picked for the model in force, which each request carries
     /// as the model's `options` are (BACKEND-45).
     ///
@@ -1618,6 +1621,7 @@ impl Session {
             model_is_account: false,
             account: bravebot_agent::chatgpt::AccountSession::begin(),
             advisor: None,
+            image_model: None,
             variant: None,
             spend_limit: bravebot_agent::SpendLimit::default(),
             style: None,

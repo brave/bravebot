@@ -1418,6 +1418,17 @@ pub struct Config {
     ///
     /// `None` offers no advisor. [`Config::advisor`] resolves a tier word in it.
     pub advisor_model: Option<String>,
+    /// The model the settings in force name for `image_generate`, as the file spelled it.
+    ///
+    /// `None` offers no `image_generate` tool.
+    pub image_model: Option<String>,
+    /// The `imageModel` the file named with `--settings` states, where the settings loader admitted
+    /// that file as a layer, as the file spelled it.
+    ///
+    /// What a front end compares a saved choice with to say the named file outranks it. It is the
+    /// loader's own answer, so a file the loader ignores (too large, not a regular file) outranks
+    /// nothing here either.
+    pub named_image_model: Option<String>,
     /// The size in tokens above which a server's tools are offered by name only, from the
     /// `deferMcpToolsAbove` setting. `None` offers every tool in full (`mcp-servers.md`
     /// SERVERS-16).
@@ -1840,6 +1851,8 @@ impl Config {
             config.chatgpt_models = settings.chatgpt_models().to_vec();
         }
         config.advisor_model = settings.advisor_model().map(str::to_string);
+        config.image_model = settings.image_model().map(str::to_string);
+        config.named_image_model = settings.named_image_model().map(str::to_string);
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
         config.fallback_model = settings.fallback_model().map(str::to_string);
@@ -1992,6 +2005,8 @@ impl Config {
             premium_key: None,
             default_model,
             advisor_model: None,
+            image_model: None,
+            named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
             fallback_model: None,
@@ -2567,6 +2582,76 @@ impl Config {
         self.advisor_model
             .as_deref()
             .map(|name| self.model_named(name))
+    }
+}
+
+/// Why a model cannot serve OpenAI-style `/images/generations` requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageProviderError<'a> {
+    /// Refused by machine settings or because the model retrieves from the web.
+    Refused(Option<&'a std::path::Path>, ModelRefusal),
+    /// Served by a sign-in or Bedrock route that `image_generate` does not support.
+    NonApiKeyRoute,
+    /// No configured API-key provider serves the model.
+    NoProvider,
+    /// The provider's protocol does not serve OpenAI-style `/images/generations`.
+    UnsupportedProtocol,
+}
+
+impl Config {
+    /// The effective image model, combining an optional session override with
+    /// [`Config::image_model`].
+    ///
+    /// - `Some(explicit)`: trims whitespace; empty or whitespace-only disables `image_generate`
+    ///   (`None`), otherwise uses the trimmed override.
+    /// - `None`: falls back to [`Config::image_model`], also trimmed and treating empty as `None`.
+    pub fn effective_image_model<'a>(&'a self, override_model: Option<&'a str>) -> Option<&'a str> {
+        match override_model {
+            Some(explicit) => {
+                let trimmed = explicit.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }
+            None => self
+                .image_model()
+                .map(str::trim)
+                .filter(|model| !model.is_empty()),
+        }
+    }
+
+    /// Validate that `model` can serve OpenAI-style `/images/generations` requests, returning its
+    /// configured API-key provider and wire model name.
+    pub fn image_provider_for<'a>(
+        &'a self,
+        model: &'a str,
+    ) -> Result<(&'a provider::Provider, Cow<'a, str>), ImageProviderError<'a>> {
+        if let Some((file, why)) = self.model_refused(model) {
+            return Err(ImageProviderError::Refused(file, why));
+        }
+        let Some(route) = self.provider_for(model) else {
+            let non_api_route = self.chatgpt_model(model).is_some()
+                || self.xai_model(model).is_some()
+                || model.starts_with("amazon-bedrock/")
+                || model.starts_with("bedrock/");
+            return Err(if non_api_route {
+                ImageProviderError::NonApiKeyRoute
+            } else {
+                ImageProviderError::NoProvider
+            });
+        };
+        if !matches!(
+            route.provider.protocol(),
+            provider::Protocol::ChatCompletions | provider::Protocol::Responses
+        ) {
+            return Err(ImageProviderError::UnsupportedProtocol);
+        }
+        Ok((route.provider, route.sent))
+    }
+}
+
+impl Config {
+    /// The model the settings in force name for `image_generate`, if they name one.
+    pub fn image_model(&self) -> Option<&str> {
+        self.image_model.as_deref()
     }
 
     /// The model a turn moves to when its own keeps failing, resolved like `--model` (BACKEND-53).

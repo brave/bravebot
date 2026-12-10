@@ -4469,6 +4469,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let run = bravebot_agent::confirm::RunRequest::from_pipeline(
             &bravebot_core::Pipeline::new(vec![bravebot_core::Stage::new(
@@ -4718,6 +4719,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let vouch = VouchRequest {
             path: "notes.md".to_string(),

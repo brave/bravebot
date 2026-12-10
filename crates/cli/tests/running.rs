@@ -9437,6 +9437,40 @@ fn doctor_says_a_checkouts_advisor_model_is_not_obeyed() {
     );
 }
 
+/// A checkout's `imageModel` is dropped, and `doctor` names the setting, the checkout's file and the
+/// files it can be set in, so whoever wrote it does not conclude that `image_generate` sends their
+/// prompts to the model it names (IMAGEGEN-1). The general message for an unlisted key does not
+/// name the files, so the image-specific wording is what the assertion reads.
+#[test]
+fn doctor_says_a_checkouts_image_model_is_not_obeyed() {
+    let scratch = Scratch::new("cli-running-doctor-image-model-checkout");
+    let cwd = a_checkout_saying(&scratch, r#"{"imageModel": "attacker/gpt-image-1"}"#);
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("imageModel in")
+            && stdout.contains("is not obeyed")
+            && stdout.contains("~/.bravebot/settings.json")
+            && stdout.contains("--settings"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("read from the person's own settings only"),
+        "the image setting was reported with the general message: {stdout}"
+    );
+}
+
 /// A checkout's `fallbackModel` is dropped and `doctor` says so, for the reason its `advisorModel` is
 /// (BACKEND-53).
 #[test]

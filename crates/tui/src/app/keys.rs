@@ -67,6 +67,10 @@ pub enum Action {
     /// Say which model the planner may consult, take one by name, or drop the choice. Empty says.
     /// Needs the configuration to resolve the name against, which the loop owns.
     Advisor(String),
+    /// Open the image-filtered model picker (`/image-model` or `/image-model session`).
+    ChooseImageModel(crate::model_prompt::Scope),
+    /// Set the image-generation model by name or turn it off (`/image-model <model | off>`).
+    ImageModel(String),
     /// Say which output style is in force, take one by name, or clear the pick. Empty says.
     Style(String),
     /// Say which skill is the session's mode, put one in force by name, or leave it. Empty says.

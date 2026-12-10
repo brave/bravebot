@@ -32,6 +32,7 @@ documented-by:
 kept_in:
   - Confirmer::confirm_write: one effect; credential writes agreed to for the session; credential writes remembered past the session
   - Confirmer::confirm_write_noting_the_mode: one effect; credential writes agreed to for the session; credential writes remembered past the session
+  - Confirmer::confirm_personal_write_noting_the_mode: one effect
   - Confirmer::confirm_run: one effect; programs vouched for; lines remembered past the session; run prompts drawn; reach kept from a run; a key chosen for an owner
   - Confirmer::confirm_read_output: one effect; auto-vetting
   - Confirmer::confirm_vetted_read: one effect; auto-vetting
@@ -99,7 +100,10 @@ does to the rest.
 <a id="PROMPT-1"></a>
 ### PROMPT-1: a prompt shows what is actually at stake, not a summary of it
 
-A write prompt shows the path and the body; an overwrite shows what it replaces; a run prompt
+A write prompt shows the path and the body; an overwrite shows what it replaces; a write whose
+approval also sends a request to an external service, as `image_generate` does, shows the service
+and the whole text sent, with the characters that draw as nothing written out, under the heading
+that names the file and above the body; a run prompt
 shows the argv, the resolved binary and the directory; an output prompt shows the bytes and the
 command that printed them; a vetting prompt shows the bytes, where they came from, and what the
 check said about them rather than the word alone; the prompt about a directory a settings file
@@ -201,6 +205,17 @@ bound to the arguments as held.
 `verified-by: bravebot_core::command::the_text_of_a_spelling_draws_apart_from_the_character_it_spells`
 `verified-by: bravebot_core::command::an_invisible_character_in_an_environment_value_or_a_redirect_is_spelled`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_draws_names_that_differ_in_an_invisible_character_apart`
+
+A terminal question lays its rows out in one layout, and counts them in 16 bits. A question whose
+body, or whose rows that decide the answer, reach that count is one the layout cannot number, so a
+person could reach the last row it can count and still not have been shown the rest. Such a question
+takes no yes and can only be refused, whichever prompt it is: the write, the grant, the server, the
+vetting, the plugin and the hook questions all draw through it. Text the model supplied, such as the
+prompt an `image_generate` approval sends ([IMAGEGEN-6](tools/image-generate.md#IMAGEGEN-6)), is
+what can make a question that long. The row under the body says so at once, in place of the
+scrolling hint, since no amount of reading takes a yes.
+
+`verified-by: bravebot_tui::confirm::write::an_outgoing_text_too_long_to_count_its_rows_is_never_answerable`
 
 `verified-by: bravebot_tui::confirm::write::a_new_file_prompt_shows_the_path_and_body`
 `verified-by: bravebot_tui::confirm::write::an_overwrite_prompt_shows_what_it_replaces`

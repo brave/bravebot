@@ -126,6 +126,7 @@ dependencies = [
 name = "bravebot-aichat"
 version = "0.25.0"
 dependencies = [
+ "base64 0.22.1",
  "bravebot-config",
  "bravebot-core",
  "bravebot-diag",

@@ -539,7 +539,7 @@ impl<'a> AnthropicClient<'a> {
         loop {
             let piece = match arriving.next(&self.call.pace) {
                 Arrived::Piece(piece) => piece,
-                Arrived::Ended => break,
+                Arrived::Ended { .. } => break,
                 Arrived::StoppedPartWay(cause) => return Err(crate::stopped_part_way(cause)),
                 Arrived::Failed(error) => return Err(error.into()),
                 Arrived::Cancelled => return Err(ChatError::Cancelled),

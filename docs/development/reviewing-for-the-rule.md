@@ -42,6 +42,8 @@ a diff is, goes through `Policy::render_pair_in_place`: the same gate, taking th
 rather than one side's label. The planner's own strings that go to a model or a check have
 `Policy::before_advice`, `Policy::before_processor`, `Policy::before_chooser` and
 `Policy::before_vetting`: each releases the string whatever its label and decides nothing from it.
+`Policy::before_image_generate` is the one gate in this group that checks the label: it refuses
+release when either the prompt or the conversation context is private.
 A `declassify` anywhere else is almost certainly a
 violation, and it can only be written inside the policy layer: `Declassification::authorise` is
 `pub(in crate::policy)`, so no other module and no other crate can mint one at all. Every file

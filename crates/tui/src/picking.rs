@@ -32,6 +32,8 @@ use crate::{
 pub enum Picking {
     /// `/model`, with the roster the endpoints offered when it was typed.
     Model(model_prompt::Picker),
+    /// `/image-model`, filtered to image-capable API-key models.
+    ImageModel(model_prompt::Picker),
     /// `/theme` alone. The theme under the cursor is in force while the picker is open.
     Theme(theme_prompt::Picker),
     /// `/effort` or `/effort session`, open in the scope the person typed.
@@ -49,6 +51,8 @@ pub enum Picking {
 pub enum Picked {
     /// The row, and how long the pick lasts.
     Model(Model, model_prompt::Scope),
+    /// The image-generation model, and how long the pick lasts.
+    ImageModel(Model, model_prompt::Scope),
     Theme(Theme),
     /// The row, and how long the pick lasts.
     Effort(effort_prompt::Row, model_prompt::Scope),
@@ -81,6 +85,17 @@ impl Picking {
                 let scope = picker.scope();
                 step(outcome, picker.chosen().cloned(), |model| {
                     Picked::Model(model, scope)
+                })
+            }
+            Picking::ImageModel(picker) => {
+                let outcome = match model_prompt::handle_key(picker, code, modifiers) {
+                    model_prompt::Outcome::Continue => Outcome::Continue,
+                    model_prompt::Outcome::Cancel => Outcome::Cancel,
+                    model_prompt::Outcome::Select => Outcome::Select,
+                };
+                let scope = picker.scope();
+                step(outcome, picker.chosen().cloned(), |model| {
+                    Picked::ImageModel(model, scope)
                 })
             }
             Picking::Theme(picker) => {
@@ -116,7 +131,9 @@ impl Picking {
             list: Some(placed.list),
         };
         match self {
-            Picking::Model(picker) => listed(model_prompt::placed(frame, picker)),
+            Picking::Model(picker) | Picking::ImageModel(picker) => {
+                listed(model_prompt::placed(frame, picker))
+            }
             Picking::Theme(picker) => listed(theme_prompt::placed(frame, picker)),
             Picking::Effort(picker) => listed(effort_prompt::placed(frame, picker)),
             Picking::Editing(picker) => listed(config_prompt::placed(frame, picker)),
@@ -151,6 +168,18 @@ impl Picking {
                     Picked::Model(model, scope)
                 })
             }
+            Picking::ImageModel(picker) => {
+                let outcome =
+                    match model_prompt::handle_mouse(picker, placed, mouse, last, now, wheel) {
+                        model_prompt::Outcome::Continue => Outcome::Continue,
+                        model_prompt::Outcome::Cancel => Outcome::Cancel,
+                        model_prompt::Outcome::Select => Outcome::Select,
+                    };
+                let scope = picker.scope();
+                step(outcome, picker.chosen().cloned(), |model| {
+                    Picked::ImageModel(model, scope)
+                })
+            }
             Picking::Theme(picker) => {
                 let outcome = theme_prompt::click(picker, placed, mouse, last, now, wheel);
                 step(outcome, picker.chosen().cloned(), Picked::Theme)
@@ -179,7 +208,9 @@ impl Picking {
     /// Draw the panel over whatever is already in the frame.
     pub fn draw(&self, frame: &mut Frame) {
         match self {
-            Picking::Model(picker) => model_prompt::draw(frame, picker),
+            Picking::Model(picker) | Picking::ImageModel(picker) => {
+                model_prompt::draw(frame, picker)
+            }
             Picking::Theme(picker) => theme_prompt::draw(frame, picker),
             Picking::Effort(picker) => effort_prompt::draw(frame, picker),
             Picking::Editing(picker) => config_prompt::draw(frame, picker),

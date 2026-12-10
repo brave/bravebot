@@ -95,8 +95,8 @@ pub(crate) use records::coverage_causes;
 use records::*;
 
 mod session_commands;
-pub use session_commands::set_language;
 use session_commands::*;
+pub use session_commands::{set_image_model, set_language};
 
 mod side_requests;
 use side_requests::*;
@@ -361,6 +361,12 @@ fn carry_out_while_working(
         Action::Advisor(word) => {
             session.answer_while_working(|session| set_advisor(session, beside.config, &word));
         }
+        Action::ChooseImageModel(scope) => session.answer_while_working(|session| {
+            open_image_model_picker(session, beside.config, scope);
+        }),
+        Action::ImageModel(word) => {
+            session.answer_while_working(|session| set_image_model(session, beside.config, &word));
+        }
         Action::Style(word) => {
             session.answer_while_working(|session| set_style(session, beside.workspace, &word));
         }
@@ -392,24 +398,8 @@ fn carry_out_while_working(
             None,
             false,
         ),
-        Action::SessionsScreen(crate::sessions_screen::Effect::Rename { task, name })
-            if task.current =>
-        {
-            session.answer_while_working(|session| {
-                rename_session(session, beside.stored, &name);
-            });
-            sessions_screen::read_sessions_screen(session, Instant::now());
-        }
-        // The question answered, so the turn is stopped as its stop key stops it, and what was
-        // asked waits for the turn to end (SCREEN-15).
-        Action::SessionsScreen(crate::sessions_screen::Effect::StopTurnThen(then)) => {
-            session.hold_for_the_end_of_the_turn(*then);
-            keys::stop_what_is_running(session, cancel);
-        }
-        // Opening, copying and beginning a session end this one, so the question is put before the
-        // turn is touched (SCREEN-15).
         Action::SessionsScreen(effect) => {
-            sessions_screen::ask_to_stop_the_turn(session, beside.root, effect)
+            carry_out_sessions_screen_while_working(session, cancel, beside, effect);
         }
         Action::ChooseTheme => open_theme_picker(session),
         Action::Aside(question, pasted, attached) => session.answer_while_working(|session| {
@@ -420,6 +410,31 @@ fn carry_out_while_working(
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None
+}
+
+fn carry_out_sessions_screen_while_working(
+    session: &mut Session,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+    effect: crate::sessions_screen::Effect,
+) {
+    match effect {
+        crate::sessions_screen::Effect::Rename { task, name } if task.current => {
+            session.answer_while_working(|session| {
+                rename_session(session, beside.stored, &name);
+            });
+            sessions_screen::read_sessions_screen(session, Instant::now());
+        }
+        // The question answered, so the turn is stopped as its stop key stops it, and what was
+        // asked waits for the turn to end (SCREEN-15).
+        crate::sessions_screen::Effect::StopTurnThen(then) => {
+            session.hold_for_the_end_of_the_turn(*then);
+            keys::stop_what_is_running(session, cancel);
+        }
+        // Opening, copying and beginning a session end this one, so the question is put before the
+        // turn is touched (SCREEN-15).
+        effect => sessions_screen::ask_to_stop_the_turn(session, beside.root, effect),
+    }
 }
 
 /// Carry out the row a picker was left on, if it was left on one.
@@ -449,6 +464,7 @@ fn carry_out_pick(session: &mut Session, config: &mut Config, picked: crate::pic
     use crate::picking::Picked;
     match picked {
         Picked::Model(model, scope) => model_picked(session, config, model, scope),
+        Picked::ImageModel(model, scope) => image_model_picked(session, config, &model, scope),
         Picked::Theme(theme) => theme_picked(session, &theme.name),
         Picked::Effort(row, scope) => effort_picked(session, row.0, scope),
         Picked::Editing(row) => config_picked(session, row),
@@ -559,6 +575,16 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(word) = argument_to(line, ADVISOR_COMMAND) {
         return Action::Advisor(word.to_string());
+    }
+    if let Some(word) = argument_to(line, IMAGE_MODEL_COMMAND) {
+        let word = word.trim();
+        if word.is_empty() {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::EverySession);
+        }
+        if word == crate::command_table::MODEL_SESSION_WORD {
+            return Action::ChooseImageModel(crate::model_prompt::Scope::ThisSession);
+        }
+        return Action::ImageModel(word.to_string());
     }
     if let Some(word) = argument_to(line, STYLE_COMMAND) {
         return Action::Style(word.to_string());
@@ -3109,6 +3135,8 @@ fn event_loop(
             Action::SetEffort(level, scope) => set_effort(held.session, &level, scope),
             Action::Variant(word) => set_variant(held.session, config, &word),
             Action::Advisor(word) => set_advisor(held.session, config, &word),
+            Action::ChooseImageModel(scope) => open_image_model_picker(held.session, config, scope),
+            Action::ImageModel(word) => set_image_model(held.session, config, &word),
             Action::Style(word) => set_style(held.session, held.workspace, &word),
             Action::Mode(word) => set_mode(
                 held.session,

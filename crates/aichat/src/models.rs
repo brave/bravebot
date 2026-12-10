@@ -2705,4 +2705,49 @@ mod tests {
         assert!(bounds.iter().all(|bound| *bound <= ceiling), "{bounds:?}");
         assert!(LISTING_TIMEOUTS.reply < Timeouts::default().reply);
     }
+
+    /// The picker offers exactly the models the request builder gets base64 from: every slug the
+    /// picker offers either always replies with base64 or is one the request asks base64 of, so no
+    /// offered model ends in a billed, unusable reply.
+    #[test]
+    fn every_offered_image_family_is_one_the_request_gets_base64_from() {
+        use crate::images::{needs_b64_json_response_format, returns_base64_image};
+        for key in ["dall-e-3", "grok-imagine-image", "grok-2-image-1212"] {
+            assert!(needs_b64_json_response_format(key), "{key}");
+            assert!(returns_base64_image(key), "{key}");
+        }
+        // These reply with base64 without being asked, and refuse `response_format`.
+        for key in ["gpt-image-1", "openai/chatgpt-image-latest"] {
+            assert!(!needs_b64_json_response_format(key), "{key}");
+            assert!(returns_base64_image(key), "{key}");
+        }
+        for key in [
+            "openai/gpt-image-1.5",
+            "xai/grok-imagine-image",
+            "gpt-image-1",
+        ] {
+            assert!(returns_base64_image(key), "{key}");
+        }
+        // These families reply with a URL on hosts that return one unless asked for base64, and
+        // `image_generate` cannot save a URL, so a slug alone does not offer them. Neither does a
+        // chat model or a video model.
+        for key in [
+            "black-forest-labs/FLUX.2-dev",
+            "gateway/custom-artist",
+            "together/black-forest-labs/FLUX.2-dev",
+            "openrouter/google/imagen-3",
+            "recraft/recraft-v3",
+            "ideogram/ideogram-v2",
+            "stability/stable-diffusion-3",
+            "stability/sdxl-turbo",
+            "gpt-4o",
+            "claude-sonnet-4-5",
+            "bravebot",
+            "grok-3",
+            "grok-imagine-video",
+            "grok-imagine-video-pro",
+        ] {
+            assert!(!returns_base64_image(key), "{key}");
+        }
+    }
 }

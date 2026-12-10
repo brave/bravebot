@@ -178,6 +178,7 @@ fn write_question(path: &str) -> crate::remote_confirm::ToMain {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     })
 }
 
@@ -2123,6 +2124,7 @@ mod herdr;
 mod hints;
 mod history_search;
 mod hover;
+mod image_model;
 mod input_history_and_box;
 mod input_keys;
 mod input_terminal;

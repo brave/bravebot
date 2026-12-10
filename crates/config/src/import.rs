@@ -1835,6 +1835,22 @@ impl Destination {
         );
     }
 
+    /// Set `imageModel` in the person's own settings file, or remove it when `model` is `None`.
+    /// Every other key in the file is kept.
+    pub fn set_image_model(&mut self, model: Option<&str>) {
+        match model {
+            Some(model) => {
+                self.root.0.insert(
+                    crate::settings::IMAGE_MODEL_KEY.to_string(),
+                    Value::String(model.to_string()),
+                );
+            }
+            None => {
+                self.root.0.remove(crate::settings::IMAGE_MODEL_KEY);
+            }
+        }
+    }
+
     /// Set `retrieval.enabled`, making the block where there is none, and say whether it went in.
     ///
     /// Not where `retrieval` is something other than a block: the settings reader ignores it, and
@@ -3850,6 +3866,39 @@ mod tests {
         std::fs::write(&path, r#"{"retrieval": null}"#).expect("settings");
         let mut destination = Destination::open(&path).expect("a document");
         assert!(destination.set_retrieval(true));
+    }
+
+    /// IMAGEGEN-10: setting or clearing `imageModel` leaves every other key in the file intact.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_destination_sets_and_clears_image_model_and_keeps_other_keys() {
+        let home = Scratch::new("destination-image-model");
+        let path = home.path.join("settings.json");
+        std::fs::write(&path, r#"{"model": "m", "download": {"maxBytes": 4096}}"#)
+            .expect("settings");
+        let mut destination = Destination::open(&path).expect("a document");
+        destination.set_image_model(Some("openai/gpt-image-1"));
+        let written: Value =
+            serde_json::from_str(destination.text().expect("text").expose()).expect("json");
+        assert_eq!(written["imageModel"], "openai/gpt-image-1");
+        assert_eq!(written["model"], "m");
+        assert_eq!(written["download"]["maxBytes"], 4096);
+
+        destination.set_image_model(None);
+        let cleared: Value =
+            serde_json::from_str(destination.text().expect("text").expose()).expect("json");
+        assert!(cleared.get("imageModel").is_none());
+        assert_eq!(cleared["model"], "m");
+        assert_eq!(cleared["download"]["maxBytes"], 4096);
+
+        let mut absent = Destination::open(&home.path.join("absent.json")).expect("empty");
+        absent.set_image_model(Some("openai/dall-e-3"));
+        let created: Value =
+            serde_json::from_str(absent.text().expect("text").expose()).expect("json");
+        assert_eq!(
+            created,
+            serde_json::json!({"imageModel": "openai/dall-e-3"})
+        );
     }
 
     /// RETRIEVE-33: selecting another service keeps what was written for the one before it, and a

@@ -119,6 +119,7 @@ pub(super) fn offered_tools<S: Sink>(
     workspace: &Workspace,
     delegates: &Definitions,
     advisor: Option<&str>,
+    image_model: Option<&str>,
     scheduling: tools::Scheduling,
     arming: crate::watch::Arming,
     policy: &mut Policy<'_, S>,
@@ -136,6 +137,7 @@ pub(super) fn offered_tools<S: Sink>(
         let mut offered = planner_table(
             task,
             advisor.is_some(),
+            image_model.is_some(),
             offers_web_search,
             scheduling,
             arming,
@@ -167,6 +169,7 @@ pub(super) fn offered_tools<S: Sink>(
                 offered = planner_table(
                     task,
                     advisor.is_some(),
+                    image_model.is_some(),
                     offers_web_search,
                     scheduling,
                     arming,
@@ -196,9 +199,14 @@ pub(super) fn offered_tools<S: Sink>(
 /// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
 /// command line took away. Written once so the table `offered_tools` builds first and the one it
 /// builds again for a narrowed definition cannot differ in what they offer.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a boolean or resolved turn input for building the planner tool table"
+)]
 fn planner_table(
     task: &Task,
     advisor: bool,
+    offers_image_generate: bool,
     offers_web_search: bool,
     scheduling: tools::Scheduling,
     arming: crate::watch::Arming,
@@ -208,6 +216,9 @@ fn planner_table(
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
         tools::offer_advisor(&mut offered);
+    }
+    if offers_image_generate {
+        tools::offer_image_generate(&mut offered);
     }
     tools::offer_remember(&mut offered);
     tools::offer_propose_rule(&mut offered);

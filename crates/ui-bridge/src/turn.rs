@@ -1380,9 +1380,11 @@ impl Confirmer for BridgeConfirmer {
     }
 
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
-        // A body nobody vouched for, or an isolated processor's remark, is not shown to a device,
-        // so the question waits only on a connection that is not one.
-        let local_only = request.untrusted || request.remark.is_some();
+        // A body nobody vouched for, an isolated processor's remark, or a request the approval
+        // sends out is not shown to a device, so the question waits only on a connection that is
+        // not one.
+        let local_only =
+            request.untrusted || request.remark.is_some() || request.outgoing.is_some();
         match self.ask_where(Kind::Write, local_only, "confirm.request", |id| {
             wire::write_request(id, request)
         }) {
