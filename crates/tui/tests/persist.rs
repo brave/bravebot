@@ -886,8 +886,14 @@ fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_g
         });
         config.providers = bravebot_config::provider::Provider::all(&block);
         config.default_model = "configured-default".to_string();
-        let project = std::env::temp_dir().join("bravebot-persist-project-set-aside");
-        let other = std::env::temp_dir().join("bravebot-persist-project-without-a-record");
+        let project = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-set-aside-{}",
+            std::process::id()
+        ));
+        let other = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-without-a-record-{}",
+            std::process::id()
+        ));
         store::save_model("openrouter/global-pick");
         store::save_project_model(&project, "a-project-pick-nothing-offers");
         let opened_in = |directory: &std::path::Path| {
@@ -940,7 +946,10 @@ fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_g
         // A record that cannot be removed is read again at the next start, so the session keeps
         // the mark and the global pick stays hidden. A non-empty directory stands where the record
         // is, after the open, since a directory at that path is not read at start.
-        let stuck = std::env::temp_dir().join("bravebot-persist-project-set-aside-unremovable");
+        let stuck = std::env::temp_dir().join(format!(
+            "bravebot-persist-project-set-aside-unremovable-{}",
+            std::process::id()
+        ));
         let Ok(()) = std::fs::create_dir_all(&stuck) else {
             panic!("a project directory");
         };
