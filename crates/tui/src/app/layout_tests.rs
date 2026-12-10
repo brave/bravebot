@@ -134,6 +134,78 @@ fn selected(session: &Session) -> usize {
     session.bots().selected()
 }
 
+fn click_through(session: &mut Session, row: u16, column: u16) {
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        bots_screen::step(session, TermEvent::Mouse(mouse(kind, row, column)));
+    }
+}
+
+fn cell_of(buffer: &Buffer, needle: &str) -> (u16, u16) {
+    for row in 0..buffer.area.height {
+        let line: String = (0..buffer.area.width)
+            .map(|column| buffer[(column, row)].symbol())
+            .collect();
+        if let Some(at) = line.find(needle) {
+            return (row, line[..at].chars().count() as u16);
+        }
+    }
+    panic!("{needle} was not drawn:\n{}", screen_text(buffer));
+}
+
+/// MOUSE-16. The prompt drawn before a session begins is the same box: a click on its text places
+/// the caret.
+#[test]
+fn a_click_on_the_prompt_places_the_caret_with_no_session() {
+    let mut session = without_a_session(three_bots(), 80);
+    type_text(&mut session, "hello");
+    assert_eq!(session.caret(), "hello".len());
+    let buffer = drawn(&mut session, 80, 24);
+    let (row, column) = cell_of(&buffer, "hello");
+
+    click_through(&mut session, row, column);
+
+    assert_eq!(session.caret(), 0, "the click left the caret at the end");
+}
+
+/// MOUSE-15. A completion drawn before a session begins is taken by a double click, as it is in a
+/// session.
+#[test]
+fn a_double_click_on_a_visible_completion_takes_it_with_no_session() {
+    let mut session = without_a_session(three_bots(), 80);
+    type_text(&mut session, "/");
+    let buffer = drawn(&mut session, 80, 24);
+    let picks: Vec<(u16, u16)> = session
+        .laid
+        .targets
+        .iter()
+        .filter_map(|target| match target.hit {
+            crate::state::Hit::Item(_) => Some((target.area.y, target.area.x.saturating_add(2))),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !picks.is_empty(),
+        "no completion row was a click target:\n{}",
+        screen_text(&buffer)
+    );
+    let (row, column) = picks[0];
+
+    click_through(&mut session, row, column);
+    assert_eq!(session.input(), "/", "the first click took the completion");
+    drawn(&mut session, 80, 24);
+    click_through(&mut session, row, column);
+
+    assert_ne!(session.input(), "/");
+    assert!(
+        session.input().starts_with("/layout") || session.input().starts_with("/exit"),
+        "{}",
+        session.input()
+    );
+}
+
 fn mouse(kind: MouseEventKind, row: u16, column: u16) -> MouseEvent {
     MouseEvent {
         kind,

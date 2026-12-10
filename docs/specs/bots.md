@@ -550,6 +550,7 @@ definition.
 `verified-by: bravebot_tui::bots_form::a_name_or_a_purpose_with_a_null_is_refused_and_the_file_is_unchanged`
 `verified-by: bravebot_tui::bots_form::a_model_over_the_bound_or_with_a_newline_is_refused_and_the_stored_model_is_unchanged`
 `verified-by: bravebot_tui::bots_form::an_empty_model_field_clears_the_model_and_any_other_text_is_stored`
+`verified-by: bravebot_tui::bots_form::a_model_saved_after_the_turn_starts_keeps_the_stored_model`
 `verified-by: bravebot_tui::bots_form::a_failed_write_names_the_path_and_keeps_the_list`
 `verified-by: bravebot_tui::bots_form::archive_and_delete_wait_for_y_and_restore_does_not`
 `verified-by: bravebot_tui::bots_form_incognito::an_incognito_make_says_so_and_writes_nothing`
@@ -779,6 +780,8 @@ lists to keep equal. A slug in the record is a product alternative this design l
 `verified-by: bravebot_tui::app::bot::opening_the_chosen_directory_when_two_conversations_share_an_id`
 `verified-by: bravebot_tui::app::bot::a_chosen_conversation_whose_record_cannot_be_read_does_not_start`
 `verified-by: bravebot_tui::app::bot::a_conversation_reached_through_a_symlink_loads_the_record_of_the_canonical_directory`
+`verified-by: bravebot_tui::app::bot::a_finished_turn_is_listed_in_the_pane_without_archive_edit_or_leaving`
+`verified-by: bravebot_tui::bots_pane::two_conversations_in_one_directory_are_drawn_as_different_lines`
 `verified-by: bravebot_tui::app::actions::a_finished_turn_records_the_workspace_the_failure_and_the_recounted_ordinal`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-operations-bridge.test.mjs runs the real bravebot-rpc and asserts that a recorded conversation sets the session and is added once, that a second note of the same pair does not add it again, that an archive length only rises, that a release sets session to none and archived to zero and keeps the conversation, and that a forgotten conversation is removed from every row that lists it and releases a row whose session equals that id, with updated stamped on each write and the definition bytes unchanged; ui/scripts/bot-store.test.mjs asserts that a note which does not write the file leaves a failure already shown; make check-ui runs both. The terminal records a finished turn through record_conversation. It passes the row's spelling of the current directory when that spelling is the same directory, and otherwise the workspace root with a \\?\ drive prefix of any length removed and a \\?\UNC prefix rewritten as an ordinary share path. It passes whether the turn failed, and the ordinal of the last recounted user message whose text is the prompt that was sent. That ordinal is left out of the record when the turn failed. A prompt that is not one of those messages passes no ordinal. It continues a conversation chosen in the layout. It has no delete of a conversation)`
 
@@ -1202,6 +1205,8 @@ bot's session is addressed to the definition of its row and the flag would name 
 `verified-by: bravebot_cli::layout_flag::the_order_of_the_arguments_does_not_change_the_refusal`
 `verified-by: bravebot_cli::layout_flag::the_version_and_the_help_win_over_the_layout_wherever_it_is_given`
 `verified-by: bravebot_cli::layout_flag::the_usage_text_lists_every_layout_name`
+`verified-by: bravebot_cli::layout_flag::no_shell_does_not_hide_a_following_plain_from_the_layout`
+`verified-by: bravebot_cli::layout_flag::a_layout_with_a_link_is_refused_naming_the_link_and_a_link_without_a_layout_still_needs_a_session`
 `verified-by: bravebot_tui::keybindings::the_panes_chord_is_alt_p_and_can_be_moved`
 `verified-by: bravebot_tui::keybindings::the_panes_chord_is_contested_like_every_other`
 

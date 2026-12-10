@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 struct Scratch {
     path: PathBuf,
@@ -32,17 +33,52 @@ impl Drop for Scratch {
 }
 
 fn bravebot(home: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bravebot"))
-        .env_clear()
-        .env("HOME", home)
-        .env("BRAVEBOT_LOCALE", "en-US")
-        .env("OLLAMA_HOST", "127.0.0.1:1")
-        .env("BRAVEBOT_LM_STUDIO_HOST", "127.0.0.1:1")
-        .env("LLAMA_ARG_PORT", "1")
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .expect("the built binary runs")
+    let stdout_path = home.join("captured-stdout");
+    let stderr_path = home.join("captured-stderr");
+    let mut child = {
+        let stdout = std::fs::File::create(&stdout_path).expect("stdout file");
+        let stderr = std::fs::File::create(&stderr_path).expect("stderr file");
+        Command::new(env!("CARGO_BIN_EXE_bravebot"))
+            .env_clear()
+            .env("HOME", home)
+            .env("BRAVEBOT_LOCALE", "en-US")
+            .env("OLLAMA_HOST", "127.0.0.1:1")
+            .env("BRAVEBOT_LM_STUDIO_HOST", "127.0.0.1:1")
+            .env("LLAMA_ARG_PORT", "1")
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
+            .spawn()
+            .expect("the built binary runs")
+    };
+    let deadline = Duration::from_secs(5);
+    let until = Instant::now() + deadline;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() >= until => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let captured = |path: &Path| {
+                    String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned()
+                };
+                panic!(
+                    "bravebot {arguments:?} did not end within {deadline:?} and was killed\nstdout:\n{}\nstderr:\n{}",
+                    captured(&stdout_path),
+                    captured(&stderr_path),
+                );
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => panic!("waiting on bravebot {arguments:?}: {error}"),
+        }
+    }
+    let status = child.wait().expect("the built binary ends");
+    Output {
+        status,
+        stdout: std::fs::read(&stdout_path).expect("stdout"),
+        stderr: std::fs::read(&stderr_path).expect("stderr"),
+    }
 }
 
 fn stderr_of(output: &Output) -> String {
@@ -175,4 +211,71 @@ fn the_usage_text_lists_every_layout_name() {
         line.contains(&bravebot_tui::layout::Layout::names()),
         "{line}"
     );
+}
+
+/// BOT-17. A tool limit is taken out before the layout is checked, so it cannot hide `--plain` or
+/// `--resume`.
+#[test]
+fn no_shell_does_not_hide_a_following_plain_from_the_layout() {
+    let home = Scratch::new("layout-flag-no-shell");
+    for (arguments, other) in [
+        (
+            &["--layout", "bots", "--no-shell", "--plain"][..],
+            "--plain",
+        ),
+        (
+            &["--no-shell", "--layout", "bots", "--plain"][..],
+            "--plain",
+        ),
+        (
+            &["--no-shell", "--layout", "bots", "--resume"][..],
+            "--resume",
+        ),
+        (
+            &["--tools", "recall", "--layout", "bots", "--plain"][..],
+            "--plain",
+        ),
+    ] {
+        let output = bravebot(&home.path, arguments);
+
+        let stderr = stderr_of(&output);
+        assert!(!output.status.success(), "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains("--layout") && stderr.contains(other),
+            "{arguments:?}: {stderr}"
+        );
+    }
+}
+
+/// BOT-17. A link beside `--layout` is the layout's refusal. A link with no layout, on a line that
+/// opens no session, is still the refusal that the links need a session.
+#[test]
+fn a_layout_with_a_link_is_refused_naming_the_link_and_a_link_without_a_layout_still_needs_a_session()
+ {
+    let home = Scratch::new("layout-flag-links");
+    let issue = "https://example.com/issues/1";
+    let pull = "https://example.com/pull/2";
+    for (arguments, other) in [
+        (&["--layout", "bots", "--issue", issue][..], "--issue"),
+        (&["--layout", "bots", "--pr", pull][..], "--pr"),
+    ] {
+        let output = bravebot(&home.path, arguments);
+
+        let stderr = stderr_of(&output);
+        assert!(!output.status.success(), "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains("--layout") && stderr.contains(other),
+            "{arguments:?}: {stderr}"
+        );
+        assert!(
+            !stderr.contains("opens no interactive session"),
+            "{arguments:?}: {stderr}"
+        );
+    }
+
+    let output = bravebot(&home.path, &["--plain", "--issue", issue]);
+    let stderr = stderr_of(&output);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("opens no interactive session"), "{stderr}");
+    assert!(!stderr.contains("does not go with"), "{stderr}");
 }

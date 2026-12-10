@@ -359,6 +359,38 @@ fn a_model_over_the_bound_or_with_a_newline_is_refused_and_the_stored_model_is_u
     assert_eq!(scratch.definition("ada"), before);
 }
 
+/// BOT-7. The model field is offered while the bot is idle. A turn of that bot that is running
+/// when the form is saved leaves the stored model, and still stores the name and the purpose.
+#[test]
+fn a_model_saved_after_the_turn_starts_keeps_the_stored_model() {
+    let scratch = Scratch::new("model-while-running");
+    scratch.make("Ada", "Keeps notes.");
+    let mut session = session();
+    handle_key(&mut session, key(KeyCode::Char('e')));
+    handle_key(&mut session, key(KeyCode::Tab));
+    handle_key(&mut session, key(KeyCode::Tab));
+    type_text(&mut session, "claude-sonnet");
+    handle_key(&mut session, key(KeyCode::Enter));
+    assert_eq!(scratch.rows()[0].model.as_deref(), Some("claude-sonnet"));
+
+    handle_key(&mut session, key(KeyCode::Char('e')));
+    type_text(&mut session, " Lovelace");
+    handle_key(&mut session, key(KeyCode::Tab));
+    type_text(&mut session, " still");
+    handle_key(&mut session, key(KeyCode::Tab));
+    type_text(&mut session, "-next");
+    let slug = scratch.rows()[0].slug.clone();
+    session.as_bot(slug);
+    session.pretend_a_turn_is_running();
+    handle_key(&mut session, key(KeyCode::Enter));
+
+    assert!(!session.bots().form_open());
+    let row = &scratch.rows()[0];
+    assert_eq!(row.model.as_deref(), Some("claude-sonnet"));
+    assert!(row.name.contains("Lovelace"), "{}", row.name);
+    assert!(row.purpose.contains("still"), "{}", row.purpose);
+}
+
 /// BOT-7. An empty model field clears the stored model. Omitting the field would leave it.
 #[test]
 fn an_empty_model_field_clears_the_model_and_any_other_text_is_stored() {

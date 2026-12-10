@@ -3625,7 +3625,8 @@ impl Session {
     }
 
     /// Marks a turn in flight so a test can open the form while one runs.
-    #[cfg(test)]
+    ///
+    /// The form tests are a separate binary, which links this library built without `cfg(test)`.
     pub fn pretend_a_turn_is_running(&mut self) {
         self.status = Status::Working;
         self.turn_in_flight = true;

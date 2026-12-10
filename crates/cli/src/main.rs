@@ -389,13 +389,10 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Taken out beside `--agent`, for its reason: it names what the session it opens is about.
     let links = take_links(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
-    if links != bravebot_tui::app::Links::default() && !opens_a_session(args) {
-        return Err(stopped_before_the_turn(
-            as_json,
-            Ending::Argument,
-            t!(cli_links_need_a_session).to_string(),
-        ));
-    }
+    // Read before `--layout` leaves the line. Once it has, an empty line opens a session, and the
+    // conflict with a link would not be reached.
+    let links_need_a_session =
+        links != bravebot_tui::app::Links::default() && !opens_a_session(args);
 
     // Taken out here for the same reason: a session, a session in lines, a resumed session and a
     // one-shot run all carry the words the same way (CLI-19).
@@ -419,6 +416,10 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             ));
         }
     };
+    // Before the layout is checked against what is left, so `--no-shell` cannot sit in front of
+    // `--plain` and hide it. A list that is refused is not taken out, and the refusal is returned
+    // after the layout's own, which is the order a line that breaks both already met.
+    let tool_limit = take_tool_limit(args);
     if layout.is_some()
         && let Some(other) = what_layout_does_not_go_with(
             args.first().map(String::as_str),
@@ -435,6 +436,13 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             as_json,
             Ending::Argument,
             t!(cli_layout_not_with, other = other).to_string(),
+        ));
+    }
+    if links_need_a_session {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_links_need_a_session).to_string(),
         ));
     }
 
@@ -502,10 +510,9 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         }
     }
 
-    // Taken out after every flag that takes a value, so the first argument left is the command, and
-    // settled before a session is assembled so that the list a turn is offered is written once under
-    // one answer. A refused list stops here, ahead of any turn.
-    let tool_limit = take_tool_limit(args)
+    // The flags were taken out above, before the layout was checked. Settled here so the first
+    // argument left is the command, and a refused list stops here, ahead of any turn.
+    let tool_limit = tool_limit
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
     if !tool_limit.is_none() {
         if let Some(refused) = args

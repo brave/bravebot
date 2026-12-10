@@ -514,6 +514,7 @@ cursor ([MOUSE-46](#MOUSE-46)).
 `verified-by: bravebot_tui::app::tests::completions::a_row_of_a_list_that_has_gone_since_the_frame_is_no_target`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_row_of_the_list_offered_while_a_turn_runs_takes_it_the_same`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_file_moves_the_cursor_and_a_second_writes_it_after_the_at`
+`verified-by: bravebot_tui::app::layout_tests::a_double_click_on_a_visible_completion_takes_it_with_no_session`
 `verified-by: bravebot_tui::sessions_screen_tests::a_click_on_a_tab_chooses_it_and_a_click_on_a_row_puts_the_cursor_on_it`
 `verified-by: bravebot_tui::sessions_screen_tests::a_double_click_in_place_opens_the_session_pointed_at_on_every_row_of_a_list_scrolled_or_not`
 `verified-by: bravebot_tui::sessions_screen_tests::a_press_where_the_wheel_has_since_drawn_another_session_is_a_first_press_on_it`
@@ -555,6 +556,7 @@ move it without a mouse.
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_row_of_a_line_that_has_changed_since_it_was_drawn_lands_nowhere`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_at_the_largest_column_or_row_lands_outside_the_box`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_mouse_report_at_the_last_coordinate_overflows_nothing`
+`verified-by: bravebot_tui::app::layout_tests::a_click_on_the_prompt_places_the_caret_with_no_session`
 
 <a id="MOUSE-17"></a>
 ### MOUSE-17: a click on a row of the `/theme` picker previews it, and a second takes it

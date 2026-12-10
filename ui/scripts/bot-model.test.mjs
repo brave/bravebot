@@ -206,10 +206,16 @@ test('a bot made before definitions is migrated through the bridge, and a failur
     file.refuse = 'refused'
     await assert.rejects(storage.definitionForTurn(old.slug), /refused/)
     file.refuse = null
-    file.migrateName = '../x'
-    await assert.rejects(storage.definitionForTurn(old.slug), /not a slug/)
-    file.migrateName = undefined
-    assert.equal((await storage.bot(old.slug)).definition, null, 'a failed migration leaves the bot as it was')
+    storage.useBotsBridge(async (method, params) => {
+      if (method === 'bot.migrate') {
+        const held = file.rows.find((row) => row.slug === params.slug)
+        return { bot: { ...held, definition: '../x' } }
+      }
+      return file.request(method, params)
+    })
+    await assert.rejects(storage.definitionForTurn(old.slug), /The agent did not name the bot’s definition\./)
+    storage.useBotsBridge(file.request)
+    assert.equal((await storage.bot(old.slug)).definition, null, 'a definition that is not a slug leaves the bot as it was')
     assert.equal(file.calls.filter(([method]) => method === 'bot.replace').length, 1, 'the failed migrations did not write the row again')
 
     file.calls.length = 0
