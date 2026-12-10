@@ -19,7 +19,7 @@ function load(path) {
 }
 
 const { apply, modeAnswered } = load('src/renderer/apply.ts')
-const { nothingSaid, narrated } = load('src/renderer/transcript.ts')
+const { nothingSaid, narrated, drawnEntries } = load('src/renderer/transcript.ts')
 
 function session(permissionMode, bypassReachable = false) {
   const state = {
@@ -63,7 +63,21 @@ test('a session that holds only mode notices has nothing said in it, and the win
   assert.equal(nothingSaid([...entered.entries, narrated('said')]), false)
   assert.match(app, /if \(!current \|\| !t\.nothingSaid\(current\.entries\) \|\| current\.running\) return/, 'moving the chat to another folder')
   assert.match(app, /const fresh = !!live && t\.nothingSaid\(live\.entries\) && !live\.running/, 'offering the folders')
-  assert.match(readFileSync('src/renderer/components/Transcript.tsx', 'utf8'), /const fresh = t\.nothingSaid\(live\.entries\) &&/, 'drawing the greeting')
+  assert.match(readFileSync('src/renderer/components/Transcript.tsx', 'utf8'), /const fresh = !!live && t\.nothingSaid\(live\.entries\) &&/, 'drawing the greeting')
+})
+
+test('Find searches only what is drawn: a fresh session shows only the notice standing over its composer', () => {
+  const { live } = session('bypass', true)
+  const entered = modeAnswered(live, { permissionMode: 'bypass', bypassReachable: true, notice: 'A refused read is not asked about.' })
+  const notice = entered.entries.at(-1)
+  assert.deepEqual(drawnEntries(entered.entries, true, notice), [notice], 'the notice over the composer while bypass holds')
+  assert.deepEqual(drawnEntries(entered.entries, true, undefined), [], 'a notice left behind after leaving bypass, which nothing draws')
+  const said = [...entered.entries, narrated('said')]
+  assert.deepEqual(drawnEntries(said, false, undefined), said, 'every line once something is said')
+  const transcript = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
+  assert.match(transcript, /t\.drawnEntries\(live\?\.entries \?\? \[\], fresh, freshNotice\)/, 'Find reads the drawn entries')
+  assert.match(transcript, /modeNotice=\{freshNotice\}/, 'the notice drawn is the one Find reads')
+  assert.match(transcript, /data-test="mode-notice" data-entry-id=\{id\}/, 'the notice over the composer is a target Find can jump to')
 })
 
 test('a session.mode event that only takes bypass out of reach keeps the mode', () => {

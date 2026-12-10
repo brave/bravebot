@@ -453,15 +453,6 @@ export function Transcript({
       if (storageKey) setConversation(storageKey, { scroll: lastScroll.current })
     }
   }, [storageKey, live?.handle])
-  const matches = useMemo(() => {
-    if (!query.trim()) return []
-    return live?.entries.filter((entry) => t.searchableText(entry).toLowerCase().includes(query.toLowerCase())).map((entry) => entry.id) ?? []
-  }, [query, live?.entries])
-  useEffect(() => {
-    const id = matches[match % (matches.length || 1)]
-    if (id) document.dispatchEvent(new CustomEvent('bravebot:reveal-entry', { detail: id }))
-    if (id) jump(scroller.current?.querySelector<HTMLElement>(`[data-entry-id="${id}"]`)?.firstElementChild as HTMLElement | null)
-  }, [match, matches])
   useEffect(() => {
     // The menu's ⌘F arrives as FIND_EVENT. The key is still heard here for a window whose menu
     // bar never sees it, which is every key a test types over CDP.
@@ -640,6 +631,23 @@ export function Transcript({
   const recorded = useMemo(() => summonedIn(summons, live?.summary.id ? { directory: live.summary.directory, id: live.summary.id } : null),
     [summons, live?.summary.directory, live?.summary.id])
   const entries = useMemo(() => live ? t.summonedAt(live.entries, recorded) : NO_ENTRIES, [live?.entries, recorded])
+  // Nothing said yet, nothing running and no reply from elsewhere to show: the composer is the
+  // whole of the page.
+  // A mode's notice is not something said: it stands with the notes over the composer while the mode
+  // holds, and is a line of the transcript from the first message on.
+  const fresh = !!live && t.nothingSaid(live.entries) && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
+  // The mode notice drawn over the composer of a fresh session, which is its last entry while bypass holds.
+  const freshNotice = fresh && live.permissionMode === 'bypass' ? live.entries.at(-1) : undefined
+  // Find searches the entries drawn, so it counts nothing it cannot jump to.
+  const matches = useMemo(() => {
+    if (!query.trim()) return []
+    return t.drawnEntries(live?.entries ?? [], fresh, freshNotice).filter((entry) => t.searchableText(entry).toLowerCase().includes(query.toLowerCase())).map((entry) => entry.id)
+  }, [query, live?.entries, fresh, freshNotice])
+  useEffect(() => {
+    const id = matches[match % (matches.length || 1)]
+    if (id) document.dispatchEvent(new CustomEvent('bravebot:reveal-entry', { detail: id }))
+    if (id) jump(scroller.current?.querySelector<HTMLElement>(`[data-entry-id="${id}"]`)?.firstElementChild as HTMLElement | null)
+  }, [match, matches])
   // The face over the working row is the bot answering the turn that runs: the one summoned for
   // its prompt where there is one. A turn addressed to a definition is not the bot's, and a
   // definition has no face, so its working row has none.
@@ -911,11 +919,6 @@ export function Transcript({
     )
   }
 
-  // Nothing said yet, nothing running and no reply from elsewhere to show: the composer is the
-  // whole of the page.
-  // A mode's notice is not something said: it stands with the notes over the composer while the mode
-  // holds, and is a line of the transcript from the first message on.
-  const fresh = t.nothingSaid(live.entries) && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
   return (
     <main className={`transcript${fresh ? ' fresh' : ''}`} data-drop-session={live.handle}
       onDragEnter={(event) => { if (carriesFiles(event) && ++dragDepth.current === 1) setDragging(true) }}
@@ -964,7 +967,7 @@ export function Transcript({
           openLoops={live.openLoops ?? null}
           kept={live.trustRemembered ?? null}
           vetting={live.autoVetting === true}
-          modeNotice={fresh && live.permissionMode === 'bypass' ? live.entries.at(-1) : undefined}
+          modeNotice={freshNotice}
           rules={live.rules ?? null}
           refused={live.foldersRefused ?? []}
           onOpenParent={onOpenParent}
@@ -1937,7 +1940,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
           </span>
         </p>
       )}
-      {modeNotice?.kind === 'narration' && <ModeNotice text={modeNotice.text} />}
+      {modeNotice?.kind === 'narration' && <ModeNotice text={modeNotice.text} id={modeNotice.id} />}
       {unheld && rules && <RulesBanner rules={rules} refused={refused} />}
     </div>
   </>)
@@ -2357,9 +2360,10 @@ type RowProps = {
  * so `scripts/marking.test.mjs` renders this to assert it.
  */
 /** The bridge's sentence about the mode just entered (MODE-5), drawn as the notes about a session are. */
-function ModeNotice({ text }: { text: string }): React.JSX.Element {
+/** `id` is the entry's where the notice stands over a fresh session's composer, so Find can jump to it there. */
+function ModeNotice({ text, id }: { text: string; id?: string }): React.JSX.Element {
   return (
-    <p className="session-notice mode-notice" role="note" data-test="mode-notice">
+    <p className="session-notice mode-notice" role="note" data-test="mode-notice" data-entry-id={id}>
       <Icon name="warning-triangle-outline" />
       <span className="notice-text">{text}</span>
     </p>
