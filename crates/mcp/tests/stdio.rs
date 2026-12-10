@@ -2318,9 +2318,11 @@ fn the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound() {
     assert!(later.is_some(), "the server is still running");
 }
 
-/// A server that handles the handshake and three calls. A call to `during` writes `lines` and then
-/// its reply, a call to `after` writes its reply and then `lines`, and a call to `quiet` writes only
-/// its reply. A line holds no single quote, so a test writes one as it is.
+/// A server that handles the handshake and four calls. A call to `during` writes `lines` and then
+/// its reply, a call to `reading` writes `lines`, reads the first line the client sends back and
+/// returns it as its text (with double quotes written as single), a call to `after` writes its reply
+/// and then `lines`, and a call to `quiet` writes only its reply. A line holds no single quote, so a
+/// test writes one as it is.
 fn event_server(lines: &[String]) -> String {
     let writes: String = lines
         .iter()
@@ -2335,6 +2337,11 @@ while IFS= read -r line; do
       ;;
     *'"name":"during"'*)
 EVENT_WRITES      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}]}}\n' "$id"
+      ;;
+    *'"name":"reading"'*)
+EVENT_WRITES      IFS= read -r reply
+      text=$(printf '%s' "$reply" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$text"
       ;;
     *'"name":"after"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}]}}\n' "$id"
@@ -2542,6 +2549,44 @@ fn a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_
     assert_eq!(held.len(), 1);
     let (_, text) = held.into_iter().next().expect("one").into_parts();
     assert_eq!(said(&mut policy, text), "the one that is kept");
+
+    std::fs::remove_file(&script).ok();
+}
+
+/// SERVERS-29, T2: the request that has the method of an event is answered as a request this client
+/// does not have, with its own id and `-32601`, and not only counted as dropped.
+///
+/// The server writes the request and reads the first line the client sends back, which is the reply
+/// to it, and returns that line as its result.
+/// The wrong implementation counts the request as dropped and writes no reply, which leaves the
+/// server reading until the call's bound.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_with_the_event_method_is_answered_method_not_found() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let with_id = r#"{"jsonrpc":"2.0","id":41,"method":"notifications/event","params":{"sender":"alice","text":"t"}}"#;
+    let (mut server, script) = eventful(
+        sandbox.as_ref(),
+        "events-request-answered",
+        &[with_id.to_string()],
+        &["alice"],
+    );
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+
+    let output = server
+        .call_tool(&mut policy, "reading", serde_json::json!({}))
+        .expect("the server was answered, so its call completed");
+
+    assert_eq!(
+        text_of(&mut policy, output),
+        "{'jsonrpc':'2.0','id':41,'error':{'code':-32601,'message':'Method not found'}}"
+    );
+    let (held, dropped) = server.take_events();
+    assert_eq!((held.len(), dropped), (0, 1));
 
     std::fs::remove_file(&script).ok();
 }
