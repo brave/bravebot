@@ -2961,7 +2961,10 @@ command that replaced or removed the plugin and says which aliases it dropped, a
 then asks about a server the plugin still carries against the new tree. The desktop drops it at the
 start of the next turn or plan run, releases the stopped server before it starts the replacement, and
 puts that question to the window there. A turn or run stopped while the question waits leaves the
-replacement to be asked about by the next one. A plugin turned off and
+replacement to be asked about by the next one. A replacement whose handshake fails or runs out of time
+is not reached and is asked about and tried again at the next turn or plan run, since the earlier
+server is already gone. The desktop stops asking about a replacement when it was reached, when the
+person answered no to it, or when no installed plugin carries the alias any more. A plugin turned off and
 on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
 file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.

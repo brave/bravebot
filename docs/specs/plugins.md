@@ -419,7 +419,11 @@ the desktop. The server is dropped from the session where the interface changed
 the plugin itself. The terminal client drops it after the `/plugin` command that replaced or removed
 the plugin and says which aliases it dropped, and the desktop drops it at the start of the next turn
 or plan run, whichever way the record changed. The servers it drops are released before the ones the
-plugin still carries are started, and a server dropped is not used in between. A server the plugin
+plugin still carries are started, and a server dropped is not used in between. A turn or run stopped
+while the question waits leaves it to the next one. A replacement whose handshake fails or runs out of
+time is asked about and tried again at the next turn or plan run, and the desktop stops asking about
+an alias when it was reached, when the person answered no to it, or when no installed plugin carries
+it any more. A server the plugin
 still carries is then
 asked about again against the tree as it is now: the desktop puts the question at the start of that
 turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
@@ -485,6 +489,7 @@ the script changed.
 `verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace
@@ -623,6 +628,7 @@ nobody saw.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias`
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
