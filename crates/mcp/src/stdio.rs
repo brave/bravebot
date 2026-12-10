@@ -133,15 +133,17 @@ impl Writer {
         Self { lines, unwritten }
     }
 
-    /// Hand `line`, which is `what` to the server, to the thread that writes it.
+    /// Hand `line`, which is `what` to the server, to the thread that writes it. A line that would
+    /// take the bytes waiting past [`MAX_UNWRITTEN_BYTES`], its newline included, is refused.
     fn send(&self, line: String, what: &str) -> McpResult<()> {
-        if self.unwritten.load(Ordering::SeqCst) > MAX_UNWRITTEN_BYTES {
+        let size = line.len().saturating_add(1);
+        let before = self.unwritten.fetch_add(size, Ordering::SeqCst);
+        if before.saturating_add(size) > MAX_UNWRITTEN_BYTES {
+            self.unwritten.fetch_sub(size, Ordering::SeqCst);
             return Err(McpError::Transport(format!(
                 "could not send {what}: the server is not reading its input"
             )));
         }
-        let size = line.len().saturating_add(1);
-        self.unwritten.fetch_add(size, Ordering::SeqCst);
         self.lines.send(line).map_err(|_| {
             self.unwritten.fetch_sub(size, Ordering::SeqCst);
             McpError::Transport(format!(
@@ -890,16 +892,17 @@ mod tests {
         assert!(answered, "the request was not answered");
     }
 
-    /// SERVERS-28: once more than `MAX_UNWRITTEN_BYTES` wait unwritten for a server that has stopped
-    /// reading, the next line is refused and told as the server not reading its input, and a line
-    /// under the cap is handed over.
+    /// SERVERS-28: the bytes waiting for a server that has stopped reading never pass
+    /// `MAX_UNWRITTEN_BYTES`, newlines included. A line that lands exactly on the cap is handed
+    /// over, a line that would cross it is refused with the sentence naming what was to be sent, and
+    /// a refused line leaves nothing counted, so a smaller one that fits is still handed over.
     ///
     /// The writer blocks on its first write until the test lets it go, so nothing is written and the
-    /// count only grows. A line just over the cap is handed over (the check is made before it is
-    /// counted), and the one after it is refused with the sentence naming what was to be sent.
-    /// Rejects: a writer with no cap, which holds every line a server never reads without end.
+    /// count only grows. Rejects: a writer with no cap, which holds every line a server never reads
+    /// without end, and a check made on the bytes already waiting, which hands over a line that
+    /// crosses the cap.
     #[test]
-    fn a_line_is_refused_once_more_than_the_cap_waits_for_a_server_that_does_not_read() {
+    fn a_line_is_refused_only_where_it_would_take_the_waiting_bytes_past_the_cap() {
         struct Stuck(mpsc::Receiver<()>);
         impl Write for Stuck {
             fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
@@ -910,24 +913,42 @@ mod tests {
                 Ok(())
             }
         }
+        let refused_for = |sent: &McpResult<()>, what: &str| {
+            matches!(
+                sent,
+                Err(McpError::Transport(why))
+                    if *why == format!("could not send {what}: the server is not reading its input")
+            )
+        };
+
+        // "{}" is three bytes with its newline, so a line of the cap less four lands on it.
         let (release, held) = mpsc::channel();
         let writer = Writer::start(Stuck(held));
-
         assert!(writer.send("{}".to_string(), "a ping").is_ok());
-        let over = "x".repeat(MAX_UNWRITTEN_BYTES);
+        let to_the_cap = "x".repeat(MAX_UNWRITTEN_BYTES - 4);
         assert!(
-            writer.send(over, "a large reply").is_ok(),
-            "a line was refused before the cap was passed"
+            writer.send(to_the_cap, "a large reply").is_ok(),
+            "a line that lands on the cap was refused"
         );
-        let refused = writer.send("{}".to_string(), "a reply");
-        assert!(
-            matches!(
-                &refused,
-                Err(McpError::Transport(why))
-                    if why == "could not send a reply: the server is not reading its input"
-            ),
-            "{refused:?}"
+        assert_eq!(writer.unwritten.load(Ordering::SeqCst), MAX_UNWRITTEN_BYTES);
+        let refused = writer.send(String::new(), "a reply");
+        assert!(refused_for(&refused, "a reply"), "{refused:?}");
+        assert_eq!(
+            writer.unwritten.load(Ordering::SeqCst),
+            MAX_UNWRITTEN_BYTES,
+            "a refused line was counted"
         );
+        drop(release);
+
+        // One byte more than that line, and it crosses the cap.
+        let (release, held) = mpsc::channel();
+        let writer = Writer::start(Stuck(held));
+        assert!(writer.send("{}".to_string(), "a ping").is_ok());
+        let past_the_cap = "x".repeat(MAX_UNWRITTEN_BYTES - 3);
+        let refused = writer.send(past_the_cap, "a large reply");
+        assert!(refused_for(&refused, "a large reply"), "{refused:?}");
+        // What was refused took no room, so a line that fits is still handed over.
+        assert!(writer.send("{}".to_string(), "a ping").is_ok());
         drop(release);
     }
 

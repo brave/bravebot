@@ -3208,8 +3208,9 @@ this client does not have, a request answered `cancel` unasked and the writing o
 not, and the call's deadline is checked before each line the server wrote is taken, so a server that
 keeps lines queued cannot hold the call past it. Every line written to a server's input, a reply and
 a request alike, is handed to a thread that writes it and is never written by the thread that waits,
-so a server that stops reading its input cannot hold a call or a look past its bound. At most 1 MiB
-waits unwritten, and a line past that is refused as not sent.
+so a server that stops reading its input cannot hold a call or a look past its bound. At most 1 MiB,
+newlines included, waits unwritten, and a line that would take it past that is refused as not sent,
+while one that lands exactly on it is handed over.
 
 **Why.** A server sometimes needs a fact only the person has, such as a choice among accounts or a
 confirmation code, and without a way to ask it fails the call or guesses. Asking the person directly
@@ -3267,6 +3268,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_number_typed_as_only_spaces_is_not_an_answer`
 `verified-by: bravebot_core::ask::only_a_number_is_left_empty_by_spaces`
 `verified-by: bravebot_agent::mcp::a_form_marks_the_questions_whose_fields_are_numbers`
+`verified-by: bravebot_mcp::stdio::a_line_is_refused_only_where_it_would_take_the_waiting_bytes_past_the_cap`
 `verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
 `verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
 `verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
