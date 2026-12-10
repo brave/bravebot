@@ -918,6 +918,17 @@ fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_g
             "a project with no record is answered by the global pick"
         );
 
+        // Clearing the set-aside project pick removes its record and lets the global pick answer.
+        let mut clearing = opened_in(&project);
+        assert_eq!(clearing.model(), None);
+        clearing.clear_model_for_this_project();
+        assert_eq!(store::load_project_model(&project), None);
+        assert_eq!(
+            clearing.model(),
+            Some("openrouter/global-pick"),
+            "the global pick stayed hidden after the set-aside project pick was cleared"
+        );
+
         store::save_project_model(&project, "openrouter/served-project-pick");
         assert_eq!(
             opened_in(&project).model(),

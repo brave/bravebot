@@ -3930,7 +3930,11 @@ level picked with `/effort` in the session that is running. Whatever answers is 
 asks for: the interface, a session in lines, a one-shot run, and every turn and plan run of the desktop
 window. The window's model picker records a level in the record `/effort` keeps, or removes it for
 Default, and reads it back with whether a checkout's file outranks it in the folder of the session it
-is open for, so it can say a pick changes nothing there. A checkout's file naming a word that is no
+is open for, so it can say a pick changes nothing there. A folder's own record, made with
+`/effort project`, decides the level over that record unless a checkout's file outranks both: the
+report then gives the global record as the one recorded and says the folder's record overrides it, a
+pick in the picker still edits the global record, and the picker keeps showing the level in force and
+says the folder's level applies instead. A checkout's file naming a word that is no
 level still outranks the pick, so the picker is told it is outranked while no level is in force. A
 record the window could not write is an error to the picker, which then shows the level it had.
 The ChatGPT account is sent one level for a whole session, so a window's session begins with the
@@ -4011,6 +4015,7 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_ui_bridge::effort::the_picker_reads_the_level_recorded_for_the_folder`
+`verified-by: bravebot_session::store::the_project_effort_record_decides_unless_settings_outrank_a_pick`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`

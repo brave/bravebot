@@ -701,6 +701,16 @@ pub fn effort(recorded: Option<Effort>, settings: &bravebot_config::Settings) ->
     }
 }
 
+/// Whether a project's effort record decides the level over the global record: it exists, and
+/// the settings in force do not outrank a pick. The one place the rule is written, so
+/// [`effort_for_project`] and a front end that reports which layer decided cannot differ.
+pub fn project_effort_decides(
+    project_recorded: Option<Option<Effort>>,
+    settings: &bravebot_config::Settings,
+) -> bool {
+    project_recorded.is_some() && !settings.effort_outranks_a_pick()
+}
+
 /// The effort level in force for a project, given the project pick, the global pick, and the
 /// settings in force.
 ///
@@ -713,7 +723,7 @@ pub fn effort_for_project(
     settings: &bravebot_config::Settings,
 ) -> Option<Effort> {
     match project_recorded {
-        Some(level) if !settings.effort_outranks_a_pick() => level,
+        Some(level) if project_effort_decides(project_recorded, settings) => level,
         _ => effort(recorded, settings),
     }
 }
@@ -2225,6 +2235,30 @@ and this?
         assert_eq!(clear_project_effort(project), Forgotten::Unwritable);
         assert_eq!(load_project_model(project).as_deref(), Some("a-model"));
         assert_eq!(load_project_effort(project), Some(Some(Effort::Low)));
+    }
+
+    /// BACKEND-43: a project's effort record decides the level over the global one, including a
+    /// record of no level, unless the settings in force outrank a pick, and one function answers it
+    /// for the level in force and for a front end that reports which layer decided.
+    ///
+    /// Rejects: a predicate that ignores the outranking settings, and one that treats a project's
+    /// choice of no level as an absent record.
+    #[test]
+    fn the_project_effort_record_decides_unless_settings_outrank_a_pick() {
+        let own = layered("project-decides-own", r#"{"effort": "low"}"#, "{}");
+        assert!(project_effort_decides(Some(Some(Effort::Max)), &own));
+        assert!(project_effort_decides(Some(None), &own));
+        assert!(!project_effort_decides(None, &own));
+        let checkout = layered(
+            "project-decides-checkout",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert!(!project_effort_decides(Some(Some(Effort::Max)), &checkout));
+        assert_eq!(
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
     }
 
     /// BACKEND-43: a project choice of no level is a choice. The level in force is none while the

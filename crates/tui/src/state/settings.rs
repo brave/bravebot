@@ -377,6 +377,11 @@ impl Session {
             .then(|| self.project_dir())
             .flatten()
             .map(bravebot_session::store::clear_project_model);
+        // A saved pick that was set aside no longer hides the global layer once its record is gone;
+        // where the record could not be removed it is read again at the next start, so the mark stays.
+        if forgot != Some(bravebot_session::store::Forgotten::Failed) {
+            self.project_model_set_aside = false;
+        }
         self.sync_model();
         project_clear_outcome(had_layer, forgot)
     }

@@ -34,7 +34,7 @@ pub fn get(
         "recorded": recorded.map(Effort::as_str),
         "inForce": in_force.map(Effort::as_str),
         "outranked": outranked,
-        "overriddenByProject": project_recorded.is_some() && !outranked,
+        "overriddenByProject": store::project_effort_decides(project_recorded, settings),
     });
     if let Some(level) = began {
         report["sessionBegan"] = json!(level.map(Effort::as_str));
