@@ -133,6 +133,17 @@ test('a question is kept per conversation, and answering one leaves the others o
   assert.match(app, /const accountModelAsk = \(live && accountModelAsks\[live\.handle\]\) \|\| null\n/,
     'the open conversation does not read its own question')
   assert.doesNotMatch(app, /setAccountModelAsks\(\{ handle/, 'a reply replaces every question with its own')
+  // Every write merges into the questions already out: a reply that started from an empty map
+  // would replace A's question with B's again.
+  const writes = app.match(/setAccountModelAsks\(\(asks\) => withAsk\([^,]+,/g) ?? []
+  assert.deepEqual(writes, [
+    'setAccountModelAsks((asks) => withAsk(asks,',
+    'setAccountModelAsks((asks) => withAsk(asks,',
+  ], 'a reply or an answer drops the other conversations\' questions')
+  const reply = app.match(/setAccountModelAsks\(\(asks\) => withAsk\(asks, current\.handle, \{/g) ?? []
+  assert.equal(reply.length, 1, 'the reply that asks does not add its question to those already out')
+  assert.equal((app.match(/setAccountModelAsks\(/g) ?? []).length, 3,
+    'something other than a reply, dropping one question and a change of accounts sets the questions')
 })
 
 // A turn sent from the Chat menu while the dialog is out makes the conversation one that is not
