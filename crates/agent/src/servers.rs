@@ -9561,6 +9561,51 @@ while {answering}"#
         );
     }
 
+    /// MODE-8, SERVERS-11: the move at a handshake is decided by the mode the session is in when it
+    /// is decided, so a start that began bypassing puts the move to the person once the session
+    /// has left bypass, and their `y` moves the server. The server's own decision is the first,
+    /// made in bypass, and the move the second.
+    ///
+    /// Rejects a move held to the mode the start began in, which refuses it unasked.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_redirected_handshake_decided_after_leaving_bypass_is_put_to_the_person() {
+        let redirected = redirected("cli-servers-move-leaving-bypass");
+        let requested = vec![(
+            redirected.project.join(".bravebot/settings.json"),
+            "weather".to_string(),
+        )];
+        let mut asker = LeavingBypass {
+            person: Person {
+                answers: "y\n".as_bytes(),
+                screen: Vec::new(),
+                present: true,
+            },
+            decisions: std::cell::Cell::new(0),
+        };
+
+        let reached = reach(
+            &requested,
+            &redirected.project,
+            &Home {
+                directory: Some(redirected.home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&redirected.home)),
+            Asking::Bypass,
+            &mut asker,
+            Stream::Null,
+        );
+
+        let screen = String::from_utf8(asker.person.screen).expect("screen");
+        assert!(
+            screen.contains(t!(mcp_move_title)),
+            "the move was not put to the person: {screen}"
+        );
+        assert_eq!(reached.aliases(), vec!["weather"], "{:?}", reached.notes);
+        assert_eq!(asker.decisions.get(), 2, "the mode was not read at the move");
+    }
+
     /// SERVERS-13: bypassing every check refuses the move unasked, as a one-shot run and a session
     /// with nobody at the terminal do. The refusal leaves what is approved as it was: the bytes of
     /// `mcp-approved` are the same after it, so neither the destination nor any other declaration
