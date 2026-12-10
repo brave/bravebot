@@ -9094,6 +9094,144 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// The first chat request a finished run made to `gateway`, with the ones it made after it
+/// (retries after the gateway's server error) taken off, so that the next run's first request is
+/// the next one read.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_first_request_of_a_finished_run(gateway: &Gateway) -> String {
+    let first = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the run reached the gateway");
+    while gateway.asked.try_recv().is_ok() {}
+    first
+}
+
+/// The model a person picked for one project with `/model project` answers a run started in that
+/// project over the one picked for every session, and a run started in another project is answered
+/// by the global pick (BACKEND-11).
+///
+/// Rejects: a run that reads the global record alone, and a project's record read for every project.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-project")
+        .with_settings(&settings_for(&gateway))
+        .with_state("model", "openrouter/picked-for-all\n");
+    let here = scratch.path.join("checkout");
+    std::fs::create_dir_all(here.join(".git")).expect("create the project");
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(".git")).expect("create another project");
+    let key = bravebot_agent::home::key_for(&here.canonicalize().expect("canonical project"));
+    let scratch = scratch.with_state(
+        &format!("project-model/{key}"),
+        "openrouter/picked-for-here\n",
+    );
+
+    bravebot_started_in(&scratch.path, &here, AT_A_GATEWAY, &["-p", "say something"]);
+    let asked = the_first_request_of_a_finished_run(&gateway);
+    assert!(
+        asked.contains(r#""model":"picked-for-here""#),
+        "the project's pick did not answer: {asked}"
+    );
+
+    bravebot_started_in(
+        &scratch.path,
+        &elsewhere,
+        AT_A_GATEWAY,
+        &["-p", "say something"],
+    );
+    let asked = the_first_request_of_a_finished_run(&gateway);
+    assert!(
+        asked.contains(r#""model":"picked-for-all""#),
+        "another project's pick answered: {asked}"
+    );
+}
+
+/// `doctor` names the model a run started in the project would ask for, and that is the project's
+/// pick where one was made (BACKEND-11).
+///
+/// Rejects: a report that names the global pick while a run asks for the project's.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn doctor_names_the_model_picked_for_the_project() {
+    let scratch =
+        Scratch::new("cli-running-doctor-model-project").with_state("model", "picked-for-all\n");
+    let cwd = scratch.path.join("checkout");
+    std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
+    let key = bravebot_agent::home::key_for(&cwd.canonicalize().expect("canonical project"));
+    let scratch = scratch.with_state(&format!("project-model/{key}"), "picked-for-here\n");
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(stdout.contains("picked-for-here"), "{stdout}{stderr}");
+    assert!(
+        !stdout.contains("picked-for-all"),
+        "doctor named the global pick over the project's: {stdout}"
+    );
+}
+
+/// A level picked with `/effort project` answers a run started in that project over the level
+/// recorded for every session, a project that picked no level asks for none, and a project with no
+/// record is answered by the global level (BACKEND-43).
+///
+/// A property of the process: the run reads the records off disk and builds the request, and only
+/// what went out on the wire says whether those were joined up.
+///
+/// Rejects: a run that reads the global record alone, and one that takes a project's no level for
+/// an absent record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_asks_for_the_level_picked_for_its_project() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning", "reasoning_effort"]"#);
+    let scratch = Scratch::new("cli-running-effort-project")
+        .with_settings(&settings_for(&gateway))
+        .with_effort("max");
+    let in_project = |name: &str| {
+        let cwd = scratch.path.join(name);
+        std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
+        let key = bravebot_agent::home::key_for(&cwd.canonicalize().expect("canonical project"));
+        (cwd, key)
+    };
+    let (with_a_level, level_key) = in_project("with-a-level");
+    let (with_none, none_key) = in_project("with-none");
+    let (with_nothing, _) = in_project("with-nothing");
+    let scratch = scratch
+        .with_state(&format!("project-effort/{level_key}"), "low\n")
+        .with_state(&format!("project-effort/{none_key}"), "none\n");
+    let run_in = |cwd: &Path| {
+        bravebot_started_in(&scratch.path, cwd, AT_A_GATEWAY, &["-p", "say something"]);
+        the_first_request_of_a_finished_run(&gateway)
+    };
+
+    let asked = run_in(&with_a_level);
+    assert!(
+        asked.contains(r#""reasoning_effort":"low""#),
+        "the project's level did not answer: {asked}"
+    );
+    let asked = run_in(&with_none);
+    assert!(
+        !asked.contains("reasoning_effort"),
+        "the global level answered a project that picked none: {asked}"
+    );
+    let asked = run_in(&with_nothing);
+    assert!(
+        asked.contains(r#""reasoning_effort":"max""#),
+        "a project with no record was not answered by the global level: {asked}"
+    );
+}
+
 /// The settings key outranks an exported `BRAVEBOT_DEFAULT_MODEL` (BACKEND-11). The variable
 /// names a default, which is what a `.envrc` exporting it for every checkout means by it; ranked
 /// above the file it would outrank every `model` key on a machine that sources one.
