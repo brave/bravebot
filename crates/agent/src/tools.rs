@@ -3573,7 +3573,10 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
-                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
+                && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
+                    && !delegate
+                        .capabilities
+                        .contains(&bravebot_core::capability::Capability::FileWrite))
                 && !delegate_may_call(
                     &name,
                     delegate.capabilities,
@@ -3590,8 +3593,10 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // A delegate is offered the parent's whole list, so a name its kind may not call is
         // refused here, before anything runs and before anyone is asked. Decided from the held
         // capabilities, the tools line, the delegate's place and the tool's name alone.
-        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
-        // put the content in its report.
+        // The write tools of a delegate that holds no write capability keep their own refusal
+        // below (DELEGATE-31), which tells the delegate to put the content in its report. One
+        // that holds it and whose `tools:` line leaves the tool out is refused here, with the
+        // denial recorded.
         refused if refused_to_delegate.is_some() => {
             let kind = refused_to_delegate.unwrap_or_default();
             policy.refuse_tool_outside_a_delegate(kind);

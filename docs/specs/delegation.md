@@ -190,7 +190,9 @@ is not scanned for credentials, no change is displayed, nobody is asked and no g
 same holds for a worker or a definition whose held set leaves writing out
 ([DELEGATE-5](#DELEGATE-5)). The refusal says that this kind of delegate writes nothing and that
 its content belongs in its report to the run that started it, and tells it not to retry. It names
-no capability.
+no capability. A worker whose held set includes writing but whose `tools:` line leaves the tool out
+is not refused by this clause: it is refused as any tool outside the line is, with one
+`delegate_tools` denial and no question ([DELEGATE-35](#DELEGATE-35)).
 
 The trail records the refusal once, as a denial under the capability principle, in the place the
 refusals of a write in a mode that refuses writes and in a read-only sandbox are recorded: before
@@ -210,6 +212,7 @@ the run ([DELEGATE-4](#DELEGATE-4)). It reads nothing the run met, so no decisio
 untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 
 `verified-by: bravebot_agent::turn::a_reader_or_checker_delegate_naming_a_write_tool_is_refused_before_anyone_is_asked`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`
 
 `the_main_session_and_an_addressed_worker_still_write_after_the_capability_check` and
 `a_delegates_write_is_approved_on_its_own` in `crates/agent/tests/turn.rs` are the controls for a
@@ -1154,6 +1157,11 @@ task, so a compaction that sends the task again sends the kind, the body, the li
 checkout sentence too ([COMPACT-19](compaction.md#COMPACT-19)). The working directory line of the
 system prompt says that the first message names the checkout, and does not give the path.
 
+A delegate run with no inherited system prompt is given a fallback system prompt built by
+`prompt_for_beside` in `crates/agent/src/delegate.rs`. That fallback keeps its own order and is not
+the order above. The order above is the one a delegate that inherits its parent's system prompt is
+sent, and `brief_for` builds it.
+
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
 may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
 or removed from a list to make two lists alike, and a nested delegate or a delegate of another
@@ -1181,13 +1189,16 @@ does.
 workspace is a checkout, the definition's `tools:` line, the command line's tool limit
 (`bravebot_core::tool_set::allows(name)`) and the tool name. All but the name are
 fixed by the driver before the run, and the name selects a row and is compared with constants
-only. It reads no path, no argument and no result.
+only. It reads no path, no argument and no result. For `write_file` and `edit_file` it also reads
+whether the held capability set contains the file-write capability, which is a driver-held input
+fixed at approval ([DELEGATE-4](#DELEGATE-4)) and not a byte any file, page or model wrote.
 
 **Review against the rule.** Under the four shapes of
 `docs/development/reviewing-for-the-rule.md`:
 
 1. No branch on untrusted bytes. No `if` or `match` condition in the check derives from a byte a
-   file, a page or a model wrote. The inputs are the ones listed above.
+   file, a page or a model wrote. The inputs are the ones listed above, and the file-write
+   capability the check reads for the two write tools is a driver-held input among them.
 2. The same branch is not moved into the kernel. The check sits beside the existing unknown-name
    and [DELEGATE-31](#DELEGATE-31) arms and takes the same driver inputs, so it relocates no
    decision.
@@ -1224,6 +1235,13 @@ delegate's. Each delegate takes its own copy when it is spawned and nothing send
 copy again or brings it up to date. `a_delegate_spawned_in_a_later_round_is_sent_the_parents_system_message_as_it_then_stands`
 pins this.
 
+A nested `AGENTS.md` follows the same rule as the system message: a delegate carries the nested file
+the parent's next request holds, so one read in an earlier turn is carried and one read in the round
+that spawned the delegate is not, because a file read in a turn takes effect from the next turn
+([INSTR-14](instructions.md#INSTR-14)). The delegate's prefix therefore matches the parent's next
+request in both cases.
+`a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before` pins this.
+
 A turn that spawned a delegate and read its result leaves the parent's conversation as the next turn
 of the session sends it: the next turn's first request holds the messages of the earlier turn's last
 request unchanged and adds to them, so the cache entry the earlier turn wrote is read.
@@ -1236,15 +1254,21 @@ planner request holds the messages of the one before it unchanged and adds to th
 `each_planner_request_of_a_goal_run_extends_the_one_before_it` pins this on the gateway stand-in, and
 it does not measure the tokens a bench scenario writes.
 
-**Known cost.** The dispatch refusal skips `write_file` and `edit_file`, which keep the
-[DELEGATE-31](#DELEGATE-31) refusal. Where a definition's `tools:` line leaves one of them out and
-the delegate holds file-write, the call is refused by the arm that answers a name outside the
-line, with `error: no such tool '<name>'` and not the text above, and nothing is written. That arm
-calls no policy method, so it records no `delegate_tools` denial.
+**The write tools.** The dispatch refusal skips `write_file` and `edit_file` only for a delegate that
+holds no file-write capability. Those two keep the [DELEGATE-31](#DELEGATE-31) refusal there, which
+says that kind of delegate writes nothing and records its own denial. A delegate that holds
+file-write and whose definition's `tools:` line leaves one of them out is refused by the dispatch
+refusal above, with the same text as any other tool outside the line, one `delegate_tools` denial
+and no question, and nothing is written.
 
 **What is not measured.** The `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)) holds each
-request's own cache read and write, and `contrib/token-bench/bench.py` keeps them in a row's
-`requests_detail` where its stdout holds the events. A
+request's own cache read and write and the time since the previous request, and
+`contrib/token-bench/bench.py` keeps them in a row's
+`requests_detail` where its stdout holds the events. The time is the gap from the end of the latest
+earlier request, the parent's or a delegate's, to the start of this one. It is a diagnostic of the
+spacing between requests. It does not hold how long the earlier request ran, and it does not say
+that the earlier request read or wrote the entry a later request missed, so a delegate that starts
+as soon as a long parent request ends reports a small value. A
 delegate's first request starts with the parent's bytes, and its cache write is told from the
 parent's by the byte-count test
 `a_delegates_first_request_starts_with_its_parents_tools_and_system_message` and by the `request`
@@ -1254,6 +1278,12 @@ thing: on the gateway stand-in, the delegates of one call write one prefix betwe
 prefix is no larger than the parent's. It does not show what the shared prefix saves in tokens on
 Anthropic or Bedrock, which needs a bench run with a credential for each.
 
+The delegates of one call wait for the first delegate's first request, because otherwise each extra
+delegate writes a new system prompt again. A delegate's or the parent's first request can still miss
+the tools entry, and the cause of that miss is not known. Whether the wait is needed on other routes
+and models is not settled, and separate calls whose delegates start together are not covered. The
+measured figures are in [the token-bench README](../../contrib/token-bench/README.md#known-limits).
+
 **The known limits stay.** Delegates of separate calls that run one after the other need no wait:
 the earlier call's first request has returned, so a later delegate reads the prefix it wrote for as
 long as the entry lives. A delegate of a later call does not wait for an earlier call's delegates,
@@ -1262,6 +1292,9 @@ each write, since the wait covers one call's delegates only. That case stays a l
 measurement shows it is common.
 
 `verified-by: bravebot_agent::turn::a_delegates_first_request_starts_with_its_parents_tools_and_system_message`
+`verified-by: bravebot_agent::turn::a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before`
+`verified-by: bravebot_aichat::client::a_delegates_first_anthropic_request_starts_with_its_parents_tools_and_system_bytes`
+`verified-by: bravebot_bedrock::lib::a_delegates_first_bedrock_request_starts_with_its_parents_tools_and_system_bytes`
 `verified-by: bravebot_agent::turn::a_delegates_model_request_is_reported_with_the_delegate_that_made_it`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`

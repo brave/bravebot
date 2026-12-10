@@ -63,6 +63,10 @@ struct Totals {
     turn: crate::outcome::Spent,
     /// Each delegate's last report, from its first request until the turn reports again.
     delegates: BTreeMap<DelegateId, Delegated>,
+    /// When the latest request reported through any handle of this turn ended, on the driver's
+    /// clock. The turn's and its delegates' requests share one prompt cache, so one reading serves
+    /// them all ([`crate::report::Request::since_previous_request_ms`]).
+    last_request_ended: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -386,9 +390,10 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// As `spent`, with the request's own usage forwarded beside the combined total and named
     /// for the delegate whose handle it came through.
     fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
-        let combined = self.fold_spent(spent);
+        let (combined, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let request = crate::report::Request {
             from: request.from.or(self.from),
+            since_previous_request_ms,
             ..request
         };
         let mut held = self.lent.hold();
@@ -788,6 +793,41 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
         totals.reported()
     }
 
+    /// [`Borrowed::fold_spent`], and under the same lock the time from the end of the latest
+    /// earlier request to the start of this one, which is `None` for the first request or where
+    /// the request kept no clock.
+    ///
+    /// Read from `Instant`s the driver took and nothing else. A request that started before the
+    /// latest one ended reads as zero, and the latest end only moves forward, so a delegate that
+    /// finishes late does not make the next request look idle. A handle that lends this one onward
+    /// forwards the request with its interval, and the outermost handle's reading is the one that
+    /// reaches the reporter.
+    fn fold_request(
+        &mut self,
+        spent: crate::outcome::Spent,
+        interval: Option<crate::timing::Interval>,
+    ) -> (crate::outcome::Spent, Option<u64>) {
+        self.spent = spent;
+        let mut totals = self.lent.totals();
+        match self.from {
+            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
+            None => {
+                totals.turn = spent;
+                totals.delegates.retain(|_, delegate| !delegate.collected);
+            }
+        }
+        let since = interval.and_then(|interval| {
+            let earlier = totals.last_request_ended;
+            totals.last_request_ended =
+                Some(earlier.map_or(interval.end, |ended| ended.max(interval.end)));
+            earlier.map(|ended| {
+                u64::try_from(interval.start.saturating_duration_since(ended).as_millis())
+                    .unwrap_or(u64::MAX)
+            })
+        });
+        (totals.reported(), since)
+    }
+
     /// Keep request intervals available on successful, failed and cancelled returns alike.
     pub fn take_inference(&mut self) -> Vec<crate::timing::Interval> {
         std::mem::take(&mut self.inference)
@@ -811,6 +851,102 @@ mod tests {
             tokens,
             ..Default::default()
         }
+    }
+
+    /// A request that ran from `start` to `end` milliseconds after `origin`.
+    fn a_request_between(
+        origin: std::time::Instant,
+        start: u64,
+        end: u64,
+    ) -> crate::report::Request {
+        let at = |ms| origin + std::time::Duration::from_millis(ms);
+        crate::report::Request {
+            usage: Default::default(),
+            from: None,
+            interval: Some(crate::timing::Interval {
+                start: at(start),
+                end: at(end),
+            }),
+            since_previous_request_ms: None,
+        }
+    }
+
+    /// The time since the previous request is read from the driver's clock between consecutive
+    /// requests of the turn, delegates' included, because they share one prompt cache. The first
+    /// request has none, a request that overlapped the latest one reads zero, and the latest end only
+    /// moves forward.
+    ///
+    /// Rejects reporting the first request as zero, measuring from the run's start, measuring per
+    /// handle so a delegate's first request reads none, taking the previous request's own end
+    /// where a longer request finished later, and an unclocked request that clears the latest end.
+    #[test]
+    fn a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate() {
+        let origin = std::time::Instant::now();
+        let mut recording = RecordingReporter::default();
+        {
+            let lent = Lent::new(&mut recording);
+            let mut turn = lent.turn();
+            let mut delegate = lent.delegate(DelegateId::nth(1));
+            // The turn's request ends at 1000 ms.
+            turn.request_spent(a_request_between(origin, 500, 1_000), a_total(1));
+            // A delegate's, 4000 ms after it, ends at 6000 ms.
+            delegate.request_spent(a_request_between(origin, 5_000, 6_000), a_total(2));
+            // The turn's next starts at 5500 ms, before the delegate's ended, and ends at 5800.
+            turn.request_spent(a_request_between(origin, 5_500, 5_800), a_total(3));
+            // The next starts at 6300 ms. The latest end is the delegate's 6000, not 5800.
+            turn.request_spent(a_request_between(origin, 6_300, 6_400), a_total(4));
+            // A request that kept no clock reads none.
+            let mut unclocked = a_request_between(origin, 0, 0);
+            unclocked.interval = None;
+            turn.request_spent(unclocked, a_total(5));
+            // The next clocked request is measured from the 6400 ms end the unclocked one left in
+            // place, and starts 500 ms after it.
+            turn.request_spent(a_request_between(origin, 6_900, 7_000), a_total(6));
+        }
+        let since: Vec<Option<u64>> = recording
+            .requests_spent
+            .iter()
+            .map(|request| request.since_previous_request_ms)
+            .collect();
+        assert_eq!(
+            since,
+            [None, Some(4_000), Some(0), Some(300), None, Some(500)]
+        );
+    }
+
+    /// A delegate that lends its own handle onward and runs a turn beneath it reports through two
+    /// handles, each with its own latest end. The reading that reaches the reporter is the
+    /// outermost handle's, which has seen the requests of the whole turn.
+    ///
+    /// Rejects keeping the inner handle's reading, which saw only the requests made beneath the
+    /// delegate and so reads the first of them as none or measures from an older end.
+    #[test]
+    fn the_outermost_handles_request_reading_is_the_one_that_reaches_the_reporter() {
+        let origin = std::time::Instant::now();
+        let mut recording = RecordingReporter::default();
+        {
+            let lent = Lent::new(&mut recording);
+            let mut turn = lent.turn();
+            let mut delegate = lent.delegate(DelegateId::nth(1));
+            // The turn's request ends at 1000 ms.
+            turn.request_spent(a_request_between(origin, 500, 1_000), a_total(1));
+            let within = Lent::new(&mut delegate);
+            let mut own = within.turn();
+            // The delegate's first, which its inner handle has no earlier request for: 200 ms
+            // after the turn's.
+            own.request_spent(a_request_between(origin, 1_200, 1_500), a_total(2));
+            // The turn's next ends at 9000 ms, which the inner handle never saw.
+            turn.request_spent(a_request_between(origin, 8_000, 9_000), a_total(3));
+            // The delegate's next starts at 9400 ms. Its inner handle's latest end is 1500, so it
+            // would read 7900.
+            own.request_spent(a_request_between(origin, 9_400, 9_500), a_total(4));
+        }
+        let since: Vec<Option<u64>> = recording
+            .requests_spent
+            .iter()
+            .map(|request| request.since_previous_request_ms)
+            .collect();
+        assert_eq!(since, [None, Some(200), Some(6_500), Some(400)]);
     }
 
     /// One question with one row, which a double that answers questions picks.

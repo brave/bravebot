@@ -29957,6 +29957,71 @@ fn a_run_reading_lines_runs_each_prompt_as_a_turn_over_one_conversation() {
     );
 }
 
+/// A gateway whose requests alternate between a listing and an answer, each stating its usage, so
+/// every turn of a run makes two requests and each moves the token totals.
+fn a_gateway_listing_then_answering() -> Gateway {
+    let asked = AtomicUsize::new(0);
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = match asked.fetch_add(1, Ordering::SeqCst) % 2 {
+            0 => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"list_files","arguments":"{\"directory\":\".\"}"}}]},
+                "finish_reason":"tool_calls"}],
+                "usage":{"prompt_tokens":12,"completion_tokens":5}}),
+            _ => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"listed"},
+                "finish_reason":"stop"}],
+                "usage":{"prompt_tokens":30,"completion_tokens":4}}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// CLI-36, CLI-24: the time since the previous request is measured within a turn. The first
+/// request of every turn reports none, the second turn's included, and a later request of a turn
+/// reports one. A run that carried the last request's end over into the next turn would give the
+/// second turn's first request a gap that is the time the run spent waiting for a prompt.
+#[test]
+fn each_turn_of_a_run_reading_lines_measures_request_timing_from_its_own_first_request() {
+    let gateway = a_gateway_listing_then_answering();
+    let scratch = Scratch::new("cli-lines-request-timing").with_settings(&settings_for(&gateway));
+
+    let mut run = LinesRun::start(&scratch, &["--trust-input-lines"]);
+    run.send(&prompt_line("FIRST-WORDS"));
+    let first = run.until(|line| line.get("event").is_none());
+    run.send(&prompt_line("SECOND-WORDS"));
+    let (second, status, stderr) = run.finish();
+    assert_eq!(status, Some(0), "{stderr}");
+
+    for (turn, lines) in [("first", &first), ("second", &second)] {
+        let requests: Vec<&serde_json::Value> = lines
+            .iter()
+            .filter(|line| line["event"] == "usage" && line.get("request").is_some())
+            .map(|line| &line["request"])
+            .collect();
+        assert_eq!(
+            requests.len(),
+            2,
+            "the {turn} turn made a listing and an answer: {lines:?}"
+        );
+        assert!(
+            requests[0].get("since_previous_request_ms").is_none(),
+            "the {turn} turn's first request reported a gap: {}",
+            requests[0]
+        );
+        assert!(
+            requests[1]["since_previous_request_ms"].is_u64(),
+            "the {turn} turn's second request reported no gap: {}",
+            requests[1]
+        );
+    }
+}
+
 /// CLI-36, INCOG-3: an incognito run reading lines carries each turn on from the one before in
 /// memory, since it writes no record to carry on from. A run that gave each turn an empty
 /// conversation would answer the second prompt as though nothing had come before it, and one that

@@ -2154,6 +2154,19 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
         (33_000, 33_010),
         "the running total no longer holds the sum"
     );
+    // Measured by the driver between the two requests of this turn: the first has none, the second
+    // started after the first ended, and the whole turn is far shorter than a minute.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(since[0], None, "the first request has no earlier one");
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the second request was not given the time since the first: {since:?}"
+    );
 }
 
 /// DELEGATE-35, CLI-24. A model request a delegate makes reaches the turn's reporter named for that
@@ -2164,6 +2177,7 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
 /// `from` left as the request had it, so every delegate's request is read as the turn's own.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
     let scratch = Scratch::new("request-from-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -2247,6 +2261,30 @@ fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
     assert!(
         named.iter().any(|id| id == "d1") && named.iter().any(|id| id == "d1.1"),
         "the requests were not named d1 and d1.1: {named:?}"
+    );
+    // A spawned delegate's first request is measured from the latest request end the turn and its
+    // delegates share, so the first-level and the nested delegate's first requests carry a value.
+    let since_of = |prompt: u64| -> Option<Option<u64>> {
+        reporter
+            .requests_spent
+            .iter()
+            .find(|request| request.usage.prompt_tokens == prompt)
+            .map(|request| request.since_previous_request_ms)
+    };
+    assert_eq!(
+        since_of(1_000),
+        Some(None),
+        "the turn's first request had an earlier one"
+    );
+    assert!(
+        since_of(2_000).is_some_and(|since| since.is_some()),
+        "a first-level delegate's first request was not measured from the parent's latest request end: {:?}",
+        since_of(2_000)
+    );
+    assert!(
+        since_of(3_000).is_some_and(|since| since.is_some()),
+        "a nested delegate's first request was not measured from the latest request end: {:?}",
+        since_of(3_000)
     );
 }
 
@@ -75760,11 +75798,14 @@ fn a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_bl
 /// cannot displace them.
 ///
 /// Rejects: the brief written into the system message, which ends the prefix the delegate shares
-/// with its parent; the brief put after the task; the limits put before the body or memory.
+/// with its parent; the brief put after the task; the limits put before the body or memory; the
+/// cannot-fetch or not-the-addressed-role sentence moved out of the place DELEGATE-5 and
+/// DELEGATE-35 give it (after the budget sentence, before the body).
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 #[expect(clippy::string_slice, reason = "the offset is where find matched")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let scratch = Scratch::new("delegate-brief-order");
     let home = Scratch::new("delegate-brief-order-home");
@@ -75837,6 +75878,7 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let kind = at("You are a delegated agent");
     let delegating = at("You can hand parts of the task");
     let budget = at("Your tokens are bounded too");
+    let fetch = at("You cannot fetch a URL");
     let role = at("not the agent of any definition, skill or role");
     let body = at("READ-THE-NOTES-BODY");
     let memory = at("keeps its memory in");
@@ -75851,6 +75893,11 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
             && limits < cannot_call,
         "the brief is not in the order kind, may-delegate, budget, body, memory, limits, tools it \
          cannot call: {brief}"
+    );
+    assert!(
+        budget < fetch && fetch < role && role < body,
+        "the brief is not in the order budget, cannot-fetch-a-URL, not-the-addressed-role, body \
+         (DELEGATE-5, DELEGATE-35): {brief}"
     );
     assert!(
         role < cannot_call,
@@ -95455,6 +95502,24 @@ fn an_empty_reply_is_asked_about_and_the_turn_carries_on() {
         .collect::<Vec<_>>();
     assert_eq!(asked, [0, 1, 1, 2], "{bodies:#?}");
     assert_eq!(reporter.spent.last().unwrap().tokens, 66);
+    // The two empty replies are failed requests: they are not reported and do not set the point
+    // the next request is measured from. The first request reported is the one after the first
+    // empty reply, and it has no earlier request to be measured from; the last is measured from the
+    // answered round before it.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(
+        since[0], None,
+        "a failed request set the baseline the next request was measured from: {since:?}"
+    );
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the request after an answered round was not measured from that round: {since:?}"
+    );
 }
 
 /// TURN-6: the person is told nothing when an empty reply is asked about. The line goes to the
@@ -117442,6 +117507,112 @@ fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
             "{file}: {said:?}"
         );
     }
+}
+
+/// INSTR-14, DELEGATE-35. A delegate's system message is the bytes the planner's next request
+/// holds. A nested `AGENTS.md` takes effect from the turn after the read ([INSTR-7](instructions.md)), so a file read
+/// in the round that spawns a delegate is in neither the delegate's message nor the planner's next
+/// request, and the same file is in both where an earlier turn read it.
+///
+/// Rejects: a delegate sent a nested file the planner's own next request does not hold, which ends
+/// the shared prefix at the system message, and a delegate that drops a nested file its parent
+/// carries.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before() {
+    let scratch = Scratch::new("nested-delegate-matches-parent");
+    for (path, contents) in [
+        ("docs/AGENTS.md", "NESTED-MARKER the docs convention\n"),
+        ("docs/other.md", "an ordinary page\n"),
+    ] {
+        let path = scratch.path.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "ROOT-NESTED",
+                vec![
+                    two_tool_requests(
+                        ("read_file", r#"{"path":"docs/other.md"}"#),
+                        ("spawn_agent", r#"{"kind":"reader","task":"CHILD-ONE"}"#),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"CHILD-TWO"}"#),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    reply_with("done"),
+                ],
+            ),
+            ("CHILD-ONE", vec![reply_with("reported")]),
+            ("CHILD-TWO", vec![reply_with("reported")]),
+        ],
+        // Each child is held until the planner's request that waits on it has arrived: the second
+        // request of the first turn, the fifth of the two. A child that finished sooner would be
+        // collected by the planner's own next request, which would then answer in place of the
+        // scripted `waiting`, and the second turn would take the first's leftover reply.
+        Order::StagedAll(&[
+            ("CHILD-ONE", "ROOT-NESTED", 2),
+            ("CHILD-TWO", "ROOT-NESTED", 5),
+        ]),
+    );
+    let config = config_for(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+    for words in ["ROOT-NESTED ONE-WORDS", "ROOT-NESTED TWO-WORDS"] {
+        run_turn_saying_notices(&config, &workspace, &mut conversation, &Task::new(words));
+    }
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a child was not held until the planner's request that waits on it"
+    );
+
+    let bodies = every_request(&received);
+    let planner: Vec<serde_json::Value> = bodies
+        .iter()
+        .filter(|body| body.contains("ROOT-NESTED"))
+        .map(|body| serde_json::from_str(body).expect("JSON"))
+        .collect();
+    // The second turn's requests hold its words and the first turn's requests cannot.
+    let (second_turn, first_turn): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) = planner
+        .iter()
+        .partition(|body| body.to_string().contains("TWO-WORDS"));
+    let firsts = first_requests_of_a_fan_out(&bodies, "ROOT-NESTED", &["CHILD-ONE", "CHILD-TWO"]);
+    let [(_, one), (_, two)] = &firsts[..] else {
+        panic!("two delegates were not asked: {firsts:?}");
+    };
+
+    // The turn that read the file and spawned in the same round.
+    let next_in_the_first_turn = first_turn
+        .get(1)
+        .expect("the first turn asked the planner again");
+    assert_eq!(
+        one["messages"][0].to_string(),
+        next_in_the_first_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's next one"
+    );
+    assert!(
+        !message_words(&one["messages"][0]).contains("NESTED-MARKER"),
+        "the delegate carried a nested file the planner's next request does not hold"
+    );
+
+    // The turn after it.
+    let first_in_the_second_turn = second_turn
+        .first()
+        .expect("the second turn asked the planner");
+    assert_eq!(
+        two["messages"][0].to_string(),
+        first_in_the_second_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's"
+    );
+    let system = message_words(&two["messages"][0]);
+    assert!(
+        system.contains("NESTED-MARKER") && system.contains("From docs/AGENTS.md"),
+        "the delegate dropped the nested file its parent carries: {system}"
+    );
 }
 
 /// INSTR-14: a delegate started after a read in a package whose `AGENTS.md` repeats the project's
