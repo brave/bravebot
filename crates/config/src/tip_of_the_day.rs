@@ -164,6 +164,7 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
+    /// A missing key must leave tips on, and only an explicit false turns them off.
     #[test]
     fn default_is_enabled_and_explicit_false_disables() {
         assert!(enabled(None));
@@ -171,6 +172,8 @@ mod tests {
         assert!(!enabled(Some(false)));
     }
 
+    /// Ids key the localized copy and links must stay under the docs site, so a duplicate id or a
+    /// stray URL would pair a tip with the wrong text or send a reader elsewhere.
     #[test]
     fn catalog_entries_are_well_formed_and_unique() {
         let tips = all();
@@ -191,6 +194,8 @@ mod tests {
         }
     }
 
+    /// Every front end must show the same tip on a given UTC day, so the index moves once per day
+    /// and wraps at the end of the catalog.
     #[test]
     fn daily_rotation_advances_once_per_utc_day_and_wraps() {
         let count = u64::try_from(all().len()).unwrap_or(0);
