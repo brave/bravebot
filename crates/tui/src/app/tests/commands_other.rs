@@ -4087,3 +4087,77 @@ fn clearing_a_pick_forgets_that_the_discarded_model_read_no_level() {
         "the model restored is held to the level flag of the model cleared"
     );
 }
+
+/// BACKEND-22: clearing a project pick beneath a session pick leaves the model in force as it was,
+/// so what is known about it stays known.
+///
+/// Rejects: a clear that asks again about the model in force although it did not change, which puts
+/// the level flag back to true for a model known to read none.
+#[test]
+fn clearing_a_project_pick_under_a_session_pick_keeps_what_is_known_about_the_model() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-under-session");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.choose_model_for_this_project("the-projects-model", &config);
+    let mut unread = listed("reads-no-level", None);
+    unread.reads_effort = false;
+    model_picked(&mut session, &mut config, unread, Scope::ThisSession);
+    assert_eq!(session.model(), Some("reads-no-level"));
+    assert!(!session.model_reads_effort(), "the fixture reads a level");
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(session.model(), Some("reads-no-level"));
+    assert!(
+        !session.model_reads_effort(),
+        "the clear forgot that the model in force reads no level"
+    );
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project),
+        None,
+        "the record stayed on disk"
+    );
+}
+
+/// BACKEND-7, COMPACT-9: clearing a pick that changes the model in force puts the context budget
+/// back to the configured default until a listing says otherwise, so a roster that cannot be
+/// fetched does not leave the replaced model's window in force.
+///
+/// Rejects: a clear that keeps the window of the model it removed.
+#[test]
+fn clearing_a_pick_puts_the_context_budget_back_to_the_default_until_a_listing_says_otherwise() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-budget");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let window = 10 * bravebot_config::DEFAULT_CONTEXT_BUDGET;
+    model_picked(
+        &mut session,
+        &mut config,
+        listed("a-large-window", Some(window)),
+        Scope::ThisProject,
+    );
+    assert_eq!(
+        config.context_budget, window,
+        "the pick did not take the window"
+    );
+
+    clear_model(&mut session, &mut config, Scope::ThisProject);
+    assert_eq!(
+        config.context_budget,
+        bravebot_config::DEFAULT_CONTEXT_BUDGET,
+        "the replaced model's window stayed in force"
+    );
+}
