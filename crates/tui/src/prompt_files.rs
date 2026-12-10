@@ -79,6 +79,13 @@ impl Project {
     /// is when the person's own directory answers the name instead.
     pub fn file_named(&self, file: &str) -> Option<PathBuf> {
         let path = self.directory.join(file);
+        // Before `metadata` follows a link at `prompts/<name>.md` (or at `prompts`) to a share: on
+        // Windows that connects to its host, and the target is the repository's to choose.
+        if bravebot_filetype::network_path::reaches_a_network_path(&path, |link| {
+            std::fs::read_link(link).ok()
+        }) {
+            return None;
+        }
         std::fs::metadata(&path)
             .is_ok_and(|metadata| metadata.is_file())
             .then_some(path)
@@ -314,6 +321,28 @@ fn substitute(template: &str, arguments: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prompt file in a project's own directory is not looked up through a link whose target is a
+    /// network path. The target is `//<a real file>`, which a Unix host reads as that file, so a
+    /// lookup that follows the link before reading its target finds the file and one that reads the
+    /// target first does not. The same layout with a local target is found, so the refusal is the
+    /// target's.
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_file_that_is_a_link_to_a_network_path_is_not_looked_up() {
+        let (project, root) = project("prompt-files-network-link", &[("real.md", "text")], &[]);
+        let real = root.join(DIRECTORY).join("real.md");
+        let prompts = root.join(DIRECTORY);
+        std::os::unix::fs::symlink(&real, prompts.join("local.md")).unwrap();
+        std::os::unix::fs::symlink(format!("/{}", real.display()), prompts.join("share.md"))
+            .unwrap();
+        assert_eq!(
+            project.file_named("local.md"),
+            Some(prompts.join("local.md"))
+        );
+        assert_eq!(project.file_named("share.md"), None);
+        clean(&root);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let directory = crate::testutil::scratch_dir(name);
