@@ -47,7 +47,7 @@ test('starts from a nonzero bridge index, renders optional doc links, and wraps 
   assert.ok(atLast.includes('data-test="tip-next"'), atLast)
   assert.ok(atLast.includes('data-test="tip-turn-off"'), atLast)
 
-  // Next from last index wraps to 0 (first tip).
+  // Browsing past the last tip returns to the first, so the rotation has no end.
   assert.equal(tipIndexAt(2, 1, 3), 0)
   const wrappedNext = renderToStaticMarkup(React.createElement(TipOfTheDay, {
     report: reportAt(2),
@@ -56,7 +56,7 @@ test('starts from a nonzero bridge index, renders optional doc links, and wraps 
   }))
   assert.ok(wrappedNext.includes('First tip'), wrappedNext)
 
-  // Previous from index 0 wraps to last index (2).
+  // Browsing back from the first tip reaches the last, so the rotation has no start.
   assert.equal(tipIndexAt(0, -1, 3), 2)
   const wrappedPrev = renderToStaticMarkup(React.createElement(TipOfTheDay, {
     report: reportAt(0),
@@ -112,7 +112,7 @@ test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hid
   const { turnOffTip } = await loadComponents('src/renderer/components/TipOfTheDay.tsx')
   const before = reportAt(1, true)
 
-  // Bridge resolves with saved: false -> card stays enabled and unsaved is true.
+  // The bridge answers `saved: false` as a resolved value, not a rejection, so the helper has to read `saved`.
   const unsaved = await turnOffTip(
     async () => ({ ok: { enabled: true, changeable: true, reason: null, saved: false } }),
     before,
@@ -120,7 +120,7 @@ test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hid
   assert.equal(unsaved.report.enabled, true)
   assert.equal(unsaved.unsaved, true)
 
-  // Bridge request rejects -> card reverts to enabled and unsaved is true.
+  // A rejected request must leave the card showing the tip, since nothing was saved.
   const rejected = await turnOffTip(
     async () => { throw new Error('bridge unavailable') },
     before,
@@ -128,7 +128,7 @@ test('turnOffTip reverts and flags unsaved on saved: false or rejection, and hid
   assert.equal(rejected.report.enabled, true)
   assert.equal(rejected.unsaved, true)
 
-  // Bridge resolves with saved: true -> card hides and unsaved is false.
+  // Only a confirmed save may hide the card, and it clears the unsaved note.
   const saved = await turnOffTip(
     async () => ({ ok: { enabled: false, changeable: true, reason: null, saved: true } }),
     before,
