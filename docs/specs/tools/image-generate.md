@@ -119,6 +119,8 @@ request and leaves the destination untouched.
 `verified-by: bravebot_approval::lib::a_write_that_sends_a_request_draws_where_and_all_of_what_it_sends_before_the_change`
 `verified-by: bravebot_ui_bridge::answering_tests::an_untrusted_write_is_refused_unasked_where_only_a_device_could_answer_it`
 `verified-by: bravebot_ui_bridge::wire::a_write_request_carries_the_outgoing_request_spelled_for_a_person`
+`verified-by: bravebot_approval::lib::a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured`
+`verified-by: bravebot_tui::confirm::write::a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured`
 `verified-by: bravebot_ui_bridge::acp::a_write_that_sends_a_request_reaches_the_editor_with_every_line_of_the_prompt`
 `verified-by: bravebot_cli::plain::the_plain_write_question_draws_the_whole_prompt_it_sends`
 

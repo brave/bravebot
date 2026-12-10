@@ -942,6 +942,20 @@ fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
         wire::write_request(1, &request(None))["outgoing"],
         json!(null)
     );
+    // A carriage return before a line feed is sent, so it is pictured and the text does not read as
+    // the same prompt with a bare line feed.
+    let crlf = |text: &str| {
+        wire::write_request(
+            1,
+            &request(Some(Outgoing {
+                to: "gpt-image-1 @ api.example".into(),
+                text: text.into(),
+            })),
+        )["outgoing"]["text"]
+            .clone()
+    };
+    assert_eq!(crlf("first\r\nsecond"), json!("first\u{240d}\nsecond"));
+    assert_ne!(crlf("first\r\nsecond"), crlf("first\nsecond"));
 }
 
 /// PROMPT-1: the desktop is handed the name of a write and of a credential read already spelled,

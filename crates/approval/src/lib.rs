@@ -430,13 +430,22 @@ pub fn outgoing_attribution() -> String {
 ///
 /// A display copy: the request carries the text as it is.
 pub fn outgoing_rows(text: &str) -> Vec<String> {
-    text.lines().map(spelled_behind_the_margin_plain).collect()
+    outgoing_lines(text)
+        .map(spelled_behind_the_margin_plain)
+        .collect()
+}
+
+/// The lines of a text a write's approval sends, split at line feeds only. A carriage return before
+/// a line feed stays in its line, so the spelling step pictures it and `a\r\nb` does not read as
+/// `a\nb`. A final line feed ends the last line and does not add an empty one.
+fn outgoing_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split_terminator('\n')
 }
 
 /// The text a write's approval sends as the lines a front end draws in its own box: the same
 /// spelling [`outgoing_rows`] gives each line, without the margin that front end draws itself.
 pub fn outgoing_display(text: &str) -> String {
-    text.lines()
+    outgoing_lines(text)
         .map(printable_spelled)
         .collect::<Vec<_>>()
         .join("\n")
@@ -1892,6 +1901,34 @@ mod tests {
         assert_eq!(display.lines().count(), MOST_CONTENT_LINES + 8);
         assert!(display.ends_with("tail\u{2039}U+202E\u{203a}end\u{241b}[2J"));
         assert_ne!(outgoing_attribution(), String::new());
+    }
+
+    /// A prompt with `\r\n` and one with `\n` are sent as different bytes, so they are drawn
+    /// differently: the carriage return is pictured, in the rows and in the display copy. A line
+    /// splitter that drops it makes the two indistinguishable.
+    #[test]
+    fn a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured() {
+        let changes = [Change::Added("body".to_string())];
+        let with_cr = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\r\nsecond")),
+            ..write(&changes)
+        });
+        let without = write_lines(&Write {
+            outgoing: Some(("gpt-image-1 @ api.example", "first\nsecond")),
+            ..write(&changes)
+        });
+        assert_ne!(with_cr, without, "{with_cr:?}");
+        assert_eq!(
+            with_cr[1],
+            format!("{QUARANTINE_BAR} first\u{240d}"),
+            "{with_cr:?}"
+        );
+        assert_eq!(outgoing_display("first\r\nsecond"), "first\u{240d}\nsecond");
+        assert_ne!(
+            outgoing_display("first\r\nsecond"),
+            outgoing_display("first\nsecond")
+        );
+        assert_eq!(outgoing_display("one\ntwo\n"), "one\ntwo");
     }
 
     #[test]

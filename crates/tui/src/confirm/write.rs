@@ -399,7 +399,9 @@ pub(super) fn draw_saying(
             )],
             inside.width as usize,
         ));
-        for line in outgoing.text.lines() {
+        // Split at line feeds only: `lines()` would drop the carriage return of a CRLF pair before
+        // it could be pictured, and the request sends it.
+        for line in outgoing.text.split_terminator('\n') {
             lines.extend(marked_rows(
                 &margin,
                 &[Span::raw(format!("  {line}"))],
@@ -1037,6 +1039,34 @@ mod tests {
             heading.is_some() && heading < destination && destination < first_line,
             "the heading, the destination and the text are not in that order: {output}"
         );
+    }
+
+    /// A prompt with `\r\n` and one with `\n` are sent as different bytes, so the terminal draws them
+    /// differently: the carriage return is pictured on its row.
+    #[test]
+    fn a_carriage_return_before_a_line_feed_in_the_text_a_write_sends_is_pictured() {
+        let drawn = |text: &str| {
+            let request = a_request_sending(text.to_string());
+            let mut terminal = Terminal::new(TestBackend::new(80, 40)).expect("terminal");
+            terminal
+                .draw(|frame| {
+                    draw(frame, &request, 0, &mut Seen::default());
+                })
+                .expect("draw");
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let with_cr = drawn("first\r\nsecond");
+        assert!(
+            with_cr.contains("first\u{240d}"),
+            "the carriage return was not pictured: {with_cr}"
+        );
+        assert!(!drawn("first\nsecond").contains('\u{240d}'));
     }
 
     /// A text with more rows than the layout can count takes no yes. The row counts are 16-bit and
