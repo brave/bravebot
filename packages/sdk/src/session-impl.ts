@@ -212,6 +212,7 @@ export class SessionCore {
       // A result taken for an earlier line may be that turn's and not this one's, and it is this
       // prompt's only if the line is taken, which the command line has not said yet.
       if (refused && number !== undefined && line !== undefined && line < number) await Promise.race([this.#read(), refused])
+      waiting.commit()
       return turn
     } catch (error) {
       // A refused line makes no turn, so the wait is withdrawn: a later turn is not this one's.

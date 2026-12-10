@@ -395,6 +395,36 @@ test('a direct answer is sent as a copy of the positions that were checked, and 
   assert.equal(sent.length, 1, 'nothing was written for the refused positions')
 })
 
+test('a later turn does not reach a waiting nextTurn before an earlier turn that a refused prompt gives back', async () => {
+  const { session, handlers } = driven()
+  session.send('a')
+  session.send('b')
+  const refused = session.prompt('')
+  const reader = session.nextTurn()
+  // Both earlier turns end before the command line has read the third line.
+  handlers.message({ type: 'result', result: finished('a') })
+  handlers.message({ type: 'result', result: finished('b') })
+  await nextMacrotask()
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 3, reason: 'bad_field' } })
+  await assert.rejects(within(refused, 'the refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 3)
+  assert.equal((await turnOf(reader)).result.reply, 'a', 'the reader got the earlier turn first')
+  assert.equal((await turnOf(session.nextTurn())).result.reply, 'b')
+})
+
+test('a turn a prompt keeps is not given again, and a later turn goes to the waiting nextTurn', async () => {
+  const { session, handlers, sent } = driven()
+  session.send('a')
+  session.send('b')
+  const later = session.prompt('later')
+  const reader = session.nextTurn()
+  handlers.message({ type: 'result', result: finished('a') })
+  handlers.message({ type: 'result', result: finished('b') })
+  await nextMacrotask()
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: sent.length, reason: 'no_such_question' } })
+  assert.equal((await within(later, 'the later turn')).result.reply, 'a')
+  assert.equal((await turnOf(reader)).result.reply, 'b')
+})
+
 test('a prompt the command line refuses after an earlier turn ended rejects, and leaves that turn for nextTurn', async () => {
   const { session, handlers } = driven()
   session.send('earlier')
