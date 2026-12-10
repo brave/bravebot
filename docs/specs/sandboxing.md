@@ -4929,7 +4929,9 @@ file. A new spawn that looks a name up through
   not found, so the program that is found is the next one on `PATH`. A `PATH` entry holding a
   `..` is not searched at all, since a `..` after a part that does not exist is not resolved and
   a stage that may write there can make the entry lead into such a root. The same refusal
-  applies to an absolute value written with a `..`, which `may_be_run` does not accept. The cost
+  applies to an absolute value written with a `..` anywhere in it, a last part included, which
+  `may_be_run` does not accept. The root is walked where it leads when it is a link that lies inside
+  a row held where the account can write. The cost
   is that a person whose session directory is inside their pyenv root has no pyenv shim found,
   and runs the program an entry later on `PATH` names, and that an entry written with a `..` is
   not searched. An asdf root is not left out of the lookup, because an asdf shim reads
@@ -8054,6 +8056,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
 `verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_that_is_a_link_into_a_machine_row_is_walked_where_it_leads`
+`verified-by: bravebot_sandbox::programs::an_absolute_value_ending_in_a_parent_component_is_refused_as_one_holding_it_inside_is`
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_pyenv_root_that_is_a_link_to_its_root`
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root`
 `verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`

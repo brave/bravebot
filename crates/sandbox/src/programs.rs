@@ -1222,6 +1222,13 @@ impl Judge {
     /// the file once its links are followed. A path that does not exist is not outside.
     #[must_use]
     pub fn outside(&self, candidate: &Path) -> bool {
+        // The parent is taken off before the entry is judged, so a final `..` is checked here.
+        if candidate
+            .components()
+            .any(|part| part == Component::ParentDir)
+        {
+            return false;
+        }
         let Some(entry) = candidate.parent() else {
             return false;
         };
@@ -1833,7 +1840,7 @@ fn a_root_holds_what_a_stage_may_write(
     let walked = |row: &Path| a_part_of_a_row_may_be_written(row, writes, ROW_WALK_LIMIT);
     let resolved = resolve_existing(root).unwrap_or_else(|| root.to_path_buf());
     holds_any(root, &resolved, where_the_account_can, &walked)
-        || (within_any(root, where_the_account_can) && walked(root))
+        || (within_any(root, where_the_account_can) && walked(&resolved))
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
@@ -3352,6 +3359,39 @@ mod tests {
         assert!(may_be_run(Names::Program, &direct, &judge));
     }
 
+    /// SANDBOX-30, CMP-001. The regression it rejects: the `..` guard of `Judge::outside` reading
+    /// only the parent of a value, so a value that ends in `..` has the `..` taken off before the
+    /// guard and the other spelling resolved. `<dir>/x/..` is accepted as a `Home` and a `Directory`
+    /// where it is a plain directory outside every row, so `may_be_run` must refuse the spelling and
+    /// accept the same directory written without it. The same holds in a `Directories` list.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_value_ending_in_a_parent_component_is_refused_as_one_holding_it_inside_is() {
+        let base = scratch_dir("programs-terminal-parent-component");
+        let plain = base.join("plain");
+        std::fs::create_dir_all(plain.join("x").join("y")).unwrap();
+        let judge = Judge::given(&[], &[]);
+        let ends = plain.join("x").join("..");
+        let inside = plain.join("x").join("..").join("x");
+
+        for names in [Names::Home, Names::Directory] {
+            assert!(may_be_run(names, &plain, &judge), "{names:?}: the control");
+            assert!(
+                !may_be_run(names, &ends, &judge),
+                "{names:?}: a value ending in a `..` was accepted"
+            );
+            assert!(
+                !may_be_run(names, &inside, &judge),
+                "{names:?}: a value holding a `..` inside was accepted"
+            );
+        }
+        assert!(may_be_run(Names::Directories, &plain, &judge));
+        assert!(
+            !may_be_run(Names::Directories, &ends, &judge),
+            "a list entry ending in a `..` was accepted"
+        );
+    }
+
     /// SANDBOX-30. The regression it rejects: counting a row held where the account can write as
     /// inside a pyenv root by its place alone. Such a row is a whole directory such as `/usr`, and
     /// only the parts of it the account can write count. A row below the root that holds nothing the
@@ -3415,6 +3455,51 @@ mod tests {
         assert!(
             !is_searched_with(&shims, &recorded, &Rows::new(Vec::new()), &[], nothing),
             "a row recorded for the stage below the root was not counted"
+        );
+    }
+
+    /// SANDBOX-30, PATH-004. The regression it rejects: walking a root that is a link, when it lies
+    /// inside a row held where the account can write, as the link and not as the directory it leads
+    /// to, so a writable entry below the target is not found and the `shims` directory stays searched.
+    /// The `PATH` entry is written through the link `home/.pyenv`, which is the root by its name, and
+    /// the directory it leads to is inside the enclosing row and is not called `.pyenv`, so the
+    /// resolved spelling is not recognised as a pyenv root on its own. The account can write only the
+    /// file called `mine`, below the target. The controls are the same tree with no writable entry,
+    /// which stays searched, and an entry in a directory the account can write beside the target.
+    #[cfg(unix)]
+    #[test]
+    fn a_pyenv_root_that_is_a_link_into_a_machine_row_is_walked_where_it_leads() {
+        let base = scratch_dir("programs-pyenv-linked-root-in-a-row");
+        let tree = base.join("tree");
+        let target = tree.join("data").join("python-versions");
+        let versions = target.join("versions").join("3.14");
+        std::fs::create_dir_all(&versions).unwrap();
+        std::fs::create_dir_all(target.join("shims")).unwrap();
+        let beside = tree.join("beside");
+        std::fs::create_dir_all(&beside).unwrap();
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&target, home.join(".pyenv")).unwrap();
+        let shims = home.join(".pyenv").join("shims");
+        let out = Rows::new(kept_out(&[]));
+        let held = Rows::new(vec![tree]);
+        let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
+        let searched =
+            |writes: fn(&Path) -> bool| is_searched_with(&shims, &out, &held, &[], writes);
+
+        assert!(
+            searched(only_mine),
+            "no entry the account can write: the shims were left out"
+        );
+        std::fs::write(beside.join("mine"), "").unwrap();
+        assert!(
+            searched(only_mine),
+            "a writable entry beside the target, outside the root, left the shims out"
+        );
+        std::fs::write(versions.join("mine"), "").unwrap();
+        assert!(
+            !searched(only_mine),
+            "a writable entry below the root the link leads to was missed"
         );
     }
 
