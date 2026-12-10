@@ -114023,6 +114023,8 @@ fn a_download_redirected_to_a_denied_host_is_refused_without_asking() {
         "a deny rule on the redirect's target did not stop the question from being asked: {:?}",
         confirmer.hops
     );
+    // `landed` sends only when a connection reaches the second loopback. Nothing marks its
+    // absence, so a timed-out, erroring recv is what shows the denied host was never reached.
     assert!(
         landed
             .recv_timeout(std::time::Duration::from_millis(300))
