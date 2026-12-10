@@ -3143,15 +3143,93 @@ fn a_delegate_that_names_request_path_is_told_no_such_tool_and_nobody_is_asked()
 /// TRUST-18, PATHREQ-2: a `request_path` whose name is a network or device path is refused from
 /// its text, before the sandbox judges it. Judging a name resolves it, and on Windows resolving
 /// `\\host\share` connects to the host. `//<directory>` is an existing directory on a Unix host, so
-/// a call that judged first would resolve it and put the question to the person. The first case is
-/// the control: the same directory named plainly is asked about, so a gate that refused everything
-/// would not pass. Nothing is held for the refused name, and the sentence is the fixed wording.
+/// a call that judged first would resolve it, find nothing to refuse, and put the question to the
+/// person.
+///
+/// The question is counted through the confirmer: a name that was judged and not refused reaches
+/// `confirm_path`, so a text check moved after the judgment asks about the doubled name. The plain
+/// name is the control and is asked about once, so a gate that refused everything would not pass.
+/// The judgment call itself is not observed, since `judged_request` is the sandbox's own function. A
+/// check that ran after a judgment which then refused for another reason would not be seen here, and
+/// that ordering is reasoned from the call order in `request_path` and not pinned by this test.
 ///
 /// The failure this rejects: the text check removed or moved after the judgment, which asks about
 /// the directory the doubled name resolves to.
 #[cfg(unix)]
 #[test]
 fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
+    use crate::confirm::{
+        CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HostRequest,
+        ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, PathRequest, RunDecision,
+        RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
+        WriteRequest,
+    };
+    use bravebot_core::ask::{Answer, Asking};
+
+    /// Declines every question and counts the ones about reach.
+    #[derive(Default)]
+    struct CountsPathQuestions {
+        asked: usize,
+    }
+
+    impl Confirmer for CountsPathQuestions {
+        fn confirm_path(&mut self, _request: &PathRequest) -> Decision {
+            self.asked += 1;
+            Decision::Reject
+        }
+        fn confirm_host(&mut self, _request: &HostRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_message(
+            &mut self,
+            _request: &crate::confirm::MessageRequest,
+        ) -> crate::confirm::MessageDecision {
+            crate::confirm::MessageDecision::Decline
+        }
+        fn confirm_server(&mut self, _request: &ServerRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_move(&mut self, _request: &MoveRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_manifest(&mut self, _request: &ManifestRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_write(&mut self, _request: &WriteRequest) -> WriteDecision {
+            WriteDecision::reject()
+        }
+        fn confirm_run(&mut self, _request: &RunRequest) -> RunDecision {
+            RunDecision::reject()
+        }
+        fn confirm_read_output(&mut self, _request: &OutputRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_vetted_read(&mut self, _request: &VetRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_fetch(&mut self, _request: &FetchRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_vouch(&mut self, _request: &VouchRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_exposing_read(&mut self, _request: &ExposureRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_tool_list(&mut self, _request: &ToolListRequest) -> Decision {
+            Decision::Reject
+        }
+        fn confirm_mcp_call(&mut self, _request: &McpCallRequest) -> CallDecision {
+            CallDecision::reject()
+        }
+        fn ask_user(&mut self, _asking: &Asking) -> Vec<Answer> {
+            Vec::new()
+        }
+        fn interjection(&mut self) -> Option<String> {
+            None
+        }
+    }
+
     let scratch = Scratch::new("request-path-network");
     let home = scratch.path.join("home");
     let beside = scratch.path.join("beside");
@@ -3191,7 +3269,7 @@ fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
         )
         .expect("policy")
         .with_trust(trust);
-        let mut confirmer = crate::confirm::Unattended;
+        let mut confirmer = CountsPathQuestions::default();
 
         let output = with_tools(&workspace, |tools| {
             tools.confine_runs = true;
@@ -3214,6 +3292,11 @@ fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
         assert!(
             said.starts_with("refused:"),
             "{name} was not refused or declined: {said}"
+        );
+        assert_eq!(
+            confirmer.asked,
+            usize::from(!network),
+            "{name}: the person was asked about a network path, or not asked about the control: {said}"
         );
         assert!(
             workspace.path_reach().is_empty(),
