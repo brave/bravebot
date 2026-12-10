@@ -1964,7 +1964,7 @@ mcp-problem-apply =
     apply_arguments must be an object of tool names, each with an object of argument names and one or more of entry, entries, new or row joined by commas
 mcp-problem-apply-while-asking = apply_arguments needs ask_every_call to be false
 mcp-problem-plan-covers = covered_tools must list tools that have apply_arguments
-mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character
+mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character and no character that draws as nothing or reorders text
 mcp-unreadable = { $path } cannot be read: { $reason }
 mcp-unreadable-too-large = it is larger than a declarations file has any reason to be
 mcp-unreadable-not-read = it could not be read as text
