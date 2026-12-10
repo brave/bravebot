@@ -2208,7 +2208,7 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12)'s known cost, that a remote server has nowhere to receive a notice | Extended to events, which a remote server cannot leave either. **Applied**. |
 | [permissions.md](permissions.md) | [PERM-1](permissions.md#PERM-1), a rule names a family, and six families exist | Extended. A seventh family, `Event`, written `Event(weather:actionable)`, names a server and one of three fixed questions about its events. An `allow` rule must name the question. **Applied**. |
 | [processors.md](processors.md) | [PROC-16](processors.md#PROC-16), a processor may be asked for one number | Extended by [PROC-17](processors.md#PROC-17), three fixed questions about an event, read by the same reader. **Applied**. |
-| [trust-map.md](trust-map.md) | the issue's wording that the sender list is kept in the trust map | Answered by a recorded decision: the list is a field of the declaration in `mcp.json` and the trust map holds paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
+| [trust-map.md](trust-map.md) | where the sender list is kept | **Unchanged**: the list is a field of the declaration in `mcp.json`, covered by its digest, and the trust map holds only paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for an event's text and sender, and by the twelfth Known cost, the comparison of a sender with the person's list. **Applied**. |
 
 ## What is deliberately not adopted
