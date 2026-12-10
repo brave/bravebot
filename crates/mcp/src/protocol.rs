@@ -1084,18 +1084,15 @@ fn number(typed: &str, integer: bool) -> Option<Value> {
 ///
 /// A digit string, a decimal point with only zeros after it and an exponent that moves the point
 /// past every non-zero digit are all read from the digits themselves, so no spelling of a whole
-/// number passes through a float, which holds 53 bits. Text that is not a whole number in range, or
-/// not a number, is `None`.
+/// number passes through a float, which holds 53 bits. The value is decided from the digits and the
+/// net decimal shift, so a zero is zero whatever its exponent and a long mantissa whose point is
+/// moved back by an equal exponent is read for what it is. Text that is not a whole number in
+/// range, or not a number, is `None`.
 fn exact_whole(typed: &str) -> Option<Value> {
-    // An exponent this large cannot bring a value into range from a mantissa that has a digit.
-    const LARGEST_EXPONENT: i64 = 1000;
     let (mantissa, exponent) = match typed.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        Some((mantissa, exponent)) => (mantissa, exponent_of(exponent)?),
         None => (typed, 0),
     };
-    if !(-LARGEST_EXPONENT..=LARGEST_EXPONENT).contains(&exponent) {
-        return None;
-    }
     let (negative, mantissa) = match (mantissa.strip_prefix('-'), mantissa.strip_prefix('+')) {
         (Some(rest), _) => (true, rest),
         (None, Some(rest)) => (false, rest),
@@ -1112,18 +1109,22 @@ fn exact_whole(typed: &str) -> Option<Value> {
     }
     let digits = format!("{before}{after}");
     let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        // Zero is zero at every exponent.
+        return Some(Value::from(0));
+    }
     // The value is `digits` times ten to the `shift`.
-    let shift = exponent - i64::try_from(after.len()).ok()?;
-    let whole = if digits.is_empty() {
-        String::from("0")
-    } else if shift >= 0 {
+    let shift = exponent.checked_sub(i64::try_from(after.len()).ok()?)?;
+    let whole = if shift >= 0 {
         // Past 20 digits no 64-bit integer holds it.
         if i64::try_from(digits.len()).ok()?.checked_add(shift)? > 20 {
             return None;
         }
         format!("{digits}{}", "0".repeat(usize::try_from(shift).ok()?))
     } else {
-        let cut = digits.len().checked_sub(usize::try_from(-shift).ok()?)?;
+        let cut = digits
+            .len()
+            .checked_sub(usize::try_from(shift.unsigned_abs()).ok()?)?;
         let (kept, dropped) = digits.split_at(cut);
         if dropped.bytes().any(|b| b != b'0') {
             return None;
@@ -1141,6 +1142,24 @@ fn exact_whole(typed: &str) -> Option<Value> {
         Ok(whole) => Some(Value::from(whole)),
         Err(_) => whole.parse::<u64>().ok().map(Value::from),
     }
+}
+
+/// The value of an exponent's text: an optional sign and at least one digit. One too large for an
+/// `i64` is the nearest `i64`, which no mantissa of a length that can be held brings back into
+/// range, so only a zero mantissa is read from it.
+fn exponent_of(text: &str) -> Option<i64> {
+    let (negative, digits) = match (text.strip_prefix('-'), text.strip_prefix('+')) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(
+        text.parse::<i64>()
+            .unwrap_or(if negative { i64::MIN } else { i64::MAX }),
+    )
 }
 
 /// One property of a form, or `None` for one this client cannot put to a person.

@@ -504,6 +504,44 @@ fn a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly() {
     }
 }
 
+/// A zero is sent as zero at any exponent and a mantissa whose point an equal exponent moves back
+/// is sent as the whole number it is, however large the exponent text is, to an integer field and
+/// to a number field.
+#[test]
+fn a_zero_or_a_cancelling_mantissa_is_sent_exactly_at_a_large_exponent() {
+    let request = answers_form();
+    let sent = |at: usize, typed: &str| {
+        let mut answers = vec![Some(Answer::Text("t".into())), None, None, None, None];
+        answers[at] = Some(Answer::Number(typed.into()));
+        request.reply(&answers)
+    };
+    let key = |at: usize| if at == 1 { "b_number" } else { "c_whole" };
+    let long = format!("1{}", "0".repeat(1500));
+    let cancelling = format!("{long}e-1500");
+    let cancelling_with_point = format!("{long}.0e-1500");
+    let cases: [(&str, i64); 9] = [
+        ("0e1001", 0),
+        ("0e-1001", 0),
+        ("-0e9223372036854775807", 0),
+        ("0.000e99999999999999999999999", 0),
+        ("00.0E-99999999999999999999999", 0),
+        ("0e+5", 0),
+        (&cancelling, 1),
+        (&cancelling_with_point, 1),
+        ("12000e-3", 12),
+    ];
+    for (typed, expected) in cases {
+        for at in [1, 2] {
+            let content = content_of(sent(at, typed).expect(typed));
+            assert_eq!(
+                content[key(at)].as_i64(),
+                Some(expected),
+                "{typed}: {content}"
+            );
+        }
+    }
+}
+
 /// An exponent at either end of the signed 64-bit range, and one just past the readable range, is
 /// refused by an integer field and does not stop the process.
 #[test]
