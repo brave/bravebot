@@ -151,12 +151,8 @@ any callback receives it, so a callback that changes the event does not change w
 answered or how many arrays the decline holds. The positions sent are a copy of the checked
 values: `answer` refuses anything that is not arrays of integers with an `ArgumentError` before it
 writes a line, and the handler path declines instead. A session with no handler sends no answer to a question, and the command line declines
-<<<<<<< HEAD
 the question when the turn is stopped or the input closes. The only `answer` line a session writes
 that the caller did not ask for is the probe of [SDK-8](#SDK-8). The library has no handler, option or
-=======
-the question when the turn is stopped or the input closes. The library has no handler, option or
->>>>>>> b8f6844d96 (Specify the prompt probe line and test every way its wait ends)
 method for a question that asks whether to allow an effect, and the command line writes no such
 question to a session: it refuses an effect that would ask. The line input
 also takes a typed answer with `--trust-input-lines`, and the library has no method that sends one.
