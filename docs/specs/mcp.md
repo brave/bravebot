@@ -97,7 +97,8 @@ ignored.
 An `elicitation/create` request is read as a form, inside `bravebot-mcp`, before any handler sees it.
 It is a form only where its schema is a flat object of properties, at most 16 of them, each a
 `string`, a `number`, an `integer`, a `boolean` or a `string` that lists 1 to 16 options with `enum`
-or `oneOf`, and where `required`, if present, is a list of names and `mode`, if present, is `form`.
+or `oneOf`, and where `required`, if present, is a list of names (a `null` is not one) and `mode`,
+if present, is `form`.
 Anything else (a nested object, an array, an unknown or missing `type`, a url mode, a schema that is
 not an object, too many fields or options, params that do not parse) is not a form: the handler is
 never called and the transport answers `cancel`. The decisions are taken from the JSON `type` of
@@ -113,7 +114,8 @@ entry of its own.
 
 The answer to accept a form is built by `ElicitationRequest::reply` from what the person typed, by
 the kind of each field: a text is a string, a number a JSON number (an integer where the field is an
-`integer`), a boolean a boolean, and a one-of the option's own value. A field left empty is left
+`integer`, and a whole number up to the largest unsigned 64-bit integer sent exactly), a boolean a
+boolean, and a one-of the option's own value. A field left empty is left
 out, and where `required` names it the answer is refused with an error, which the caller treats as a
 cancel or asks again. A value of another kind, a number that is not finite, an integer field given
 a fraction and a choice that is not an option are refused the same way. `decline` and `cancel`
@@ -138,6 +140,7 @@ carry no content.
 `verified-by: bravebot_mcp::elicitation::every_word_a_form_holds_is_labelled_untrusted_and_private`
 `verified-by: bravebot_mcp::elicitation::typed_values_are_made_into_content_by_the_kind_of_each_field`
 `verified-by: bravebot_mcp::elicitation::an_answer_that_does_not_fit_its_field_cannot_be_accepted`
+`verified-by: bravebot_mcp::elicitation::a_whole_number_above_the_signed_range_is_sent_exactly`
 `verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
 
 <a id="MCP-5"></a>

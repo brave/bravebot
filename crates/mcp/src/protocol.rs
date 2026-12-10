@@ -974,7 +974,7 @@ impl ElicitationRequest {
             return None;
         }
         let required: BTreeSet<&str> = match schema.get("required") {
-            None | Some(Value::Null) => BTreeSet::new(),
+            None => BTreeSet::new(),
             Some(Value::Array(names)) => names
                 .iter()
                 .map(Value::as_str)
@@ -1055,9 +1055,13 @@ impl ElicitationRequest {
 }
 
 /// A person's typed number as the JSON number it is: an integer where one is asked or where the text
-/// is one, and any other finite number as a float.
+/// is one, whether it fits a signed or only an unsigned 64-bit integer, and any other finite number
+/// as a float.
 fn number(typed: &str, integer: bool) -> Option<Value> {
     if let Ok(whole) = typed.parse::<i64>() {
+        return Some(Value::from(whole));
+    }
+    if let Ok(whole) = typed.parse::<u64>() {
         return Some(Value::from(whole));
     }
     if integer {

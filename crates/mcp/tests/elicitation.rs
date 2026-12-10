@@ -158,6 +158,7 @@ fn a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form() {
     let properties_a_list = json!({"type": "object", "properties": ["a"]});
     let required_not_a_list = json!({"type": "object", "properties": {}, "required": "a"});
     let required_not_names = json!({"type": "object", "properties": {}, "required": [1]});
+    let required_null = json!({"type": "object", "properties": {}, "required": null});
     for (name, schema) in [
         ("nested object", nested),
         ("array", array),
@@ -174,6 +175,7 @@ fn a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form() {
         ("properties a list", properties_a_list),
         ("required not a list", required_not_a_list),
         ("required not names", required_not_names),
+        ("required null", required_null),
     ] {
         assert!(form(schema).is_none(), "{name} was read as a form");
     }
@@ -414,6 +416,29 @@ fn typed_values_are_made_into_content_by_the_kind_of_each_field() {
     // A number typed as a whole number is an integer in the content, not the string "7".
     assert!(content["b_number"].is_number(), "{content}");
     assert_eq!(content, json!({"a_text": "t", "b_number": 7}));
+}
+
+/// A whole number above the largest signed integer and within the unsigned range is sent exactly,
+/// to an integer field and to a number field, and one past the unsigned range is refused for an
+/// integer field and not rounded into one.
+#[test]
+fn a_whole_number_above_the_signed_range_is_sent_exactly() {
+    let request = answers_form();
+    let sent = |at: usize, typed: &str| {
+        let mut answers = vec![Some(Answer::Text("t".into())), None, None, None, None];
+        answers[at] = Some(Answer::Number(typed.into()));
+        request.reply(&answers)
+    };
+    let above = "18446744073709551615";
+    for at in [1, 2] {
+        let content = content_of(sent(at, above).expect("fits an unsigned integer"));
+        let key = if at == 1 { "b_number" } else { "c_whole" };
+        assert_eq!(content[key].as_u64(), Some(u64::MAX), "{content}");
+    }
+    assert_eq!(
+        sent(2, "18446744073709551616").expect_err("past the unsigned range"),
+        AnswerError::NotANumber { field: 2 }
+    );
 }
 
 /// A value that does not fit its field, and a required field left empty, cannot be accepted.
