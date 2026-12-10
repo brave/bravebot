@@ -3780,20 +3780,34 @@ fn project_model_precedence_clear_and_conflict_refusals() {
     assert!(last_note(&session_a).contains("/model project clear"));
     assert_eq!(enter_line(&mut session_a, "/model project"), Action::Redraw);
     assert!(last_note(&session_a).contains("/model session clear"));
+    // A project pick from the picker is refused under the session model too, and changes nothing.
+    model_picked(
+        &mut session_a,
+        &mut config,
+        listed("other-project", None),
+        Scope::ThisProject,
+    );
+    assert_eq!(session_a.model(), Some("sess-model"));
+    assert!(last_note(&session_a).contains("/model session clear"));
+    assert_eq!(
+        bravebot_session::store::load_project_model(&project_a).as_deref(),
+        Some("proj-model"),
+        "the refused project pick was recorded"
+    );
 
     // `/model session clear` falls back to project model.
     assert_eq!(
         enter_line(&mut session_a, "/model session clear"),
         Action::ClearModel(Scope::ThisSession)
     );
-    clear_model(&mut session_a, &config, Scope::ThisSession);
+    clear_model(&mut session_a, &mut config, Scope::ThisSession);
     assert_eq!(session_a.model(), Some("proj-model"));
     assert!(!session_a.model_is_for_this_session());
     assert!(session_a.model_is_for_this_project());
     assert!(last_note(&session_a).contains("proj-model"));
 
     // Clearing again when not set prints notice and changes nothing.
-    clear_model(&mut session_a, &config, Scope::ThisSession);
+    clear_model(&mut session_a, &mut config, Scope::ThisSession);
     assert_eq!(session_a.model(), Some("proj-model"));
     assert_eq!(last_note(&session_a), t!(session_model_session_not_set));
 
@@ -3802,7 +3816,7 @@ fn project_model_precedence_clear_and_conflict_refusals() {
         enter_line(&mut session_a, "/model project clear"),
         Action::ClearModel(Scope::ThisProject)
     );
-    clear_model(&mut session_a, &config, Scope::ThisProject);
+    clear_model(&mut session_a, &mut config, Scope::ThisProject);
     assert_eq!(session_a.model(), Some("global-model"));
     assert!(!session_a.model_is_for_this_project());
     assert_eq!(
@@ -3811,7 +3825,7 @@ fn project_model_precedence_clear_and_conflict_refusals() {
     );
 
     // Clearing project again when not set prints notice and changes nothing.
-    clear_model(&mut session_a, &config, Scope::ThisProject);
+    clear_model(&mut session_a, &mut config, Scope::ThisProject);
     assert_eq!(last_note(&session_a), t!(session_model_project_not_set));
 }
 
@@ -3839,7 +3853,7 @@ fn change_directory_by_command(
         settings,
         run_settings: &run_settings,
     }
-    .change_directory_command(&mut terminal, config, directory);
+    .change_directory_command(&mut terminal, &mut config.clone(), directory);
     assert!(ended.is_none(), "{ended:?}");
 }
 
@@ -3953,7 +3967,7 @@ fn a_project_clear_removes_a_saved_record_that_a_flag_kept_out_of_force() {
     let project = crate::test_profile::project("project-clear-kept-out");
     bravebot_session::store::save_project_model(&project, "the-projects-model");
     bravebot_session::store::save_project_effort(&project, Some(Effort::High));
-    let config = a_config_needing_no_sign_in();
+    let mut config = a_config_needing_no_sign_in();
     let settings = bravebot_config::Settings::default();
     let mut session = Session::new("none")
         .in_workspace(&project)
@@ -3968,7 +3982,7 @@ fn a_project_clear_removes_a_saved_record_that_a_flag_kept_out_of_force() {
         "--effort left a project layer"
     );
 
-    clear_model(&mut session, &config, Scope::ThisProject);
+    clear_model(&mut session, &mut config, Scope::ThisProject);
     assert_eq!(
         bravebot_session::store::load_project_model(&project),
         None,
@@ -3991,7 +4005,7 @@ fn a_project_clear_removes_a_saved_record_that_a_flag_kept_out_of_force() {
     assert_ne!(last_note(&session), t!(session_effort_project_not_set));
 
     // With nothing in force and nothing saved, the commands say nothing was set.
-    clear_model(&mut session, &config, Scope::ThisProject);
+    clear_model(&mut session, &mut config, Scope::ThisProject);
     assert_eq!(last_note(&session), t!(session_model_project_not_set));
     clear_effort(&mut session, Scope::ThisProject);
     assert_eq!(last_note(&session), t!(session_effort_project_not_set));
@@ -4021,14 +4035,14 @@ fn a_project_clear_says_so_when_the_saved_record_cannot_be_removed() {
         std::fs::remove_file(&stuck).ok();
         std::fs::create_dir_all(stuck.join("inside")).expect(last);
     }
-    let config = a_config_needing_no_sign_in();
+    let mut config = a_config_needing_no_sign_in();
     let mut session = Session::new("none")
         .in_workspace(&project)
         .with_stored_history();
     session.choose_model_for_this_project("the-projects-model", &config);
     session.choose_effort_for_this_project(Some(Effort::High));
 
-    clear_model(&mut session, &config, Scope::ThisProject);
+    clear_model(&mut session, &mut config, Scope::ThisProject);
     assert!(
         last_note(&session).contains("could not be removed"),
         "{}",
@@ -4067,7 +4081,7 @@ fn clearing_a_pick_forgets_that_the_discarded_model_read_no_level() {
         "the fixture picked a model that reads a level"
     );
 
-    clear_model(&mut session, &config, Scope::ThisProject);
+    clear_model(&mut session, &mut config, Scope::ThisProject);
     assert!(
         session.model_reads_effort(),
         "the model restored is held to the level flag of the model cleared"

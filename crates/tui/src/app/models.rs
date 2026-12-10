@@ -590,10 +590,14 @@ pub(super) const BUDGET_WAIT: std::time::Duration = bravebot_aichat::models::LIS
 /// project or session pick, and a directory change that reads another project's pick.
 ///
 /// The level flag is true until a listing says otherwise, so the model restored does not inherit
-/// the flag learned from the one it replaces; the listing taken from the loop's next pass settles
-/// it, together with the window.
-pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &Config) {
+/// the flag learned from the one it replaces. The window goes back to the configured default, which
+/// a budget set by hand survives, so a listing that cannot be fetched does not leave the replaced
+/// model's window in force over a smaller one. The listing taken from the loop's next pass settles
+/// both.
+pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &mut Config) {
     session.note_model_reads_effort(true);
+    config.adopt_window(None);
+    session.update_budget(config.context_budget, config.budget_is_guessed());
     ask_for_the_budget_of_the_model_in_force(session, config);
 }
 
@@ -1215,9 +1219,10 @@ pub(super) fn image_model_picked(
 /// Clear the model override for `scope` (`ThisProject` or `ThisSession`) and report the result.
 pub(super) fn clear_model(
     session: &mut Session,
-    config: &Config,
+    config: &mut Config,
     scope: crate::model_prompt::Scope,
 ) {
+    let model_before = session.model().map(str::to_string);
     let cleared = match scope {
         crate::model_prompt::Scope::ThisSession => {
             if session.clear_model_for_this_session() {
@@ -1240,7 +1245,11 @@ pub(super) fn clear_model(
     let active = session.model().unwrap_or(&config.default_model).to_string();
     session.note_model_is_account(config.chatgpt_model(&active).is_some());
     session.note_breakpoints_given_up(breakpoints_given_up_for(config, &active));
-    ask_again_about_the_model_in_force(session, config);
+    // Only a change of the model in force is a transition: clearing a pick beneath a session pick
+    // leaves the model, and what is known about it, as it was.
+    if session.model().map(str::to_string) != model_before {
+        ask_again_about_the_model_in_force(session, config);
+    }
     let shown = session
         .model_label()
         .unwrap_or(&config.default_model)

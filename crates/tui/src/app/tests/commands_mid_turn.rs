@@ -1770,6 +1770,50 @@ fn a_session_only_model_picked_mid_turn_applies_from_the_next_turn() {
     assert_eq!(session.model_of_the_turn(), Some("sonnet-arn"));
 }
 
+/// CMD-8, CMD-17. `/model session clear` typed mid-turn clears the session-only model at once, so
+/// the next turn runs on the model held under it, and the running turn keeps its own, is not
+/// handed the words and is not queued.
+/// Rejects: a clear that waits for the turn to end, one that moves the model of the turn in flight,
+/// and one that reaches the running turn as a prompt.
+#[test]
+fn a_session_only_model_cleared_mid_turn_applies_from_the_next_turn() {
+    let mut config = a_config_offering_three_tiers();
+    let mut session = a_turn_running_on("first");
+    session.choose_model_for_this_session("sonnet-arn");
+    assert!(session.model_is_for_this_session());
+    let before = session.model_of_the_turn().map(str::to_string);
+
+    beside_holding(&mut config, |beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/model session clear",
+            key(KeyCode::Enter),
+            beside,
+        );
+    });
+
+    assert!(
+        !session.model_is_for_this_session(),
+        "the clear waited for the turn"
+    );
+    assert_eq!(session.model(), None, "the session model stayed in force");
+    assert_eq!(
+        session.model_of_the_turn().map(str::to_string),
+        before,
+        "the running turn was moved to another model"
+    );
+    assert!(session.queued.is_empty(), "the clear waited as a prompt");
+    assert_eq!(
+        session.interjections().take(),
+        None,
+        "the running turn was handed the clear"
+    );
+    assert_eq!(session.input(), "", "the clear was left in the box");
+    assert!(crate::command_table::runs_while_working(
+        "/model session clear"
+    ));
+}
+
 /// CMD-8. `/effort session` typed mid-turn opens its list in the this-session scope,
 /// and the bare `/effort` in the every-session one, and neither is queued or handed to the turn.
 /// Rejects: the words read as a prompt while a turn runs, which queues them or hands them to

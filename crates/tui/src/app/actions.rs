@@ -288,7 +288,7 @@ impl Held<'_> {
     pub(super) fn change_directory_command(
         &mut self,
         terminal: &mut Tty,
-        config: &Config,
+        config: &mut Config,
         directory: &str,
     ) -> Option<Ended> {
         // The record moves with the working directory, so the snapshot describes a
