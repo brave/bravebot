@@ -3292,7 +3292,9 @@ without it digests as it did before and the approval given it stands. Adding or 
 [SERVERS-4](#SERVERS-4)'s question again and names `event_senders` among the fields that changed.
 That question and `get` say, under the declaration, `may leave events waiting for a session, from
 these senders only: alice, bob`, and `list` and `doctor` say it under the row of that server and of
-no other ([SERVERS-14](#SERVERS-14)).
+no other ([SERVERS-14](#SERVERS-14)). The review page of the desktop window names each sender in a
+row of its own, beside the fingerprint it approves, since that fingerprint covers the list
+([SERVERS-3](#SERVERS-3)).
 
 **What an event is and where it is held.** The wire form, the bounds, the label and the counting are
 [MCP-17](mcp.md#MCP-17)'s. The session holds at most 8 events for each server, applying the same
@@ -3395,3 +3397,4 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
 `verified-by: bravebot_agent::mcp::the_cost_of_a_processor_request_that_completed_is_charged_though_a_later_one_failed`
 `verified-by: bravebot_ui_bridge::acp::the_editor_and_the_desktop_have_no_event_command`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them`

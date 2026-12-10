@@ -69,6 +69,11 @@ export function Declared({ connector }: { connector: Connector | ConnectorPrevie
       )}
       {connector.directory && <><dt>Runs in, and may write</dt><dd><code>{connector.directory}</code></dd></>}
       {connector.asks_every_call && <><dt>Calls</dt><dd>Each is asked about, and no answer to one is remembered. This window cannot ask, so it refuses them. The terminal can ask.</dd></>}
+      {!!connector.event_senders?.length && (
+        <><dt>May leave events from</dt><dd>{connector.event_senders.map((sender, index) => (
+          <span key={sender}>{index > 0 && ', '}<code>{sender}</code></span>
+        ))}</dd></>
+      )}
       {connector.digest && <><dt>Fingerprint</dt><dd><code>{connector.digest}</code></dd></>}
     </dl>
   )

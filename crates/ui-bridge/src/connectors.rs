@@ -257,6 +257,7 @@ fn drawn(alias: &str, declaration: &Declaration) -> Value {
         "reads": declaration.reads(),
         "directory": directory,
         "asks_every_call": declaration.asks_every_call(),
+        "event_senders": declaration.event_senders(),
         "digest": declaration.digest().short(),
         "problem": null,
     })

@@ -101,3 +101,17 @@ test('a connector declared to ask about every call says so, and says this window
   assert.match(asking, /This window cannot ask/)
   for (const connector of [base, { ...base, asks_every_call: false }]) assert.ok(!draw(connector).includes('asked about'), JSON.stringify(connector))
 })
+
+test('a connector that lists event senders names each, and one that lists none says nothing of events', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'chat', transport: 'stdio', command: ['chat-server'], requested: true, connected: true, problem: null }
+  const listed = draw({ ...base, event_senders: ['alice', 'bob'] })
+  assert.match(listed, /May leave events from/)
+  assert.match(listed, /<code>alice<\/code><\/span><span>, <code>bob<\/code>/)
+  for (const connector of [base, { ...base, event_senders: [] }]) assert.ok(!draw(connector).includes('leave events'), JSON.stringify(connector))
+})

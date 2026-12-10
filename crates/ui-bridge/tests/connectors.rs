@@ -647,6 +647,8 @@ fn editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them() {
     let shown = front.call("connectors.preview", edited.clone());
     assert_eq!(shown["exists"], true, "{shown}");
     assert_eq!(shown["same"], false, "{shown}");
+    // The review page draws the list it approves, by name.
+    assert_eq!(shown["event_senders"], json!(["alice"]), "{shown}");
     let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
     front.call(
         "connectors.connect",
