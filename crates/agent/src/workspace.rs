@@ -163,8 +163,8 @@ pub use checkouts::{
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
 use reach::HostGrants;
 pub use reach::{
-    Moved, PathReach, ReferenceProblem, Referenced, named_directory,
-    refuse_network_path_from_settings,
+    Moved, PathReach, ReferenceProblem, Referenced, is_refused_as_a_typed_network_path,
+    named_directory, refuse_network_path_from_settings,
 };
 
 /// What a write was prepared against: the path's stamp when the write was drawn, and whether a
@@ -7600,8 +7600,9 @@ mod tests {
         std::fs::create_dir_all(&beside).expect("create a directory beside it");
         let beside = beside.canonicalize().expect("canonical name");
         let doubled = format!("/{}", beside.to_str().expect("utf-8 path"));
+        #[cfg(unix)]
         assert!(
-            Path::new(&doubled).is_dir() || cfg!(windows),
+            Path::new(&doubled).is_dir(),
             "the fixture must name a directory that exists on a Unix host"
         );
 

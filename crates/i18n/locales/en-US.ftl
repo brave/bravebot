@@ -3801,6 +3801,10 @@ turn-cancelled = turn { $turn } cancelled
 ## Picking up a session that ran somewhere, or on something, else
 
 session-reopen-failed = could not reopen { $directory }: { $problem }
+# The reason given when a directory name is a network or device path, which is refused from its text
+# before the file system is asked about it. Shown after the name, in a message that says the
+# directory was not added, opened or moved to.
+session-directory-network-path = is a network or device path, which is not opened
 # The reason given when a name a session added now leads to a different directory than the one it
 # added, or the record holds no identity to compare. The directory is not opened and gets no row.
 session-reopen-not-the-recorded-directory = it no longer leads to the directory this session added, so it was not opened

@@ -216,11 +216,14 @@ a session starts, as a link `session/new` cannot carry is refused ([ACP-2](#ACP-
 opening a session with some of the list silently missing. The list comes only from what the
 editor sent; nothing in the checkout is read to make it or to add to it. An entry that is a network
 path is refused the same way, from its text, before the file system is asked about it
-([TRUST-18](trust-map.md#TRUST-18)).
+([TRUST-18](trust-map.md#TRUST-18)), and this machine's own share (`\\localhost\C$\work`) is refused
+with the rest: the exception a typed name has for it is a person's, and an editor's list is not typed
+here.
 
 `verified-by: bravebot_ui_bridge::acp::the_agent_advertises_what_it_carries_and_nothing_more`
 `verified-by: bravebot_ui_bridge::acp::additional_directories_are_opened_like_add_dir`
 `verified-by: bravebot_ui_bridge::acp::additional_directories_refuses_an_entry_it_cannot_open`
+`verified-by: bravebot_ui_bridge::acp::additional_directories_refuses_a_network_path_including_this_machines_own_share`
 `verified-by: bravebot_ui_bridge::bridge::session_new_opens_every_directory_it_is_given`
 `verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_directory_that_does_not_exist`
 `verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_network_path_before_resolving_it`

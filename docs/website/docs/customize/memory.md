@@ -33,7 +33,8 @@ project is named by its origin once you have vouched for the workspace, and by i
 A linked worktree or submodule whose `.git` file names its git directory by a network path (a share on
 another machine) is named by its path and not followed, from the release after 0.25.0. Rules and facts
 kept for it under its origin are not deleted and are not read there. To keep them under the path, find
-the directory the path names, then move the origin's directory to it if that one does not exist yet:
+the directory the path names, then copy the origin's directory to it if that one does not exist yet.
+Other clones of the same repository still use the origin's directory, so it stays where it is:
 
 1. In the checkout's top directory (the one that holds the `.git` file), on macOS or Linux, run
    the two lines below, or the same with `sha256sum` in place of `shasum -a 256` where `shasum` is
@@ -51,8 +52,10 @@ the directory the path names, then move the origin's directory to it if that one
 2. The state directory is `~/.bravebot`, or `$BRAVEBOT_HOME` where that is set. In its `projects`
    directory, the origin's directory is the one whose `id` file holds the origin URL without its
    scheme, such as `github.com/brave/bravebot`.
-3. If the directory from step 1 does not exist in that same `projects` directory, move the origin's
-   directory to that name.
+3. If the directory from step 1 does not exist in that same `projects` directory, copy the origin's
+   directory to that name (`cp -R`), leaving the origin's directory in place.
+4. Replace the contents of the copy's `id` file with the checkout's path, as `pwd -P` prints it, so
+   the directory is labelled with the path it is now read under and not with the origin.
 
 The planner can propose a rule with [`propose_rule`](../reference/tools.md#propose_rule). You are
 asked, shown the text, the file and the reason, and only your yes writes it. You can type your own

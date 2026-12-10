@@ -228,29 +228,31 @@ pub(crate) fn add_dir_values(args: &[String]) -> Vec<String> {
 }
 
 /// [`count_written_roots`] for the names `--add-dir` gave, which skips every name that is a
-/// network or device path ([`bravebot_core::spelling::is_network_path`]) other than this machine's
-/// own share, which [`open_directories`] opens as the drive path it names
-/// ([`bravebot_core::spelling::own_share_drive_path`]).
+/// network or device path other than this machine's own share, which [`open_directories`] opens as
+/// the drive path it names, so it is counted under that path.
 ///
 /// The text decides, before the name is joined to the working directory or resolved, because on
 /// Windows `canonicalize` of `\\host\share` connects to the host it names, and this runs before
-/// [`open_directories`] refuses the name (CLI-11, TRUST-18). The condition is the one
-/// `existing_directory` applies, so a name skipped here is refused there, which says why, and a
-/// name counted here is one that is opened.
+/// [`open_directories`] refuses the name (CLI-11, TRUST-18). The decision is the one
+/// `existing_directory` applies, through
+/// [`bravebot_agent::workspace::is_refused_as_a_typed_network_path`], so a name skipped here is
+/// refused there, and a name counted here is one that is opened.
 pub(crate) fn count_added_directories(names: &[String]) {
-    let local: Vec<String> = names
-        .iter()
-        .filter(|name| is_counted_at_startup(name))
-        .cloned()
-        .collect();
-    count_written_roots(&local, false);
+    count_written_roots(&startup_names(names), false);
 }
 
-/// Whether the startup count looks at an `--add-dir` name: every name that is not a network or
-/// device path, and this machine's own share, which is opened as the drive path it names.
-fn is_counted_at_startup(name: &str) -> bool {
-    !bravebot_core::spelling::is_network_path(name)
-        || bravebot_core::spelling::own_share_drive_path(name).is_some()
+/// The names the startup count looks at, in the spelling it looks at them: every name that is not
+/// refused as a network or device path, and this machine's own share as the drive path it names
+/// ([`bravebot_core::spelling::own_share_drive_path`]), which is the root [`open_directories`]
+/// records and the one a settings file's withholding is compared with.
+fn startup_names(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| !bravebot_agent::workspace::is_refused_as_a_typed_network_path(name))
+        .map(|name| {
+            bravebot_core::spelling::own_share_drive_path(name).unwrap_or_else(|| name.clone())
+        })
+        .collect()
 }
 
 /// Record the directories the command line names as ones a stage may write, before the settings
@@ -430,18 +432,54 @@ mod tests {
     }
 
     /// CLI-11, TRUST-18: the startup count looks at a name `open_directories` will open, which
-    /// includes this machine's own share and not a share on another host. The count and
-    /// `existing_directory` apply the same condition, so a name opened is a name recorded as a
-    /// written root before the settings load (#2599).
+    /// includes this machine's own share, as the drive path it names, and not a share on another
+    /// host. The count and `existing_directory` take one decision, so a name opened is a name
+    /// recorded as a written root before the settings load (#2599).
+    ///
+    /// The names are those `count_added_directories` passes to the count, so a count that goes back
+    /// to skipping every network path drops the own share here.
+    #[test]
+    fn the_startup_count_looks_at_this_machines_own_share_and_not_another_host() {
+        let names: Vec<String> = [
+            r"\\localhost\C$\work",
+            r"C:\work",
+            r"\\attacker-host\share\x",
+            r"\\.\pipe\x",
+            "notes",
+        ]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+        assert_eq!(startup_names(&names), [r"C:\work", r"C:\work", "notes"]);
+    }
+
+    /// CLI-11, TRUST-18: on Windows a name on this machine's own share is recorded as a written
+    /// root under the drive path it names, before the settings load, so a `--settings` file inside
+    /// it is compared with a root that holds it (#2599). Selected by the `names-windows` CI job.
     ///
     /// The failure this rejects is the count skipping every network path, which leaves the own
     /// share to be opened without having been recorded.
+    #[cfg(windows)]
     #[test]
-    fn the_startup_count_looks_at_this_machines_own_share_and_not_another_host() {
-        assert!(is_counted_at_startup(r"\\localhost\C$\work"));
-        assert!(is_counted_at_startup(r"C:\work"));
-        assert!(!is_counted_at_startup(r"\\attacker-host\share\x"));
-        assert!(!is_counted_at_startup(r"\\.\pipe\x"));
+    fn an_own_share_name_is_counted_as_the_drive_path_it_names() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch/workspace-own-share");
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(std::fs::create_dir_all(&base).is_ok());
+        let Ok(base) = base.canonicalize() else {
+            panic!("the scratch directory has no canonical name");
+        };
+        // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells `\\localhost\C$\a\b`.
+        let drive = base.display().to_string();
+        let drive = drive.strip_prefix(r"\\?\").unwrap_or(&drive);
+        let share = format!(r"\\localhost\{}${}", &drive[..1], &drive[2..]);
+
+        count_added_directories(&[share]);
+        let counted = bravebot_config::added_writable_directories();
+        bravebot_config::close_writable_directory(&base);
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(counted.contains(&base), "{counted:?}");
     }
 
     /// CLI-11, TRUST-18: a name `--add-dir` gave that is a network or device path is not looked at

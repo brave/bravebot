@@ -2937,6 +2937,7 @@ turn-cancelled = tour { $turn } annulé
 ## Reprendre une session qui tournait ailleurs, ou sur autre chose
 
 session-reopen-failed = impossible de rouvrir { $directory } : { $problem }
+session-directory-network-path = est un chemin réseau ou de périphérique, qui n'est pas ouvert
 session-reopen-not-the-recorded-directory = ce nom ne mène plus au répertoire que cette session avait ajouté, il n'a donc pas été ouvert
 session-checkout-not-restored =
     { $count ->

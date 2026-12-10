@@ -376,15 +376,29 @@ impl Acp {
                 ))?
                 .iter()
                 .map(|entry| {
-                    entry
-                        .as_str()
-                        .filter(|path| Path::new(path).is_absolute())
-                        .map(str::to_string)
-                        .ok_or((
+                    let not_absolute = || {
+                        (
                             INVALID_PARAMS,
                             "every entry of `additionalDirectories` must be an absolute path"
                                 .to_string(),
-                        ))
+                        )
+                    };
+                    let path = entry.as_str().ok_or_else(not_absolute)?;
+                    // From the text, before the file system is asked, and this machine's own share
+                    // is refused with the rest: what an editor sends is not a name a person typed
+                    // here (ACP-9, TRUST-18).
+                    if bravebot_core::spelling::is_network_path(path) {
+                        return Err((
+                            INVALID_PARAMS,
+                            "an entry of `additionalDirectories` is a network or device path, \
+                             which is not opened"
+                                .to_string(),
+                        ));
+                    }
+                    if !Path::new(path).is_absolute() {
+                        return Err(not_absolute());
+                    }
+                    Ok(path.to_string())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             session_params["directories"] = json!(directories);

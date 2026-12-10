@@ -638,7 +638,8 @@ from its text before the file system is asked about it, since on Windows that ca
 host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the count of the
 written roots that runs at startup, ahead of the settings load, so no call on the name is made
 before the refusal. This machine's own share, `\\localhost\C$\work`, is resolved as the drive path
-it names, and the count applies the same condition, so it is counted there as the name is opened.
+it names, and the count takes the same decision (one function, `is_refused_as_a_typed_network_path`),
+so it is counted under that drive path as the name is opened.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
 ([TRUST-26](trust-map.md#TRUST-26)), a kept answer ([TRUST-23](trust-map.md#TRUST-23)) or the
@@ -690,6 +691,8 @@ in, over a file it was told it could open.
 `verified-by: bravebot_cli::main::a_directory_that_cannot_be_opened_stops_the_run`
 `verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
 `verified-by: bravebot_cli::workspace::a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count`
+`verified-by: bravebot_cli::workspace::the_startup_count_looks_at_this_machines_own_share_and_not_another_host`
+`verified-by: bravebot_cli::workspace::an_own_share_name_is_counted_as_the_drive_path_it_names`
 `verified-by: bravebot_cli::main::a_trusted_run_trusts_the_directories_the_command_line_opened_and_nothing_beside_them`
 `verified-by: bravebot_cli::main::an_untrusted_run_trusts_no_directory_the_command_line_opened`
 `verified-by: bravebot_cli::main::a_run_trusting_a_kept_answer_trusts_the_directories_the_command_line_opened`

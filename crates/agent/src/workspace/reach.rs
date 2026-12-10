@@ -27,14 +27,25 @@ fn refuse_unless_recorded(
     })
 }
 
-/// Why a network path is not opened. Given for every name [`is_network_path`] answers `true` for,
-/// including `//x` on a host that reads it as an ordinary path.
-const NETWORK_PATH: &str = "is a network or device path, which is not opened";
+/// Whether a directory name a person typed is refused as a network path before the file system is
+/// asked about it: [`is_network_path`] answers `true` and the name is not this machine's own share,
+/// which is keyed as the drive path it names (TRUST-18).
+///
+/// The text-only decision every door that takes a typed name shares: [`existing_directory`] refuses
+/// on it, and the startup count of `--add-dir` names skips on it (CLI-11), so a name the count skips
+/// is a name opening refuses, and one it counts is one opening admits (SHARE-001). The file system
+/// lookup and the registration stay with each caller.
+pub fn is_refused_as_a_typed_network_path(directory: &str) -> bool {
+    is_network_path(directory) && own_share_drive_path(directory).is_none()
+}
 
+/// Why a network path is not opened, in the language of the catalog. Given for every name
+/// [`is_network_path`] answers `true` for, including `//x` on a host that reads it as an ordinary
+/// path.
 fn refused_as_a_network_path(directory: &str) -> WorkspaceError {
     WorkspaceError::Invalid {
         path: directory.to_string(),
-        reason: NETWORK_PATH,
+        reason: t!(session_directory_network_path),
     }
 }
 
@@ -64,7 +75,7 @@ pub fn refuse_network_path_from_settings(directory: &str) -> Result<(), Workspac
 /// names (TRUST-18), so it goes on to be resolved. The name is judged as it was spelled, so a host
 /// that reads `//x` as an ordinary path refuses it as well.
 pub(super) fn existing_directory(directory: &str) -> Result<PathBuf, WorkspaceError> {
-    if is_network_path(directory) && own_share_drive_path(directory).is_none() {
+    if is_refused_as_a_typed_network_path(directory) {
         return Err(refused_as_a_network_path(directory));
     }
     let candidate = Path::new(directory);
