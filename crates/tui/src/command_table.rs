@@ -2035,6 +2035,13 @@ mod tests {
         let clear_row = &completions("/model session ")[0];
         assert!(!enter_takes_the_row("/model session ", clear_row));
         assert!(enter_takes_the_row("/model session cl", clear_row));
+        let project_clear_row = &completions("/model project ")[0];
+        assert_eq!(project_clear_row.name, MODEL_PROJECT_CLEAR_LINE);
+        assert!(
+            !enter_takes_the_row("/model project ", project_clear_row),
+            "Enter on `/model project ` took the clear row instead of opening the picker"
+        );
+        assert!(enter_takes_the_row("/model project cl", project_clear_row));
     }
 
     /// CMD-21. Typing `/effort ` offers `project`, `session` and the five levels as the hint, and
