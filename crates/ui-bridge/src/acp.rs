@@ -1799,7 +1799,7 @@ mod tests {
         prompt.push_str("last\u{202e}line");
         let request = WriteRequest {
             written_since_checkout: false,
-            path: "gpt-image-1 @ api.example -> out.png".to_string(),
+            path: "out.png".to_string(),
             contents: String::new(),
             existing: None,
             diff: Diff::compute("", ""),

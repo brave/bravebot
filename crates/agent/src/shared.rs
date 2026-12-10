@@ -1511,7 +1511,7 @@ mod tests {
             written_since_checkout: false,
             intent: Intent::Create,
             existing: None,
-            path: "openai/gpt-image-1 @ api.openai.com -> out.png".to_string(),
+            path: "out.png".to_string(),
             contents: String::new(),
             diff: Diff::compute("", ""),
             untrusted: true,

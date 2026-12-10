@@ -253,7 +253,9 @@ fn confirm_image_generate<S: Sink, C: Confirmer>(
         written_since_checkout: false,
         intent: Intent::of_a_write(replaces),
         existing: replaces.then(String::new),
-        path: format!("{configured_model} @ {host} -> {proposed_path}"),
+        // The destination alone, so every front end draws it as it draws any other path. The
+        // model and the host are on the outgoing request's destination.
+        path: proposed_path.to_string(),
         contents: String::new(),
         diff: Diff::compute("", ""),
         untrusted: true,
@@ -1563,12 +1565,9 @@ mod tests {
             "{}",
             outgoing.to
         );
-        assert!(
-            req.path.contains("openai/gpt-image-1")
-                && req.path.contains("127.0.0.1")
-                && req.path.contains("existing.png"),
-            "WriteRequest path must show model, host, and destination: {}",
-            req.path
+        assert_eq!(
+            req.path, "existing.png",
+            "the path field is the destination alone, so every front end draws it as a name"
         );
         assert_eq!(server.hits.load(Ordering::SeqCst), 0);
         assert_eq!(

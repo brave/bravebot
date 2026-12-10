@@ -101,11 +101,12 @@ and before any request is sent.
 
 The destination path is validated through `path_argument` and `workspace.resolve` before asking the
 person ([TRUST-10](../trust-map.md#TRUST-10)). The call presents a `WriteRequest`
-(`untrusted: true`, `may_always: false`, `may_edit: false`) showing the configured model, endpoint
-host, destination path, and whether an existing file will be overwritten. The request also carries
-the prompt as `outgoing`, so the question shows the model and host the request goes to and the
-whole prompt sent, in the terminal, the plain and editor front ends and the desktop window, and a
-connected device is not asked it. A prompt long enough that the terminal cannot number its rows
+(`untrusted: true`, `may_always: false`, `may_edit: false`) whose path is the destination path alone
+and that says whether an existing file will be overwritten. The request also carries the prompt as
+`outgoing`, which names the configured model and endpoint host the request goes to and holds the
+whole prompt sent, so the question shows where the request goes and everything it sends, in the
+terminal, the plain and editor front ends and the desktop window, and a connected device is not
+asked it. A prompt long enough that the terminal cannot number its rows
 takes no yes, which is stated for every terminal question
 ([PROMPT-1](../prompting.md#PROMPT-1)), so a prompt past that length can only be refused here. A line feed that ends the prompt
 is sent, so it is drawn as `␊` at the end of the last row in every front end, and a prompt with it is not

@@ -973,7 +973,7 @@ mod tests {
     fn a_request_sending(text: String) -> WriteRequest {
         WriteRequest {
             written_since_checkout: false,
-            path: "gpt-image-1 @ api.example -> out.png".into(),
+            path: "out.png".into(),
             diff: Diff::compute("", ""),
             contents: String::new(),
             existing: None,

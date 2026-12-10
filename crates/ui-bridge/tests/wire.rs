@@ -903,7 +903,7 @@ fn a_write_request_carries_how_many_characters_drew_as_nothing() {
 fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
     let request = |outgoing: Option<Outgoing>| WriteRequest {
         written_since_checkout: false,
-        path: "gpt-image-1 @ api.example -> out.png".into(),
+        path: "out.png".into(),
         contents: String::new(),
         existing: None,
         diff: Diff::compute("", ""),
