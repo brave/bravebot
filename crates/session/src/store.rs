@@ -2284,6 +2284,56 @@ and this?
         assert_eq!(load_project_effort(&real), None);
     }
 
+    /// BACKEND-11, PATH-003: a project whose name is not UTF-8 and the project its replacement
+    /// character spells have two keys, so a lossy rendering between the resolved path and the key
+    /// would join their records. The names are built in memory, so this runs where the file system
+    /// cannot hold the first.
+    ///
+    /// Rejects: a key built from the lossy text of the resolved path.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_that_is_not_text_and_its_lossy_lookalike_have_two_keys() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let invalid = Path::new(std::ffi::OsStr::from_bytes(b"/bravebot-key-\xff"));
+        let lookalike = Path::new("/bravebot-key-\u{FFFD}");
+
+        assert_ne!(project_key(invalid), project_key(lookalike));
+    }
+
+    /// BACKEND-11, PATH-003: the two directories of that pair keep two records. A file system that
+    /// holds a name that is not UTF-8 is needed to make the first, which macOS's does not.
+    ///
+    /// Rejects: a record of one directory that is read back as the other's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_project_that_is_not_text_and_its_lossy_lookalike_keep_two_records() {
+        use std::os::unix::ffi::OsStrExt;
+
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let base = crate::test_profile::project("record-lossy-lookalike");
+        let invalid = base.join(std::ffi::OsStr::from_bytes(b"dir-\xff"));
+        let lookalike = base.join("dir-\u{FFFD}");
+        std::fs::create_dir_all(&invalid).expect("the directory that is not text");
+        std::fs::create_dir_all(&lookalike).expect("the directory its lookalike names");
+
+        save_project_model(&invalid, "model-of-the-bytes");
+        assert_eq!(load_project_model(&lookalike), None);
+        save_project_model(&lookalike, "model-of-the-text");
+
+        assert_eq!(
+            load_project_model(&invalid).as_deref(),
+            Some("model-of-the-bytes")
+        );
+        assert_eq!(
+            load_project_model(&lookalike).as_deref(),
+            Some("model-of-the-text")
+        );
+    }
+
     /// BACKEND-39: the choice a start that asks which model to use records is written where the start
     /// reads it back: the project's record where one exists, the global one otherwise.
     ///
