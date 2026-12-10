@@ -24,19 +24,17 @@ export function useTipOfTheDay(setProblem: (problem: string | null) => void): {
     }).catch(() => {})
   }, [])
   const turnOffTipOfTheDay = useCallback(() => {
+    if (!tipReport) return
     setProblem(null)
-    setTipReport((current) => {
-      if (!current) return current
-      void turnOffTip(
-        (enabled) => window.bravebot.request<Switch<null> & { saved: boolean }>('tip_of_the_day.set', { enabled }),
-        current,
-      ).then(({ report, unsaved }) => {
-        setTipReport(report)
-        if (unsaved) setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
-      })
-      return { ...current, enabled: false }
+    setTipReport({ ...tipReport, enabled: false })
+    void turnOffTip(
+      (enabled) => window.bravebot.request<Switch<null> & { saved: boolean }>('tip_of_the_day.set', { enabled }),
+      tipReport,
+    ).then(({ report, unsaved }) => {
+      setTipReport(report)
+      if (unsaved) setProblem(i18n.uiSettingsTipOfTheDayUnsaved())
     })
-  }, [setProblem])
+  }, [setProblem, tipReport])
   const onTipOfTheDayChanged = useCallback((enabled: boolean) => {
     setTipReport((old) => old ? { ...old, enabled } : old)
     if (enabled) {

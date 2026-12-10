@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { loadComponents } from './render-support.mjs'
-import { loadHooked, mount, settle } from './hook-support.mjs'
+import { loadHooked, mount, until } from './hook-support.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -164,10 +164,15 @@ export function Harness() {
 }
 `
 
-/** A bridge that keeps `tipOfTheDay` in `store` as the real one keeps it in settings.json, and the calls made of it. */
+/**
+ * A bridge that keeps `tipOfTheDay` in `store` as the real one keeps it in settings.json, the calls
+ * made of it, and the methods it has finished answering (`answered`, in order, whether it answered
+ * or failed).
+ */
 function bridge({ saves = () => true, request = null } = {}) {
   const store = { enabled: true }
   const calls = []
+  const answered = []
   const answer = (method, params) => {
     calls.push([method, params])
     if (request) {
@@ -182,17 +187,36 @@ function bridge({ saves = () => true, request = null } = {}) {
     }
     return { error: { code: 'bad_request', message: `unexpected ${method}` } }
   }
-  globalThis.window = { bravebot: { request: async (method, params) => answer(method, params) }, confirm: () => true }
+  const answering = async (method, params) => {
+    try { return answer(method, params) } finally { answered.push(method) }
+  }
+  globalThis.window = { bravebot: { request: answering }, confirm: () => true }
   globalThis.document = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [] }
-  return { store, calls }
+  return { store, calls, answered }
 }
 
-async function openWindow(options) {
+/** The window with its welcome card drawn from the bridge. `strict` replays state updaters, as StrictMode does in development. */
+async function openWindow({ strict = false, ...options } = {}) {
   const world = bridge(options)
   const { Harness } = await loadHooked({ contents: HARNESS }, [])
-  const view = mount(() => React.createElement(Harness), (type) => EXPANDED.includes(type.name))
-  await settle()
+  const view = mount(() => React.createElement(Harness), (type) => EXPANDED.includes(type.name), { strict })
+  await until(() => view.find('tip-of-the-day'), 'the welcome card read from tip_of_the_day.get')
   return { ...world, view }
+}
+
+const sets = (calls) => calls.filter(([method]) => method === 'tip_of_the_day.set')
+const gets = (calls) => calls.filter(([method]) => method === 'tip_of_the_day.get').length
+const answeredSets = (answered) => answered.filter((method) => method === 'tip_of_the_day.set').length
+
+/** The General Settings switch once it is drawn from the bridge and not mid-save, as `checked` says. */
+const switchAt = (view, checked) => () => {
+  const control = view.find('tip-of-the-day-control')
+  return control && !control.props.disabled && control.props.checked === checked ? control : undefined
+}
+
+async function openSettings(view, checked) {
+  view.find('open-settings').props.onClick()
+  return until(switchAt(view, checked), `the General Settings switch drawn ${checked ? 'on' : 'off'}`)
 }
 
 const closeWindow = () => { delete globalThis.window; delete globalThis.document }
@@ -203,28 +227,23 @@ test('General Settings off and on show and hide the welcome card in the same win
   assert.ok(view.find('tip-of-the-day'), 'the card shows while the tip is on')
 
   // Off in Settings: the switch saved, so the card is gone once the page is left.
-  view.find('open-settings').props.onClick()
-  await settle()
-  assert.equal(view.find('tip-of-the-day-control').props.checked, true)
-  view.find('tip-of-the-day-control').props.onChange({ checked: false })
-  await settle()
-  assert.deepEqual(calls.filter(([method]) => method === 'tip_of_the_day.set'), [['tip_of_the_day.set', { enabled: false }]])
+  const control = await openSettings(view, true)
+  control.props.onChange({ checked: false })
+  await until(switchAt(view, false), 'the switch to settle off after the save')
+  assert.deepEqual(sets(calls), [['tip_of_the_day.set', { enabled: false }]])
   assert.equal(store.enabled, false, 'the bridge was asked to keep it off')
-  assert.equal(view.find('tip-of-the-day-control').props.checked, false)
   view.find('settings-back').props.onClick()
-  await settle()
   assert.ok(view.find('welcome'), 'back on the welcome screen')
   assert.equal(view.find('tip-of-the-day'), undefined, 'the card is hidden without a relaunch')
 
   // On again: the card comes back with the catalog read afresh from the bridge.
-  view.find('open-settings').props.onClick()
-  await settle()
-  assert.equal(view.find('tip-of-the-day-control').props.checked, false)
-  view.find('tip-of-the-day-control').props.onChange({ checked: true })
-  await settle()
+  const off = await openSettings(view, false)
+  const readsBefore = gets(calls)
+  off.props.onChange({ checked: true })
+  await until(switchAt(view, true), 'the switch to settle on after the save')
   assert.equal(store.enabled, true)
+  await until(() => gets(calls) > readsBefore, 'the catalog to be read again once the tip is on')
   view.find('settings-back').props.onClick()
-  await settle()
   assert.equal(view.text('.tip-title'), 'Second tip', 'the card is restored with the bridge tip')
   assert.equal(view.find('problem'), undefined)
 })
@@ -232,15 +251,12 @@ test('General Settings off and on show and hide the welcome card in the same win
 test('a General Settings save that was not kept leaves the welcome card showing and says so on the switch', async (context) => {
   context.after(closeWindow)
   const { view, store } = await openWindow({ saves: () => false })
-  view.find('open-settings').props.onClick()
-  await settle()
-  view.find('tip-of-the-day-control').props.onChange({ checked: false })
-  await settle()
+  const control = await openSettings(view, true)
+  control.props.onChange({ checked: false })
+  await until(() => view.find('tip-of-the-day-error') && switchAt(view, true)(), 'the save error beside the switch, drawn on again')
   assert.equal(store.enabled, true)
-  assert.equal(view.find('tip-of-the-day-control').props.checked, true, 'the switch shows what was kept')
   assert.match(view.text('tip-of-the-day-error'), /Couldn't save the tip of the day setting/)
   view.find('settings-back').props.onClick()
-  await settle()
   assert.ok(view.find('tip-of-the-day'), 'a change nothing kept does not hide the card')
 })
 
@@ -248,10 +264,10 @@ const unsavedLine = /Couldn't save the tip of the day setting/
 
 test('Turn off tips on the welcome card hides it once the bridge kept the choice', async (context) => {
   context.after(closeWindow)
-  const { view, store, calls } = await openWindow()
+  const { view, store, calls, answered } = await openWindow()
   view.find('tip-turn-off').props.onClick()
-  await settle()
-  assert.deepEqual(calls.filter(([method]) => method === 'tip_of_the_day.set'), [['tip_of_the_day.set', { enabled: false }]])
+  await until(() => answeredSets(answered) === 1, 'the bridge to answer the save')
+  assert.deepEqual(sets(calls), [['tip_of_the_day.set', { enabled: false }]])
   assert.equal(store.enabled, false)
   assert.equal(view.find('tip-of-the-day'), undefined, 'a kept choice leaves the card hidden')
   assert.equal(view.find('problem'), undefined, 'a kept choice says nothing')
@@ -263,10 +279,9 @@ test('Turn off tips restores the card and shows the save error when the bridge a
   view.find('tip-turn-off').props.onClick()
   // Hidden while the save is in flight, as the card shows what the person asked for.
   assert.equal(view.find('tip-of-the-day'), undefined, 'the card hides as soon as it is pressed')
-  await settle()
-  assert.equal(calls.filter(([method]) => method === 'tip_of_the_day.set').length, 1)
+  await until(() => view.find('tip-of-the-day') && view.find('problem'), 'the card restored with the save error')
+  assert.equal(sets(calls).length, 1)
   assert.equal(store.enabled, true)
-  assert.ok(view.find('tip-of-the-day'), 'the card is restored when nothing was saved')
   assert.equal(view.text('.tip-title'), 'Second tip')
   assert.match(view.text('problem'), unsavedLine)
 })
@@ -277,22 +292,35 @@ test('Turn off tips restores the card and shows the save error when the request 
     request: (method) => { if (method === 'tip_of_the_day.set') throw new Error('bridge unavailable') },
   })
   view.find('tip-turn-off').props.onClick()
-  await settle()
-  assert.equal(calls.filter(([method]) => method === 'tip_of_the_day.set').length, 1)
-  assert.ok(view.find('tip-of-the-day'), 'the card is restored when the request failed')
+  assert.equal(view.find('tip-of-the-day'), undefined, 'the card hides as soon as it is pressed')
+  await until(() => view.find('tip-of-the-day') && view.find('problem'), 'the card restored with the save error')
+  assert.equal(sets(calls).length, 1)
   assert.match(view.text('problem'), unsavedLine)
+})
+
+test('one press of Turn off tips sends one save when state updaters are replayed as StrictMode does', async (context) => {
+  context.after(closeWindow)
+  const { view, calls, answered, store } = await openWindow({ strict: true })
+  view.find('tip-turn-off').props.onClick()
+  await until(() => answeredSets(answered) >= 1, 'the bridge to answer the save')
+  // A second request, if one was sent, is answered within the same timer turn it was sent in.
+  await until(() => true, 'a further turn')
+  assert.equal(sets(calls).length, 1, 'a replayed updater sent the save again')
+  assert.equal(store.enabled, false)
+  assert.equal(view.find('tip-of-the-day'), undefined)
 })
 
 test('a second Turn off after a failed save clears the earlier error before the new answer', async (context) => {
   context.after(closeWindow)
   let saves = false
-  const { view } = await openWindow({ saves: () => saves })
+  const { view, answered } = await openWindow({ saves: () => saves })
   view.find('tip-turn-off').props.onClick()
-  await settle()
+  await until(() => view.find('tip-of-the-day') && view.find('problem'), 'the card restored with the save error')
   assert.match(view.text('problem'), unsavedLine)
   saves = true
   view.find('tip-turn-off').props.onClick()
-  await settle()
+  assert.equal(view.find('problem'), undefined, 'the earlier error is cleared as soon as it is pressed again')
+  await until(() => answeredSets(answered) === 2, 'the bridge to answer the second save')
   assert.equal(view.find('tip-of-the-day'), undefined)
   assert.equal(view.find('problem'), undefined, 'the earlier error is gone once the save is kept')
 })
