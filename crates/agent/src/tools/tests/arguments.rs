@@ -2179,8 +2179,7 @@ fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() 
 /// second (an entry is text, so it can spell only the second). The second is refused and the first
 /// is not, and with no entry neither is. The regression it rejects is the two names merged: a
 /// comparison of the lossy text would refuse the first as well. Linux only, because other hosts
-/// refuse the bytes in a file name. It has not been run: it was compiled on a macOS host with the
-/// cfg widened to `unix`, where it stopped at creating the file ("Illegal byte sequence").
+/// refuse the bytes in a file name.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_source_whose_name_is_not_text_is_not_judged_as_its_lossy_lookalike() {
