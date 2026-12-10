@@ -9207,8 +9207,9 @@ mod additional_directories_tests {
 
     /// TRUST-18, ACP-9: a `directories` entry that is a network path is refused from its text before
     /// the file system is asked about it, so a session is not minted and on Windows no call reaches
-    /// the host the name gives. `//host/share/x` is an ordinary absolute path on a Unix host, so the
-    /// refusal that is observed there is the one for the name's kind and not "does not exist".
+    /// the host the name gives. `//host/share/x` is an ordinary absolute path on a Unix host, and
+    /// `\\host\share` is a relative name there, so each name is asserted to be refused as a network
+    /// path and not as "does not exist" or "must be an absolute path".
     #[test]
     fn session_new_refuses_a_network_path_before_resolving_it() {
         let project = tempfile::tempdir().unwrap();
@@ -9230,7 +9231,7 @@ mod additional_directories_tests {
             let refused = bridge.dispatch(&request).unwrap_err();
             assert_eq!(refused.code, ErrorCode::BadRequest, "{name}");
             assert!(
-                refused.message.contains("network or device path") || !name.starts_with("//"),
+                refused.message.contains("network or device path"),
                 "{name}: {}",
                 refused.message
             );
