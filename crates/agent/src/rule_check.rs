@@ -48,7 +48,9 @@ impl Call {
             }
             (Subject::Event, [target]) => {
                 let (alias, question) = target.split_once(':')?;
-                Some(Self::Event(alias.to_string(), question.to_string()))
+                // The closed set a read names, as `/event` compares it: whole and as written.
+                let question = bravebot_core::processor::EventQuestion::parse(question)?;
+                Some(Self::Event(alias.to_string(), question.name().to_string()))
             }
             _ => None,
         }
@@ -353,7 +355,8 @@ mod tests {
     /// question, and decided by the rules that name that pair: a deny rule for the whole server
     /// refuses first, an allow rule for the pair allows, and an allow rule for another server or
     /// another question decides nothing. The words with no question, or with a third part, are no
-    /// call.
+    /// call, and neither is a question outside the fixed set, which `/event` refuses before it
+    /// looks at a rule.
     ///
     /// The wrong implementations it rejects: an `Event` call read as an `Mcp` tool call (so an
     /// `Mcp(alias)` rule would decide a read), an allow rule that answers for every question or
@@ -368,6 +371,10 @@ mod tests {
             &["Event"][..],
             &["Event", "weather"],
             &["Event", "weather:kind", "x"],
+            &["Event", "weather:knd"],
+            &["Event", "weather:"],
+            &["Event", "weather:Kind"],
+            &["Event", "weather:kind "],
         ] {
             assert_eq!(Call::read(&words(refused)), None, "{refused:?}");
         }
