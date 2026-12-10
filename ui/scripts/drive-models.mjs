@@ -369,7 +369,9 @@ try {
   // Low, so the note names High as kept and Low for new conversations.
   await app.evaluate(() => Object.assign(globalThis.modelTest, { effort: 'high', sessionBegan: 'high', projectLevel: 'low' }))
   await trigger.click()
-  await kept.waitFor()
+  // The picker keeps the previous report until `effort.get` answers, so the wait is for the text of
+  // this report and not for any note.
+  await kept.filter({ hasText: /began with, High\..*Low applies to new conversations/ }).waitFor()
   const projectKept = await kept.innerText()
   assert.match(projectKept, /began with, High\./, 'the note names the level the conversation began with')
   assert.match(projectKept, /Low applies to new conversations/, 'the note names the folder\'s level for new conversations')
