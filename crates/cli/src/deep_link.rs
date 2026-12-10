@@ -407,6 +407,47 @@ mod tests {
         }
     }
 
+    /// LINK-3, PATH-003: a directory whose name is not text is passed to both probes and returned as
+    /// the name it has, and not as a rendering of it. `/srv/app-\xff` and `/srv/app-\u{FFFD}` are two
+    /// directories, so a `place` that rebuilt the path from its lossy text would hand the probes, or
+    /// return, the other one.
+    ///
+    /// The failure this rejects: the path rebuilt from `to_string_lossy` before it reaches `listed`,
+    /// the directory probe or the placement.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_whose_name_is_not_text_reaches_the_probes_and_the_placement_as_it_is() {
+        use std::cell::RefCell;
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
+
+        let not_text = Path::new(OsStr::from_bytes(b"/srv/app-\xff"));
+        let lookalike = Path::new("/srv/app-\u{FFFD}");
+        assert_ne!(not_text, lookalike, "the pair is one name");
+        let home = Path::new("/home/person");
+
+        for asked in [not_text, lookalike] {
+            let listed_with = RefCell::new(Vec::<PathBuf>::new());
+            let looked_at_with = RefCell::new(Vec::<PathBuf>::new());
+            let placed = place_with(
+                Some(asked),
+                Some(home),
+                |path| {
+                    listed_with.borrow_mut().push(path.to_path_buf());
+                    true
+                },
+                |path| {
+                    looked_at_with.borrow_mut().push(path.to_path_buf());
+                    true
+                },
+            );
+            assert_eq!(*listed_with.borrow(), [asked.to_path_buf()], "{asked:?}");
+            assert_eq!(*looked_at_with.borrow(), [asked.to_path_buf()], "{asked:?}");
+            assert_eq!(placed.start_in.as_deref(), Some(asked), "{asked:?}");
+        }
+    }
+
     /// LINK-3: `//` before a real directory is an ordinary directory to a host that separates with
     /// `/` alone and a network path to the text check, so `place` sends it home on that host even
     /// where `listed` says yes. This shows the refusal is made from the text and not by the host.
