@@ -12787,6 +12787,54 @@ fn a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_
     }
 }
 
+/// SERVERS-29: a person's request for the one event a server holds, beside a rule that allows the
+/// same server and question, has the event read once and says nothing about an empty queue. The
+/// rule's read is chosen from what is still waiting after the person's read.
+///
+/// A wrong implementation lists the events a rule reads before the person's read and then says that
+/// no event waits, after the person's read took the only one.
+#[test]
+fn a_persons_read_of_the_only_event_beside_a_rule_for_it_is_not_followed_by_an_empty_queue_notice()
+{
+    let scratch = Scratch::new("event-person-and-rule");
+    let Some(session) = a_session_with_an_event_waiting(&scratch, true) else {
+        eprintln!("SKIPPED (no confinement here)");
+        return;
+    };
+    let later = a_later_turn(
+        &scratch,
+        &session,
+        PermissionMode::Ask,
+        true,
+        event_answers("2"),
+        |task| {
+            task.with_permissions(event_rules(&[], &[], &["Event(weather:kind)"]))
+                .with_event_read(Some(("weather".to_string(), KIND)))
+        },
+    );
+    assert_eq!(later.processors().len(), 1, "the event was read once");
+    assert_eq!(session.events_waiting(), [], "the event was left waiting");
+    let nothing = "weather has no event waiting that this run may read";
+    assert!(
+        !later
+            .reporter
+            .notices
+            .iter()
+            .any(|notice| notice == nothing),
+        "the person was told no event waited: {:?}",
+        later.reporter.notices
+    );
+    assert!(
+        later
+            .reporter
+            .notices
+            .iter()
+            .any(|notice| notice.contains(READ_TOLD)),
+        "the person was not told the event was read: {:?}",
+        later.reporter.notices
+    );
+}
+
 /// SERVERS-29, I6, D11: a processor request that fails leaves the event waiting. The person's
 /// request is not spent on a request the processor never answered, the planner is not told an event
 /// was read, and none of the event's words reach the planner or the person's notices.

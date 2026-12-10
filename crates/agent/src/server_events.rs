@@ -451,29 +451,66 @@ pub(crate) fn read_at_turn_start<S: Sink, R: crate::report::Reporter>(
     request: Option<(String, EventQuestion)>,
     by_rule: bool,
 ) {
-    let mut work: Vec<(String, Vec<EventQuestion>, AskedBy)> = Vec::new();
     if let Some((alias, question)) = request {
-        work.push((alias, vec![question], AskedBy::Person));
+        read_and_tell(
+            session,
+            policy,
+            chat,
+            conversation,
+            reporter,
+            account,
+            &alias,
+            &[question],
+            AskedBy::Person,
+        );
     }
     if by_rule {
+        // Listed after the person's read, so an event that read took is not counted as waiting.
         for (alias, _) in session.events_waiting() {
             let questions = questions_a_rule_allows(policy, &alias);
             if !questions.is_empty() {
-                work.push((alias, questions, AskedBy::Rule));
+                read_and_tell(
+                    session,
+                    policy,
+                    chat,
+                    conversation,
+                    reporter,
+                    account,
+                    &alias,
+                    &questions,
+                    AskedBy::Rule,
+                );
             }
         }
     }
-    for (alias, questions, asked) in work {
-        match read_an_event(session, policy, chat, account, &alias, &questions, asked) {
-            Ok(reads) => {
-                for read in reads {
-                    match tell_the_planner(policy, conversation, &alias, read) {
-                        Ok(told) => reporter.notice(told),
-                        Err(denial) => reporter.notice(denial.to_string()),
-                    }
+}
+
+/// Read one server's oldest event for `questions` and tell the planner each answer, saying to the
+/// person what went wrong.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's own parts, passed as they are"
+)]
+fn read_and_tell<S: Sink, R: crate::report::Reporter>(
+    session: &crate::mcp::Session,
+    policy: &mut Policy<'_, S>,
+    chat: &mut crate::processor::Chat<'_>,
+    conversation: &mut crate::conversation::Conversation,
+    reporter: &mut R,
+    account: &mut crate::outcome::Spent,
+    alias: &str,
+    questions: &[EventQuestion],
+    asked: AskedBy,
+) {
+    match read_an_event(session, policy, chat, account, alias, questions, asked) {
+        Ok(reads) => {
+            for read in reads {
+                match tell_the_planner(policy, conversation, alias, read) {
+                    Ok(told) => reporter.notice(told),
+                    Err(denial) => reporter.notice(denial.to_string()),
                 }
             }
-            Err(error) => reporter.notice(error.to_string()),
         }
+        Err(error) => reporter.notice(error.to_string()),
     }
 }
