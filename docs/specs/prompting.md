@@ -64,6 +64,7 @@ kept_in:
   - Confirmer::asks_a_person: nothing
   - Confirmer::answering_unasked: nothing
   - Asker::anybody_there: nothing
+  - Asker::can_put_a_form: nothing
   - Asker::ask_to_start: MCP servers approved; MCP projects answered for
   - Asker::ask_to_move: MCP server moves
   - Asker::records: nothing

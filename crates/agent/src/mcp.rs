@@ -5501,19 +5501,20 @@ done
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "one scenario shares its session")]
     fn no_byte_of_an_event_reaches_a_sentence_the_trail_the_log_or_a_file() {
         static LOG: Mutex<()> = Mutex::new(());
-        let _serial = held(&LOG);
-        let name = "event-no-byte";
-        let log = tempfile::tempdir().expect("a scratch directory");
         // Put back when this test ends by any route, an early return and a panic included, since the
-        // diagnostic log is process-wide state that the directory above does not own.
+        // diagnostic log is process-wide state that the directory below does not own.
         struct Diagnostics;
         impl Drop for Diagnostics {
             fn drop(&mut self) {
                 bravebot_diag::configure(bravebot_diag::Level::Error, None);
             }
         }
+        let _serial = held(&LOG);
+        let name = "event-no-byte";
+        let log = tempfile::tempdir().expect("a scratch directory");
         let _diagnostics = Diagnostics;
         bravebot_diag::configure(bravebot_diag::Level::Debug, Some(log.path().to_path_buf()));
         let Some(session) = reach_events(name) else {
