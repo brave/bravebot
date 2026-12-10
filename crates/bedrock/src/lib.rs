@@ -2906,7 +2906,7 @@ mod tests {
 
     /// The bytes of the value of the top-level `key` in the JSON object `body`, as written, found
     /// by scanning the text so that nothing is parsed and written again.
-    fn top_level_portion<'a>(body: &'a str, key: &str) -> &'a str {
+    fn top_level_portion<'a>(body: &'a str, key: &str) -> Option<&'a str> {
         let bytes = body.as_bytes();
         let (mut depth, mut i) = (0_usize, 0_usize);
         while i < bytes.len() {
@@ -2919,17 +2919,18 @@ mod tests {
                     while bytes[i] != b'"' {
                         i += if bytes[i] == b'\\' { 2 } else { 1 };
                     }
-                    let is_key =
-                        depth == 1 && bytes.get(i + 1) == Some(&b':') && &body[start + 1..i] == key;
+                    let is_key = depth == 1
+                        && bytes.get(i + 1) == Some(&b':')
+                        && body.get(start + 1..i) == Some(key);
                     if is_key {
                         let value = i + 2;
                         let (mut nesting, mut j) = (0_usize, value);
                         loop {
                             match bytes[j] {
                                 b'{' | b'[' => nesting += 1,
-                                b'}' | b']' if nesting == 0 => return &body[value..j],
+                                b'}' | b']' if nesting == 0 => return body.get(value..j),
                                 b'}' | b']' => nesting -= 1,
-                                b',' if nesting == 0 => return &body[value..j],
+                                b',' if nesting == 0 => return body.get(value..j),
                                 b'"' => {
                                     j += 1;
                                     while bytes[j] != b'"' {
@@ -2946,7 +2947,7 @@ mod tests {
             }
             i += 1;
         }
-        panic!("no top-level {key} in {body}");
+        None
     }
 
     /// A whole reply that answers.
@@ -5700,8 +5701,8 @@ mod tests {
         for portion in ["toolConfig", "system"] {
             // The bytes each request carries for the portion, cut out of the body as it was sent.
             let (sent_a, sent_b) = (
-                top_level_portion(&raw[0], portion),
-                top_level_portion(&raw[1], portion),
+                top_level_portion(&raw[0], portion).expect("the portion is in the body"),
+                top_level_portion(&raw[1], portion).expect("the portion is in the body"),
             );
             assert_eq!(
                 sent_a, sent_b,
