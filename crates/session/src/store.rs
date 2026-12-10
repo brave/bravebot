@@ -1232,9 +1232,13 @@ fn unescape(line: &str) -> String {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     dead_code,
     reason = "`aliases.rs` is shared with the agent's tests, and the store tests call only its `held_names`"
+)]
+#[expect(
+    clippy::expect_used,
+    reason = "the shared table of names makes files in a test and fails by panicking"
 )]
 #[path = "../../agent/test-support/aliases.rs"]
 mod aliases;
@@ -1980,6 +1984,7 @@ and this?
     /// with `configured-default` as the model a run asks for when no pick is in force. No premium
     /// host is set, so asking what serves a name opens no credential store. `proj-pick` is named by
     /// nothing, so nothing serves it.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_config_serving_two_picks_and_a_default() -> bravebot_config::Config {
         let mut config = bravebot_config::Config::from_lookup(|key| {
             match key {
@@ -2051,10 +2056,11 @@ and this?
     /// BACKEND-11: settings that outrank a pick leave neither pick in force, so a project pick that
     /// would have been set aside is not consulted either.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn settings_that_outrank_a_pick_leave_neither_layer_in_force() {
         let config = a_config_serving_two_picks_and_a_default();
         let root = crate::testutil::scratch_dir("bravebot-store-picks-outranked");
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).expect("scratch");
         let named = root.join("named.json");
         std::fs::write(&named, r#"{"model": "configured-default"}"#).expect("named file");
@@ -2188,6 +2194,7 @@ and this?
     /// Rejects: a result that reads every error as the record being gone.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_record_that_cannot_be_removed_is_reported_as_failed() {
         if !crate::test_profile::in_isolated_profile() {
             return;

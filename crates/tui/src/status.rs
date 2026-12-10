@@ -2114,6 +2114,7 @@ mod tests {
     /// Rejects: a project pick that gets the recorded note, one that gets the session-only note,
     /// a project note on a recorded pick, and a project note that outranks a session-only pick.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_status_line_says_a_project_model_is_for_this_project() {
         let config = config_for("http://127.0.0.1:1", None);
         let trust = trusting();
@@ -3651,6 +3652,7 @@ mod tests {
     /// on no level, a scope note replacing the one for a level the model does not read, and a
     /// project note that outranks a session-only level.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_status_line_says_a_project_level_is_for_this_project() {
         use bravebot_aichat::protocol::Effort;
         let config = config_for("http://127.0.0.1:1", None);

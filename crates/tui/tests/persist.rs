@@ -868,6 +868,7 @@ fn a_pick_the_managed_layer_refuses_is_set_aside_and_names_the_file() {
 /// Rejects: a session that falls through to the global pick when the project's is set aside, which
 /// the one-shot run does not do.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_global_pick() {
     with_temp_home("model-project-set-aside", || {
         let serde_json::Value::Object(block) = serde_json::json!({"provider": {"openrouter": {
