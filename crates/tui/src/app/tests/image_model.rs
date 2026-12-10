@@ -522,6 +522,91 @@ fn image_model_command_saves_with_stored_history_and_keeps_config_on_a_failed_sa
     );
 }
 
+/// A pick saved to a settings path that is not UTF-8 reaches that file and no other. The file whose
+/// name is the lossy rendering of the same bytes stays as it was, so a writer that converted the
+/// path through text would write the wrong file and fail here. Linux-only: other filesystems refuse
+/// the name (PATH-003).
+#[cfg(target_os = "linux")]
+#[test]
+fn image_model_pick_saves_to_a_settings_path_that_is_not_utf8_and_not_its_lossy_lookalike() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let invalid = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"settings-\xff.json"));
+    let lookalike = dir.path().join("settings-\u{fffd}.json");
+    assert_ne!(invalid, lookalike, "the two names are one file");
+    let seeded = r#"{"advisorModel": "anthropic/claude-opus-4-5"}"#;
+    std::fs::write(&invalid, seeded).expect("seed the non-UTF-8 settings file");
+    std::fs::write(&lookalike, seeded).expect("seed the lookalike settings file");
+
+    let mut config = test_config();
+    config.image_model = None;
+    let mut session = Session::new("test").with_stored_history();
+    let picked = crate::picking::Picked::ImageModel(
+        candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]),
+        crate::model_prompt::Scope::EverySession,
+    );
+    scripted_image_settings::with_path(invalid.clone(), || {
+        carry_out_pick(&mut session, &mut config, picked);
+    });
+
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&invalid).expect("read the chosen file"))
+            .expect("valid json");
+    assert_eq!(saved["imageModel"], "openai/gpt-image-1");
+    assert_eq!(saved["advisorModel"], "anthropic/claude-opus-4-5");
+    assert_eq!(
+        std::fs::read_to_string(&lookalike).expect("read the lookalike"),
+        seeded,
+        "the pick was written to the file named by the lossy rendering of the path"
+    );
+}
+
+/// The typed command tells the person when the saved choice is outranked by a model a `--settings`
+/// file names, as the picker does, and leaves the inherited default as that file states it.
+/// Rejects: a typed-command arm that reports ordinary success for a masked save.
+#[test]
+fn image_model_command_masked_by_a_named_settings_file_says_so_and_keeps_the_inherited_default() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home_path = dir.path().join("settings.json");
+    std::fs::write(
+        &home_path,
+        r#"{"advisorModel": "anthropic/claude-opus-4-5"}"#,
+    )
+    .expect("seed home settings");
+
+    let mut config = test_config();
+    config.image_model = Some("openai/custom-artist".to_string());
+    config.named_image_model = Some("openai/custom-artist".to_string());
+    let mut session = Session::new("test").with_stored_history();
+    scripted_image_settings::with_path(home_path.clone(), || {
+        set_image_model(&mut session, &mut config, "openai/gpt-image-1");
+    });
+
+    assert_eq!(session.image_model(), Some("openai/gpt-image-1"));
+    assert_eq!(
+        config.image_model(),
+        Some("openai/custom-artist"),
+        "the typed choice replaced the named file's model as the inherited default"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&home_path).expect("read home"))
+            .expect("valid json");
+    assert_eq!(saved["imageModel"], "openai/gpt-image-1");
+    let note = session
+        .transcript
+        .iter()
+        .rev()
+        .find(|entry| entry.speaker == crate::state::Speaker::System)
+        .map(|entry| entry.text.as_str())
+        .expect("a note");
+    assert!(
+        note.contains("--settings") && note.contains("openai/custom-artist"),
+        "the person was not told the typed choice is masked: {note}"
+    );
+}
+
 /// `/image-model` opened through the production opener lists only image-capable models an API-key
 /// provider serves, does not ask the ChatGPT or xAI accounts, and lets the eligible row be picked.
 #[test]
