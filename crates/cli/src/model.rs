@@ -477,17 +477,16 @@ pub(crate) fn model_asked_for(named: Option<String>, stored: Option<String>) -> 
 pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String {
     model_asked_for(
         named.map(|name| config.model_named(name)),
-        bravebot_agent::backend::pick(
+        bravebot_session::store::model_picks(
             config,
-            bravebot_session::store::model_for_project(
-                std::env::current_dir()
-                    .ok()
-                    .as_deref()
-                    .and_then(bravebot_session::store::load_project_model),
-                bravebot_session::store::load_model(),
-                &bravebot_config::Settings::load(),
-            ),
+            std::env::current_dir()
+                .ok()
+                .as_deref()
+                .and_then(bravebot_session::store::load_project_model),
+            bravebot_session::store::load_model(),
+            &bravebot_config::Settings::load(),
         )
+        .into_deciding()
         .into_model(),
     )
     .unwrap_or_else(|| config.default_model.clone())

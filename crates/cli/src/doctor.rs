@@ -1131,17 +1131,17 @@ fn report_model(config: &Config, settings: &bravebot_config::Settings) {
     // configured default and reporting only the default would explain the wrong thing. Not
     // where a checkout's settings outrank the choice, since naming it then would explain
     // the wrong thing the other way round.
-    match bravebot_agent::backend::pick(
+    match bravebot_session::store::model_picks(
         config,
-        bravebot_session::store::model_for_project(
-            std::env::current_dir()
-                .ok()
-                .as_deref()
-                .and_then(bravebot_session::store::load_project_model),
-            bravebot_session::store::load_model(),
-            settings,
-        ),
-    ) {
+        std::env::current_dir()
+            .ok()
+            .as_deref()
+            .and_then(bravebot_session::store::load_project_model),
+        bravebot_session::store::load_model(),
+        settings,
+    )
+    .into_deciding()
+    {
         bravebot_agent::backend::Pick::InForce(chosen) => fact(
             t!(doctor_model),
             t!(doctor_model_chosen, model = progress::printable(&chosen)),

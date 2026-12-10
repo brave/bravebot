@@ -431,7 +431,9 @@ about, so none of them is read for the pick alone.
 A choice recorded with `/model` is read back by every later session. A choice recorded with
 `/model project` is stored per project under `~/.bravebot/project-model/<key>` rather than inside
 the checkout, outranks a global `/model` pick in that project, yields when settings outrank a pick
-(such as `--settings`), and is cleared with `/model project clear`. A pick made with `/model session`
+(such as `--settings`), and is cleared with `/model project clear`. The key is the readable name of
+the directory followed by a digest of its path, so two directories whose names reduce to one
+readable name have two records. A pick made with `/model session`
 is not recorded. It ranks above both `/model project` and `/model`, above every file and above the
 build, for the session that made it and for no other, so the next session opens on the model it
 would have had without it, and is cleared with `/model session clear`. Attempting to set a lower
@@ -3950,7 +3952,9 @@ Nothing else names a level: no release bakes one in, no variable is read for one
 machine-level layer of [BACKEND-38](#BACKEND-38) does not pin it.
 
 A level chosen with `/effort project` or `/effort project <level>` is stored per project under
-`~/.bravebot/project-effort/<key>`, outranks a global `/effort` pick in that project, yields when a
+`~/.bravebot/project-effort/<key>`, keyed as the project's model record is (the readable name of the
+directory followed by a digest of its path), outranks a global `/effort` pick in that project,
+yields when a
 checkout's settings or `--settings` outrank a pick, and is cleared with `/effort project clear`. The
 `default` row of the picker in the project scope, which asks for no level, records the word `none`
 in that file: the project then asks for no level, whatever the global level is, and the word is a

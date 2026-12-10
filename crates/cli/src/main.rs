@@ -1361,14 +1361,13 @@ fn prepare_the_run(
     let named_on_the_command_line = named.is_some();
     let pick = match named_on_the_command_line {
         true => bravebot_agent::backend::Pick::Absent,
-        false => bravebot_agent::backend::pick(
+        false => bravebot_session::store::model_picks(
             &config,
-            bravebot_session::store::model_for_project(
-                bravebot_session::store::load_project_model(workspace.root()),
-                bravebot_session::store::load_model(),
-                &settings,
-            ),
-        ),
+            bravebot_session::store::load_project_model(workspace.root()),
+            bravebot_session::store::load_model(),
+            &settings,
+        )
+        .into_deciding(),
     };
     if let Some(said) = the_model_pick_said(&pick) {
         eprintln!("{said}");

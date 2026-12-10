@@ -9123,7 +9123,7 @@ fn a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_gl
     std::fs::create_dir_all(here.join(".git")).expect("create the project");
     let elsewhere = scratch.path.join("elsewhere");
     std::fs::create_dir_all(elsewhere.join(".git")).expect("create another project");
-    let key = bravebot_agent::home::key_for(&here.canonicalize().expect("canonical project"));
+    let key = bravebot_agent::home::exact_key_for(&here.canonicalize().expect("canonical project"));
     let scratch = scratch.with_state(
         &format!("project-model/{key}"),
         "openrouter/picked-for-here\n",
@@ -9160,7 +9160,7 @@ fn doctor_names_the_model_picked_for_the_project() {
         Scratch::new("cli-running-doctor-model-project").with_state("model", "picked-for-all\n");
     let cwd = scratch.path.join("checkout");
     std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
-    let key = bravebot_agent::home::key_for(&cwd.canonicalize().expect("canonical project"));
+    let key = bravebot_agent::home::exact_key_for(&cwd.canonicalize().expect("canonical project"));
     let scratch = scratch.with_state(&format!("project-model/{key}"), "picked-for-here\n");
 
     let output = bravebot_started_in(
@@ -9201,7 +9201,8 @@ fn a_run_asks_for_the_level_picked_for_its_project() {
     let in_project = |name: &str| {
         let cwd = scratch.path.join(name);
         std::fs::create_dir_all(cwd.join(".git")).expect("create the project");
-        let key = bravebot_agent::home::key_for(&cwd.canonicalize().expect("canonical project"));
+        let key =
+            bravebot_agent::home::exact_key_for(&cwd.canonicalize().expect("canonical project"));
         (cwd, key)
     };
     let (with_a_level, level_key) = in_project("with-a-level");

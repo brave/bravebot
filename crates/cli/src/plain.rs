@@ -275,14 +275,13 @@ fn model_in_force(
     settings: &bravebot_config::Settings,
     project: &std::path::Path,
 ) -> (Option<String>, Option<(String, Option<String>)>) {
-    let pick = bravebot_agent::backend::pick(
+    let pick = bravebot_session::store::model_picks(
         config,
-        bravebot_session::store::model_for_project(
-            bravebot_session::store::load_project_model(project),
-            bravebot_session::store::load_model(),
-            settings,
-        ),
-    );
+        bravebot_session::store::load_project_model(project),
+        bravebot_session::store::load_model(),
+        settings,
+    )
+    .into_deciding();
     let set_aside = match &pick {
         bravebot_agent::backend::Pick::SetAside(recorded) => Some((recorded.clone(), None)),
         bravebot_agent::backend::Pick::Refused { recorded, reason } => {
