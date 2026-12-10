@@ -1698,11 +1698,15 @@ fn a_prompt_containing_the_recap_command_or_a_longer_word_is_still_a_prompt() {
     }
 }
 
-/// R25. `/model session` under a definition that names a model is refused as `/model` is: no
-/// picker, the same note, and the model in force is the definition's and is not marked as a
-/// session-only pick. The fault it rejects is a refusal made only for the bare command.
+/// R25, CMD-17. `/model session`, `/model project`, `/model project clear` and
+/// `/model session clear` under a definition that names a model are refused as `/model` is: no
+/// picker, the same note, and the model in force is the definition's. The two clear forms also
+/// leave a session-only pick and a project pick in place, so the override is still there once the
+/// definition no longer applies. The faults it rejects are a refusal made only for the bare
+/// command or only for the `session` scope, a picker opened for `project`, and a clear that
+/// removes an override while the definition fixes the model.
 #[test]
-fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
+fn model_scope_lines_under_a_definition_naming_a_model_are_refused_as_model_is() {
     let said_after = |line: &str| {
         let config = a_config_needing_no_sign_in();
         let mut session = Session::new("none");
@@ -1726,6 +1730,43 @@ fn model_session_under_a_definition_naming_a_model_is_refused_as_model_is() {
             .is_some_and(|note| note.contains("the-definitions-model")),
         "{said:?}"
     );
+
+    let bare = {
+        let mut session = Session::new("none");
+        session.work_under(bravebot_agent::standing_definition::Addressed {
+            model: Some("the-definitions-model".to_string()),
+            ..standing()
+        });
+        enter_line(&mut session, MODEL_COMMAND);
+        said_in_the_transcript(&session)
+    };
+    for line in [
+        "/model project",
+        "/model project clear",
+        "/model session clear",
+    ] {
+        let config = a_config_needing_no_sign_in();
+        let mut session = Session::new("none");
+        session.choose_model_for_this_project("the-projects-model", &config);
+        session.choose_model_for_this_session("the-sessions-model");
+        session.work_under(bravebot_agent::standing_definition::Addressed {
+            model: Some("the-definitions-model".to_string()),
+            ..standing()
+        });
+        let action = enter_line(&mut session, line);
+        assert_eq!(action, Action::Redraw, "{line}");
+        assert!(session.picking().is_none(), "{line}: a picker opened");
+        assert_eq!(session.model(), Some("the-definitions-model"), "{line}");
+        assert!(
+            session.has_session_model(),
+            "{line}: the session pick was cleared"
+        );
+        assert!(
+            session.has_project_model(),
+            "{line}: the project pick was cleared"
+        );
+        assert_eq!(said_in_the_transcript(&session), bare, "{line}");
+    }
 }
 
 fn skill_names(offered: &[crate::skills::Skill]) -> Vec<&str> {
