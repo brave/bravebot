@@ -1032,6 +1032,8 @@ mod tests {
         );
     }
 
+    /// A tip with a documentation link must show it so the person can follow it, and a tip without
+    /// one must draw no link row, so the test pins exactly two rows (title and body) at this width.
     #[test]
     fn tip_of_the_day_renders_title_body_and_optional_doc_url() {
         let rendered: Vec<String> = tip_of_the_day(
