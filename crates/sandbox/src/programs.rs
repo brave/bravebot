@@ -4021,14 +4021,6 @@ mod tests {
             command.env("BRAVEBOT_MODEL_BOUNDARY", &boundary);
             what_the_modelled_shim_printed(label, command)
         };
-        // A `.tool-versions` line holding the bytes of the path, whatever they are.
-        let naming = |path: &Path| {
-            use std::os::unix::ffi::OsStrExt;
-            let mut line = b"gcloud path:".to_vec();
-            line.extend_from_slice(path.as_os_str().as_bytes());
-            line.push(b'\n');
-            line
-        };
 
         let control = printed_by_the_model("the control with no file", start(&safe));
         assert_eq!(control, "/\ngenuine\n", "the control ran something else");
@@ -4036,7 +4028,7 @@ mod tests {
         let absolute = program("absolute");
         std::fs::write(
             work.join(".tool-versions"),
-            naming(absolute.parent().unwrap().parent().unwrap()),
+            tool_versions_line(absolute.parent().unwrap().parent().unwrap()),
         )
         .unwrap();
         let mut in_cwd = start(&safe);
@@ -4061,7 +4053,7 @@ mod tests {
         std::fs::remove_file(work.join(".tool-versions")).unwrap();
         std::fs::write(
             session.join(".tool-versions"),
-            naming(&session.join("absolute")),
+            tool_versions_line(&session.join("absolute")),
         )
         .unwrap();
         let mut in_parent = start(&safe);
@@ -4074,6 +4066,33 @@ mod tests {
         std::fs::write(work.join(".tool-versions"), "gcloud path:relative\n").unwrap();
         let printed = printed_by_the_model("the start with all three files", start(&safe));
         assert_eq!(printed, "/\ngenuine\n", "the shim read a planted file");
+    }
+
+    /// A `.tool-versions` line holding the bytes of the path, whatever they are.
+    #[cfg(unix)]
+    fn tool_versions_line(path: &Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut line = b"gcloud path:".to_vec();
+        line.extend_from_slice(path.as_os_str().as_bytes());
+        line.push(b'\n');
+        line
+    }
+
+    /// SANDBOX-30. The regression it rejects: writing the path into a `.tool-versions` line through
+    /// `display()` or `to_string_lossy()`, which gives a path that is not UTF-8 and the path its
+    /// replacement-character rendering spells the same line, so the file the test plants names a
+    /// directory other than the one the test means. Both paths are built in memory, since macOS
+    /// cannot hold the first as a name.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let invalid = tool_versions_line(Path::new(OsStr::from_bytes(b"/a\xff/b")));
+        let lookalike = tool_versions_line(Path::new("/a\u{fffd}/b"));
+        assert_eq!(invalid, b"gcloud path:/a\xff/b\n".to_vec());
+        assert_eq!(lookalike, b"gcloud path:/a\xef\xbf\xbd/b\n".to_vec());
+        assert_ne!(invalid, lookalike);
     }
 
     /// SANDBOX-30. The regression it rejects: judging `~/.asdf` and `~/.pyenv` only by whether they
