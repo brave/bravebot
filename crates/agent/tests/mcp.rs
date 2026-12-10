@@ -11901,6 +11901,105 @@ fn a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated() {
     );
 }
 
+/// PLUGIN-9, PLUGIN-11, SERVERS-27: a session that reached a plugin's server keeps calling it across
+/// a disable and an enable, and stops calling it once the plugin is removed and the same files are
+/// installed again, although the directory then matches its record and holds the tree the server was
+/// reached over. The earlier server gets no further call and no tool of it is offered, and a server
+/// settled after the reinstall is asked about again.
+///
+/// Rejects: a session held to the tree digest alone, which the second install of the same files
+/// matches, so the earlier connection is still called with no question, and an enable or a disable
+/// that makes the plugin another install.
+#[test]
+fn a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed()
+ {
+    let scratch = Scratch::new("plugin-server-same-files-again");
+    let (url, server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let state = scratch.state();
+    let (session, first_screen) = reach_the_plugins_server(&scratch);
+    assert!(first_screen.contains("demo_weather"), "{first_screen}");
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("one"),
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("two"),
+        tool_request("mcp__demo_weather__get_forecast", r#"{"city":"Paris"}"#),
+        reply_with("three"),
+    ]);
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let turn = || {
+        let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the weather")
+                .with_mcp(Some(session.clone()))
+                .in_account_session(account.clone()),
+            &mut confirmer,
+        )
+    };
+    let calls = || {
+        methods(&server)
+            .iter()
+            .filter(|method| *method == "tools/call")
+            .count()
+    };
+
+    turn();
+    assert_eq!(calls(), 1, "control: the first call reached the server");
+
+    bravebot_agent::plugins::set_enabled(&state, "demo", false).expect("disable");
+    bravebot_agent::plugins::set_enabled(&state, "demo", true).expect("enable");
+    turn();
+    assert_eq!(
+        calls(),
+        1,
+        "control: a disable and an enable keep the server, so the call is made"
+    );
+
+    let digest = bravebot_agent::plugins::read_record(&state, "demo")
+        .expect("a record")
+        .digest;
+    bravebot_agent::plugins::remove(&state, "demo").expect("remove");
+    bravebot_agent::plugins::install(&scratch.path.join("plugin-source"), &state)
+        .expect("install the same files");
+    assert_eq!(
+        bravebot_agent::plugins::read_record(&state, "demo")
+            .expect("a record")
+            .digest,
+        digest,
+        "control: the same files give the same digest"
+    );
+    assert_eq!(
+        bravebot_agent::plugins::tree_matches_record(&state, "demo"),
+        Ok(()),
+        "control: the directory matches the record"
+    );
+    turn();
+
+    assert_eq!(
+        calls(),
+        0,
+        "the earlier server was called after the plugin was removed and installed again"
+    );
+    let sent = rounds(&chat);
+    assert!(sent.len() >= 5, "a round for each turn: {}", sent.len());
+    assert!(
+        offered_names(&sent[4])
+            .iter()
+            .all(|name| !name.contains("demo_weather")),
+        "the earlier server's tools were still offered: {:?}",
+        offered_names(&sent[4])
+    );
+    let (_again, screen) = reach_the_plugins_server(&scratch);
+    assert!(
+        screen.contains("demo_weather"),
+        "the server was not asked about again after the reinstall: {screen}"
+    );
+}
+
 /// PLUGIN-7, PLUGIN-9, SERVERS-27, control for the session that keeps its earlier server: a session
 /// reached after the update asks the server question again, although the first session was given a
 /// yes for the same alias and declaration text, and its call reaches the server the plugin now

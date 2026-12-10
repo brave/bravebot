@@ -474,6 +474,7 @@ the script changed.
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
 `verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
 `verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
 `verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
