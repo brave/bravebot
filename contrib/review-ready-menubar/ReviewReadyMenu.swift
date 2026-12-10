@@ -16,7 +16,10 @@
 // variables for running the binary by hand:
 //   ReviewReadyRepoPath         / REVIEW_READY_REPO      the bravebot checkout to run make in
 //   ReviewReadyIntervalSeconds  / REVIEW_READY_INTERVAL  seconds between refreshes (default 300)
-//   ReviewReadyMakeArguments    / REVIEW_READY_MAKE_ARGS extra make arguments, e.g. "REVIEWER=login"
+//   ReviewReadyMakeArguments    / REVIEW_READY_MAKE_ARGS extra make arguments, split on spaces, so one
+//                                                        argument cannot hold a space
+//   ReviewReadyReviewers        / REVIEW_READY_REVIEWERS logins that must all approve, separated by spaces;
+//                                                        passed to make as the one argument REVIEWER="a b"
 //   ReviewReadyPath             / REVIEW_READY_PATH      directories to search for gh and python3 first
 
 import AppKit
@@ -52,9 +55,18 @@ enum Settings {
         return max(seconds, 30)
     }
 
+    static var reviewers: [String] {
+        (value("ReviewReadyReviewers", "REVIEW_READY_REVIEWERS") ?? "")
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// The extra make arguments, then `REVIEWER=` holding every configured login as one argument, so that
+    /// it follows a `REVIEWER=` in the extra arguments and decides the list make reads.
     static var makeArguments: [String] {
-        (value("ReviewReadyMakeArguments", "REVIEW_READY_MAKE_ARGS") ?? "")
+        let extra = (value("ReviewReadyMakeArguments", "REVIEW_READY_MAKE_ARGS") ?? "")
             .split(separator: " ").map(String.init)
+        let logins = reviewers
+        return logins.isEmpty ? extra : extra + ["REVIEWER=" + logins.joined(separator: " ")]
     }
 
     /// The directories install.sh found gh and python3 in, then the usual places for them.
