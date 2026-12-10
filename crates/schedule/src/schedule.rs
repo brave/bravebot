@@ -2782,11 +2782,14 @@ mod tests {
         }
 
         // Under `target`, not the system's temporary directory: that one is itself kept out of the
-        // search path, so an installed interpreter there would not be found either. The path is
-        // resolved because a `PATH` entry holding a `..` is not searched.
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        // search path, so an installed interpreter there would not be found either. The path holds
+        // no `..` because a `PATH` entry holding one is not searched.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap_or(Path::new(env!("CARGO_MANIFEST_DIR")));
+        let target = root.join("target");
         std::fs::create_dir_all(&target).expect("target");
-        let target = target.canonicalize().expect("target resolves");
         let work = tempfile::tempdir_in(&target).expect("a directory");
         let installed = tempfile::tempdir_in(&target).expect("a directory");
         let planted = work.path().join(".venv/bin");
