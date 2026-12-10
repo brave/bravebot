@@ -525,8 +525,9 @@ pub fn reach<A: Asker + ?Sized>(
         .map(PluginServers::read)
         .unwrap_or_default();
     let mut from_plugins = Vec::new();
-    // What the person had approved before this start, so a yes given during it can be told apart.
-    let asked_before = answering.directory.as_deref().map(Approvals::read);
+    // The yeses given during this start to servers a plugin carries, which are written to
+    // `mcp-approved` only for a server that then started.
+    let mut unsaved = Vec::new();
     let plans = settle_with(
         requested,
         project,
@@ -536,7 +537,7 @@ pub fn reach<A: Asker + ?Sized>(
         asker,
         &|name| std::env::var_os(name),
         Prelude::current(),
-        (&carried, &mut from_plugins),
+        (&carried, &mut from_plugins, &mut unsaved),
         &mut notes,
     );
     let mut hops = Vec::new();
@@ -593,13 +594,8 @@ pub fn reach<A: Asker + ?Sized>(
     }
     // Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's
     // directory again before it offers the server and before a call reaches it (PLUGIN-7).
-    forget_approvals_of_unreached(
-        &asked_before,
-        (&from_plugins, &carried),
-        &started,
-        answering,
-    );
     let started = held_as_their_plugins(started, &from_plugins, &carried, &mut notes);
+    keep_approvals_of_started(&unsaved, &started, answering, &mut notes);
     let session = (!started.is_empty()).then(|| {
         Session::new(
             started,
@@ -612,42 +608,70 @@ pub fn reach<A: Asker + ?Sized>(
     Reached { session, notes }
 }
 
-/// A yes given during this start to a plugin's server that did not start is taken back, so the next
-/// start asks about it again (PLUGIN-7, SERVERS-27): a replacement whose handshake failed or ran out
-/// of time, or whose plugin changed while the question waited, was not reached on that yes. An
-/// approval that was in the file before the start is left as it was, and so is the approval of a
-/// server that started. Nothing is read out of the plugin: the comparison is between digests the
-/// driver made and aliases this start settled.
-fn forget_approvals_of_unreached(
-    before: &Option<Approvals>,
-    (from_plugins, carried): (&[(String, String)], &PluginServers),
+/// A yes given during this start to a server a plugin carries, held until that server has started.
+///
+/// Settling a server puts the question and keeps the answer here, and the file is written by
+/// [`keep_approvals`] for the servers that completed their handshake, so a start that does not
+/// reach a server leaves nothing of its yes in `mcp-approved` to take back (PLUGIN-7, SERVERS-27).
+#[derive(Debug)]
+struct Unsaved {
+    /// The joined alias the server is reached by.
+    alias: String,
+    /// The plugin that carries it.
+    plugin: String,
+    /// The alias the plugin's own file gave it.
+    named: String,
+    /// The digest the yes was given for.
+    digest: Digest,
+}
+
+/// Write the yes of each of `unsaved` whose server is among `started` to `mcp-approved`, so the
+/// next session does not ask about it, and no other (PLUGIN-7, SERVERS-27): a replacement whose
+/// handshake failed or ran out of time, or whose plugin changed while the question waited, was not
+/// reached on that yes, and the next start asks about it again.
+///
+/// The file is read again here and the approvals are added to what it holds now, so an approval
+/// another session saved meanwhile stays, and nothing is removed from it. Nothing is read out of the
+/// plugin: the comparison is between aliases this start settled and aliases that started.
+fn keep_approvals_of_started(
+    unsaved: &[Unsaved],
     started: &[crate::mcp::Reached],
     home: &Home,
+    notes: &mut Vec<String>,
 ) {
-    let (Some(before), Some(directory)) = (before, home.directory.as_deref()) else {
+    let aliases: Vec<&str> = started.iter().map(crate::mcp::Reached::alias).collect();
+    keep_approvals(unsaved, &aliases, home, notes);
+}
+
+/// [`keep_approvals_of_started`] for the aliases `started`.
+fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mut Vec<String>) {
+    let Some(directory) = home.directory.as_deref() else {
         return;
     };
-    if !home.writable {
+    let kept: Vec<&Unsaved> = unsaved
+        .iter()
+        .filter(|held| started.contains(&held.alias.as_str()))
+        .collect();
+    if kept.is_empty() {
         return;
     }
-    let mut now = Approvals::read(directory);
-    let mut taken_back = false;
-    for (alias, plugin) in from_plugins {
-        if started.iter().any(|server| server.alias() == alias) {
-            continue;
-        }
-        let Some(server) = carried.servers().iter().find(|read| read.alias == *alias) else {
-            continue;
-        };
-        let Some(digest) = server.digest() else {
-            continue;
-        };
-        if !before.approves_plugin(&digest) {
-            taken_back |= now.forget_plugin(plugin, &server.named, &digest);
-        }
+    let mut approvals = Approvals::read(directory);
+    for held in &kept {
+        approvals.approve_plugin(&held.plugin, &held.named, held.digest);
     }
-    if taken_back {
-        crate::home::replace(&mcp::approvals_file(directory), now.to_text()).ok();
+    let path = mcp::approvals_file(directory);
+    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
+        for held in kept {
+            notes.push(t!(
+                servers_not_kept,
+                alias = held.alias.as_str(),
+                reason = t!(
+                    mcp_not_written,
+                    path = crate::confirm::shown_path(&path),
+                    error = error.to_string()
+                )
+            ));
+        }
     }
 }
 
@@ -958,7 +982,7 @@ fn settle<A: Asker + ?Sized>(
         asker,
         environment,
         prelude,
-        (&PluginServers::default(), &mut Vec::new()),
+        (&PluginServers::default(), &mut Vec::new(), &mut Vec::new()),
         notes,
     )
 }
@@ -982,7 +1006,11 @@ fn settle_with<A: Asker + ?Sized>(
     asker: &mut A,
     environment: &dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
-    plugins: (&PluginServers, &mut Vec<(String, String)>),
+    plugins: (
+        &PluginServers,
+        &mut Vec<(String, String)>,
+        &mut Vec<Unsaved>,
+    ),
     notes: &mut Vec<String>,
 ) -> Vec<(String, Plan)> {
     if requested.is_empty() {
@@ -1014,7 +1042,7 @@ fn settle_with<A: Asker + ?Sized>(
     };
     let mut approvals = Approvals::read(directory);
     let mut projects = Projects::read(directory);
-    let (carried, taken) = plugins;
+    let (carried, taken, unsaved) = plugins;
 
     let mut plans = Vec::new();
     for (file, alias) in requested {
@@ -1027,6 +1055,7 @@ fn settle_with<A: Asker + ?Sized>(
             asking,
             environment,
             prelude,
+            unsaved: &mut *unsaved,
         };
         match declarations.get(alias) {
             None => {
@@ -1223,6 +1252,8 @@ struct PluginWays<'a> {
     asking: Asking,
     environment: &'a dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
+    /// Where a yes to a plugin's server waits until the server has started.
+    unsaved: &'a mut Vec<Unsaved>,
 }
 
 /// The note for a plugin's server that is not started because its plugin is turned off or no longer
@@ -1541,19 +1572,15 @@ fn settle_plugin<A: Asker + ?Sized>(
         notes.push(t!(servers_for_this_session_only, alias = alias));
         return Some(plan);
     }
+    // Held in this start's own view of the approvals, and written to the file only once the server
+    // has started (`keep_approvals_of_started`).
     approvals.approve_plugin(plugin, &server.named, digest);
-    let path = mcp::approvals_file(ways.directory);
-    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
-        notes.push(t!(
-            servers_not_kept,
-            alias = alias,
-            reason = t!(
-                mcp_not_written,
-                path = crate::confirm::shown_path(&path),
-                error = error.to_string()
-            )
-        ));
-    }
+    ways.unsaved.push(Unsaved {
+        alias: alias.to_string(),
+        plugin: plugin.to_string(),
+        named: server.named.clone(),
+        digest,
+    });
     if answer == Answer::Project {
         let recorded = projects.add(ways.project)
             && crate::home::replace(&mcp::projects_file(ways.directory), projects.to_text())

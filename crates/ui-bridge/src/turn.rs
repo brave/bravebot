@@ -136,6 +136,10 @@ pub enum Reply {
     Exposure(Decision),
     /// Three answers: no, yes, and yes for every server this project requests from now on.
     McpServer(bravebot_agent::servers::Answer),
+    /// The refusal of a question about starting a server that is made because nobody can answer it
+    /// ([`Kind::refusal`]), not an answer a person gave. The agent is told no for it, and the
+    /// bridge does not record it as a decline, so the alias is asked about again.
+    McpServerRefused,
     McpTools(Decision),
     /// Three answers: no, yes, and yes without asking again about this tool in this project.
     McpCall(CallDecision),
@@ -159,7 +163,7 @@ impl Reply {
             Reply::Server(_) => Kind::Server,
             Reply::Manifest(_) => Kind::Manifest,
             Reply::Exposure(_) => Kind::Exposure,
-            Reply::McpServer(_) => Kind::McpServer,
+            Reply::McpServer(_) | Reply::McpServerRefused => Kind::McpServer,
             Reply::McpTools(_) => Kind::McpTools,
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
@@ -189,7 +193,11 @@ impl Reply {
             | Reply::McpMove(decision)
             | Reply::Host(decision)
             | Reply::PluginHook(decision) => Some(*decision),
-            Reply::Run(_) | Reply::McpServer(_) | Reply::McpCall(_) | Reply::Ask(_) => None,
+            Reply::Run(_)
+            | Reply::McpServer(_)
+            | Reply::McpServerRefused
+            | Reply::McpCall(_)
+            | Reply::Ask(_) => None,
         }
     }
 }
@@ -214,7 +222,7 @@ impl Kind {
             Kind::Server => Reply::Server(Decision::Reject),
             Kind::Manifest => Reply::Manifest(Decision::Reject),
             Kind::Exposure => Reply::Exposure(Decision::Reject),
-            Kind::McpServer => Reply::McpServer(bravebot_agent::servers::Answer::No),
+            Kind::McpServer => Reply::McpServerRefused,
             Kind::McpTools => Reply::McpTools(Decision::Reject),
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
@@ -928,7 +936,8 @@ pub struct BridgeConfirmer {
     /// Whether a plugin's hook may be asked about. See [`Self::asking_about_hooks`].
     asks_about_hooks: bool,
     /// Run by a test as a reply is received, before the stop flag is read for it, so a test can stop
-    /// the turn at the one point a stop was once read as an unanswered question.
+    /// the turn after a reply is received and before the stop flag is read for it, and check that an
+    /// accepted no is still returned.
     #[cfg(test)]
     on_received: Option<Box<dyn Fn() + Send + Sync>>,
 }
@@ -1092,8 +1101,10 @@ impl BridgeConfirmer {
     }
 
     /// The person's answer to the question about starting a server, or `None` where the wait was
-    /// interrupted or nobody answered, which is not a decision. An accepted no is returned whether
-    /// or not the turn was stopped as it arrived or after it, because the confirmer says what it
+    /// interrupted or nobody answered, which is not a decision. A refusal made because no client can
+    /// answer ([`Reply::McpServerRefused`]) is not a person's no, so it is `None` as well. An accepted
+    /// no is returned whether or not the turn was stopped as it arrived or after it, because the
+    /// confirmer says what it
     /// received and the caller does not read the stop flag again to tell a no from an interrupted
     /// wait. A yes that arrives with the turn already stopped is not one (the stop wins).
     pub(crate) fn answer_to_start(

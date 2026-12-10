@@ -675,11 +675,7 @@ fn an_mcp_question_takes_no_answer_of_another_kind() {
 /// waiting on an answer that was discarded for its kind.
 #[test]
 fn refusing_an_mcp_question_is_a_no_in_its_own_shape() {
-    use bravebot_agent::servers::Answer;
-    assert!(matches!(
-        Kind::McpServer.refusal(),
-        Reply::McpServer(Answer::No)
-    ));
+    assert!(matches!(Kind::McpServer.refusal(), Reply::McpServerRefused));
     assert!(matches!(
         Kind::McpTools.refusal(),
         Reply::McpTools(Decision::Reject)
@@ -697,6 +693,31 @@ fn refusing_an_mcp_question_is_a_no_in_its_own_shape() {
         Kind::McpMove.refusal(),
         Reply::McpMove(Decision::Reject)
     ));
+}
+
+/// The refusal made because nobody can answer a question about a server is a no to the agent.
+/// The bridge's own settlement does not read it as the person's no (see
+/// `a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending`).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_refused_server_question_is_a_no_to_the_agent() {
+    use bravebot_agent::servers::{Answer, Asker, Question as Start};
+    let declaration = bravebot_config::mcp::Declaration::http("https://weather.example/mcp".into())
+        .expect("a declaration");
+    let start = Start {
+        alias: "weather",
+        file: ".bravebot/settings.json",
+        declaration: &declaration,
+        program: None,
+        changed: false,
+        plugin: None,
+    };
+    let mut h = harness();
+    h.running
+        .answers
+        .send(Kind::McpServer.refusal())
+        .expect("the confirmer is listening");
+    assert_eq!(h.confirmer.ask_to_start(&start), Answer::No);
 }
 
 /// Stop asking is kept only where the question offered it. A window that sends it for a call that

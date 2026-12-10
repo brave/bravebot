@@ -2424,14 +2424,6 @@ impl Approvals {
                 .any(|(_, held, named)| held == plugin && named == alias)
     }
 
-    /// Take back the approval of the server `alias` of `plugin` for exactly `digest`, as when the
-    /// server that yes was given for did not complete its handshake, so the next start asks again.
-    /// Whether there was one.
-    pub fn forget_plugin(&mut self, plugin: &str, alias: &str, digest: &Digest) -> bool {
-        self.plugins
-            .remove(&(*digest, plugin.to_string(), alias.to_string()))
-    }
-
     /// Whether `alias` was approved as something other than `digest`, so the declaration it names
     /// now is one the person has not seen.
     pub fn changed(&self, alias: &str, digest: &Digest) -> bool {

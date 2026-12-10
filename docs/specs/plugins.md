@@ -424,11 +424,15 @@ or plan run, whichever way the record changed. The servers it drops are released
 plugin still carries are started, and a server dropped is not used in between. A turn or run stopped
 while the question waits leaves it to the next one. A replacement whose handshake fails or runs out of
 time is asked about and tried again at the next turn or plan run, and a yes given to it before the
-handshake failed is not kept, so the retry puts the question again. The desktop stops asking about
+handshake failed is not kept, so the retry puts the question again: a yes is written to `mcp-approved`
+only for a server that started, and a start that did not reach a server leaves the file as it found
+it. The desktop stops asking about
 an alias when it was reached, when the person answered no to it, or when no installed plugin carries
 it any more. A no the person gave stays given when a later question of the same turn or run is
 stopped, including a stop that arrives as the no is received, and an alias not yet answered stays
-pending. A yes that arrives with the turn already stopped approves nothing. The alias of a plugin
+pending. A yes that arrives with the turn already stopped approves nothing. A question closed
+because no connection that can answer it is left is answered no to the agent for that turn and is not
+the person's no: the alias stays pending and is asked about again. The alias of a plugin
 that is turned off stays pending and dormant, neither asked about nor reached, until the plugin is
 turned on again or removed, including an alias an update replaced while the plugin was turned off. A server the plugin
 still carries is then
@@ -499,11 +503,15 @@ the script changed.
 `verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
 `verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
 `verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
 `verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending`
+`verified-by: bravebot_ui_bridge::refusal::a_refused_server_question_is_a_no_to_the_agent`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`

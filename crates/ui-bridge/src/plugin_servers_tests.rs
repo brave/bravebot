@@ -221,6 +221,9 @@ enum StopAt {
     ViewUpdate,
     /// As the confirmer receives the first reply, before it reads whether the turn is stopped.
     Receipt,
+    /// Never. The first reply is the refusal sent when no client can answer the question
+    /// ([`Kind::refusal`], as `Running::refuse_pending_unless` sends it), not an answer a person gave.
+    Refused,
 }
 
 /// As [`the_next_turn_runs`], stopped where `stop` says. `ViewUpdate` gives the session a view.
@@ -280,10 +283,13 @@ fn the_next_turn_with(
         emitter.start_view("s1", false).expect("a view");
     }
     // A question is answered from the channel at once.
-    for answer in replies {
-        answers
-            .send(Reply::McpServer(*answer))
-            .expect("the confirmer is listening");
+    for (at, answer) in replies.iter().enumerate() {
+        let reply = if stop == StopAt::Refused && at == 0 {
+            crate::turn::Kind::McpServer.refusal()
+        } else {
+            Reply::McpServer(*answer)
+        };
+        answers.send(reply).expect("the confirmer is listening");
     }
     // The settlement runs on a worker that reports when it is done, so a settlement that waits for an
     // answer nobody gives fails here at the deadline. The worker is not joined on that path, since
@@ -837,6 +843,53 @@ fn a_no_received_as_the_turn_is_stopped_is_kept() {
     assert!(
         pending(&held).is_empty(),
         "a no received as the turn was stopped was lost: {events:?}"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: the refusal made because the last client that can answer left while the
+/// replacement question was open is not the person's no. The alias stays pending, and the next turn
+/// asks about it.
+///
+/// Rejects: a confirmer that reads the synthetic refusal as a person's no, which records the alias
+/// as declined, drops it from the pending ones and never offers it again after the client returns.
+#[test]
+fn a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked, _) = the_next_turn_with(
+        &held,
+        &[bravebot_agent::servers::Answer::No],
+        None,
+        StopAt::Refused,
+    );
+
+    assert_eq!(asked, 1, "control: the question was put: {events:?}");
+    assert!(after.is_none(), "a refused question started a server");
+    assert_eq!(
+        pending(&held),
+        [SERVER],
+        "a refusal nobody gave was recorded as the person's no: {events:?}"
+    );
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(asked, 1, "the next turn asks again: {events:?}");
+    assert!(after.is_some(), "the replacement is reached on a yes");
+    assert!(
+        pending(&held).is_empty(),
+        "a reached alias is still pending"
     );
 }
 

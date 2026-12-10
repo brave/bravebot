@@ -92,21 +92,26 @@ fn settled_under(
     let carried = PluginServers::read(home);
     let mut taken = Vec::new();
     let mut notes = Vec::new();
+    let at = Home {
+        directory: Some(home.to_path_buf()),
+        writable: true,
+    };
+    let mut unsaved = Vec::new();
     let plans = settle_with(
         &requested(root, alias),
         &root.join("project"),
-        &Home {
-            directory: Some(home.to_path_buf()),
-            writable: true,
-        },
+        &at,
         managed,
         asking,
         asker,
         &|_| None,
         prelude,
-        (&carried, &mut taken),
+        (&carried, &mut taken, &mut unsaved),
         &mut notes,
     );
+    // What a start does once the servers of these plans have started.
+    let started: Vec<&str> = plans.iter().map(|(alias, _)| alias.as_str()).collect();
+    keep_approvals(&unsaved, &started, &at, &mut notes);
     Settled {
         plans,
         notes,
@@ -1344,4 +1349,105 @@ fn a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept() {
     start(&mut third);
     assert!(third.shown.is_empty(), "an earlier yes is not asked again");
     assert_eq!(recorded(&home), kept, "an earlier yes is taken back");
+}
+
+/// The digest, plugin and name the first server of the plugins under `home` is approved by.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn approval_key(home: &Path) -> (Digest, String, String) {
+    let carried = PluginServers::read(home);
+    let server = carried.servers().first().expect("a server");
+    (
+        server.digest().expect("a digest"),
+        server.plugin.clone(),
+        server.named.clone(),
+    )
+}
+
+/// PLUGIN-7, SERVERS-27: a start whose server does not start removes nothing from `mcp-approved`,
+/// including a yes another session saved for the same server while this start's question waited.
+///
+/// Rejects a start that takes back its own yes by rewriting the file from a snapshot, which
+/// deletes the yes a session saved for a server that did start, and one that writes the file
+/// whether or not the server started.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_failed_start_does_not_remove_a_yes_another_session_saved() {
+    let root = root("plugin-server-failed-start-keeps-other-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let (digest, plugin, named) = approval_key(&home);
+    let mut asker = Asked::saying(Answer::Once);
+    let other = home.clone();
+    asker.edit = Some(Box::new(move || {
+        let mut approvals = Approvals::read(&other);
+        approvals.approve_plugin(&plugin, &named, digest);
+        std::fs::write(mcp::approvals_file(&other), approvals.to_text()).expect("the other yes");
+    }));
+
+    let failed = reach(
+        &requested(&root, "demo_weather"),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        &mut asker,
+        Stream::Null,
+    );
+
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    let kept = recorded(&home);
+    assert!(
+        kept.starts_with("plugin "),
+        "the yes another session saved was removed: {kept:?}"
+    );
+}
+
+/// PLUGIN-7, SERVERS-27: a start whose server does not start writes nothing to `mcp-approved`, so
+/// no yes is left behind where the file cannot be written afterwards.
+///
+/// Rejects a start that saves the yes when it is given and takes it back after the handshake
+/// fails: with the state directory unwritable the save is the step that fails and says so.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_failed_start_writes_no_approval_and_says_nothing_of_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = root("plugin-server-failed-start-writes-nothing");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let mut asker = Asked::saying(Answer::Once);
+    let locked = home.clone();
+    asker.edit = Some(Box::new(move || {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
+            .expect("a directory nothing can be written into");
+    }));
+
+    let failed = reach(
+        &requested(&root, "demo_weather"),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        &mut asker,
+        Stream::Null,
+    );
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).expect("restored");
+
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    assert_eq!(recorded(&home), "", "a yes was written for a failed start");
+    let marker = t!(servers_not_kept, alias = "demo_weather", reason = "").to_string();
+    let marker = marker.trim_end().trim_end_matches(':');
+    assert!(
+        failed.notes.iter().all(|note| !note.starts_with(marker)),
+        "a write that was not needed was tried: {:?}",
+        failed.notes
+    );
 }
