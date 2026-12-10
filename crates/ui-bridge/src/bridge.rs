@@ -1507,7 +1507,14 @@ impl Bridge {
     }
 
     fn new_session(&mut self, request: &Request) -> Result<Value, Failure> {
-        let directory = PathBuf::from(request.string("directory")?);
+        let named = request.string("directory")?;
+        // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
+        if crate::attached::names_a_network_path(&named) {
+            return Err(Failure::bad_request(format!(
+                "{named} is a network path, and opening a session in one is refused"
+            )));
+        }
+        let directory = PathBuf::from(named);
         let handed_off_from = self.handed_off_from(request)?;
 
         if !directory.is_dir() {
@@ -9203,6 +9210,44 @@ mod additional_directories_tests {
         let refused = bridge.dispatch(&request).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest);
         assert!(bridge.open.is_empty(), "a refused session.new minted one");
+    }
+
+    /// A `directory` that spells a network path is refused for being one before `is_dir` is asked
+    /// about it, since on Windows that connects to the host it names. A name the file system finds
+    /// is not enough to tell the refusal from the check that comes after it, so on a host where
+    /// `//dir` is the directory `/dir` the first case is one that exists: an implementation that
+    /// asks `is_dir` first opens a session on it, and one that finds nothing fails with
+    /// `NotADirectory` instead of `BadRequest`.
+    #[test]
+    fn session_new_refuses_a_network_path_without_asking_the_file_system() {
+        let project = tempfile::tempdir().unwrap();
+        let mut spellings = vec![
+            r"\\host\share\x".to_string(),
+            "//host/share/x".to_string(),
+            r"\\?\UNC\host\share\x".to_string(),
+            r"\\.\pipe\x".to_string(),
+        ];
+        if cfg!(unix) {
+            spellings.push(format!("/{}", project.path().display()));
+        }
+        for named in spellings {
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.new", "params": {"directory": named}})
+                    .to_string(),
+            )
+            .unwrap();
+            let refused = bridge.dispatch(&request).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest, "{named}: {refused:?}");
+            assert!(
+                refused.message.contains("network path"),
+                "{named}: {refused:?}"
+            );
+            assert!(
+                bridge.open.is_empty(),
+                "{named}: a refused session.new minted one"
+            );
+        }
     }
 
     /// PERM-16. While `permissions.readsStayInWorkspace` holds, every turn's workspace refuses a
