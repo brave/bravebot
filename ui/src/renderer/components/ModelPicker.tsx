@@ -5,7 +5,7 @@ import { arrange } from '../../shared/model-preferences'
 import { EFFORT_LEVELS, type EffortLevel, type EffortReport, type ModelCatalogue, type ModelOption } from '../../shared/protocol'
 import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
-import { afterPick } from '../effort-report'
+import { afterPick, effortNote, levelForNewConversations } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
@@ -218,13 +218,16 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const inUse = catalogue?.models.find((row) => row.id === (model ?? catalogue.defaultModel))
   const takesNoLevel = inUse?.readsEffort === false
   const effortLocked = !effort || effort.outranked || takesNoLevel
-  /** The level the column checks: the folder's where its settings outrank the record. */
+  /** The level the rows check: the editable record, or the folder's where its settings outrank it. */
   const chosenLevel = effort ? (effort.outranked ? effort.inForce : effort.recorded) : null
+  /** The level a new conversation is sent, which the account's notice compares with the one its conversation began with. */
+  const levelForNew = effort ? levelForNewConversations(effort) : null
+  const note = effortNote(effort, takesNoLevel)
   // A model of the ChatGPT account is sent the level its conversation began with (CHATGPT-10), so
   // where another is chosen the picker says which one the account gets. A model that takes no
   // level says only that.
   const keptForAccount = inUse?.providerKey === 'chatgpt' && !takesNoLevel
-    && effort?.sessionBegan !== undefined && chosenLevel !== effort.sessionBegan
+    && effort?.sessionBegan !== undefined && levelForNew !== effort.sessionBegan
   const effortLabel = (level: EffortLevel | null | undefined) => EFFORT_ROWS.find((row) => row.level === (level ?? null))?.label ?? 'Default'
   const listTitle = searching ? 'Results' : shownRail === ALL ? 'All models' : providerName(shownRail)
 
@@ -436,18 +439,16 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
                 </leo-option>
               })}
             </div>
-            {effort?.outranked
-              ? <p className="model-effort-note" data-test="model-effort-note">This folder’s settings set the level.</p>
-              : effort?.overriddenByProject
-                ? <p className="model-effort-note" data-test="model-effort-project">This project has its own level, {effortLabel(effort.inForce)}, which applies here instead.</p>
-                : takesNoLevel && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
+            {note === 'settings' && <p className="model-effort-note" data-test="model-effort-note">This folder’s settings set the level.</p>}
+            {note === 'takes-none' && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
+            {note === 'project' && effort && <p className="model-effort-note" data-test="model-effort-project">This project has its own level, {effortLabel(effort.inForce)}, which applies here instead.</p>}
             {effortProblem && <p className="model-effort-note" role="alert">{effortProblem}</p>}
           </div>
         </div>
         {/* Across the menu's width below the columns, which shrink and scroll before it is cut off:
             the Reasoning column is too narrow and too short at the window's minimum to hold it. */}
         {keptForAccount && <p className="model-effort-note model-kept-note" role="status" data-test="model-effort-kept">
-          This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(chosenLevel)} applies to new conversations and to other models.
+          This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(levelForNew)} applies to new conversations and to other models.
         </p>}
         <Hr />
         <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.' : 'Applies to the next message in this conversation.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>
