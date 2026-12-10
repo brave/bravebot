@@ -512,9 +512,11 @@ fn cannot_call(names: &[String]) -> String {
 /// The first message of a delegate that shares its parent's system prompt and tool list.
 ///
 /// What [`prompt_for`] put in the system prompt, in the order a delegate reads it: its kind, whether
-/// it may delegate, its budget, who it is, the definition's body, where its memory is and then what
-/// it holds, with the tools it cannot call after that. The limits come after the body so a body
-/// cannot displace them. The task follows in a message of its own.
+/// it may delegate, its budget where it has one, that it cannot fetch a URL, that it is not the
+/// agent of any definition, skill or role the parent's system text describes, the definition's
+/// body, where its memory is and then what it holds, with the tools it cannot call after that. The
+/// limits come after the body so a body cannot displace them. The task follows in a message of its
+/// own.
 ///
 /// **The planner still writes no word of this.** Every input is the driver's: the held
 /// capabilities, the definition's body and memory, where the delegate sits and the built-in tool

@@ -62,10 +62,26 @@ hold:
   stdin, and the session it leads to draws on stdout.
 
 If a source holds something [IMPORT-3](#IMPORT-3) accepts, the start asks whether to import it
-before it says anything else. If none does, the start is refused as it was before this spec.
+before it says anything else. If none does, or if the import is declined, the interactive terminal
+start presents a guided first-run setup list so the person can sign in, add an API key, or run
+import without leaving the program. After each way runs, the start reads the configuration again:
 
-The interface that draws and `--plain` ask in the same way, one line at a time, because the
-question comes before anything is drawn.
+- a service that serves the model in force opens the session;
+- a service that is configured and names no model asks which of its models to use, as
+  [BACKEND-39](backends.md#BACKEND-39) describes, and opens the session on a pick that is put in
+  force. Where no model is put in force, a Bedrock account with no tier model ends the start with
+  the refusal that names the tier variables, which [BACKEND-39](backends.md#BACKEND-39) describes,
+  and any other such service ends the start with the configuration ending of
+  [CLI-6](cli.md#CLI-6) that names the `model` key;
+- a pick the model store does not read back as the one just recorded ends the start with the same
+  ending, and the session does not open on whatever the store holds;
+- where no service is configured, including after a sign-in or the gateway list was cancelled, the
+  list is shown again with a line saying to choose another option.
+
+Cancelling the setup list ends the start with the refusal of [BACKEND-39](backends.md#BACKEND-39),
+the configuration ending of [CLI-6](cli.md#CLI-6), preceded by any [IMPORT-4](#IMPORT-4)
+skipped-source lines. A `--plain` or dumb-terminal start asks one line at a time without escape
+sequences, and ends with that same refusal when nothing is importable or the import is declined.
 
 The case where a service is configured and names no model gets no offer: what is missing there is
 one key, which the refusal already names.
@@ -85,6 +101,11 @@ should not open with a question about another program.
 `verified-by: bravebot_cli::running::a_first_run_with_nothing_importable_refuses_as_before`
 `verified-by: bravebot_cli::running::a_configured_service_with_a_brave_model_is_not_offered_an_import`
 `verified-by: bravebot_cli::running::nothing_is_asked_where_stdin_or_stdout_is_not_a_terminal`
+`verified-by: bravebot_cli::running::a_first_run_with_nothing_configured_shows_the_welcome_setup_list`
+`verified-by: bravebot_cli::running::first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open`
+`verified-by: bravebot_cli::running::the_welcome_list_add_an_api_key_entry_stores_the_key_under_the_selected_gateway`
+`verified-by: bravebot_cli::running::cancelling_the_gateway_list_from_the_welcome_list_returns_to_the_welcome_list`
+`verified-by: bravebot_cli::running::a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it`
 
 <a id="IMPORT-2"></a>
 ### IMPORT-2: only a person's own user-level configuration is read, never a checkout's

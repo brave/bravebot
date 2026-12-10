@@ -485,6 +485,26 @@ onboarding-premium =
 onboarding-where-to-read =
     There are worked examples in https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service
 
+# Interactive first-run setup shown when bravebot starts in a terminal with no model service configured.
+inline-select-keys = ↑↓ choose  ·  Enter select  ·  Esc cancel
+onboarding-welcome-title = Welcome to bravebot
+onboarding-welcome-subtitle = No model service is configured yet. Choose how to get started:
+onboarding-option-import = Import from another tool
+onboarding-option-import-desc = Claude Code, opencode, Ollama, LM Studio, or llama-server
+onboarding-option-chatgpt = Sign in with ChatGPT
+onboarding-option-chatgpt-desc = ChatGPT Plus or Pro account (opens browser)
+onboarding-option-xai = Sign in with xAI
+onboarding-option-xai-desc = xAI SuperGrok subscription (device code)
+onboarding-option-gateway = Add an API key
+onboarding-option-gateway-desc = OpenRouter, OpenAI, Anthropic, Google Vertex AI (Gemini), or a custom gateway
+onboarding-option-google = Sign in with Google
+onboarding-option-google-desc = Gemini on Vertex AI (OAuth client or Google Cloud CLI)
+onboarding-option-bedrock = Connect AWS Bedrock
+onboarding-option-bedrock-desc = Sign in to an AWS account for Amazon Bedrock
+onboarding-option-brave = Sign in with Brave
+onboarding-option-brave-desc = Brave's premium service (API key)
+onboarding-welcome-retry = No model service is configured yet. Choose another option or press Esc to exit.
+
 
 ## What a finished one-shot run says beside the reply
 

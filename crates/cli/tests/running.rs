@@ -10672,19 +10672,29 @@ const CLAUDE_CODE_ON_BEDROCK: &str = r#"{
     "model": "sonnet"
 }"#;
 
-/// IMPORT-1: a first start on a machine where Claude Code is set up asks whether to import it,
-/// before it says anything else, and a start nobody answers is declined and refused as before.
+/// IMPORT-1: a first run in a terminal with Claude Code configured asks to import it directly
+/// before anything is drawn, and a start where the import is declined and the welcome list is
+/// cancelled is refused as before.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_run_with_claude_code_configured_offers_to_import_it() {
     let scratch = Scratch::new("cli-running-import-offered")
         .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
 
-    // The interface that draws, whose start is the one most people meet.
-    let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
+    // The interface that draws, whose start is the one most people meet. The question is declined
+    // and the welcome list that follows is cancelled, so the refusal is reached by two answers.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "q"),
+        ],
+        false,
+    );
 
-    let (transcript, _) = said(&output);
-    assert_eq!(output.status.code(), Some(3), "{transcript}");
+    assert_eq!(code, Some(3), "{transcript}");
     let question = transcript
         .find("Import this from Claude Code?")
         .unwrap_or_else(|| panic!("no import was offered: {transcript}"));
@@ -10702,6 +10712,550 @@ fn a_first_run_with_claude_code_configured_offers_to_import_it() {
         !scratch.settings().exists(),
         "a declined import wrote the file"
     );
+}
+
+/// IMPORT-1: a first run in an interactive terminal with nothing configured shows the guided
+/// welcome setup list, and cancelling goes on to BACKEND-39's refusal.
+#[cfg(unix)]
+#[test]
+fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
+    let scratch = Scratch::new("cli-running-welcome-list");
+
+    // The selector's footer is drawn after it enters raw mode, so `q` is sent only once it can be
+    // read as a key, and the wait for the footer and for the exit are both bounded.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[("Esc cancel", "q")],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
+    assert!(transcript.contains("Sign in with ChatGPT"), "{transcript}");
+    assert!(transcript.contains("Add an API key"), "{transcript}");
+    assert!(
+        transcript.contains("Import from another tool"),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
+    assert!(!scratch.settings().exists());
+}
+
+/// Drain any remaining bytes from `rx` until all `open_streams` close or `deadline` passes.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn drain_terminal_output(
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    mut open_streams: usize,
+    deadline: std::time::Instant,
+    allow_open_on_kill: bool,
+) {
+    while open_streams > 0 {
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            if allow_open_on_kill {
+                break;
+            }
+            let so_far = String::from_utf8_lossy(drawn).into_owned();
+            panic!("output pipes stayed open past the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if allow_open_on_kill {
+                    break;
+                }
+                let so_far = String::from_utf8_lossy(drawn).into_owned();
+                panic!("output pipes stayed open past the deadline:\n{so_far}");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// Wait for `wait_for` to appear in `drawn[seen..]` before `deadline`, updating `seen`.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn wait_for_terminal_text(
+    child: &mut std::process::Child,
+    rx: &std::sync::mpsc::Receiver<Option<Vec<u8>>>,
+    drawn: &mut Vec<u8>,
+    open_streams: &mut usize,
+    seen: &mut usize,
+    wait_for: &str,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let so_far = String::from_utf8_lossy(drawn).into_owned();
+        if let Some(rest) = so_far.get(*seen..)
+            && let Some(at) = rest.find(wait_for)
+        {
+            *seen += at + wait_for.len();
+            return;
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
+            panic!("never saw {wait_for:?} in terminal output:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => *open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                *open_streams = 0;
+                let final_text = String::from_utf8_lossy(drawn).into_owned();
+                if let Some(rest) = final_text.get(*seen..)
+                    && let Some(at) = rest.find(wait_for)
+                {
+                    *seen += at + wait_for.len();
+                    return;
+                }
+                drop(child.kill());
+                drop(child.wait());
+                panic!("stream closed before seeing {wait_for:?}:\n{final_text}");
+            }
+        }
+    }
+}
+
+/// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
+/// the process to exit and drain its output within a bounded deadline.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping(
+    home: &Path,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    let mut child = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    let mut open_streams = 0usize;
+    for mut stream in [
+        Box::new(child.stdout.take().expect("the terminal's output")) as Box<dyn Read + Send>,
+        Box::new(child.stderr.take().expect("the terminal's errors")),
+    ] {
+        open_streams += 1;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stream.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                if tx.send(Some(chunk[..read].to_vec())).is_err() {
+                    return;
+                }
+            }
+            drop(tx.send(None));
+        });
+    }
+    drop(tx);
+
+    let mut drawn = Vec::<u8>::new();
+    let mut typing = child.stdin.take().expect("the terminal's input");
+    let mut seen = 0;
+    for (wait_for, send) in steps {
+        wait_for_terminal_text(
+            &mut child,
+            &rx,
+            &mut drawn,
+            &mut open_streams,
+            &mut seen,
+            wait_for,
+        );
+        if !send.is_empty() {
+            typing.write_all(send.as_bytes()).expect("send keys");
+            typing.flush().expect("flush keys");
+        }
+    }
+    if stop_after_last_step {
+        drop(child.kill());
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let code = loop {
+        if let Some(status) = child.try_wait().expect("wait child") {
+            break status.code();
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            drop(child.kill());
+            drop(child.wait());
+            let so_far = String::from_utf8_lossy(&drawn).into_owned();
+            panic!("the command did not exit within the deadline:\n{so_far}");
+        };
+        match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
+            Ok(None) => open_streams = open_streams.saturating_sub(1),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => open_streams = 0,
+        }
+    };
+    drop(typing);
+    drain_terminal_output(
+        &rx,
+        &mut drawn,
+        open_streams,
+        deadline,
+        stop_after_last_step,
+    );
+    let transcript = String::from_utf8_lossy(&drawn).into_owned();
+    (code, transcript)
+}
+
+#[cfg(unix)]
+fn assert_welcome_import_refusals() {
+    // IMPORT-9: declining the initial import and then importing an OpenRouter default from the
+    // welcome menu with OPENROUTER_API_KEY unset blocks startup.
+    let unset_key = Scratch::new("cli-running-welcome-unset-key").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"model": "openrouter/z-ai/glm-4.6", "provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "options": {"baseURL": "https://openrouter.example/api/v1"}}}}"#,
+    );
+    let (_, unset_transcript) = in_a_terminal_stepping(
+        &unset_key.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(unset_key.settings().exists(), "{unset_transcript}");
+    assert!(
+        unset_transcript.contains("OPENROUTER_API_KEY") && unset_transcript.contains("BB1003"),
+        "expected unset-key configuration refusal: {unset_transcript}"
+    );
+
+    // BACKEND-39: importing Bedrock without a tier model via the welcome menu ends with the
+    // Bedrock refusal.
+    let no_tier = Scratch::new("cli-running-welcome-bedrock-no-tier").with_file(
+        ".claude/settings.json",
+        r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-west-2"}}"#,
+    );
+    let (_, no_tier_transcript) = in_a_terminal_stepping(
+        &no_tier.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    assert!(
+        no_tier_transcript.contains(NO_BEDROCK_MODEL),
+        "expected no-bedrock-model refusal: {no_tier_transcript}"
+    );
+
+    // BACKEND-39: importing a gateway that names no default model (and lists no models) ends
+    // with the configuration refusal naming the `model` key rather than retrying the menu.
+    let no_model = Scratch::new("cli-running-welcome-configured-no-model").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"work": {"env": ["WORK_API_KEY"], "options": {"baseURL": "http://127.0.0.1:1/v1"}}}}"#,
+    );
+    let mut env_with_key = NOTHING_CONFIGURED.to_vec();
+    env_with_key.push(("WORK_API_KEY", "test-key"));
+    let (_, no_model_transcript) = in_a_terminal_stepping(
+        &no_model.path,
+        &env_with_key,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+        ],
+        false,
+    );
+    assert!(no_model.settings().exists(), "{no_model_transcript}");
+    assert!(
+        no_model_transcript.contains("BB1003") && no_model_transcript.contains("`model` key"),
+        "expected model-key configuration refusal: {no_model_transcript}"
+    );
+    assert!(
+        !no_model_transcript.contains("Choose another option"),
+        "configured service without model should not retry the welcome menu: {no_model_transcript}"
+    );
+}
+
+/// IMPORT-1, IMPORT-9, BACKEND-39: selecting options from the first-run welcome menu retries when
+/// nothing is configured, blocks when an imported gateway needs an unset key, ends with
+/// `no_bedrock_model()` when Bedrock is turned on without a tier model, ends with the `model`-key
+/// refusal when a service is configured without a model, and opens the session once an import
+/// configures a usable service.
+#[cfg(unix)]
+#[test]
+fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_session_open() {
+    // 1. Selecting manual import when nothing is found returns to the welcome menu with retry text.
+    let empty = Scratch::new("cli-running-welcome-retry");
+    let (_, retry_transcript) = in_a_terminal_stepping(
+        &empty.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        retry_transcript.contains("Choose another option")
+            && retry_transcript.contains("no model service is configured yet"),
+        "{retry_transcript}"
+    );
+    assert!(!empty.settings().exists());
+
+    // 2-4. Refusal branches: unset gateway key, Bedrock without tier model, configured without model.
+    assert_welcome_import_refusals();
+
+    // 5. Approving a complete Claude Code Bedrock import via the welcome menu reloads config and
+    //    opens the TUI session (which enters the alternate screen `\x1b[?1049h`).
+    let ready = Scratch::new("cli-running-welcome-ready")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+    let (_, ready_transcript) = in_a_terminal_stepping(
+        &ready.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Import this from Claude Code?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from Claude Code?", "y\n"),
+            ("\x1b[?1049h", ""),
+        ],
+        true,
+    );
+    assert!(ready.settings().exists(), "{ready_transcript}");
+    assert!(
+        ready_transcript.contains("\x1b[?1049h"),
+        "approved import did not open the TUI session: {ready_transcript}"
+    );
+    assert!(
+        !ready_transcript.contains("Choose another option") && !ready_transcript.contains("BB1003"),
+        "approved import fell back to retry or refused instead of opening the session: {ready_transcript}"
+    );
+}
+
+/// IMPORT-9: a pick the model store does not read back, made after an import from the welcome list,
+/// ends the start with BACKEND-39's refusal as it does after the first import question, instead of
+/// opening the session on whatever the store ended up holding.
+///
+/// `openrouter` routes on the provider id alone, so the id the store trimmed is one it would still
+/// serve: a welcome flow that skipped the read-back would open the interface on it.
+#[cfg(unix)]
+#[test]
+fn a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-welcome-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        &environment,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Import this from your environment?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+            ("offers these models", "1\n"),
+            ("Could not remember", ""),
+        ],
+        false,
+    );
+
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    assert!(
+        transcript.contains("name one of your own with the `model` key"),
+        "the refusal for a pick that did not land was not shown: {transcript}"
+    );
+    assert!(
+        !transcript.contains("\x1b[?1049h"),
+        "the session opened on the id the store trimmed: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
+/// CLI-18, IMPORT-1: choosing `Add an API key` from the first-run welcome list runs the gateway
+/// sign-in, stores the key under the offer that was picked and not the first one, records that
+/// service in the settings, and ends the start with the refusal for a configured service that names
+/// no model, without returning to the list.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_welcome_list_add_an_api_key_entry_stores_the_key_under_the_selected_gateway() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-select");
+    // Rows are ChatGPT, xAI, `Add an API key`; offers are `openrouter`, `openai`, ...
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "j\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
+            ("name one of your own with the `model` key", ""),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .unwrap_or_else(|why| panic!("no gateway key was written ({why}): {transcript}"));
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+    assert!(
+        !transcript.contains("Choose another option"),
+        "a configured service sent the start back to the list: {transcript}"
+    );
+}
+
+/// CLI-18, IMPORT-1: cancelling the gateway list reached from the welcome list writes nothing and
+/// returns to the welcome list with the retry text, since no service was configured.
+#[cfg(unix)]
+#[test]
+fn cancelling_the_gateway_list_from_the_welcome_list_returns_to_the_welcome_list() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-cancel");
+    let (_, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "q"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        transcript.contains("Choose another option")
+            && transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: cancelling the interactive `auth login gateway` list stops before any key or project
+/// prompt and writes neither credentials nor settings.
+#[cfg(unix)]
+#[test]
+fn auth_login_gateway_cancel_in_interactive_list_writes_nothing() {
+    let scratch = Scratch::new("cli-running-gateway-inline-cancel");
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[("Enter select", "q")],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    assert!(transcript.contains("openrouter"), "{transcript}");
+    assert!(
+        !transcript.contains("API key") && !transcript.contains("Google Cloud project"),
+        "cancelling should not proceed to key or project prompt: {transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
+/// CLI-18: selecting a non-default offer in the interactive `auth login gateway` list prompts for
+/// that service's key and stores it under the selected id, not under the first offer's id.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_gateway_interactive_selection_stores_key_under_selected_id() {
+    let scratch = Scratch::new("cli-running-gateway-inline-select");
+    // Offers are `openrouter`, `openai`, `anthropic`, `google-vertex`; `j\r` picks `openai`.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login", "gateway"],
+        &[
+            ("Enter select", "j\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .expect("gateway keys written");
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+}
+
+/// CLI-18: navigating away from the default entry in the interactive `auth login` list dispatches
+/// the selected way (`import`) and saves its configuration.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn auth_login_interactive_selection_dispatches_nondefault_way() {
+    let scratch = Scratch::new("cli-running-auth-inline-import")
+        .with_file(".claude/settings.json", CLAUDE_CODE_ON_BEDROCK);
+
+    // Navigate two rows down from `brave` -> `bedrock` -> `import` and confirm, then approve.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &["auth", "login"],
+        &[
+            ("Enter select", "jj\r"),
+            ("Import this from Claude Code?", "y\n"),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(0), "{transcript}");
+    }
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let value: serde_json::Value = serde_json::from_str(&recorded).expect("json");
+    assert_eq!(value["env"]["BRAVEBOT_USE_BEDROCK"], "1", "{recorded}");
 }
 
 /// IMPORT-1: a machine whose Claude Code and opencode hold nothing bravebot can use is not asked
@@ -12222,7 +12776,15 @@ fn auth_login_google_signs_in_with_the_cli_and_records_the_project_and_no_key() 
         )
     };
 
-    let output = answering(&["auth", "login"], "google\nexample-project-1\n");
+    let mut dumb_env = environment.clone();
+    dumb_env.push(("TERM", "dumb"));
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&cwd),
+        &dumb_env,
+        &["auth", "login"],
+        "google\nexample-project-1\n",
+    );
     let (transcript, _) = said(&output);
     if cfg!(target_os = "linux") {
         assert_eq!(output.status.code(), Some(0), "{transcript}");
@@ -12574,23 +13136,39 @@ fn auth_login_list_shows_google_held_where_the_cli_gives_a_token() {
             Some(&cwd),
             &environment,
             &["auth", "login"],
-            "\n",
+            "q",
         );
         said(&output).0
     };
-    let line_of = |transcript: &str| {
-        transcript
-            .lines()
-            .find(|line| line.contains("7. google"))
-            .unwrap_or_else(|| panic!("google is not listed: {transcript}"))
-            .to_string()
+    let google_entry = |transcript: &str| {
+        let mut clean = String::with_capacity(transcript.len());
+        let mut chars = transcript.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for esc in chars.by_ref() {
+                    if esc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else if c != '\r' {
+                clean.push(c);
+            }
+        }
+        let (_, after_google) = clean
+            .split_once("\n    google")
+            .unwrap_or_else(|| panic!("google is not listed: {clean}"));
+        let entry = after_google
+            .split_once("\n\n")
+            .map_or(after_google, |(entry, _)| entry);
+        entry.lines().map(str::trim).collect::<Vec<_>>().join(" ")
     };
 
-    let before = line_of(&list());
+    let before = google_entry(&list());
     assert!(!before.contains("(signed in)"), "{before}");
     std::fs::write(scratch.path.join("gcloud-signed"), "").expect("sign in");
     let transcript = list();
-    let held = line_of(&transcript);
+    let held = google_entry(&transcript);
     assert!(held.ends_with("(signed in)"), "{held}");
     assert!(
         !transcript.contains("placeholder-gcloud-token"),
@@ -29955,6 +30533,71 @@ fn a_run_reading_lines_runs_each_prompt_as_a_turn_over_one_conversation() {
         "the second request did not carry the conversation: {}",
         sent[1]
     );
+}
+
+/// A gateway whose requests alternate between a listing and an answer, each stating its usage, so
+/// every turn of a run makes two requests and each moves the token totals.
+fn a_gateway_listing_then_answering() -> Gateway {
+    let asked = AtomicUsize::new(0);
+    a_gateway(r#"["tools"]"#, move |_| {
+        let frame = match asked.fetch_add(1, Ordering::SeqCst) % 2 {
+            0 => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"list_files","arguments":"{\"directory\":\".\"}"}}]},
+                "finish_reason":"tool_calls"}],
+                "usage":{"prompt_tokens":12,"completion_tokens":5}}),
+            _ => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"listed"},
+                "finish_reason":"stop"}],
+                "usage":{"prompt_tokens":30,"completion_tokens":4}}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+/// CLI-36, CLI-24: the time since the previous request is measured within a turn. The first
+/// request of every turn reports none, the second turn's included, and a later request of a turn
+/// reports one. A run that carried the last request's end over into the next turn would give the
+/// second turn's first request a gap that is the time the run spent waiting for a prompt.
+#[test]
+fn each_turn_of_a_run_reading_lines_measures_request_timing_from_its_own_first_request() {
+    let gateway = a_gateway_listing_then_answering();
+    let scratch = Scratch::new("cli-lines-request-timing").with_settings(&settings_for(&gateway));
+
+    let mut run = LinesRun::start(&scratch, &["--trust-input-lines"]);
+    run.send(&prompt_line("FIRST-WORDS"));
+    let first = run.until(|line| line.get("event").is_none());
+    run.send(&prompt_line("SECOND-WORDS"));
+    let (second, status, stderr) = run.finish();
+    assert_eq!(status, Some(0), "{stderr}");
+
+    for (turn, lines) in [("first", &first), ("second", &second)] {
+        let requests: Vec<&serde_json::Value> = lines
+            .iter()
+            .filter(|line| line["event"] == "usage" && line.get("request").is_some())
+            .map(|line| &line["request"])
+            .collect();
+        assert_eq!(
+            requests.len(),
+            2,
+            "the {turn} turn made a listing and an answer: {lines:?}"
+        );
+        assert!(
+            requests[0].get("since_previous_request_ms").is_none(),
+            "the {turn} turn's first request reported a gap: {}",
+            requests[0]
+        );
+        assert!(
+            requests[1]["since_previous_request_ms"].is_u64(),
+            "the {turn} turn's second request reported no gap: {}",
+            requests[1]
+        );
+    }
 }
 
 /// CLI-36, INCOG-3: an incognito run reading lines carries each turn on from the one before in
