@@ -2141,11 +2141,14 @@ servers-plugin-shadowed =
     name is not used
 servers-plugin-updated =
     { $alias } was stopped: the plugin { $plugin } was updated after the server was started, and you
-    have not been asked about the server it now carries. Start a new session to be asked
+    have not been asked about the server it now carries. In the terminal client, /mcp disable { $alias }
+    and then /mcp reconnect { $alias } ask about it in this session, and the desktop asks at its next
+    turn. Where there is no /mcp command, start a new session
 servers-plugin-stopped-updated =
     A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
-    started, and you have not been asked about the server it now carries. Start a new session to be
-    asked.
+    started, and you have not been asked about the server it now carries. In the terminal client,
+    /mcp disable and then /mcp reconnect with the server's name ask about it in this session, and the
+    desktop asks at its next turn. Where there is no /mcp command, start a new session.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files

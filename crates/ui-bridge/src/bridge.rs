@@ -6780,23 +6780,16 @@ fn settle_replaced_plugin_servers(
     let Mcp::Started(Some(started)) = &state.mcp else {
         return;
     };
-    let remaining = started.without_replaced_plugin_servers();
-    if remaining.replaced.is_empty() {
+    let machine = bravebot_agent::servers::Machine::current();
+    let after = bravebot_agent::servers::after_a_plugin_change(started, &machine);
+    if !after.dropped_any() {
         return;
     }
-    let machine = bravebot_agent::servers::Machine::current();
-    let again = bravebot_agent::servers::carried_now_on(&machine, &remaining.replaced);
-    let gone: Vec<&str> = remaining
-        .replaced
-        .iter()
-        .filter(|alias| !again.contains(alias))
-        .map(String::as_str)
-        .collect();
-    let mut notes = Vec::new();
-    if !gone.is_empty() {
-        notes.push(bravebot_i18n::t!(plugin_servers_gone, aliases = gone.join(", ")).to_string());
-    }
-    let mut now = remaining.session;
+    let again = after.again;
+    // The desktop reaches the servers the plugins still carry at once, so only the note for the ones
+    // that are gone is kept.
+    let mut notes: Vec<String> = after.gone.into_iter().collect();
+    let mut now = after.session;
     let mut confined = false;
     let mut reached_names = Vec::new();
     if !again.is_empty() {

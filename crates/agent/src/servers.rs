@@ -246,6 +246,69 @@ pub fn carried_now_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// What a session holds after a plugin change replaced some of its servers, and what each front end
+/// says and does about the ones dropped (PLUGIN-7, PLUGIN-9). Made by [`after_a_plugin_change`].
+pub struct AfterAPluginChange {
+    /// The session that is left: the one given where nothing was replaced, `None` where nothing is
+    /// left.
+    pub session: Option<Session>,
+    /// The aliases dropped that the installed, enabled plugins still carry, which a front end settles
+    /// again (the desktop at once, the terminal at `/mcp reconnect`).
+    pub again: Vec<String>,
+    /// The note saying `again` was stopped and how to start it, where there is one.
+    pub stopped: Option<String>,
+    /// The note saying the aliases dropped that no plugin carries now were stopped, where there are
+    /// any.
+    pub gone: Option<String>,
+}
+
+impl AfterAPluginChange {
+    /// Whether any server was dropped.
+    pub fn dropped_any(&self) -> bool {
+        !self.again.is_empty() || self.gone.is_some()
+    }
+}
+
+/// Drop from `held` each server of a plugin that is no longer the one it was reached over
+/// ([`Session::without_replaced_plugin_servers`]), split the aliases dropped into those the
+/// installed, enabled plugins carry on `machine` and those they do not, and word the note for each
+/// group.
+///
+/// The one place the terminal and the desktop do this, so the two say the same words. An alias is
+/// a name a plugin's file chose, so each is drawn with [`shown`] in the notes. Nothing is asked or
+/// started here: the front end decides whether to reach `again` now or leave it to the person.
+pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginChange {
+    let remaining = held.without_replaced_plugin_servers();
+    if remaining.replaced.is_empty() {
+        return AfterAPluginChange {
+            session: remaining.session,
+            again: Vec::new(),
+            stopped: None,
+            gone: None,
+        };
+    }
+    let carried = carried_now_on(machine, &remaining.replaced);
+    let (again, gone): (Vec<String>, Vec<String>) = remaining
+        .replaced
+        .into_iter()
+        .partition(|alias| carried.contains(alias));
+    let drawn = |aliases: &[String]| {
+        aliases
+            .iter()
+            .map(|alias| shown(alias))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    AfterAPluginChange {
+        session: remaining.session,
+        stopped: (!again.is_empty())
+            .then(|| t!(plugin_servers_stopped, aliases = drawn(&again)).to_string()),
+        gone: (!gone.is_empty())
+            .then(|| t!(plugin_servers_gone, aliases = drawn(&gone)).to_string()),
+        again,
+    }
+}
+
 /// Reach the servers called `aliases` among those the installed, enabled plugins carry, by the road
 /// a session takes as it opens (SERVERS-4): each is resolved against what the plugin declares now,
 /// and the question is put where no answer covers the declaration of the plugin's tree as it is

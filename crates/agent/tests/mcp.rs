@@ -11746,6 +11746,79 @@ fn reach_the_plugins_server(scratch: &Scratch) -> (Session, String) {
     (session, String::from_utf8(person.screen).expect("screen"))
 }
 
+/// PLUGIN-7, SERVERS-27: a turn that finds a plugin's server stopped as updated, after the plugin was
+/// updated by a command the session did not run, names the plugin once in the session with the
+/// sentence for an update, in the turn that found it and in none of the turns after on the same
+/// session. A server stopped as updated is not named with the sentence for a changed tree.
+///
+/// Rejects: a turn that says nothing about the update, one that says it at every turn, and one that
+/// words it as a changed tree.
+#[test]
+fn a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session() {
+    let scratch = Scratch::new("plugin-server-updated-named");
+    let (url, _first_server) = serve_two_tools();
+    let (second_url, _second_server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let (session, _) = reach_the_plugins_server(&scratch);
+    let updated = bravebot_i18n::t!(servers_plugin_stopped_updated, plugin = "demo").to_string();
+    let changed = bravebot_i18n::t!(servers_plugin_stopped_changed, plugin = "demo").to_string();
+    assert!(
+        updated.contains("/mcp disable") && updated.contains("/mcp reconnect"),
+        "the sentence names the routes that ask in this session: {updated}"
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![
+        reply_with("one"),
+        reply_with("two"),
+        reply_with("three"),
+        reply_with("four"),
+    ]);
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let turn = || {
+        let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the weather")
+                .with_mcp(Some(session.clone()))
+                .in_account_session(account.clone()),
+            &mut confirmer,
+        )
+    };
+    let times_named = |outcome: &bravebot_agent::Outcome, sentence: &str| {
+        outcome
+            .notices
+            .iter()
+            .filter(|notice| notice.contains(sentence))
+            .count()
+    };
+
+    let before = turn();
+    assert_eq!(
+        times_named(&before, &updated),
+        0,
+        "control: nothing was updated yet: {:?}",
+        before.notices
+    );
+
+    update_the_plugin_to_the_server_at(&scratch, &format!("{second_url}/mcp"));
+    let found = turn();
+    let after = turn();
+    let later = turn();
+
+    assert_eq!(times_named(&found, &updated), 1, "{:?}", found.notices);
+    assert_eq!(times_named(&after, &updated), 0, "{:?}", after.notices);
+    assert_eq!(times_named(&later, &updated), 0, "{:?}", later.notices);
+    for outcome in [&found, &after, &later] {
+        assert_eq!(
+            times_named(outcome, &changed),
+            0,
+            "an update was worded as a changed tree: {:?}",
+            outcome.notices
+        );
+    }
+}
+
 /// PLUGIN-7, PLUGIN-9, SERVERS-27: one session keeps the connection it made to a plugin's server
 /// before `/plugin update`. After the update the record holds the new tree, so the directory matches
 /// it again, and the server the person approved over the old tree is not the one the plugin now

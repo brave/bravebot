@@ -3428,6 +3428,162 @@ mod tests {
         assert_eq!(aliases_of(&remaining), ["demo_weather"]);
     }
 
+    /// A server of the plugin `demo` carries the alias `weather`, and another carries an alias with an
+    /// escape sequence and a line break, which a plugin's file may choose.
+    const TWO_SERVERS: &str = r#"{"servers":{"weather":{"transport":"http","url":"http://127.0.0.1:1/mcp"},"x\u001b[2J\nsecond":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#;
+
+    /// The servers file of `demo` after an update that drops `weather` and keeps the other server.
+    const ONLY_THE_ODD_ONE: &str =
+        r#"{"servers":{"x\u001b[2J\nsecond":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#;
+
+    /// The alias the second server of [`TWO_SERVERS`] is reached under.
+    fn the_odd_alias() -> String {
+        crate::plugin_servers::alias_of("demo", "x\u{1b}[2J\nsecond")
+    }
+
+    /// A session holding the two servers of [`TWO_SERVERS`] over the tree digest the record holds,
+    /// and the person's own server `own`, with the state directory they were installed in.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn demo_with_two_servers(root: &std::path::Path) -> (std::path::PathBuf, Session) {
+        let home = crate::plugin_servers::tests::install(root, "home", "demo", TWO_SERVERS);
+        let tree = crate::plugins::read_record(&home, "demo")
+            .expect("a record")
+            .digest;
+        let session = Session::new(
+            vec![
+                server_at(
+                    "demo_weather",
+                    "http://127.0.0.1:9/mcp",
+                    Some(("demo", &tree)),
+                ),
+                server_at(
+                    &the_odd_alias(),
+                    "http://127.0.0.1:9/mcp",
+                    Some(("demo", &tree)),
+                ),
+                server_at("own", "http://127.0.0.1:9/own", None),
+            ],
+            root.join("project"),
+            Some(home.clone()),
+            false,
+            Managed::default(),
+        );
+        (home, session)
+    }
+
+    fn machine_on(home: &std::path::Path) -> crate::servers::Machine {
+        crate::servers::Machine {
+            home: crate::servers::Home {
+                directory: Some(home.to_path_buf()),
+                writable: false,
+            },
+            managed: Managed::default(),
+        }
+    }
+
+    /// PLUGIN-7, PLUGIN-9: nothing replaced gives back the session with nothing to say and nothing to
+    /// reach again, so a client that calls this after every plugin command adds no note to a command
+    /// that changed nothing.
+    ///
+    /// Rejects: a note or an alias to reach again where no server was replaced.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again() {
+        let root = scratch_root_named("servers-after-change-nothing");
+        let (home, session) = demo_with_two_servers(&root);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert!(!after.dropped_any());
+        assert!(after.again.is_empty() && after.stopped.is_none() && after.gone.is_none());
+        assert_eq!(
+            after.session.expect("the session is kept").aliases(),
+            ["demo_weather", the_odd_alias().as_str(), "own"]
+        );
+    }
+
+    /// PLUGIN-9: after an update that replaced the plugin and dropped one of its two servers, the
+    /// server it still carries is to be reached again and is named in the note that says how to start
+    /// it, the one it no longer carries is named in the note that says it is gone, and neither is
+    /// named in the other's. The person's own server stays.
+    ///
+    /// Rejects: a split that sends every dropped alias to be reached again, or every one to the gone
+    /// note.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them() {
+        let root = scratch_root_named("servers-after-change-split");
+        let (home, session) = demo_with_two_servers(&root);
+        std::fs::write(root.join("src-demo").join("servers.json"), ONLY_THE_ODD_ONE)
+            .expect("the plugin drops a server");
+        update_demo(&root, &home);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert_eq!(after.again, [the_odd_alias()]);
+        assert_eq!(
+            after.stopped.as_deref(),
+            Some(
+                bravebot_i18n::t!(plugin_servers_stopped, aliases = shown(&the_odd_alias()))
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            after.gone.as_deref(),
+            Some(
+                bravebot_i18n::t!(plugin_servers_gone, aliases = "demo_weather")
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            after
+                .session
+                .expect("the person's server is kept")
+                .aliases(),
+            ["own"]
+        );
+    }
+
+    /// PLUGIN-9, LAYER-3: after a removal every server the plugin carried is gone, none is to be
+    /// reached again, and the alias a plugin's file chose is drawn with its escape sequence and line
+    /// break written out, in the note for a server still carried and in the note for one that is gone.
+    ///
+    /// Rejects: a note made from the raw alias, which carries the plugin's escape to the person's
+    /// terminal, and a note that draws it in one of the two.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose() {
+        let root = scratch_root_named("servers-after-change-drawn");
+        let (home, session) = demo_with_two_servers(&root);
+        let odd = the_odd_alias();
+        assert!(odd.contains('\u{1b}') && odd.contains('\n'), "control");
+        std::fs::write(root.join("src-demo").join("servers.json"), ONLY_THE_ODD_ONE)
+            .expect("the plugin drops a server");
+        update_demo(&root, &home);
+        let still_carried = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+        crate::plugins::remove(&home, "demo").expect("remove");
+        let removed = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        let stopped = still_carried
+            .stopped
+            .expect("the odd server is still carried");
+        let gone = removed.gone.expect("a removal drops every server");
+        assert!(removed.again.is_empty() && removed.stopped.is_none());
+        for (which, note) in [("stopped", &stopped), ("gone", &gone)] {
+            assert!(
+                !note.chars().any(char::is_control),
+                "{which}: a control character reached a note: {note:?}"
+            );
+        }
+        assert!(stopped.contains("demo_x\\u{1b}[2J\\nsecond"), "{stopped}");
+        assert!(
+            gone.contains("demo_weather, \"demo_x\\u{1b}[2J\\nsecond\""),
+            "{gone}"
+        );
+    }
+
     /// MCP-15: a reply the server did not report as failed says so, in the driver's own words, and
     /// a reply it reported as failed does not. The origin is built from the name alone, so it holds
     /// nothing the server wrote.

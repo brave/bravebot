@@ -405,7 +405,9 @@ A server that a live session has already reached is held to the digest of the pl
 approval was over. Where the plugin's record holds another digest, as after an update the person
 accepted, the session stops the server as updated, with no question: each call and prompt to it is
 refused, a turn leaves its tools out, and a turn that finds it in that state names the plugin once in
-the session as a plain sentence. The server is dropped from the session where the interface changed
+the session as a plain sentence. That sentence names the way to be asked in the same session:
+`/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the next turn on
+the desktop. The server is dropped from the session where the interface changed
 the plugin itself. The terminal client drops it after the `/plugin` command that replaced or removed
 the plugin and says which aliases it dropped, and the desktop drops it at the start of the next turn
 or plan run, whichever way the record changed. A server the plugin still carries is then
@@ -456,6 +458,10 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
+`verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
+`verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
+`verified-by: bravebot_agent::mcp::the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose`
 `verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
 `verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
@@ -784,11 +790,12 @@ work lands, in the same commit as the code.
   new session, so a running delegate keeps the earlier session and its connection to a replaced server
   until it ends. The refusal at each call and prompt and the tools left out by `Session::offer` are
   what keep it from the earlier server ([PLUGIN-7](#PLUGIN-7)).
-- The sentence for a server stopped as updated tells the person to start a new session, because
-  `/mcp reconnect` refuses a server the session still holds. It is shown for a plugin changed in
-  another terminal, which no `/plugin` command of this session dropped, and the person is not asked
-  about the new tree until a new session starts, or until `/mcp disable <alias>` and then
-  `/mcp reconnect <alias>` drop the server and start it again.
+- The sentences for a server stopped as updated name the routes that ask in the same session: in the
+  terminal client `/mcp disable <alias>` and then `/mcp reconnect <alias>`, because `/mcp reconnect`
+  alone refuses a server the session still holds, and on the desktop the next turn. A session in
+  lines has no `/mcp` command, so the sentences end with a new session for a front end without one.
+  They are shown for a plugin changed in another terminal, which no `/plugin` command of this
+  session dropped, and the person is not asked about the new tree until one of those routes is taken.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
   a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
   host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on

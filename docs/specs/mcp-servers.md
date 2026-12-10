@@ -2952,7 +2952,9 @@ A server a session has reached is held to the digest of the plugin's tree that i
 At each turn that offers its tools and each call and prompt, a record that holds another digest, as
 after an accepted update or a removal and a new install, stops the running server as updated: nothing
 is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
-session with a note. The terminal client drops the stopped server from the session after the `/plugin`
+session with a note. The note for a server stopped as updated names the way to be asked in the same
+session: `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the
+next turn on the desktop. The terminal client drops the stopped server from the session after the `/plugin`
 command that replaced or removed the plugin and says which aliases it dropped, and `/mcp reconnect`
 then asks about a server the plugin still carries against the new tree. The desktop drops it at the
 start of the next turn or plan run and puts that question to the window there. A plugin turned off and
@@ -3037,6 +3039,10 @@ decide what runs under that name.
 `verified-by: bravebot_cli::mcp::a_joined_alias_at_the_longest_length_lists_as_usable_and_one_more_lists_as_too_long`
 `verified-by: bravebot_cli::mcp::a_plugins_server_no_session_here_starts_says_why_and_fails_nothing`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
+`verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
+`verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
+`verified-by: bravebot_agent::mcp::the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose`
 `verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
 `verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
 `verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`

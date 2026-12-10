@@ -2888,12 +2888,6 @@ fn without_replaced_plugin_servers(session: &mut Session, home: Option<&Path>) {
     let Some(held) = session.servers.session.take() else {
         return;
     };
-    let remaining = held.without_replaced_plugin_servers();
-    session.servers.session = remaining.session;
-    crate::mcp_command::refresh(&mut session.servers);
-    if remaining.replaced.is_empty() {
-        return;
-    }
     let machine = bravebot_agent::servers::Machine {
         home: bravebot_agent::servers::Home {
             directory: home.map(Path::to_path_buf),
@@ -2901,23 +2895,12 @@ fn without_replaced_plugin_servers(session: &mut Session, home: Option<&Path>) {
         },
         managed: bravebot_config::Managed::default(),
     };
-    let carried = bravebot_agent::servers::carried_now_on(&machine, &remaining.replaced);
-    let (again, gone): (Vec<&String>, Vec<&String>) = remaining
-        .replaced
-        .iter()
-        .partition(|alias| carried.contains(alias));
-    let drawn = |aliases: &[&String]| {
-        aliases
-            .iter()
-            .map(|alias| bravebot_agent::mcp::shown(alias))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if !again.is_empty() {
-        session.note(t!(plugin_servers_stopped, aliases = drawn(&again)));
-    }
-    if !gone.is_empty() {
-        session.note(t!(plugin_servers_gone, aliases = drawn(&gone)));
+    let after = bravebot_agent::servers::after_a_plugin_change(&held, &machine);
+    session.servers.session = after.session;
+    crate::mcp_command::refresh(&mut session.servers);
+    // The servers the plugins still carry are left to `/mcp reconnect`, which puts the question.
+    for said in [after.stopped, after.gone].into_iter().flatten() {
+        session.note(said);
     }
 }
 
