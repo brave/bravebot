@@ -2846,6 +2846,35 @@ mod tests {
         request: &ChatRequest,
         responses: Vec<(Vec<u8>, bool)>,
     ) -> (Result<Completion, BedrockError>, Vec<serde_json::Value>) {
+        let (result, sent) = stream_against_raw_with(egress, config, request, responses);
+        let sent = sent
+            .iter()
+            .map(|body| serde_json::from_slice(body).expect("a JSON body"))
+            .collect();
+        (result, sent)
+    }
+
+    /// As [`stream_against`], with the bytes of each attempt's body as the server read them.
+    fn stream_against_raw(
+        config: &Bedrock,
+        request: &ChatRequest,
+        responses: Vec<Vec<u8>>,
+    ) -> (Result<Completion, BedrockError>, Vec<Vec<u8>>) {
+        stream_against_raw_with(
+            Egress::new(),
+            config,
+            request,
+            responses.into_iter().map(|r| (r, false)).collect(),
+        )
+    }
+
+    /// As [`stream_against_with`], with the bytes of each attempt's body as the server read them.
+    fn stream_against_raw_with(
+        egress: Egress,
+        config: &Bedrock,
+        request: &ChatRequest,
+        responses: Vec<(Vec<u8>, bool)>,
+    ) -> (Result<Completion, BedrockError>, Vec<Vec<u8>>) {
         use bravebot_core::{
             capability::{Capability, CapabilitySet},
             event::RecordingSink,
@@ -2867,13 +2896,58 @@ mod tests {
         let result = client.complete_streaming(&mut policy, request, |_| {});
         let sent = (0..client.attempts())
             .map(|_| {
-                let body = received
+                received
                     .recv_timeout(Duration::from_secs(2))
-                    .expect("an attempt the server read");
-                serde_json::from_slice(&body).expect("a JSON body")
+                    .expect("an attempt the server read")
             })
             .collect();
         (result, sent)
+    }
+
+    /// The bytes of the value of the top-level `key` in the JSON object `body`, as written, found
+    /// by scanning the text so that nothing is parsed and written again.
+    fn top_level_portion<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+        let bytes = body.as_bytes();
+        let (mut depth, mut i) = (0_usize, 0_usize);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth -= 1,
+                b'"' => {
+                    let start = i;
+                    i += 1;
+                    while bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    let is_key = depth == 1
+                        && bytes.get(i + 1) == Some(&b':')
+                        && body.get(start + 1..i) == Some(key);
+                    if is_key {
+                        let value = i + 2;
+                        let (mut nesting, mut j) = (0_usize, value);
+                        loop {
+                            match bytes[j] {
+                                b'{' | b'[' => nesting += 1,
+                                b'}' | b']' if nesting == 0 => return body.get(value..j),
+                                b'}' | b']' => nesting -= 1,
+                                b',' if nesting == 0 => return body.get(value..j),
+                                b'"' => {
+                                    j += 1;
+                                    while bytes[j] != b'"' {
+                                        j += if bytes[j] == b'\\' { 2 } else { 1 };
+                                    }
+                                }
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
     }
 
     /// A whole reply that answers.
@@ -5563,6 +5637,89 @@ mod tests {
         assert_eq!(
             b_turns[2]["content"][1]["cachePoint"], default,
             "the breakpoint did not move to the end: {b}"
+        );
+    }
+
+    /// DELEGATE-35 on the Bedrock wire: the tools and the system prompt of a delegate's first request
+    /// are the bytes of its parent's first request, with the same breakpoints, and the messages after
+    /// them differ. The delegate holds the parent's tool list and system message with a brief and a
+    /// task after the system message. Each portion is compared as the bytes it was sent as, cut out
+    /// of the request body without parsing it.
+    ///
+    /// This pins that the wire writes equal tools and an equal system message the same way whatever
+    /// the conversation after them holds. It does not show that the agent hands a delegate the
+    /// parent's tools and system message, which the turn tests of DELEGATE-35 pin, or what the
+    /// service's cache does with them.
+    ///
+    /// Rejects a wire that writes something of the conversation into the tool list or the system
+    /// prompt (a message count, a timestamp) or that moves a tool or prompt breakpoint when the
+    /// conversation after them is longer.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_first_bedrock_request_starts_with_its_parents_tools_and_system_bytes() {
+        let model = "a-model-whose-prefix-is-read-back";
+        let config = config_for(model);
+        let tools = vec![
+            Tool::function("read_file", "Read a file", json!({})),
+            Tool::function("write_file", "Write a file", json!({})),
+        ];
+        let parent = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("read x"),
+            ],
+        )
+        .with_tools(tools.clone());
+        let delegate = ChatRequest::new(
+            model,
+            vec![
+                Message::system("be brief, the project is bravebot"),
+                Message::user("You are a delegated agent"),
+                Message::user("look at the task words"),
+            ],
+        )
+        .with_tools(tools);
+
+        let mut raw = Vec::new();
+        for request in [&parent, &delegate] {
+            let (result, sent) = stream_against_raw(&config, request, vec![answered()]);
+            result.expect("the request answers");
+            assert_eq!(sent.len(), 1);
+            raw.extend(sent);
+        }
+        let raw: Vec<String> = raw
+            .into_iter()
+            .map(|body| String::from_utf8(body).expect("a UTF-8 body"))
+            .collect();
+        let bodies: Vec<serde_json::Value> = raw
+            .iter()
+            .map(|body| serde_json::from_str(body).expect("a JSON body"))
+            .collect();
+        let (a, b) = (&bodies[0], &bodies[1]);
+
+        for portion in ["toolConfig", "system"] {
+            // The bytes each request carries for the portion, cut out of the body as it was sent.
+            let (sent_a, sent_b) = (
+                top_level_portion(&raw[0], portion).expect("the portion is in the body"),
+                top_level_portion(&raw[1], portion).expect("the portion is in the body"),
+            );
+            assert_eq!(
+                sent_a, sent_b,
+                "the {portion} of the delegate's request differ from its parent's on the wire"
+            );
+            assert!(
+                sent_a.contains("cachePoint"),
+                "the {portion} carry no breakpoint, so the comparison does not cover one: {a}"
+            );
+            assert_eq!(
+                a[portion], b[portion],
+                "the {portion} of the delegate's request differ from its parent's"
+            );
+        }
+        assert_ne!(
+            a["messages"], b["messages"],
+            "the two requests hold the same conversation, so the portions were not compared across a difference"
         );
     }
 

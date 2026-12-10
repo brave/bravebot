@@ -50,6 +50,7 @@ pub mod hunks_command;
 pub mod hyperlink;
 pub mod indicator;
 pub mod init_command;
+pub mod inline_select;
 pub mod input;
 pub mod invisible;
 pub mod issue_link;

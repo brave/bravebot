@@ -136,6 +136,10 @@ pub enum Reply {
     Exposure(Decision),
     /// Three answers: no, yes, and yes for every server this project requests from now on.
     McpServer(bravebot_agent::servers::Answer),
+    /// The refusal of a question about starting a server that is made because nobody can answer it
+    /// ([`Kind::refusal`]), not an answer a person gave. The agent is told no for it, and the
+    /// bridge does not record it as a decline, so the alias is asked about again.
+    McpServerRefused,
     McpTools(Decision),
     /// Three answers: no, yes, and yes without asking again about this tool in this project.
     McpCall(CallDecision),
@@ -159,7 +163,7 @@ impl Reply {
             Reply::Server(_) => Kind::Server,
             Reply::Manifest(_) => Kind::Manifest,
             Reply::Exposure(_) => Kind::Exposure,
-            Reply::McpServer(_) => Kind::McpServer,
+            Reply::McpServer(_) | Reply::McpServerRefused => Kind::McpServer,
             Reply::McpTools(_) => Kind::McpTools,
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
@@ -189,7 +193,11 @@ impl Reply {
             | Reply::McpMove(decision)
             | Reply::Host(decision)
             | Reply::PluginHook(decision) => Some(*decision),
-            Reply::Run(_) | Reply::McpServer(_) | Reply::McpCall(_) | Reply::Ask(_) => None,
+            Reply::Run(_)
+            | Reply::McpServer(_)
+            | Reply::McpServerRefused
+            | Reply::McpCall(_)
+            | Reply::Ask(_) => None,
         }
     }
 }
@@ -214,7 +222,7 @@ impl Kind {
             Kind::Server => Reply::Server(Decision::Reject),
             Kind::Manifest => Reply::Manifest(Decision::Reject),
             Kind::Exposure => Reply::Exposure(Decision::Reject),
-            Kind::McpServer => Reply::McpServer(bravebot_agent::servers::Answer::No),
+            Kind::McpServer => Reply::McpServerRefused,
             Kind::McpTools => Reply::McpTools(Decision::Reject),
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
@@ -927,6 +935,11 @@ pub struct BridgeConfirmer {
     locally: Option<crate::device_view::Locally>,
     /// Whether a plugin's hook may be asked about. See [`Self::asking_about_hooks`].
     asks_about_hooks: bool,
+    /// Run by a test as a reply is received, before the stop flag is read for it, so a test can stop
+    /// the turn after a reply is received and before the stop flag is read for it, and check that an
+    /// accepted no is still returned.
+    #[cfg(test)]
+    on_received: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl BridgeConfirmer {
@@ -954,7 +967,16 @@ impl BridgeConfirmer {
             scope_watch: None,
             locally: None,
             asks_about_hooks: false,
+            #[cfg(test)]
+            on_received: None,
         }
+    }
+
+    /// Run `received` as each reply is received, before the stop flag is read for it.
+    #[cfg(test)]
+    pub(crate) fn on_receipt(mut self, received: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_received = Some(Box::new(received));
+        self
     }
 
     /// Ask `locally`, before a question devices are not offered is put, whether a connection that
@@ -1078,6 +1100,28 @@ impl BridgeConfirmer {
         self.ask_where(kind, false, event, data)
     }
 
+    /// The person's answer to the question about starting a server, or `None` where the wait was
+    /// interrupted or nobody answered, which is not a decision. A refusal made because no client can
+    /// answer ([`Reply::McpServerRefused`]) is not a person's no, so it is `None` as well. An accepted
+    /// no is returned whether or not the turn was stopped as it arrived or after it, because the
+    /// confirmer says what it
+    /// received and the caller does not read the stop flag again to tell a no from an interrupted
+    /// wait. A yes that arrives with the turn already stopped is not one (the stop wins).
+    pub(crate) fn answer_to_start(
+        &mut self,
+        question: &bravebot_agent::servers::Question<'_>,
+    ) -> Option<bravebot_agent::servers::Answer> {
+        match self.ask_received(Kind::McpServer, false, "mcp-server.request", |id| {
+            wire::mcp_server_request(id, question)
+        }) {
+            Some((Reply::McpServer(bravebot_agent::servers::Answer::No), _)) => {
+                Some(bravebot_agent::servers::Answer::No)
+            }
+            Some((Reply::McpServer(answer), false)) => Some(answer),
+            _ => None,
+        }
+    }
+
     /// As [`Self::ask`], for a question that only a connection that is not a device may answer
     /// where `local_only` is set: it is refused unasked where none can, checked under the same lock
     /// that registers it, and registered so that the loss of the last one refuses it.
@@ -1088,6 +1132,22 @@ impl BridgeConfirmer {
         event: &'static str,
         data: impl FnOnce(u64) -> Value,
     ) -> Option<Reply> {
+        self.ask_received(kind, local_only, event, data)
+            .and_then(|(reply, stopped)| (!stopped).then_some(reply))
+    }
+
+    /// As [`Self::ask_where`], giving the reply that was received for the question with whether the
+    /// turn was already stopped when it was, and `None` where no reply was received: the wait was
+    /// interrupted, nobody could answer or the reply was for another question. A reply received is
+    /// not dropped here for a stop, so a caller that must keep an accepted refusal does not have to
+    /// ask the stop flag afterwards, which a stop that arrives in between would have changed.
+    fn ask_received(
+        &mut self,
+        kind: Kind,
+        local_only: bool,
+        event: &'static str,
+        data: impl FnOnce(u64) -> Value,
+    ) -> Option<(Reply, bool)> {
         if self.cancel.is_cancelled() {
             return None;
         }
@@ -1136,7 +1196,13 @@ impl BridgeConfirmer {
                 .answers
                 .recv_timeout(std::time::Duration::from_millis(50))
             {
-                Ok(reply) => break (!self.cancel.is_cancelled()).then_some(reply),
+                Ok(reply) => {
+                    #[cfg(test)]
+                    if let Some(received) = &self.on_received {
+                        received();
+                    }
+                    break Some((reply, self.cancel.is_cancelled()));
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
             }
@@ -1156,7 +1222,7 @@ impl BridgeConfirmer {
         // match the outstanding question, so this should be unreachable — and it is
         // checked anyway, because the cost of being wrong is an approval landing on a
         // question nobody was shown.
-        reply.filter(|reply| reply.kind() == kind)
+        reply.filter(|(reply, _)| reply.kind() == kind)
     }
 
     /// Put a question whose answer is a yes or a no, and read anything but a yes as a no.
@@ -1535,12 +1601,8 @@ impl bravebot_agent::servers::Asker for BridgeConfirmer {
         &mut self,
         question: &bravebot_agent::servers::Question<'_>,
     ) -> bravebot_agent::servers::Answer {
-        match self.ask(Kind::McpServer, "mcp-server.request", |id| {
-            wire::mcp_server_request(id, question)
-        }) {
-            Some(Reply::McpServer(answer)) => answer,
-            _ => bravebot_agent::servers::Answer::No,
-        }
+        self.answer_to_start(question)
+            .unwrap_or(bravebot_agent::servers::Answer::No)
     }
 
     /// Ask whether a server whose handshake was redirected moved there (SERVERS-11). The same

@@ -302,7 +302,11 @@ source, and a local path has none.
 
 The install copies the staged plugin to `~/.bravebot/plugins/<name>/` and records its source, the
 requested and resolved ref ([PLUGIN-14](#PLUGIN-14)), whether it is enabled
-([PLUGIN-11](#PLUGIN-11)) and the SHA-256 of the copied tree beside it. Reading that directory is
+([PLUGIN-11](#PLUGIN-11)), the SHA-256 of the copied tree beside it and an install token. The token is
+random, is new at each install and at each update that replaces the plugin, and is kept by an enable
+and a disable, so a session can tell an install of the same files from the one its server was approved
+for ([PLUGIN-7](#PLUGIN-7)). A record with no token line is read as before and binds to its digest alone.
+Reading that directory is
 trusted by provenance, as `~/.bravebot/agents` is. A plugin directory found in a workspace, including
 one named `.bravebot/plugins`, offers nothing, and is a file read through the trust map like any other
 and therefore not trusted until the map says so.
@@ -325,11 +329,14 @@ authors them.
 `verified-by: bravebot_tui::plugin_command::adding_an_installed_source_points_at_update_and_does_not_say_it_is_not_built`
 `verified-by: bravebot_agent::plugins::a_git_record_holds_the_url_ref_and_commit_and_the_same_url_and_ref_is_an_update`
 `verified-by: bravebot_agent::plugins::an_old_record_still_reads_and_a_damaged_git_record_does_not`
+`verified-by: bravebot_agent::plugins::a_record_that_does_not_say_all_four_things_reads_as_no_record`
 `verified-by: bravebot_agent::plugin_source::the_same_url_and_ref_is_one_source_whatever_commit_it_resolved_to`
 `verified-by: bravebot_agent::plugins::a_name_that_could_leave_the_plugins_directory_is_refused_before_a_path_is_made`
 `verified-by: bravebot_agent::plugins::an_install_leaves_the_rules_the_trust_map_and_the_state_beside_it_untouched`
 `verified-by: bravebot_agent::plugin_sources::an_enabled_plugin_offers_its_skill_and_definition_and_a_disabled_one_offers_nothing`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_directory_in_a_workspace_offers_nothing`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 
 <a id="PLUGIN-6"></a>
 ### PLUGIN-6: a plugin carries no decision
@@ -391,8 +398,8 @@ server without a question, and a notice names the plugin once in the session as 
 Every hook of a plugin, and every server, is a question again after an update the person accepted,
 whether or not its own declaration changed, because the digest of a hook's approval and of a server's
 approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). The recorded digest is
-replaced by the update, so the directory matches its record afterwards and the hook and the server are
-not stopped as changed. A hook is stopped, with no question and no notice, where the digest in the record
+replaced by the update, so the directory matches its record afterwards and neither is stopped as
+changed. A hook is stopped, with no question and no notice, where the digest in the record
 is not the one it was read at, so a hook read before an update, or before a remove and an add of the
 same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
 read again from the plugin's current files at the next change of its watched file, and is asked about as
@@ -400,6 +407,51 @@ the first time, whether the plugin was updated by a `/plugin` command in the ses
 terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
 turn, so they are asked about at the next turn. A `session-ended` hook is read when the session begins
 and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#HOOK-11)).
+
+A server that a live session has already reached is held to the install of the plugin that its
+approval was over: the tree digest and a token the record holds that is new at each install and each
+update that replaces the plugin. The binding, the enabled state and the tree digest are checked against
+one read of the record, and the record is read again after the tree was hashed, so a record that changed
+meanwhile stops the server. Where the plugin's record holds another one, as after an update the
+person accepted, or after a removal and an install of the same files, the session stops the server as
+updated, with no question: each call and prompt to it is
+refused, a turn leaves its tools out, and a turn that finds it in that state names the plugin once in
+the session as a plain sentence. That sentence names the way to be asked in the same session:
+`/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the next turn on
+the desktop. The server is dropped from the session where the interface changed
+the plugin itself. The terminal client drops it after the `/plugin` command that replaced or removed
+the plugin and says which aliases it dropped, and the desktop drops it at the start of the next turn
+or plan run, whichever way the record changed. The servers it drops are released before the ones the
+plugin still carries are started, and a server dropped is not used in between. A turn or run stopped
+while the question waits leaves it to the next one. A replacement whose handshake fails or runs out of
+time is asked about and tried again at the next turn or plan run, and a yes given to it before the
+handshake failed is not kept, so the retry puts the question again: a yes is written to `mcp-approved`
+only for a server that started, and a start that did not reach a server leaves the file as it found
+it. A yes is also written only while the plugin's record still holds the binding it was given for, so a
+handshake that completes after a removal, or a removal and an install of the same files, writes nothing
+and the removal keeps what it withdrew. The check of the record, the read of `mcp-approved` and the
+write of the yes are one step under a lock in the state directory that a removal and an update hold
+from the withdrawal of the plugin's approvals to the change of its record, so a removal that overlaps
+the write is ordered wholly before it (the write is refused) or wholly after it (the withdrawal takes
+the line). The desktop stops asking about
+an alias when it was reached, when the person answered no to it, or when no installed plugin carries
+it any more. A no the person gave stays given when a later question of the same turn or run is
+stopped, including a stop that arrives as the no is received, and an alias not yet answered stays
+pending. A yes that arrives with the turn already stopped approves nothing. A question closed
+because no connection that can answer it is left is answered no to the agent for that turn and is not
+the person's no: the alias stays pending and is asked about again. The alias of a plugin
+that is turned off stays pending and dormant, neither asked about nor reached, until the plugin is
+turned on again or removed, and its note says to turn the plugin on first and to reconnect only if it
+still carries the server, since `/mcp reconnect` cannot start a server of a plugin that is turned off.
+This includes an alias an update replaced while the plugin was turned off. A server the plugin
+still carries is then
+asked about again against the tree as it is now: the desktop puts the question at the start of that
+turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
+changed in another terminal leaves the server held and stopped in the session, and `/mcp reconnect`
+answers that the server is already running. `/mcp disable <alias>` followed by `/mcp reconnect
+<alias>` drops it and asks about the server against the tree as it is now, and a new session asks as
+well. An enable and a disable keep the plugin's record, digest and token, so they drop nothing and ask
+nothing ([PLUGIN-11](#PLUGIN-11), [SERVERS-27](mcp-servers.md#SERVERS-27)).
 
 **Why.** The install is one yes to a list. Running a program the first time is a decision about that
 program, and it is asked about where it runs, in a session the person is watching. A hook is usually an
@@ -439,6 +491,50 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
+`verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
+`verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
+`verified-by: bravebot_agent::mcp::the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose`
+`verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
+`verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
+`verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
+`verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
+`verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::plugins::the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes`
+`verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
+`verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
+`verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending`
+`verified-by: bravebot_ui_bridge::refusal::a_refused_server_question_is_a_no_to_the_agent`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace
@@ -479,7 +575,10 @@ old plugin in place. All of them are withdrawn and not only those of changed par
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
 again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
 where the interface keeps them, after an add, an update that replaced the plugin, a remove, an
-enable and a disable. In the
+enable and a disable. The servers the live session has reached are held to the install their
+approval was over (the tree digest and the install token), so an update that replaced the plugin, or
+a remove, stops each server of the plugin
+in the session and drops it, and every server asks again ([PLUGIN-7](#PLUGIN-7)). In the
 full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
 at once. An update made by another means is found at the next change of a watched file, which reads the
 plugin's entries again and asks about them as the first time ([HOOK-11](hooks.md#HOOK-11)). The
@@ -487,14 +586,19 @@ directory is replaced through `.<name>.updating` and `.<name>.previous` and the 
 through a temporary file and a rename, and a failure after the swap puts the old directory back. The
 record's temporary file is created exclusively under a name that cannot be guessed, so a link planted
 at a name a process could guess is not written through ([STATE-1](state-directory.md#STATE-1)). The
-record keeps whether the plugin is enabled and takes the new version, source, commit and digest. A
+record keeps whether the plugin is enabled and takes the new version, source, commit, digest and
+install token. A
 plugin whose directory no longer matches its record is still updated, since the record is the baseline.
 No plugin updates on its own and no session start checks for one or makes a request for one.
 
 `/plugin remove <name>` deletes the directory and its record, and withdraws what was recorded for its
 hooks and servers: the lines of `hooks-approved` that name the plugin and the `plugin` lines of
 `mcp-approved`, before anything is deleted, so a remove that cannot rewrite either file stops with the
-plugin still installed. Installing the same files again is asked about again. `/plugin list` prints each
+plugin still installed. Installing the same files again is asked about again: a server's approval is over
+the install's binding (the tree digest and the install token), so a yes given for one install does not
+answer for another install of the same files, and a handshake that completes after the removal writes no
+yes. An approval written before install tokens existed is over the tree digest alone; it answers for a
+record that has no token and, for a record that has one, the server is asked about again. `/plugin list` prints each
 installed plugin's name, version, source, resolved commit, recorded digest and whether it is enabled,
 reads nothing but that record and starts no program.
 
@@ -513,6 +617,13 @@ nobody saw.
 `verified-by: bravebot_config::hooks_approved::withdrawing_a_plugin_removes_its_lines_and_leaves_the_others_as_they_are`
 `verified-by: bravebot_agent::plugin_hooks::a_removed_plugin_is_asked_about_again_when_it_is_installed_again`
 `verified-by: bravebot_agent::servers::plugin_tests::removing_a_plugin_withdraws_its_servers_answers_and_leaves_the_rest`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
+`verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::plugins::the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes`
 `verified-by: bravebot_tui::plugin_command::update_is_dispatched_and_says_what_it_did_in_words`
 `verified-by: bravebot_agent::plugins::an_update_of_an_unchanged_local_source_changes_nothing_and_asks_nothing`
 `verified-by: bravebot_agent::plugins::an_update_of_a_changed_local_source_asks_once_and_a_no_changes_nothing`
@@ -562,6 +673,25 @@ nobody saw.
 `verified-by: bravebot_ui_bridge::plugins::a_bad_or_missing_name_is_refused_in_a_sentence`
 `verified-by: bravebot_ui_bridge::plugins::an_update_asks_only_when_the_source_changed_and_only_a_yes_replaces`
 `verified-by: bravebot_ui_bridge::plugins::listing::the_update_view_pairs_a_change_and_reports_an_unreadable_before`
+`verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`
+`verified-by: bravebot_agent::mcp::a_removal_drops_the_plugins_server_from_a_session`
+`verified-by: bravebot_agent::mcp::a_session_with_no_state_directory_drops_nothing`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 
 <a id="PLUGIN-10"></a>
 ### PLUGIN-10: a plugin's text reaches a turn only as the part it is
@@ -593,7 +723,10 @@ and a hook the session answered no are asked about again once the plugin is enab
 in one place, `Answers::after_plugin_change` in the agent: an add, an update that replaced the
 plugin, a remove, an enable and a disable drop the answers about the plugin, and an update that
 found nothing to replace keeps them. An enable and a disable drop nothing from the watcher: the
-`file-changed` entries of a plugin that is disabled stay silent and are not read again.
+`file-changed` entries of a plugin that is disabled stay silent and are not read again. They keep the
+plugin's record and its tree digest too, so no server a session reached is dropped from it and none is
+asked about again for them: a turned-off plugin's server is refused at each call, and a turned-on one
+whose directory still matches is used as before.
 
 **Why.** A person who wants a plugin out of the way for a while should not have to remove it and answer
 every question again.
@@ -610,6 +743,9 @@ every question again.
 `verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_drop_the_answers_the_session_gave`
 `verified-by: bravebot_agent::plugin_hooks::an_enable_and_a_disable_drop_the_plugins_answers_and_no_others`
 `verified-by: bravebot_ui_bridge::plugins::disabling_then_enabling_flips_only_enabled`
+`verified-by: bravebot_agent::mcp::turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 
 <a id="PLUGIN-12"></a>
 ### PLUGIN-12: a plugin's skills and definitions rank last, and two plugins never offer the same name
@@ -737,6 +873,24 @@ work lands, in the same commit as the code.
 - An update replaces the directory with two renames, so a crash between them leaves the old copy under
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
+- A server a live session reached is stopped as updated where its plugin's record holds another tree
+  digest or another install token, but the list of a session's servers (`Session::offering`, which the terminal client's status
+  line reads) reports the tools it was offered until the terminal client's `/plugin` command or the
+  desktop's next turn drops the server. `Session::offer` leaves its tools out and each call is refused
+  in the meantime, so the status line can say a server offers tools that the model is not offered.
+- A delegate holds the same server objects as the session that started it, and a replacement makes a
+  new session, so a running delegate keeps the earlier session and its connection to a replaced server
+  until it ends. The refusal at each call and prompt and the tools left out by `Session::offer` are
+  what keep it from the earlier server ([PLUGIN-7](#PLUGIN-7)).
+- A record holding an `install` line ([PLUGIN-5](#PLUGIN-5)) is not read by an earlier build: it reads
+  the record as no record, lists the plugin as not installed and offers none of its parts, so a person
+  who goes back to one installs the plugin again with it.
+- The sentences for a server stopped as updated name the routes that ask in the same session: in the
+  terminal client `/mcp disable <alias>` and then `/mcp reconnect <alias>`, because `/mcp reconnect`
+  alone refuses a server the session still holds, and on the desktop the next turn. A session in
+  lines has no `/mcp` command, so the sentences end with a new session for a front end without one.
+  They are shown for a plugin changed in another terminal, which no `/plugin` command of this
+  session dropped, and the person is not asked about the new tree until one of those routes is taken.
 - A plugin hook that fires only on `session-ended` or `prompt-shown` fires only after an earlier yes,
   a `file-changed` question waits while the person has a draft, and an editor over ACP and the local
   host cannot approve a plugin hook, so none runs there. A desktop session fires no plugin hook on

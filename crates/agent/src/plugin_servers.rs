@@ -77,11 +77,18 @@ pub struct Server {
     /// wrong with the entry.
     pub declaration: Result<Declaration, Problem>,
     install_dir: PathBuf,
-    /// The digest of the plugin's tree the install recorded.
-    tree: String,
+    /// What the install recorded that a session binds a server to: the tree digest and the token of
+    /// the install ([`plugins::Installed::binding`]).
+    binding: String,
 }
 
 impl Server {
+    /// What a session binds the server it reaches to, which the plugin's record has to hold still
+    /// for the server to be used ([`may_continue`]).
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+
     /// Whether this entry cannot be used because `<plugin>_<alias>` is longer than an alias may be,
     /// as against an alias the plugin's file wrote that is not one or a declaration that is wrong.
     pub fn joined_too_long(&self) -> bool {
@@ -89,13 +96,16 @@ impl Server {
     }
 
     /// What the first-use question and the approval are about: the declaration as it now stands,
-    /// with the plugin's name and the directory it is installed in (PLUGIN-13).
+    /// with the plugin's name, the directory it is installed in (PLUGIN-13) and the install's
+    /// binding ([`Self::binding`]), so a yes is read back only for the install it was given for
+    /// and the same files installed again are asked about again (PLUGIN-9). A record written before
+    /// install tokens binds to its tree digest alone, so an approval given then still answers for it.
     pub fn digest(&self) -> Option<Digest> {
         let declaration = self.declaration.as_ref().ok()?;
         Some(declaration.plugin_digest(
             &self.plugin,
             &self.install_dir.to_string_lossy(),
-            &self.tree,
+            &self.binding,
         ))
     }
 }
@@ -151,7 +161,7 @@ impl PluginServers {
                     named: entry.alias,
                     declaration,
                     install_dir: plugins::installed_dir(home, &installed.name),
-                    tree: installed.digest.clone(),
+                    binding: installed.binding(),
                 });
             }
         }
@@ -210,6 +220,81 @@ pub enum Stop {
     /// Its directory does not hash to the digest the install recorded, cannot be hashed, or has no
     /// record to be held to (PLUGIN-7).
     Changed,
+    /// The plugin's record holds another binding than the one the server was reached over: the
+    /// plugin was updated, or removed and installed again, since, even with the same files. What the
+    /// person approved was the declaration of the earlier install, so the server is not used until
+    /// it is settled again (PLUGIN-7, PLUGIN-9).
+    Updated,
+}
+
+/// Why the plugin's server may not be used now, with the binding it was reached over: [`may_start`]
+/// and, before it, the plugin's record holding another binding than `bound` (an update, or a removal
+/// and a new install, since the server was reached).
+///
+/// A server a session already holds is not a start, so the install it was approved over is what it
+/// is held to: an accepted update rewrites the record, the directory then matches it, and
+/// [`may_start`] alone says yes to the server of the tree that was replaced. The answer is used only
+/// to refuse. Both bindings were made by the driver at an install or an update, so the comparison
+/// reads nothing out of the plugin, as [`crate::plugin_hooks`] holds a hook to the digest it was read
+/// at.
+///
+/// The record is read once. The binding, the enabled state and the tree digest are all checked
+/// against that one record, and the record is read again after the tree was hashed: a record that
+/// is not the same then was replaced while the answer was being made, and the server is refused
+/// ([`Stop::Updated`] where the binding changed, [`Stop::Changed`] otherwise).
+pub fn may_continue(home: &Path, plugin: &str, bound: &str) -> Result<(), Stop> {
+    continue_against(home, plugin, bound, &mut |_| {})
+}
+
+/// The points of [`continue_against`] where a test lets the record change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Point {
+    /// The record was read and the tree is not yet hashed.
+    Read,
+    /// The tree was hashed and the record is not yet read again.
+    Hashed,
+}
+
+/// [`may_continue`], calling `between` at each [`Point`] so a test can commit an update there.
+pub(crate) fn continue_against(
+    home: &Path,
+    plugin: &str,
+    bound: &str,
+    between: &mut dyn FnMut(Point),
+) -> Result<(), Stop> {
+    let Some(record) = plugins::read_record(home, plugin) else {
+        return Err(Stop::Changed);
+    };
+    if record.binding() != bound {
+        return Err(Stop::Updated);
+    }
+    if !record.enabled {
+        return Err(Stop::Disabled);
+    }
+    between(Point::Read);
+    plugins::tree_matches(home, plugin, &record).map_err(|_| Stop::Changed)?;
+    between(Point::Hashed);
+    match plugins::read_record(home, plugin) {
+        Some(again) if again == record => Ok(()),
+        Some(again) if again.binding() != bound => Err(Stop::Updated),
+        _ => Err(Stop::Changed),
+    }
+}
+
+/// Whether the plugin called `plugin` has a record that holds another binding than `bound`, the one
+/// a server was reached over. A plugin with no record is not counted: [`may_start`] refuses it as
+/// changed. Reads the record and hashes no directory.
+pub fn updated_since(home: &Path, plugin: &str, bound: &str) -> bool {
+    plugins::read_record(home, plugin).is_some_and(|record| record.binding() != bound)
+}
+
+/// Whether a server reached over the install whose binding is `bound` is no longer the plugin's: the
+/// plugin has no record, as after a removal, or its record holds another binding, as after an
+/// accepted update or a removal and a new install of the same files. A plugin that is only turned
+/// off or on keeps its record and its binding, so it is not replaced, and an approval keyed on the
+/// digest stays what decides whether it asks (PLUGIN-11). Reads the record and hashes no directory.
+pub fn replaced_since(home: &Path, plugin: &str, bound: &str) -> bool {
+    plugins::read_record(home, plugin).is_none_or(|record| record.binding() != bound)
 }
 
 /// Whether the plugin called `plugin` may have a server started now: it is enabled and its
@@ -319,10 +404,12 @@ pub(crate) mod tests {
         .expect("declaration")
         .storing([("KEY".to_string(), "${PLUGIN_ROOT}/key".to_string())].into())
         .expect("env");
-        let tree = plugins::read_record(&home, "demo").expect("record").digest;
+        let bound = plugins::read_record(&home, "demo")
+            .expect("record")
+            .binding();
         assert_eq!(
             digest_in(&home),
-            expanded.plugin_digest("demo", &dir, &tree)
+            expanded.plugin_digest("demo", &dir, &bound)
         );
         assert_ne!(digest_in(&home), expanded.digest(), "not a home digest");
         assert_ne!(digest_in(&home), digest_in(&elsewhere), "another directory");
@@ -418,6 +505,114 @@ pub(crate) mod tests {
             panic!("one server listed");
         };
         assert_eq!(server.declaration, Err(Problem::Alias));
+    }
+
+    /// Answers the one question an update puts with a yes and no other.
+    struct UpdateYes;
+
+    impl plugins::Asker for UpdateYes {
+        fn anybody_there(&self) -> bool {
+            true
+        }
+
+        fn confirm_fetch_host(&mut self, _: &crate::confirm::FetchRequest) -> bool {
+            false
+        }
+
+        fn confirm_install(&mut self, _: &plugins::Staged) -> bool {
+            false
+        }
+
+        fn confirm_update(
+            &mut self,
+            _: &plugins::Staged,
+            _: &plugins::Installed,
+            _: &plugins::Before,
+        ) -> bool {
+            true
+        }
+    }
+
+    /// Commits an update of `demo` whose files differ, as `/plugin update` does.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn update_demo(root: &Path, home: &Path, script: &str) {
+        std::fs::write(root.join("src-demo").join("server.sh"), script).expect("edit the source");
+        assert_eq!(
+            plugins::update_typed("demo", home, &mut UpdateYes),
+            Ok(plugins::Updated::Replaced)
+        );
+    }
+
+    /// A held server continues while the record still holds the binding it was reached over, the
+    /// plugin is enabled and the tree is the recorded one, all read from one record.
+    ///
+    /// Rejects a guard that checks the binding on one read of the record and the tree on another:
+    /// an update that commits between the two reads gives the new install's tree, which matches the
+    /// new record, and the guard says yes for the connection of the old install. Here the update
+    /// commits after the record was read and the binding matched, and the held server is refused.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on() {
+        let root = fresh("plugin-servers-one-record");
+        let home = install(&root, "home", "demo", SERVERS);
+        let bound = plugins::read_record(&home, "demo")
+            .expect("record")
+            .binding();
+        assert_eq!(may_continue(&home, "demo", &bound), Ok(()), "control");
+
+        let mut updated = false;
+        let held = continue_against(&home, "demo", &bound, &mut |point| {
+            if point == Point::Read {
+                update_demo(&root, &home, "#!/bin/sh\necho two\n");
+                updated = true;
+            }
+        });
+
+        assert!(updated, "the update was committed during the check");
+        assert_eq!(
+            held,
+            Err(Stop::Changed),
+            "the tree is held to the digest of the record that was read, not of the new install"
+        );
+        assert_eq!(may_continue(&home, "demo", &bound), Err(Stop::Updated));
+    }
+
+    /// A record that changes while the tree is hashed is refused, though the tree matched the record
+    /// read first.
+    ///
+    /// Rejects a guard that reads the record once and never again: the update commits after the
+    /// hash matched, and the old connection is held by a record that is no longer the plugin's.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_that_changes_while_a_held_server_is_validated_refuses_it() {
+        let root = fresh("plugin-servers-record-changes");
+        let home = install(&root, "home", "demo", SERVERS);
+        let bound = plugins::read_record(&home, "demo")
+            .expect("record")
+            .binding();
+
+        let held = continue_against(&home, "demo", &bound, &mut |point| {
+            if point == Point::Hashed {
+                update_demo(&root, &home, "#!/bin/sh\necho two\n");
+            }
+        });
+
+        assert_eq!(held, Err(Stop::Updated));
+
+        let other = install(&root, "second", "demo", SERVERS);
+        let bound = plugins::read_record(&other, "demo")
+            .expect("record")
+            .binding();
+        let turned_off = continue_against(&other, "demo", &bound, &mut |point| {
+            if point == Point::Hashed {
+                plugins::set_enabled(&other, "demo", false).expect("disable");
+            }
+        });
+        assert_eq!(
+            turned_off,
+            Err(Stop::Changed),
+            "a record that changed in any way is refused"
+        );
     }
 
     /// Hashing again refuses a tree that is not the recorded one in every way it can differ, and a
