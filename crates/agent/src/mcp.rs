@@ -4719,8 +4719,16 @@ done
         let egress = bravebot_net::Egress::new();
         let mut sink = RecordingSink::new();
         let mut policy = policy_for(&mut sink, "demo_weather");
+        let told = RefCell::new(Vec::new());
         let call = |policy: &mut Policy<'_, RecordingSink>| {
-            session.call(policy, &egress, "demo_weather", "forecast", json!({}))
+            session.call(
+                policy,
+                &egress,
+                (&mut crate::confirm::Unattended, Caller::Turn, &told),
+                "demo_weather",
+                "forecast",
+                json!({}),
+            )
         };
         let prompt = |policy: &mut Policy<'_, RecordingSink>| {
             session.prompt(policy, &egress, "demo_weather", "summarise", &[])
