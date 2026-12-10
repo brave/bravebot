@@ -3140,6 +3140,88 @@ fn a_delegate_that_names_request_path_is_told_no_such_tool_and_nobody_is_asked()
     }
 }
 
+/// TRUST-18, PATHREQ-2: a `request_path` whose name is a network or device path is refused from
+/// its text, before the sandbox judges it. Judging a name resolves it, and on Windows resolving
+/// `\\host\share` connects to the host. `//<directory>` is an existing directory on a Unix host, so
+/// a call that judged first would resolve it and put the question to the person. The first case is
+/// the control: the same directory named plainly is asked about, so a gate that refused everything
+/// would not pass. Nothing is held for the refused name, and the sentence is the fixed wording.
+///
+/// The failure this rejects: the text check removed or moved after the judgment, which asks about
+/// the directory the doubled name resolves to.
+#[cfg(unix)]
+#[test]
+fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
+    let scratch = Scratch::new("request-path-network");
+    let home = scratch.path.join("home");
+    let beside = scratch.path.join("beside");
+    let project = scratch.path.join("project");
+    for directory in [&home, &beside, &project] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    let home: &'static std::path::Path = Box::leak(home.canonicalize().unwrap().into_boxed_path());
+    let beside = beside.canonicalize().unwrap();
+    let plain = beside.display().to_string();
+    let doubled = format!("/{plain}");
+    assert!(
+        std::path::Path::new(&doubled).is_dir(),
+        "the fixture must name a directory that exists on a Unix host"
+    );
+
+    for (name, network) in [(plain.as_str(), false), (doubled.as_str(), true)] {
+        let call: ToolCall = serde_json::from_value(json!({
+            "id": "1",
+            "function": {
+                "name": "request_path",
+                "arguments": json!({"path": name, "why": "the build reads it"}).to_string(),
+            }
+        }))
+        .expect("a call");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let mut trust = bravebot_core::trust::TrustStore::new("/work");
+        trust.trust(".");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "build it");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::ShellExec]),
+            &mut sink,
+        )
+        .expect("policy")
+        .with_trust(trust);
+        let mut confirmer = crate::confirm::Unattended;
+
+        let output = with_tools(&workspace, |tools| {
+            tools.confine_runs = true;
+            tools.profile = Some(home);
+            dispatch(
+                &mut policy,
+                tools,
+                &mut confirmer,
+                &mut crate::report::IgnoreReports,
+                &call,
+            )
+        });
+        let said = told(&mut policy, &output.text);
+
+        assert_eq!(
+            said.contains(crate::workspace::NETWORK_PATH_REASON),
+            network,
+            "{name}: {said}"
+        );
+        assert!(
+            said.starts_with("refused:"),
+            "{name} was not refused or declined: {said}"
+        );
+        assert!(
+            workspace.path_reach().is_empty(),
+            "{name} was held for programs: {said}"
+        );
+    }
+}
+
 /// SANDBOX-24: hosts a run was refused for want of an entry are put to the person once, as
 /// one question, and the answer is kept for the session. A yes allows them from the next
 /// line; a no is kept so they are not asked again; no more than the cap are asked at once;
