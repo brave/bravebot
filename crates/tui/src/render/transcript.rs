@@ -570,6 +570,14 @@ fn entry_extras(
     }
 }
 
+/// `tip`'s block on the opening screen: its title and body in the active catalog, found by its
+/// identifier, and its documentation link. A tip with no text in the catalog draws nothing.
+fn tip_block(tip: &bravebot_config::tip_of_the_day::Tip, width: u16) -> Vec<Line<'static>> {
+    bravebot_i18n::tips::text(tip.id)
+        .map(|(title, body)| logo::tip_of_the_day(title, body, tip.doc_url, width))
+        .unwrap_or_default()
+}
+
 /// What a command printed, drawn plainly under the command that printed it.
 ///
 /// The entry a finished command leaves and the rows a running one has so far are both drawn here, so
@@ -747,10 +755,8 @@ fn push_tail(
             if lines.last().is_none_or(|line| line.width() != 0) {
                 lines.push(Line::raw(""));
             }
-            let index = bravebot_config::tip_of_the_day::today_index();
-            let tip = bravebot_config::tip_of_the_day::at(index);
-            let (title, body) = bravebot_i18n::tips::text(index);
-            lines.extend(logo::tip_of_the_day(title, body, tip.doc_url, width));
+            let today = bravebot_config::tip_of_the_day::today();
+            lines.extend(tip_block(today, width));
         }
         if lines.last().is_none_or(|line| line.width() != 0) {
             lines.push(Line::raw(""));
@@ -2703,6 +2709,74 @@ mod tests {
             !hidden.contains(t!(opening_tip_of_the_day)),
             "tip heading still drawn when disabled: {hidden}"
         );
+    }
+
+    /// The block drawn for each tip carries that tip's own title and documentation link, and no
+    /// other tip's, and the opening screen draws today's tip that way. A caller that paired the
+    /// title, the body or the link with another entry of the catalog fails this.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_opening_screen_draws_the_title_and_link_of_the_tip_it_selected() {
+        let _held = crate::theme::exclusive();
+        let tips = bravebot_config::tip_of_the_day::all();
+        let block = |tip| -> Vec<String> { tip_block(tip, 90).iter().map(text).collect() };
+        for tip in tips {
+            let (title, body) = bravebot_i18n::tips::text(tip.id).expect("text for the tip");
+            let rows = block(tip);
+            let joined = rows.join("\n");
+            assert!(joined.contains(title), "{}: no title in {joined}", tip.id);
+            let drawn_body: Vec<&str> = rows[1..rows.len() - 1]
+                .iter()
+                .flat_map(|row| row.split_whitespace())
+                .collect();
+            assert_eq!(
+                drawn_body,
+                body.split_whitespace().collect::<Vec<_>>(),
+                "{}: the rows under the title are not its body",
+                tip.id
+            );
+            let url = tip.doc_url.expect("a link");
+            assert!(
+                rows.iter().any(|row| row.trim() == url),
+                "{}: no row holds its link {url} in {joined}",
+                tip.id
+            );
+            for other in tips.iter().filter(|other| other.id != tip.id) {
+                let other_title = bravebot_i18n::tips::text(other.id).expect("text").0;
+                assert!(
+                    !joined.contains(other_title),
+                    "{} is drawn with the title of {}",
+                    tip.id,
+                    other.id
+                );
+                assert!(
+                    other.doc_url != tip.doc_url,
+                    "{} and {} share a link",
+                    tip.id,
+                    other.id
+                );
+            }
+        }
+
+        let today = bravebot_config::tip_of_the_day::today();
+        let session = Session::new("kernel-enforced");
+        let drawn: Vec<String> = transcript_lines(&session, 90, 40)
+            .iter()
+            .map(text)
+            .collect();
+        let (title, _) = bravebot_i18n::tips::text(today.id).expect("text for today's tip");
+        let url = today.doc_url.expect("a link");
+        assert!(drawn.iter().any(|row| row.contains(title)), "{drawn:?}");
+        assert!(drawn.iter().any(|row| row.trim() == url), "{drawn:?}");
+        for other in tips.iter().filter(|other| other.id != today.id) {
+            let other_title = bravebot_i18n::tips::text(other.id).expect("text").0;
+            assert!(
+                !drawn.iter().any(|row| row.contains(other_title)),
+                "the opening screen draws the title of {} on {}'s day",
+                other.id,
+                today.id
+            );
+        }
     }
 
     /// Both are the session speaking. Drawn in different places or colours, the same words would
