@@ -174,7 +174,7 @@ read prose. An event of a kind the library does not know passes through with all
 The library invents no outcome such as an interrupted turn, since the result has no field for one.
 A run that ends badly resolves with its result. It rejects when there is no result to give: the
 command could not be started, the run was aborted, the process ended without writing a result, or a
-callback or sink that the caller gave threw. It also rejects when any line of the output is not the
+callback or sink that the caller gave threw or returned a promise that rejected. It also rejects when any line of the output is not the
 stream ([SDK-5](#SDK-5)), including a line written after a result, and the process is stopped. In a
 one-shot run the result is the last line of the stream ([CLI-24](cli.md)), so an event or a second
 result written after it is not the stream either, and `run` and `stream` reject with it. A result is
@@ -192,7 +192,7 @@ The standard error of the process is passed to the caller's sink as text, or inh
 no sink. The library does not parse it, because it holds progress, messages and trails that are
 prose and are localized. A one-shot run closes the process's standard input at once, so the command
 line never waits for input, and a session closes it only when the caller closes the session. A session whose process ends while it is open, or on a signal while the session drains after it is
-closed, rejects its next turn. A sink that throws rejects the run or the turn and stops the process.
+closed, rejects its next turn. A sink that throws, or returns a promise that rejects, rejects the run or the turn and stops the process, and a run does not resolve until a promise an observer returned has settled.
 The command line, and not the library, decides whether a prompt or steer line is acceptable, an
 empty one for example: it writes an `input_refused` event numbered by the line, and `prompt()`
 rejects with an `InputRefusedError` for that line and leaves the session usable. `prompt()` resolves with

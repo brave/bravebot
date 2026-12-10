@@ -468,6 +468,49 @@ test('a throw from onEvent rejects the next turn of a session and stops the proc
   })
 })
 
+test('an async onEvent that rejects rejects the next turn of a session and stops the process', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the async observer failed')
+    const session = open({
+      command: stand.command,
+      env: stand.env,
+      onEvent: async () => {
+        throw failure
+      },
+    })
+    await assert.rejects(within(session.nextTurn(), 'the rejection'), (error: unknown) => error === failure)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('an async onError that rejects does not prevent the decline, and its rejection is consumed', async () => {
+  const unhandled: unknown[] = []
+  const record = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on('unhandledRejection', record)
+  try {
+    const { handlers, sent } = driven({
+      onQuestion: () => {
+        throw new Error('handler failed')
+      },
+      onError: async () => {
+        throw new Error('the async observer failed')
+      },
+    })
+    handlers.message({ type: 'event', event: asked(1, 2) as never })
+    await until(() => sent.length === 1, 'the decline')
+    assert.deepEqual(JSON.parse(sent[0] as string), { type: 'answer', id: 1, choices: [[], []] })
+    await nextMacrotask()
+    await nextMacrotask()
+    assert.deepEqual(unhandled, [], 'the rejection of the observer was consumed')
+  } finally {
+    process.off('unhandledRejection', record)
+  }
+})
+
 test('a failing cleanup does not stop the cleanups after it, and every failure is reported', async () => {
   const ran: string[] = []
   await assert.rejects(

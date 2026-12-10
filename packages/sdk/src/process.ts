@@ -5,8 +5,11 @@ import { LineSplitter, parseLine } from './lines.js'
 import type { CommonOptions, ExitInfo, Message } from './types.js'
 
 export interface Handlers {
-  /** One line of stdout, read. */
-  message(message: Message): void
+  /**
+   * One line of stdout, read. A promise it returns is an observer's outcome: the operation does not
+   * end successfully until it has settled, and a rejection fails the operation.
+   */
+  message(message: Message): void | PromiseLike<unknown>
   /** The process could not be used: it could not be started, or wrote a line that is not the stream. */
   failed(error: Error): void
   /** The process ended and everything it wrote has been given to `message`. */
@@ -37,6 +40,15 @@ function failureOf(thrown: unknown): Error {
 }
 
 /**
+ * Whether a callback's return value is a promise. A caller's function typed to return nothing can
+ * be an async function, and a rejection of its promise reaches no `try` around the call. Reading
+ * `then` can throw (a getter), so this is called where a throw is handled.
+ */
+export function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as { then?: unknown }).then === 'function'
+}
+
+/**
  * Starts `command` with `args`, reads its stdout a line at a time and hands each line on.
  *
  * Stderr is handed to `onStderr` as text or inherited, and never read here. The library reads from
@@ -57,17 +69,31 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
   let broken = false
   let number = 0
 
-  // Whatever a caller's callback throws, and a line that is not the stream, fail the operation
-  // that is waiting and stop the process, since a listener's exception would otherwise be thrown
-  // where nothing awaits it.
-  const guarded = (body: () => void): void => {
+  // Whatever a caller's callback throws or rejects with, and a line that is not the stream, fail the
+  // operation that is waiting and stop the process, since a listener's exception would otherwise be
+  // thrown where nothing awaits it. A promise a callback returns is awaited before the operation
+  // ends successfully, so a rejection that comes after the process ended still fails it.
+  const pending = new Set<Promise<void>>()
+  const fail = (error: unknown): void => {
+    if (broken) return
+    broken = true
+    child.kill()
+    handlers.failed(failureOf(error))
+  }
+  const guarded = (body: () => unknown): void => {
     if (broken) return
     try {
-      body()
+      const outcome = body()
+      if (isPromiseLike(outcome)) {
+        const watched: Promise<void> = Promise.resolve(outcome).then(
+          () => undefined,
+          (error: unknown) => fail(error),
+        )
+        pending.add(watched)
+        void watched.then(() => pending.delete(watched))
+      }
     } catch (error) {
-      broken = true
-      child.kill()
-      handlers.failed(failureOf(error))
+      fail(error)
     }
   }
 
@@ -76,9 +102,7 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
     for (const line of lines) {
       if (broken) return
       number += 1
-      guarded(() => {
-        handlers.message(parseLine(line, number))
-      })
+      guarded(() => handlers.message(parseLine(line, number)))
     }
   }
   stdout.on('data', (chunk: Buffer) => deliver(splitter.push(chunk)))
@@ -89,13 +113,13 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
     child.stderr.on('data', (chunk: Buffer) =>
       guarded(() => {
         const text = decoder.write(chunk)
-        if (text !== '') sink(text)
+        return text === '' ? undefined : sink(text)
       }),
     )
     child.stderr.on('end', () =>
       guarded(() => {
         const text = decoder.end()
-        if (text !== '') sink(text)
+        return text === '' ? undefined : sink(text)
       }),
     )
   }
@@ -114,10 +138,15 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
       deliver(splitter.end())
       const info: ExitInfo = { code, signal }
       if (spawnError) info.error = spawnError
-      if (!broken && !spawnError) {
-        if (stopped) handlers.failed(new ProcessError(`${command} was stopped`, { code, signal }))
-        else handlers.ended(info)
+      const finish = (): void => {
+        if (!broken && !spawnError) {
+          if (stopped) handlers.failed(new ProcessError(`${command} was stopped`, { code, signal }))
+          else handlers.ended(info)
+        }
       }
+      // The process is over, but a callback's promise may still reject, and that rejection fails the operation.
+      if (pending.size > 0) void Promise.all([...pending]).then(finish)
+      else finish()
       resolve(info)
     })
   })

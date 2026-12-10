@@ -11,7 +11,7 @@ import type { BravebotEvent, Message, RunOptions, RunResult, Turn } from './type
  * A run that ends badly still resolves: `result.ok`, `result.status` and `result.reason` say how it
  * ended, and `result.refusals[].principle` names what refused. The promise rejects only when there
  * is no result to give: the process could not be started, was stopped, wrote something that is
- * not the stream, or a callback or sink the caller gave threw.
+ * not the stream, or a callback or sink the caller gave threw or returned a promise that rejected.
  *
  * A one-shot prompt that starts with `-` is refused with an `ArgumentError`, since the command line would
  * read it as a flag.
@@ -34,10 +34,10 @@ export function run(prompt: string, options: RunOptions = {}): Promise<Turn> {
         if (result) throw new ProtocolError('bravebot wrote a line after the result object')
         if (message.type === 'event') {
           events.push(message.event)
-          options.onEvent?.(message.event)
-        } else {
-          result = message.result
+          return options.onEvent?.(message.event)
         }
+        result = message.result
+        return undefined
       },
       failed: reject,
       ended(info) {
@@ -66,8 +66,9 @@ export function stream(prompt: string, options: RunOptions = {}): AsyncIterable<
         held = message
         return
       }
-      options.onEvent?.(message.event)
+      const observed = options.onEvent?.(message.event)
       mailbox.push(message)
+      return observed
     },
     failed: (error) => mailbox.fail(error),
     ended(info) {

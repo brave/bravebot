@@ -164,9 +164,17 @@ export interface CommonOptions {
   resume?: string
   /** Stops the process and rejects when aborted. */
   signal?: AbortSignal
-  /** Receives what the process writes to stderr, as text. It is not parsed. When absent stderr is inherited. */
+  /**
+   * Receives what the process writes to stderr, as text. It is not parsed. When absent stderr is
+   * inherited. A throw, or a promise it returns that rejects, fails the operation and stops the
+   * process, and the operation does not end successfully until a returned promise has settled.
+   */
   onStderr?: (text: string) => void
-  /** Called for each event before `stream` yields it. A throw fails the operation and stops the process. */
+  /**
+   * Called for each event before `stream` yields it. A throw, or a promise it returns that rejects,
+   * fails the operation and stops the process, and the operation does not end successfully until a
+   * returned promise has settled.
+   */
   onEvent?: (event: BravebotEvent) => void
 }
 
@@ -186,6 +194,6 @@ export interface SessionOptions extends CommonOptions {
    * stopped or closed, and the command line then declines it.
    */
   onQuestion?: (event: QuestionEvent) => Positions | Promise<Positions>
-  /** Receives a failure of `onQuestion` or of sending its answer. */
+  /** Receives a failure of `onQuestion` or of sending its answer. A promise it returns that rejects is ignored. */
   onError?: (error: Error) => void
 }

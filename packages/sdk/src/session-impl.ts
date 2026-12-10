@@ -2,7 +2,7 @@ import { sessionArguments } from './args.js'
 import { ArgumentError, InputRefusedError, ProcessError } from './errors.js'
 import { isEvent } from './lines.js'
 import { Mailbox } from './mailbox.js'
-import { start } from './process.js'
+import { isPromiseLike, start } from './process.js'
 import type { BravebotEvent, ExitInfo, Positions, QuestionEvent, SessionOptions, Turn } from './types.js'
 
 /**
@@ -46,7 +46,7 @@ export class SessionCore {
         if (message.type === 'result') {
           this.#turns.push({ turn: { events: this.#events, result: message.result }, line: this.#unresolved.shift() })
           this.#events = []
-          return
+          return undefined
         }
         const event = message.event
         // What routes a question and a refusal is read before any callback receives the event: the
@@ -60,13 +60,14 @@ export class SessionCore {
           if (probe) {
             this.#probes.delete(refusal.line)
             probe()
-            return
+            return undefined
           }
         }
         this.#events.push(event)
-        options.onEvent?.(event)
+        const observed = options.onEvent?.(event)
         if (question) this.#questioned(question)
         else if (refusal) this.#refused(refusal.line, refusal.reason)
+        return observed
       },
       failed: (error) => {
         this.#turns.fail(error)
@@ -245,7 +246,9 @@ export class SessionCore {
     // The failure callback is an observer: one that throws leaves the question as it was handled.
     const report = (error: unknown): void => {
       try {
-        this.#options.onError?.(error instanceof Error ? error : new Error(String(error)))
+        const observed = this.#options.onError?.(error instanceof Error ? error : new Error(String(error)))
+        // An async observer's rejection is consumed here, so it cannot end the host or the decline.
+        if (isPromiseLike(observed)) observed.then(undefined, () => undefined)
       } catch {
         // Nothing is left to tell.
       }

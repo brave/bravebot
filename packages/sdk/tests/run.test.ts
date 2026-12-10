@@ -179,6 +179,111 @@ test('a callback that throws a value whose conversion to text throws still rejec
   })
 })
 
+test('an async onEvent that rejects fails a run and stops the process, and the failure is the one the promise rejected with', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the async observer failed')
+    await assert.rejects(
+      within(
+        run('x', {
+          command: stand.command,
+          env: stand.env,
+          onEvent: async () => {
+            await Promise.resolve()
+            throw failure
+          },
+        }),
+        'the rejection',
+      ),
+      (error: unknown) => error === failure,
+    )
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('a run does not resolve until an async onEvent has settled, and one that rejects after the process ended fails the run', async () => {
+  await withFake('echo', async (stand) => {
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let settled = false
+    const done = run('x', {
+      command: stand.command,
+      env: stand.env,
+      onEvent: (event) => (event.event === 'usage' ? held.then(() => Promise.reject(new Error('rejected late'))) : undefined) as never,
+    }).then(
+      () => {
+        settled = true
+        return 'resolved'
+      },
+      (error: unknown) => {
+        settled = true
+        return error
+      },
+    )
+    const pid = await within(
+      (async () => {
+        for (;;) {
+          const found = stand.pid()
+          if (found !== undefined) return found
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      })(),
+      'the stand-in to start',
+    )
+    await processGone(pid, 'the process to end')
+    // The process is over and its result was read, but the observer has not settled.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(settled, false, 'the run waits for the observer')
+    release()
+    const outcome = await within(done, 'the run to settle')
+    assert.ok(outcome instanceof Error && outcome.message === 'rejected late', 'the late rejection failed the run')
+  })
+})
+
+test('an async onEvent that rejects rejects the stream the caller is reading', async () => {
+  await withFake('hang', async (stand) => {
+    const failure = new Error('the async observer failed')
+    await assert.rejects(
+      within(
+        (async () => {
+          for await (const message of stream('x', {
+            command: stand.command,
+            env: stand.env,
+            onEvent: async () => {
+              throw failure
+            },
+          })) {
+            assert.ok(message.type === 'event' || message.type === 'result')
+          }
+        })(),
+        'the rejection',
+      ),
+      (error: unknown) => error === failure,
+    )
+  })
+})
+
+test('an async stderr sink that rejects fails the run', async () => {
+  await withFake('stderr', async (stand) => {
+    await assert.rejects(
+      within(
+        run('x', {
+          command: stand.command,
+          env: stand.env,
+          onStderr: async () => {
+            throw new Error('the async sink failed')
+          },
+        }),
+        'the rejection',
+      ),
+      /the async sink failed/,
+    )
+  })
+})
+
 test('a stderr sink that throws rejects the run, and the error is not left to escape the process stream', async () => {
   await withFake('stderr', async (stand) => {
     await assert.rejects(
