@@ -4015,6 +4015,7 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_ui_bridge::effort::the_picker_reads_the_level_recorded_for_the_folder`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/effort-report.test.mjs holds the picker's report after a pick to changing the recorded level and the level in force where no project level exists, to changing only the recorded level where the project level decides, including a project that chose no level, and to keeping the level the session began with; make check-ui runs it)`
 `verified-by: bravebot_session::store::the_project_effort_record_decides_unless_settings_outrank_a_pick`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
