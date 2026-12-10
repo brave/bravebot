@@ -2080,6 +2080,58 @@ fn a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waitin
     std::fs::remove_file(&script).ok();
 }
 
+/// A request the server wrote between calls is answered `cancel` even when the next call starts
+/// before anything looked at the idle pipe, and the handler of that call is not given it. A
+/// transport that lent the next call's handler to every queued line would put the form to the
+/// person under a call that did not exist when the server asked.
+///
+/// The server writes the request and a notice at once after its reply, so a pause of a second
+/// leaves both queued. A shorter pause could leave the request unread when the call starts, which
+/// only lets a broken transport pass, never fails a correct one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_handler() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("elicit-queued", &eliciting(&elicitation_request("902")));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(5));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    server
+        .call_tool(&mut policy, "after", serde_json::json!({}))
+        .expect("called");
+    // The server wrote the request and a notice after its reply. Nothing reads the pipe here.
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let mut asked = 0;
+    let mut handler = |_: ElicitationRequest| {
+        asked += 1;
+        ElicitationReply::Decline
+    };
+
+    let output = server
+        .call_tool_asking(
+            &mut policy,
+            "report",
+            serde_json::json!({}),
+            Some(&mut handler),
+        )
+        .expect("called");
+
+    assert_eq!(
+        text_of(&mut policy, output),
+        "{'jsonrpc':'2.0','id':902,'result':{'action':'cancel'}}"
+    );
+    assert_eq!(asked, 0, "the later call's handler was not asked");
+
+    std::fs::remove_file(&script).ok();
+}
+
 /// The handshake says `elicitation` only where the caller opted in, and `{}` otherwise, as the
 /// server received it.
 #[test]

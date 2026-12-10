@@ -526,6 +526,10 @@ impl StdioServer {
                     .into(),
             ));
         }
+        // What the server wrote before this request is idle output, whichever call is made next: a
+        // request in it is answered as one that arrived with nothing outstanding, so a form is
+        // never put to a person under a call that did not exist when the server asked (MCP-4).
+        self.read_idle_lines();
         let id = self.next_id;
         self.next_id += 1;
 
