@@ -25,6 +25,14 @@ const SERVER: &str = "demo_weather";
 /// A server answering the handshake and the tool list, for as long as the test runs. Returns its
 /// URL, and a count of the connections it was sent.
 fn serve() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    serve_while(Arc::new(std::sync::atomic::AtomicBool::new(true)))
+}
+
+/// As [`serve`], closing each connection without a reply while `up` is false, which a server that
+/// is not running yet does to a handshake.
+fn serve_while(
+    up: Arc<std::sync::atomic::AtomicBool>,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!(
@@ -36,6 +44,9 @@ fn serve() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if !up.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
             let mut reader = std::io::BufReader::new(stream.try_clone().expect("a clone"));
             let mut length = 0;
             loop {
@@ -231,20 +242,36 @@ fn the_next_turn_runs(
                 .expect("the confirmer is listening");
         }
     }
-    let mut state = held.bridge.open[&held.handle]
-        .state
-        .lock()
-        .expect("the state");
-    let session = session_servers(
-        &mut state,
-        &emitter,
-        "s1",
-        &held.project,
-        &[],
-        &mut confirmer,
-        &cancel,
-    );
-    drop(state);
+    // The settlement runs on a worker that reports when it is done, so a settlement that waits for an
+    // answer nobody gives fails here at the deadline. The worker is not joined on that path, since
+    // it is the thing that did not finish. `answers` stays open until then, so a question left
+    // unanswered is not ended by the sender being dropped.
+    let state = Arc::clone(&held.bridge.open[&held.handle].state);
+    let project = held.project.clone();
+    let worker_emitter = emitter.clone();
+    let worker_cancel = cancel.clone();
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut state = state.lock().expect("the state");
+        let session = session_servers(
+            &mut state,
+            &worker_emitter,
+            "s1",
+            &project,
+            &[],
+            &mut confirmer,
+            &worker_cancel,
+        );
+        done.send(session).ok();
+    });
+    let Ok(session) = finished.recv_timeout(Duration::from_secs(20)) else {
+        cancel.cancel();
+        panic!(
+            "the settlement did not finish within 20 seconds: {:?}",
+            said.try_iter().map(|event| event.name).collect::<Vec<_>>()
+        );
+    };
+    drop(answers);
     let events: Vec<Event> = said.try_iter().collect();
     let asked = events
         .iter()
@@ -384,12 +411,78 @@ fn the_next_turn_after_a_disable_and_an_enable_keeps_the_server() {
     );
 }
 
+/// PLUGIN-9: a replacement whose handshake fails is not reached, and the earlier connection is
+/// already released, so the next turn reaches it again, once its server answers, without the page
+/// changing anything.
+///
+/// Rejects: a `session_servers` that forgets an alias because the turn ended, as it does for one
+/// reached or declined, which leaves the plugin without its server for the rest of the session.
+#[test]
+fn a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (url, connections) = serve_while(Arc::clone(&up));
+    let source = held.scratch.path().join("source");
+    std::fs::write(
+        source.join("servers.json"),
+        format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}}}}}}"#),
+    )
+    .expect("the replacement's address");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (failed, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(asked, 1, "the replacement was asked about: {events:?}");
+    assert!(
+        connections.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "control: the replacement was tried"
+    );
+    assert!(
+        failed.is_none(),
+        "a server is held after a failed handshake"
+    );
+    assert_eq!(
+        held.bridge.open[&held.handle]
+            .state
+            .lock()
+            .expect("the state")
+            .mcp_settling
+            .again,
+        [SERVER],
+        "the failed alias is not left pending: {events:?}"
+    );
+
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (after, _, _) = the_next_turn_starts(&held);
+
+    let after = after.expect("the next turn reaches the replacement once it answers");
+    assert_eq!(after.aliases(), [SERVER]);
+    assert!(
+        held.bridge.open[&held.handle]
+            .state
+            .lock()
+            .expect("the state")
+            .mcp_settling
+            .is_empty(),
+        "a reached alias is still pending"
+    );
+}
+
 /// PLUGIN-9: a no to the question about the replacement leaves the session with no server of the
 /// plugin. The server approved for the earlier tree is not used in its place, and the replacement is
-/// not reached.
+/// not reached. The alias is not left pending, so the next turn does not ask again.
 ///
 /// Rejects: a `session_servers` that keeps the earlier server when the replacement is declined, or
-/// reaches the replacement without a yes.
+/// reaches the replacement without a yes, or keeps a declined alias to be asked about at every turn.
 #[test]
 fn declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one() {
     if !profile::in_isolated_profile() {
@@ -411,6 +504,15 @@ fn declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earl
 
     assert_eq!(asked, 1, "the replacement was asked about: {events:?}");
     assert!(after.is_none(), "a server is held after a no: {after:?}");
+    assert!(
+        held.bridge.open[&held.handle]
+            .state
+            .lock()
+            .expect("the state")
+            .mcp_settling
+            .is_empty(),
+        "a declined alias is still pending"
+    );
     let started = events
         .iter()
         .find(|event| event.name == "mcp.started")

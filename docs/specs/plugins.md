@@ -812,7 +812,7 @@ work lands, in the same commit as the code.
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
 - A server a live session reached is stopped as updated where its plugin's record holds another tree
-  digest, but the list of a session's servers (`Session::offering`, which the terminal client's status
+  digest or another install token, but the list of a session's servers (`Session::offering`, which the terminal client's status
   line reads) reports the tools it was offered until the terminal client's `/plugin` command or the
   desktop's next turn drops the server. `Session::offer` leaves its tools out and each call is refused
   in the meantime, so the status line can say a server offers tools that the model is not offered.

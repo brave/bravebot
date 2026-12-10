@@ -2948,9 +2948,11 @@ start nothing and stop a running server: nothing is asked and the plugin is name
 with a note, for a changed directory. A turned-off plugin's answers stay in `mcp-approved`, and turning
 it on again asks nothing for a directory that still matches.
 
-A server a session has reached is held to the digest of the plugin's tree that its approval was over.
-At each turn that offers its tools and each call and prompt, a record that holds another digest, as
-after an accepted update or a removal and a new install, stops the running server as updated: nothing
+A server a session has reached is held to the install of the plugin that its approval was over: the
+tree digest and a token the record holds that is new at each install and each update that replaces the
+plugin ([PLUGIN-7](plugins.md#PLUGIN-7)). At each turn that offers its tools and each call and prompt, a
+record that holds another digest or another token, as after an accepted update or a removal and an
+install of the same files, stops the running server as updated: nothing
 is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
 session with a note. The note for a server stopped as updated names the way to be asked in the same
 session: `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the
@@ -2960,7 +2962,7 @@ then asks about a server the plugin still carries against the new tree. The desk
 start of the next turn or plan run, releases the stopped server before it starts the replacement, and
 puts that question to the window there. A turn or run stopped while the question waits leaves the
 replacement to be asked about by the next one. A plugin turned off and
-on again keeps its record and digest, so nothing is dropped and nothing is asked. The alias a plugin's
+on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
 file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
@@ -3062,6 +3064,7 @@ decide what runs under that name.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`

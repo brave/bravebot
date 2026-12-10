@@ -6811,20 +6811,26 @@ fn settle_replaced_plugin_servers(
     let mut reached_notes = Vec::new();
     let mut confined = false;
     let mut reached_names = Vec::new();
+    let mut declined = Vec::new();
     if !again.is_empty() {
         emitter.send(Event::new(
             "mcp.starting",
             session,
             json!({ "servers": again }),
         ));
+        let mut asking = NotingNo {
+            asker: confirmer,
+            declined: Vec::new(),
+        };
         let reached = bravebot_agent::servers::reach_plugin_servers_on(
             &machine,
             project,
             &again,
             bravebot_agent::servers::Asking::Person,
-            confirmer,
+            &mut asking,
             bravebot_sandbox::Stream::Null,
         );
+        declined = asking.declined;
         if cancel.is_cancelled() {
             return;
         }
@@ -6839,7 +6845,16 @@ fn settle_replaced_plugin_servers(
         }
     }
     state.mcp = Mcp::Started(now);
-    state.mcp_settling.again.clear();
+    // What stays to be reached is each alias asked for that the plugins still carry, that the
+    // person did not answer no to and that was not reached: the earlier connection is already
+    // gone, so one whose handshake failed or ran out of time is tried again by the next turn.
+    let carried = bravebot_agent::servers::carried_now_on(&machine, &again);
+    state.mcp_settling.again = again
+        .into_iter()
+        .filter(|alias| {
+            carried.contains(alias) && !declined.contains(alias) && !reached_names.contains(alias)
+        })
+        .collect();
     let mut notes = std::mem::take(&mut state.mcp_settling.notes);
     notes.extend(reached_notes);
     emitter.send(Event::new(
@@ -6847,6 +6862,38 @@ fn settle_replaced_plugin_servers(
         session,
         json!({ "servers": reached_names, "confined": confined, "notes": notes }),
     ));
+}
+
+/// Puts each question to `asker` and records the alias of each one it answers no to, so a caller
+/// can tell a server the person declined from one that failed to start, without reading a note.
+struct NotingNo<'a> {
+    asker: &'a mut BridgeConfirmer,
+    declined: Vec<String>,
+}
+
+impl bravebot_agent::servers::Asker for NotingNo<'_> {
+    fn anybody_there(&self) -> bool {
+        self.asker.anybody_there()
+    }
+
+    fn ask_to_start(
+        &mut self,
+        question: &bravebot_agent::servers::Question<'_>,
+    ) -> bravebot_agent::servers::Answer {
+        let answer = self.asker.ask_to_start(question);
+        if answer == bravebot_agent::servers::Answer::No {
+            self.declined.push(question.alias.to_string());
+        }
+        answer
+    }
+
+    fn ask_to_move(&mut self, request: &bravebot_agent::confirm::MoveRequest) -> bool {
+        self.asker.ask_to_move(request)
+    }
+
+    fn records(&self) -> bool {
+        self.asker.records()
+    }
 }
 
 /// Start the MCP servers `requested` names, putting the questions about them to the window.
