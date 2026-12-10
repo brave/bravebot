@@ -112958,21 +112958,26 @@ fn serve_raw_reporting(
 /// retry that asked for some other resource, which this does not.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn assert_origin_asked_twice_for(heads: &mpsc::Receiver<String>, path: &str) {
-    let first = heads
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the first request did not reach the origin")
-        .to_lowercase();
-    assert!(
-        first.starts_with(&format!("get {path} ")),
-        "the first request to the origin asked for something other than the approved URL: {first:?}"
+    let check = |head: String, which: &str| {
+        let mut words = head.split_whitespace();
+        let method = words.next().unwrap_or_default();
+        let target = words.next().unwrap_or_default();
+        assert!(
+            method.eq_ignore_ascii_case("get") && target == path,
+            "the {which} request to the origin asked for something other than the approved URL: {head:?}"
+        );
+    };
+    check(
+        heads
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the first request did not reach the origin"),
+        "first",
     );
-    let retry = heads
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the retry did not reach the origin")
-        .to_lowercase();
-    assert!(
-        retry.starts_with(&format!("get {path} ")),
-        "the retry to the origin asked for something other than the approved URL: {retry:?}"
+    check(
+        heads
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the retry did not reach the origin"),
+        "retry",
     );
 }
 
