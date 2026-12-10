@@ -54,7 +54,7 @@ guards:
       - crates/tui/src/editor.rs: 2
   - symbol: find_in_with
     sites:
-      - crates/sandbox/src/programs.rs: 14
+      - crates/sandbox/src/programs.rs: 21
       - crates/tui/src/clipboard.rs: 4
 documented-by:
   - docs/website/docs/security/security.md
@@ -4912,12 +4912,33 @@ file. A new spawn that looks a name up through
   that a person has copied elsewhere, is not recognised and is started with the `HOME` it was given.
   An installed pyenv shim sets its own `PYENV_ROOT` (see the pyenv entry in "What a checked start
   does not cover"), so removing the variable does not stop a pyenv shim that sits in a root a
-  stage may write inside. That case is not closed by this start; it is left unfixed and tracked in
-  [#5028](https://github.com/brave/bravebot/issues/5028). The shim is a file in the root's
-  `shims` directory, and the lookup that found it leaves out a file or `PATH` entry that lies
-  within a directory a stage may write, and not one that only holds such a directory below it
-  (`is_searched`, `within_any`), so a shim in `<root>/shims` is found and run unless a row is
-  `<root>/shims` or a directory above it.
+  stage may write inside ([#5028](https://github.com/brave/bravebot/issues/5028)). The lookup
+  therefore does not search the `shims` directory of such a root: `is_searched` leaves out a
+  `PATH` entry that is a directory called `shims` directly in a directory called `.pyenv`, or
+  directly in the directory the `PYENV_ROOT` of the process names, or directly in the directory
+  its `HOME`'s `.pyenv` reaches (the root pyenv uses when the variable is unset, so a `~/.pyenv`
+  that is a link to a root with another name is that root), when a directory a stage may
+  write lies inside that root. A row recorded for the stage counts whole. A row held where the
+  account can write counts only where the account owns or can write the row or something inside
+  it, in both directions: a row inside the root is walked as the row of a directory variable is,
+  and so is the root where it lies inside such a row, so a machine row the account cannot write,
+  or one whose only writable entry is outside the root, leaves the `shims` directory searched.
+  The started program's own `PATH` drops the entry for the same reason. The exclusion is of the
+  lookup by name and of the inherited `PATH` alone: an absolute program or file is asked only
+  whether it lies inside a row, as `may_be_run` asks of any file. A pyenv shim in such a root is
+  not found, so the program that is found is the next one on `PATH`. A `PATH` entry holding a
+  `..` is not searched at all, since a `..` after a part that does not exist is not resolved and
+  a stage that may write there can make the entry lead into such a root. The same refusal
+  applies to an absolute value written with a `..` anywhere in it, a last part included, which
+  `may_be_run` does not accept. A root that is a link is walked as the directory it leads to, and
+  only where that directory lies inside a row held where the account can write. The cost
+  is that a person whose session directory is inside their pyenv root has no pyenv shim found,
+  and runs the program an entry later on `PATH` names, and that an entry written with a `..` is
+  not searched. An asdf root is not left out of the lookup, because an asdf shim reads
+  `ASDF_DATA_DIR`, which the start removes. The names `shims` and `.pyenv` are compared without
+  regard to case, as the shim check under `HOME` compares them. On a volume that keeps case apart
+  that joins `Shims` and `.PYENV` to the lower-case directories, which are other directories
+  there. This is on purpose, since it can only leave more entries out of the lookup.
 
   A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
   drive the program is on, on Windows; for a program path with no root, the root of the current
@@ -5350,7 +5371,7 @@ file. A new spawn that looks a name up through
 - **The variables a started program reads to choose code are withheld unless they name something
   outside every directory a stage may write.** `programs::withhold_code_selectors_with` takes each
   variable of a program's `CODE_SELECTORS` list off the environment `start` built, unless its value
-  passes `programs::may_be_run`: an absolute path that exists outside every such directory, links
+  passes `programs::may_be_run`: an absolute path, written with no `..`, that exists outside every such directory, links
   followed, and for a variable that names a file ([`Names::File`](#SANDBOX-30)) a regular file. A
   variable that names a program ([`Names::Program`](#SANDBOX-30)) also keeps a bare name, since the
   program's `PATH` leaves those directories out. A relative path, a path that does not exist and a
@@ -8033,6 +8054,19 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
 `verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
+`verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_that_is_a_link_into_a_machine_row_is_walked_where_it_leads`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_that_is_a_link_out_of_a_machine_row_is_not_walked_where_it_leads`
+`verified-by: bravebot_sandbox::programs::an_absolute_value_ending_in_a_parent_component_is_refused_as_one_holding_it_inside_is`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_pyenv_root_that_is_a_link_to_its_root`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_refused_by_each_caller_of_the_lookup`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_and_shims_directory_are_recognised_without_regard_to_case`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_is_left_out_for_a_machine_row_only_where_the_account_can_write_inside_the_root`
+`verified-by: bravebot_sandbox::programs::an_absolute_value_in_a_pyenv_shims_directory_is_judged_by_where_it_lies_and_not_by_the_root`
+`verified-by: bravebot_sandbox::programs::the_lookup_and_the_inherited_path_read_the_pyenv_root_from_the_environment`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
