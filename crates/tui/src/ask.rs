@@ -4086,21 +4086,30 @@ mod tests {
         assert_eq!(given, vec![Answer::TimedOut, Answer::TimedOut]);
     }
 
-    /// SERVERS-28, E16, E38: a server's form closes on the clock the server was told, with no
-    /// setting of the person's involved, and a key pressed does not give it more time. Rejects: the
-    /// person's idle setting deciding it (none is given here), and a key restarting the clock.
+    /// SERVERS-28, E16, E38: a server's form closes on the clock the server was told, whatever the
+    /// person's idle setting is, and a key pressed does not give it more time. With no setting and
+    /// with one of 60 seconds the form is open at 100 seconds and closes at 300. Rejects: the
+    /// person's idle setting deciding it, which closes the second form at 60 seconds, a setting
+    /// that applies where the server's closing time is longer, and a key restarting the clock.
     #[test]
     fn a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it() {
-        let (given, ended) = waited(
-            &a_servers_form(false, None),
-            None,
-            vec![
-                (200, pressed(KeyCode::Char('a'))),
-                (400, pressed(KeyCode::Enter)),
-            ],
-        );
-        assert_eq!(given, vec![Answer::TimedOut, Answer::TimedOut]);
-        assert_eq!(ended, Duration::from_secs(300));
+        for idle in [None, Some(60)] {
+            let (given, ended) = waited(
+                &a_servers_form(false, None),
+                idle,
+                vec![
+                    (100, pressed(KeyCode::Char('a'))),
+                    (200, pressed(KeyCode::Char('b'))),
+                    (400, pressed(KeyCode::Enter)),
+                ],
+            );
+            assert_eq!(
+                given,
+                vec![Answer::TimedOut, Answer::TimedOut],
+                "idle setting {idle:?}"
+            );
+            assert_eq!(ended, Duration::from_secs(300), "idle setting {idle:?}");
+        }
     }
 
     /// PROMPT-3, SERVERS-28: what a server wrote is drawn behind the margin on every row it wraps
