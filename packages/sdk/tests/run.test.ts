@@ -19,21 +19,23 @@ async function withFake<T>(scenario: string, body: (stand: ReturnType<typeof fak
   }
 }
 
+/** Resolves with the process id the stand-in recorded, and rejects at the deadline, so a stand-in that never starts leaves no timer running. */
+async function startedPid(stand: ReturnType<typeof fake>, ms = 10_000): Promise<number> {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const found = stand.pid()
+    if (found !== undefined) return found
+    if (Date.now() >= deadline) throw new Error(`timed out after ${ms}ms waiting for the stand-in to record its process id`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 test('disposing a stand-in ends the one still running and signals no process it does not own', async () => {
   const stand = fake('hang')
   const bystander = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'], { stdio: 'ignore' })
+  const running = spawn(stand.command, [], { env: stand.env, stdio: 'ignore' })
   try {
-    const running = spawn(stand.command, [], { env: stand.env, stdio: 'ignore' })
-    const pid = await within(
-      (async () => {
-        for (;;) {
-          const found = stand.pid()
-          if (found !== undefined) return found
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-      })(),
-      'the stand-in to start',
-    )
+    const pid = await within(startedPid(stand), 'the stand-in to start')
     assert.equal(pid, running.pid)
     stand.dispose()
     await processGone(pid, 'the stand-in to end itself')
@@ -41,9 +43,20 @@ test('disposing a stand-in ends the one still running and signals no process it 
     const other = fake('hang')
     writeFileSync(other.env.FAKE_PID_FILE as string, String(bystander.pid))
     other.dispose()
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    assert.doesNotThrow(() => process.kill(bystander.pid as number, 0), 'the unrelated process was not signalled')
+    // Nothing can be waited for, since the check is that a signal was not sent. A child that a signal
+    // killed stays signalable by `kill(pid, 0)` until Node reaps it, so the bystander's own exit event
+    // is raced against a delay: an exit inside the delay means the process was signalled.
+    const exitedEarly = await Promise.race([
+      new Promise<boolean>((resolve) => bystander.once('exit', () => resolve(true))),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200)),
+    ])
+    assert.equal(exitedEarly, false, 'the unrelated process was not signalled')
+    assert.ok(bystander.exitCode === null && bystander.signalCode === null, 'the unrelated process is still running')
   } finally {
+    // Disposal is idempotent, and both children are stopped here so that a failure before the end of
+    // the body leaves nothing running that would keep the test worker open.
+    stand.dispose()
+    running.kill()
     bystander.kill()
   }
 })
@@ -253,18 +266,11 @@ test('a run does not resolve until an async onEvent has settled, and one that re
         return error
       },
     )
-    const pid = await within(
-      (async () => {
-        for (;;) {
-          const found = stand.pid()
-          if (found !== undefined) return found
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-      })(),
-      'the stand-in to start',
-    )
+    const pid = await startedPid(stand)
     await processGone(pid, 'the process to end')
-    // The process is over and its result was read, but the observer has not settled.
+    // The process is over and its result was read, but the observer has not settled. Nothing can be
+    // waited for, since the check is that the run has not settled: the delay is long enough for the
+    // process's close to have been handled.
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(settled, false, 'the run waits for the observer')
     release()
@@ -460,6 +466,58 @@ test('aborting the signal stops the process and rejects', async () => {
     const controller = new AbortController()
     const pending = run('x', { command: stand.command, env: stand.env, signal: controller.signal, onEvent: () => controller.abort() })
     await assert.rejects(within(pending, 'the rejection'), ProcessError)
+  })
+})
+
+test('aborting the signal rejects a run whose observer never settles', async () => {
+  await withFake('hang', async (stand) => {
+    const controller = new AbortController()
+    let seen: () => void = () => undefined
+    const first = new Promise<void>((resolve) => {
+      seen = resolve
+    })
+    const pending = run('x', {
+      command: stand.command,
+      env: stand.env,
+      signal: controller.signal,
+      onEvent: () => {
+        seen()
+        return new Promise<void>(() => undefined) as never
+      },
+    })
+    await within(first, 'the first event')
+    controller.abort()
+    await assert.rejects(within(pending, 'the rejection'), ProcessError)
+    const pid = stand.pid()
+    assert.ok(pid !== undefined, 'the stand-in recorded its process id')
+    await processGone(pid, 'the process to end')
+  })
+})
+
+test('aborting the signal after the process ended rejects a run that is still waiting for an observer', async () => {
+  await withFake('echo', async (stand) => {
+    const controller = new AbortController()
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      const pending = run('x', {
+        command: stand.command,
+        env: stand.env,
+        signal: controller.signal,
+        onEvent: (event) => (event.event === 'usage' ? held : undefined) as never,
+      })
+      const pid = await startedPid(stand)
+      await processGone(pid, 'the process to end')
+      // Nothing can be waited for here, since the run has no way to say it is waiting: the delay lets the
+      // process's close be handled, so the abort comes after the process is over.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      controller.abort()
+      await assert.rejects(within(pending, 'the rejection'), ProcessError)
+    } finally {
+      release()
+    }
   })
 })
 

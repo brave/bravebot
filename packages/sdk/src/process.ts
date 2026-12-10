@@ -74,11 +74,20 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
   // thrown where nothing awaits it. A promise a callback returns is awaited before the operation
   // ends successfully, so a rejection that comes after the process ended still fails it.
   const pending = new Set<Promise<void>>()
+  // The operation is told how it ended once, and from then on a signal's abort has nothing to stop.
+  let settled = false
+  let release: () => void = () => undefined
+  const settle = (report: () => void): void => {
+    if (settled) return
+    settled = true
+    release()
+    report()
+  }
   const fail = (error: unknown): void => {
     if (broken) return
     broken = true
     child.kill()
-    handlers.failed(failureOf(error))
+    settle(() => handlers.failed(failureOf(error)))
   }
   const guarded = (body: () => unknown): void => {
     if (broken) return
@@ -128,39 +137,55 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
   // otherwise be thrown. The process ending is what the caller learns of.
   stdin.on('error', () => undefined)
 
+  let over: ExitInfo | undefined
+  const stoppedError = (info: ExitInfo): Error => new ProcessError(`${command} was stopped`, { code: info.code, signal: info.signal })
+  /**
+   * Stops the run. Before the process is over that kills it. After, the operation may still be
+   * waiting for a callback's promise, and the stop fails it at once and does not wait for that promise.
+   */
+  const stop = (): void => {
+    stopped = true
+    if (!over) {
+      child.kill()
+      return
+    }
+    if (broken || spawnError) return
+    broken = true
+    const info = over
+    settle(() => handlers.failed(stoppedError(info)))
+  }
+
   const exited = new Promise<ExitInfo>((resolve) => {
     child.on('error', (error) => {
       spawnError = error
-      handlers.failed(new ProcessError(`${command} could not be started`, { cause: error }))
+      settle(() => handlers.failed(new ProcessError(`${command} could not be started`, { cause: error })))
       resolve({ code: null, signal: null, error })
     })
     child.on('close', (code, signal) => {
       deliver(splitter.end())
       const info: ExitInfo = { code, signal }
       if (spawnError) info.error = spawnError
+      over = info
       const finish = (): void => {
-        if (!broken && !spawnError) {
-          if (stopped) handlers.failed(new ProcessError(`${command} was stopped`, { code, signal }))
-          else handlers.ended(info)
-        }
+        if (!broken && !spawnError) settle(() => handlers.ended(info))
       }
-      // The process is over, but a callback's promise may still reject, and that rejection fails the operation.
-      if (pending.size > 0) void Promise.all([...pending]).then(finish)
-      else finish()
+      if (!broken && !spawnError) {
+        // A stop is reported at once. Success waits for a callback's promise, which may still reject and fail the operation.
+        if (stopped) {
+          broken = true
+          settle(() => handlers.failed(stoppedError(info)))
+        } else if (pending.size > 0) void Promise.all([...pending]).then(finish)
+        else finish()
+      }
       resolve(info)
     })
   })
 
-  let abort: (() => void) | undefined
   if (options.signal) {
     const signal = options.signal
-    abort = () => {
-      stopped = true
-      child.kill()
-    }
-    if (signal.aborted) abort()
-    else signal.addEventListener('abort', abort, { once: true })
-    void exited.then(() => signal.removeEventListener('abort', abort as () => void))
+    release = () => signal.removeEventListener('abort', stop)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
   }
 
   return {
@@ -172,10 +197,7 @@ export function start(args: readonly string[], options: CommonOptions, handlers:
     endInput() {
       if (stdin.writable) stdin.end()
     },
-    kill() {
-      stopped = true
-      child.kill()
-    },
+    kill: stop,
     exited,
   }
 }
