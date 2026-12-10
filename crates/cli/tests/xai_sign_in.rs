@@ -669,23 +669,85 @@ fn in_a_terminal_cancelling_the_list(
     (ran.shown, ran.code)
 }
 
+/// The file that keeps the output of a run that leaves it open, open while it exists, and the
+/// watchdog that removes it if a test has not by then. The output stays open for as long as the test
+/// reads it, whatever the scheduling, and a drain that waits for the end of the output is released
+/// by the watchdog after `WATCHDOG`, so the test fails with what happened and does not hang.
+struct Release {
+    file: PathBuf,
+    done: Arc<AtomicBool>,
+    fired: Arc<AtomicBool>,
+    watching: Option<std::thread::JoinHandle<()>>,
+}
+
+/// How long the output of a run that leaves it open stays open if nothing releases it.
+const WATCHDOG: Duration = Duration::from_secs(20);
+
+impl Release {
+    fn new(name: &str) -> Self {
+        let file = std::env::temp_dir().join(format!("bravebot-{name}-{}", std::process::id()));
+        std::fs::write(&file, "").expect("the file that holds the output open");
+        let done = Arc::new(AtomicBool::new(false));
+        let fired = Arc::new(AtomicBool::new(false));
+        let watching = std::thread::spawn({
+            let (file, done, fired) = (file.clone(), Arc::clone(&done), Arc::clone(&fired));
+            move || {
+                let stop = Instant::now() + WATCHDOG;
+                while !done.load(Ordering::SeqCst) {
+                    if Instant::now() >= stop {
+                        fired.store(true, Ordering::SeqCst);
+                        let _ = std::fs::remove_file(&file);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        });
+        Self {
+            file,
+            done,
+            fired,
+            watching: Some(watching),
+        }
+    }
+
+    /// Whether the watchdog, and not the test, let the output end.
+    fn fired(&self) -> bool {
+        self.fired.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        let _ = std::fs::remove_file(&self.file);
+        if let Some(watching) = self.watching.take() {
+            let _ = watching.join();
+        }
+    }
+}
+
 /// A shell that prints a marker and ends while a process it started holds the terminal's output
-/// open for as long as the terminal's input stays open: the process is a `cat` of the input, which
-/// ends when the `Terminal` is dropped after the drain, also while a test unwinds. The output stays
-/// open for exactly the time the test reads it, whatever the scheduling.
-fn a_run_that_leaves_its_output_open() -> Terminal {
+/// open until `release` is dropped or its watchdog fires.
+fn a_run_that_leaves_its_output_open(release: &Release) -> Terminal {
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", "exec 3<&0; cat <&3 & echo shown-before-the-end"]);
+    command.args([
+        "-c",
+        r#"(while [ -e "$1" ]; do sleep 0.02; done) & echo shown-before-the-end"#,
+        "sh",
+    ]);
+    command.arg(&release.file);
     Terminal::start(command)
 }
 
 /// A run that ended while a process it started still holds the terminal's output open is reported
 /// with what it showed once the bound on reading the output passes, marked incomplete, and does not
 /// wait for the end of the output: a helper that joined the reader would wait for the background
-/// process to exit.
+/// process to end.
 #[test]
 fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_bound_passes() {
-    let terminal = a_run_that_leaves_its_output_open();
+    let release = Release::new("open-output-reported");
+    let terminal = a_run_that_leaves_its_output_open(&release);
     assert!(
         terminal.shows("shown-before-the-end", Duration::from_secs(30)),
         "the marker was not shown:\n{}",
@@ -696,7 +758,7 @@ fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_
     let ran = terminal.finish_draining(Duration::from_secs(30), Duration::from_millis(300));
 
     assert!(
-        began.elapsed() < Duration::from_secs(4),
+        !release.fired() && began.elapsed() < Duration::from_secs(4),
         "the output was waited for to its end: {:?}",
         began.elapsed()
     );
@@ -711,7 +773,8 @@ fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_
 #[test]
 #[should_panic(expected = "the output was still open after")]
 fn a_run_whose_output_stays_open_fails_a_caller_that_needs_all_of_it() {
-    let terminal = a_run_that_leaves_its_output_open();
+    let release = Release::new("open-output-strict");
+    let terminal = a_run_that_leaves_its_output_open(&release);
     assert!(
         terminal.shows("shown-before-the-end", Duration::from_secs(30)),
         "the marker was not shown:\n{}",
