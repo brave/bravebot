@@ -694,7 +694,13 @@ impl<'a> Picker<'a> {
                 Step::Waiting
             }
             KeyCode::Enter => {
-                let answer = text.trim().to_string();
+                // A server's text is kept as it was entered, whitespace included, and only an
+                // empty field is unanswered: the protocol trims numbers itself. A planner's
+                // question keeps its trimmed answer.
+                let answer = match self.asking.server {
+                    Some(_) => text.clone(),
+                    None => text.trim().to_string(),
+                };
                 if answer.is_empty() {
                     // Nothing typed is not an answer. On a server's form the server's list says
                     // whether it is a skipped question or stays open.
@@ -3740,6 +3746,25 @@ mod tests {
         let optional = a_servers_form(false, None);
         let moved = rows_after(&optional, &[KeyCode::Enter], 80, 24).join("\n");
         assert!(moved.contains("Send them"), "{moved}");
+    }
+
+    /// SERVERS-28: the words typed into a server's field are answered as entered, with the spaces
+    /// around them and a field of only spaces, since the protocol decides what an empty string is
+    /// and trims only a number. Rejects: a `trim` on the typed text, which gives "alice" for "  alice "
+    /// and treats "   " as no answer.
+    #[test]
+    fn a_servers_text_is_answered_as_entered_spaces_included() {
+        let form = a_servers_form(true, None);
+        let space = KeyCode::Char(' ');
+        let a = KeyCode::Char('a');
+        assert_eq!(
+            answers(&form, &[space, a, space, KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Typed(" a ".into()), Answer::Chosen(vec![0])])
+        );
+        assert_eq!(
+            answers(&form, &[space, KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Typed(" ".into()), Answer::Chosen(vec![0])])
+        );
     }
 
     /// A server's form whose first question is a list of three options, as the agent puts a field
