@@ -3267,6 +3267,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach`
 `verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`
+`verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it_when_the_read_is_bounded`
 `verified-by: bravebot_cli::plain::a_servers_form_sends_a_fields_text_as_it_was_entered`
 `verified-by: bravebot_cli::plain::a_number_typed_as_only_spaces_is_left_empty_and_not_sent`
 `verified-by: bravebot_tui::ask::a_number_typed_as_only_spaces_is_not_an_answer`

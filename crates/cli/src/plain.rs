@@ -6755,10 +6755,21 @@ mod tests {
             behind_the_margin(&said).contains(&"Confirm the deploy"),
             "the server's message is not behind the margin:\n{said}"
         );
+        let row_of = |text: &str| said.lines().position(|row| row.trim() == text);
+        let message = row_of(&format!(
+            "{} Confirm the deploy",
+            bravebot_approval::QUARANTINE_BAR
+        ));
+        let send = row_of("Send these answers to weather?");
         assert!(
-            said.lines()
-                .any(|row| row.trim() == "Send these answers to weather?"),
+            send.is_some(),
             "the program's own sentence is behind the margin or missing:\n{said}"
+        );
+        assert!(
+            message
+                .zip(send)
+                .is_some_and(|(message, send)| message < send),
+            "the message is not above the question that sends:\n{said}"
         );
     }
 
@@ -6770,6 +6781,22 @@ mod tests {
     fn the_end_of_the_input_at_a_servers_form_cancels_it() {
         for script in ["", "bob\n", "bob\n2\n", "bob\n2\n\n"] {
             let mut asking = Prompting::new(script.as_bytes(), Vec::new());
+            assert_eq!(
+                asking.ask_user(&a_servers_form()),
+                Vec::<Answer>::new(),
+                "{script:?}"
+            );
+        }
+    }
+
+    /// SERVERS-28, E30: the end of the input on the path a real form takes, where the read is bounded
+    /// by the form's clock, cancels the form as it does on the unbounded path. Rejects: the end of the
+    /// input read as the clock running out, which answers every question timed out and tells the
+    /// server the person let it lapse, and as an empty answer that goes on.
+    #[test]
+    fn the_end_of_the_input_at_a_servers_form_cancels_it_when_the_read_is_bounded() {
+        for script in ["", "bob\n", "bob\n2\n", "bob\n2\n\n"] {
+            let mut asking = Prompting::new(script.as_bytes(), Vec::new()).bounded_by(|_| true);
             assert_eq!(
                 asking.ask_user(&a_servers_form()),
                 Vec::<Answer>::new(),
