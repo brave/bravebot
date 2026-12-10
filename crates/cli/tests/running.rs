@@ -10687,10 +10687,17 @@ fn a_first_run_with_claude_code_configured_offers_to_import_it() {
 fn a_first_run_with_nothing_configured_shows_the_welcome_setup_list() {
     let scratch = Scratch::new("cli-running-welcome-list");
 
-    let output = in_a_terminal(&scratch.path, NOTHING_CONFIGURED, &[]);
-    let (transcript, _) = said(&output);
+    // The selector's footer is drawn after it enters raw mode, so `q` is sent only once it can be
+    // read as a key, and the wait for the footer and for the exit are both bounded.
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[("Esc cancel", "q")],
+        false,
+    );
     if cfg!(target_os = "linux") {
-        assert_eq!(output.status.code(), Some(3), "{transcript}");
+        assert_eq!(code, Some(3), "{transcript}");
     }
     assert!(transcript.contains("Welcome to bravebot"), "{transcript}");
     assert!(transcript.contains("Sign in with ChatGPT"), "{transcript}");
