@@ -253,7 +253,15 @@ fn ask_among(
     let Some(chosen) = which_of(&mut asking, models, heading.as_ref()) else {
         return Asked::Declined;
     };
-    bravebot_session::store::record_model(config, &chosen.key);
+    // The scope that decides this start, so a project's record that nothing serves is replaced by
+    // the choice and the read-back below sees it, instead of the choice landing under a record that
+    // masks it.
+    bravebot_session::store::record_model_where_it_decides(
+        config,
+        std::env::current_dir().ok().as_deref(),
+        &bravebot_config::Settings::load(),
+        &chosen.key,
+    );
     let name = printable(&chosen.display_name);
     let read_back = model_for_this_run(None, config) == chosen.key;
     asking.say(&match read_back {

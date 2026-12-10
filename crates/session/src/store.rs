@@ -284,11 +284,18 @@ fn forget(file: &str) -> bool {
 /// Filed under [`bravebot_agent::home::exact_key_for`], which ends in a digest of the path, so two
 /// directories whose names reduce to one readable name have two records.
 fn project_file(subdir: &str, project: &Path) -> Option<PathBuf> {
-    Some(
-        directory()?
-            .join(subdir)
-            .join(bravebot_agent::home::exact_key_for(project)),
-    )
+    Some(directory()?.join(subdir).join(project_key(project)))
+}
+
+/// The key a record of `project` is filed under: [`bravebot_agent::home::exact_key_for`] of the
+/// directory as the file system resolves it, so a directory reached through a link, a relative
+/// path or the terminal's canonical workspace root has one record. A directory that cannot be
+/// resolved, as one that is gone, is keyed as it was spelled.
+fn project_key(project: &Path) -> String {
+    let resolved = project
+        .canonicalize()
+        .unwrap_or_else(|_| project.to_path_buf());
+    bravebot_agent::home::exact_key_for(&resolved)
 }
 
 /// Write `contents` for `project` under `subdir` in the global state directory, and say whether
@@ -301,11 +308,7 @@ fn keep_for_project(subdir: &str, project: &Path, contents: &[u8]) -> bool {
     if bravebot_agent::home::create_directory(&parent).is_err() {
         return false;
     }
-    bravebot_agent::home::replace(
-        &parent.join(bravebot_agent::home::exact_key_for(project)),
-        contents,
-    )
-    .is_ok()
+    bravebot_agent::home::replace(&parent.join(project_key(project)), contents).is_ok()
 }
 
 /// What removing a record came to.
@@ -328,9 +331,7 @@ fn forget_for_project(subdir: &str, project: &Path) -> Forgotten {
     let Some(dir) = ready() else {
         return Forgotten::Unwritable;
     };
-    let path = dir
-        .join(subdir)
-        .join(bravebot_agent::home::exact_key_for(project));
+    let path = dir.join(subdir).join(project_key(project));
     match std::fs::remove_file(path) {
         Ok(()) => Forgotten::Removed,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Forgotten::Absent,
@@ -569,6 +570,23 @@ pub fn save_project_model(project: &Path, model: &str) {
 /// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
 pub fn record_project_model(project: &Path, config: &bravebot_config::Config, model: &str) {
     save_project_model(project, config.name_to_record(model));
+}
+
+/// Record `model` as the pick that decides a start in `project`: the project's own where its
+/// record is in force over `settings`, and the global one otherwise. A start that reads the pick
+/// back then reads the one just written.
+pub fn record_model_where_it_decides(
+    config: &bravebot_config::Config,
+    project: Option<&Path>,
+    settings: &bravebot_config::Settings,
+    model: &str,
+) {
+    let project_decides = project
+        .and_then(|project| self::model(load_project_model(project), settings).map(|_| project));
+    match project_decides {
+        Some(project) => record_project_model(project, config, model),
+        None => record_model(config, model),
+    }
 }
 
 /// Remove the recorded model for `project`, and say what came of it.
@@ -2235,6 +2253,63 @@ and this?
         assert_eq!(clear_project_effort(project), Forgotten::Unwritable);
         assert_eq!(load_project_model(project).as_deref(), Some("a-model"));
         assert_eq!(load_project_effort(project), Some(Some(Effort::Low)));
+    }
+
+    /// BACKEND-11: a directory reached through a symbolic link has the record its target has, so the
+    /// terminal, which keys a session by the canonical workspace root, and the window, which keys it
+    /// by the path it was given, read and write one record.
+    ///
+    /// Rejects: a key built from the spelling of the path, which files the record of the same
+    /// directory twice.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_project_reached_through_a_link_has_the_record_of_its_target() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let real = crate::test_profile::project("record-through-a-link-real");
+        std::fs::create_dir_all(&real).expect("the directory");
+        let link = crate::test_profile::project("record-through-a-link-link");
+        std::os::unix::fs::symlink(&real, &link).expect("a link");
+
+        save_project_effort(&real, Some(Effort::High));
+        save_project_model(&link, "a-model");
+
+        assert_eq!(load_project_effort(&link), Some(Some(Effort::High)));
+        assert_eq!(load_project_model(&real).as_deref(), Some("a-model"));
+        assert_eq!(clear_project_model(&real), Forgotten::Removed);
+        assert_eq!(load_project_model(&link), None);
+        assert_eq!(clear_project_effort(&link), Forgotten::Removed);
+        assert_eq!(load_project_effort(&real), None);
+    }
+
+    /// BACKEND-39: the choice a start that asks which model to use records is written where the start
+    /// reads it back: the project's record where one exists, the global one otherwise.
+    ///
+    /// Rejects: a write that always goes to the global record and so sits under a project's record
+    /// that nothing serves.
+    #[test]
+    fn a_choice_made_at_start_is_recorded_where_the_start_reads_it() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let config = a_config_serving_two_picks_and_a_default();
+        let settings = bravebot_config::Settings::default();
+        let with_a_record = crate::test_profile::project("choice-at-start-with-a-record");
+        let without = crate::test_profile::project("choice-at-start-without-a-record");
+        save_project_model(&with_a_record, "proj-pick");
+
+        record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick");
+        assert_eq!(
+            load_project_model(&with_a_record).as_deref(),
+            Some("global-pick")
+        );
+        assert_eq!(load_model(), None, "the global record must stay unwritten");
+
+        record_model_where_it_decides(&config, Some(&without), &settings, "proj-served");
+        assert_eq!(load_project_model(&without), None);
+        assert_eq!(load_model().as_deref(), Some("proj-served"));
     }
 
     /// BACKEND-43: a project's effort record decides the level over the global one, including a

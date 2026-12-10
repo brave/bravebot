@@ -433,7 +433,9 @@ A choice recorded with `/model` is read back by every later session. A choice re
 the checkout, outranks a global `/model` pick in that project, yields when settings outrank a pick
 (such as `--settings`), and is cleared with `/model project clear`. The key is the readable name of
 the directory followed by a digest of its path, so two directories whose names reduce to one
-readable name have two records. A pick made with `/model session`
+readable name have two records. The path is the directory as the file system resolves it, so a
+directory reached through a symbolic link has the record its target has, and the terminal and the
+desktop window read and write one record. A pick made with `/model session`
 is not recorded. It ranks above both `/model project` and `/model`, above every file and above the
 build, for the session that made it and for no other, so the next session opens on the model it
 would have had without it, and is cleared with `/model session clear`. Attempting to set a lower
@@ -482,6 +484,8 @@ and the pick is the later of the two.
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one`
 `verified-by: bravebot_cli::running::doctor_names_the_model_picked_for_the_project`
+`verified-by: bravebot_session::store::a_project_reached_through_a_link_has_the_record_of_its_target`
+`verified-by: bravebot_tui::app::tests::commands_other::a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects`
 `verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_settings_model_over_an_exported_default`
@@ -3569,7 +3573,9 @@ over the rows names the accounts that gave them, so a number is the one row it n
 it belongs to, and a pick of a row is recorded under its own identifier. The question goes to stderr and is read from
 stdin a line at a time, as the question about an import is ([import.md](import.md)). A number picks
 its row. The pick is recorded as a `/model` pick is, and the start goes on and opens on it, so the next
-start has it in force and asks nothing. The start says the pick is remembered only where what it reads
+start has it in force and asks nothing. Where the directory has a project model record that decides
+the start (BACKEND-11), the pick is recorded in that record, replacing the pick nothing serves, and
+it is recorded globally otherwise, so the pick lands where the start reads it back. The start says the pick is remembered only where what it reads
 back is that name. Where it is not, because the name is too long to keep or the write failed, it says
 it could not remember the name, does not say it is using it, and is refused as a decline is. An empty
 answer, the end of the input and an answer that is not the number of a row decline, and a decline
@@ -3713,6 +3719,7 @@ refusal exists because one does not.
 `verified-by: bravebot_cli::chatgpt_start::nothing_is_asked_where_a_model_is_served_or_a_gateway_is_configured`
 `verified-by: bravebot_cli::chatgpt_start::a_model_named_on_the_command_line_is_not_asked_about`
 `verified-by: bravebot_cli::chatgpt_start::a_pick_the_start_cannot_read_back_is_not_said_to_be_remembered_and_ends_the_start`
+`verified-by: bravebot_session::store::a_choice_made_at_start_is_recorded_where_the_start_reads_it`
 `verified-by: bravebot_cli::chatgpt_start::every_command_the_refusal_names_works_as_typed`
 `verified-by: bravebot_cli::chatgpt_start::the_refusal_says_which_start_asks_and_the_starts_that_show_it_without_asking_say_so`
 `verified-by: bravebot_cli::model::the_rows_are_numbered_from_one_in_the_order_given_and_the_number_typed_picks_its_row`
@@ -3934,7 +3941,9 @@ is open for, so it can say a pick changes nothing there. A folder's own record, 
 `/effort project`, decides the level over that record unless a checkout's file outranks both: the
 report then gives the global record as the one recorded and says the folder's record overrides it, a
 pick in the picker still edits the global record, and the picker keeps showing the level in force and
-says the folder's level applies instead. A checkout's file naming a word that is no
+says the folder's level applies instead, except for a model that takes no level, where it says only
+that. The ChatGPT notice that a conversation keeps the level it began with compares that level with
+the level in force, the folder's where its record decides, and not with the global record. A checkout's file naming a word that is no
 level still outranks the pick, so the picker is told it is outranked while no level is in force. A
 record the window could not write is an error to the picker, which then shows the level it had.
 The ChatGPT account is sent one level for a whole session, so a window's session begins with the
@@ -4015,7 +4024,7 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_ui_bridge::effort::the_picker_reads_the_level_recorded_for_the_folder`
-`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/effort-report.test.mjs holds the picker's report after a pick to changing the recorded level and the level in force where no project level exists, to changing only the recorded level where the project level decides, including a project that chose no level, and to keeping the level the session began with; make check-ui runs it)`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/effort-report.test.mjs holds the picker's report after a pick to changing the recorded level and the level in force where no project level exists, to changing only the recorded level where the project level decides, including a project that chose no level, to saying that a model takes no level before saying a project level applies, to comparing the account's starting level with the level in force and not the global record, and to keeping the level the session began with; make check-ui runs it)`
 `verified-by: bravebot_session::store::the_project_effort_record_decides_unless_settings_outrank_a_pick`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
