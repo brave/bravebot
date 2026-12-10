@@ -210,7 +210,9 @@ fn image_model_session_scope_does_not_write_settings() {
     let mut session = Session::new("test").with_stored_history();
     assert!(session.persists());
 
-    // Open picker in EverySession, press Tab to toggle to ThisSession, press Enter to pick.
+    // Driven through the picker's Tab and Enter and not built as a `Picked`: the scope reaches the
+    // pick only through the picker's toggle, so this shows that a Tab-chosen ThisSession writes
+    // nothing.
     let (tx, rx) = std::sync::mpsc::channel();
     let model = candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]);
     tx.send(Ok((vec![model.clone()], Vec::new())))

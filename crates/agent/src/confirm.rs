@@ -149,8 +149,9 @@ pub struct WriteRequest {
     /// `Some` for a call that spends the person's account at a model: the text of the request that
     /// leaves the machine once the person says yes. It is the matter being approved, so a front end
     /// draws it with the destination ([PROMPT-1]) and a front end that cannot draw it does not put
-    /// the question to a device. It decides nothing: no gate reads it and the approval is bound to
-    /// the path.
+    /// the question to a device. It does not change what the approval is bound to, which is the
+    /// path. Its presence keeps the question off a connected device, which cannot draw it
+    /// (`local_only` in the UI bridge).
     ///
     /// [PROMPT-1]: ../../../docs/specs/prompting.md
     pub outgoing: Option<Outgoing>,

@@ -710,8 +710,8 @@ impl Unasked {
         }
     }
 
-    /// Construct a view for a single mode snapshot so callers whose confirmer did not report
-    /// [`crate::confirm::WhoAnswered`] reuse this policy instead of matching modes again.
+    /// Construct a view for a single mode snapshot, so a confirmer that does not report
+    /// [`crate::confirm::WhoAnswered`] is answered by the same personal-write policy as `Confining`.
     pub(crate) fn for_mode(mode: PermissionMode) -> Self {
         Self {
             mode: LiveMode::new(mode),
