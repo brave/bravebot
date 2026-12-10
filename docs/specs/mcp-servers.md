@@ -3169,7 +3169,9 @@ person's screen only, behind the margin ([PROMPT-3](prompting.md#PROMPT-3)), wit
 person gave the server beside them, and they never reach the planner. A required field is marked from
 the `required` list. A default fills a text or number field before the person types, and a
 description is shown with its field. The full-screen client draws a default whole, behind the margin,
-until the person types. A form with no field has no question to carry the message, so the message is
+until the person types, and again where the person goes back to a default they accepted untouched.
+A field is drawn in at most eight rows, the last ones, where the caret is, so a long text leaves the
+field's keys on screen. A form with no field has no question to carry the message, so the message is
 drawn behind the margin above the question that sends.
 
 **What the answers become.** Each answer is typed by the kind of its field: a number is a JSON number,
@@ -3289,6 +3291,9 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_form_with_no_field_draws_the_servers_message_behind_the_margin`
 `verified-by: bravebot_tui::ask::an_untouched_default_is_drawn_behind_the_margin_on_every_row_and_a_typed_line_is_not`
 `verified-by: bravebot_tui::ask::a_default_longer_than_the_typing_cap_is_sent_whole_when_it_is_not_touched`
+`verified-by: bravebot_tui::ask::typing_onto_a_servers_default_is_held_to_the_cap_or_the_defaults_length`
+`verified-by: bravebot_tui::ask::a_default_accepted_untouched_keeps_its_margin_when_the_person_goes_back_to_it`
+`verified-by: bravebot_tui::ask::a_long_field_is_drawn_in_a_few_rows_that_keep_its_caret_and_keys_on_screen`
 `verified-by: bravebot_cli::plain::a_form_with_no_field_shows_the_servers_message_behind_the_margin_before_the_send_question`
 `verified-by: bravebot_agent::mcp::a_request_that_is_not_a_form_is_told_to_the_person_with_its_reason`
 `verified-by: bravebot_mcp::stdio::a_request_that_is_not_a_form_tells_the_handler_why_nobody_was_asked`

@@ -107,6 +107,9 @@ fn indented(text: &str) -> Line<'_> {
 /// and they scroll.
 const QUESTION_ROWS: usize = 3;
 
+/// Most rows the free-text field is drawn in. A longer text shows its last rows.
+const FIELD_ROWS: usize = 8;
+
 /// The key the hints name for scrolling the question. PgUp is named on the row saying how much of
 /// the question is hidden, since both in the hints would wrap them on a terminal of 72 columns.
 const SCROLL_KEYS: &str = "PgDn";
@@ -577,8 +580,10 @@ impl<'a> Picker<'a> {
             }
             Some(Answer::Typed(text)) => {
                 self.here.cursor = self.own_words();
+                // Words that are still the server's default keep the margin they were drawn with.
+                self.here.prefilled = self.here.prefilled
+                    && prefill(self.asking, at).as_deref() == Some(text.as_str());
                 self.here.typed = Some(text.clone());
-                self.here.prefilled = false;
             }
             _ => {}
         }
@@ -866,11 +871,47 @@ impl<'a> Picker<'a> {
 
     /// The rows the free-text field is drawn in: behind the margin while it holds a server's default
     /// the person has not touched, and as the person's own line once they have typed.
+    ///
+    /// A field takes only [`FIELD_ROWS`] rows. Past that the rows that are drawn are the last ones,
+    /// where the caret is and where a key typed lands, under a row of dots that says the start is out
+    /// of sight, so a long default cannot push the field's own keys off the bottom of a small
+    /// terminal. The whole of a default is still what an Enter sends.
     fn field_rows(&self, text: &str, width: usize) -> Vec<Line<'static>> {
-        match self.here.prefilled {
+        let rows = match self.here.prefilled {
             true => prefilled_rows(text, width),
             false => vec![Line::from(typed_line(text))],
+        };
+        let inside = u16::try_from(width).unwrap_or(u16::MAX);
+        let drawn = |rows: &[Line<'static>]| -> usize {
+            rows.iter().map(|row| drawn_rows(row, inside)).sum()
+        };
+        if drawn(&rows) <= FIELD_ROWS {
+            return rows;
         }
+        let kept = FIELD_ROWS - 1;
+        let more = Line::from(Span::styled(
+            "  \u{2026}",
+            Style::default().fg(theme::muted()),
+        ));
+        let mut windowed = vec![more];
+        match self.here.prefilled {
+            true => windowed.extend(rows[rows.len().saturating_sub(kept)..].iter().cloned()),
+            false => {
+                let chars: Vec<char> = text.chars().collect();
+                let mut take = chars
+                    .len()
+                    .min(kept.saturating_mul(width.saturating_sub(4).max(1)));
+                let tail = |take: usize| {
+                    let from: String = chars[chars.len() - take..].iter().collect();
+                    Line::from(typed_line(&from))
+                };
+                while take > 1 && drawn_rows(&tail(take), inside) > kept {
+                    take -= 1;
+                }
+                windowed.push(tail(take));
+            }
+        }
+        windowed
     }
 
     fn is_chosen(&self, row: &Row) -> bool {
@@ -1013,8 +1054,18 @@ impl<'a> Picker<'a> {
             fitted = fit(tall as usize);
         }
         let budget = fitted.budget;
+        // The row saying how much of the question is out of sight is one row of the question's room,
+        // or two on a box too narrow for its sentence, and the rows it takes are not the question's.
+        let said_rows = match fitted.cut {
+            true => drawn_rows(
+                &Line::from(t!(ask_more_question, count = wanted).to_string()),
+                inside,
+            )
+            .max(1),
+            false => 1,
+        };
         let text_rows = if fitted.cut {
-            fitted.question - 1
+            fitted.question.saturating_sub(said_rows).max(1)
         } else {
             wanted
         };
@@ -3757,6 +3808,88 @@ mod tests {
         );
     }
 
+    /// SERVERS-28: typing onto a server's default is held to the typing cap, or to the default's own
+    /// length where that is longer. A default over the cap takes no further character until one is
+    /// removed, and a short default takes characters up to the cap and no more. Rejects: no limit on a
+    /// field that starts with a default, and a limit that cuts a default short of its length.
+    #[test]
+    fn typing_onto_a_servers_default_is_held_to_the_cap_or_the_defaults_length() {
+        let long = "d".repeat(MAX_TYPED + 100);
+        let form = a_servers_field_starting_with(&long);
+        let mut keys = vec![KeyCode::Char('z'); 50];
+        keys.extend([KeyCode::Enter, KeyCode::Enter]);
+        assert_eq!(
+            answers(&form, &keys),
+            Some(vec![Answer::Typed(long), Answer::Chosen(vec![0])])
+        );
+
+        let form = a_servers_field_starting_with("ab");
+        let mut keys = vec![KeyCode::Char('z'); MAX_TYPED + 50];
+        keys.extend([KeyCode::Enter, KeyCode::Enter]);
+        let typed = format!("ab{}", "z".repeat(MAX_TYPED - 2));
+        assert_eq!(
+            answers(&form, &keys),
+            Some(vec![Answer::Typed(typed), Answer::Chosen(vec![0])])
+        );
+    }
+
+    /// PROMPT-3, SERVERS-28: a default accepted untouched and then revisited with Left is still the
+    /// server's words, so it is drawn behind the margin, and the same field once edited and revisited
+    /// is drawn as the person's own line. Rejects: a revisited default drawn on the ordinary typed
+    /// line, and an edited answer drawn behind the margin.
+    #[test]
+    fn a_default_accepted_untouched_keeps_its_margin_when_the_person_goes_back_to_it() {
+        let form = a_servers_form(false, Some("alice"));
+        let bar = crate::render::QUARANTINE_BAR;
+        let back = rows_after(&form, &[KeyCode::Enter, KeyCode::Left], 80, 24).join("\n");
+        assert!(
+            back.lines()
+                .any(|row| row.contains(&format!("{bar} alice"))),
+            "the revisited default is outside the margin:\n{back}"
+        );
+        let edited = [KeyCode::Char('x'), KeyCode::Enter, KeyCode::Left];
+        let back = rows_after(&form, &edited, 80, 24).join("\n");
+        assert!(
+            back.contains("> alicex") && !back.contains(&format!("{bar} alicex")),
+            "an edited answer is drawn as the server's:\n{back}"
+        );
+    }
+
+    /// PROMPT-3, SERVERS-28: a default a server wrote at the length of a whole text field, and a text
+    /// the person typed to the same length, are drawn in a few rows ending at the caret on a small
+    /// terminal, with the field's own keys and the box's bottom border still on screen and the end of
+    /// the text shown. Rejects: a field drawn in every row its text wraps onto, which pushes the keys
+    /// and the caret off the bottom of a 40 by 24 terminal.
+    #[test]
+    fn a_long_field_is_drawn_in_a_few_rows_that_keep_its_caret_and_keys_on_screen() {
+        let words: Vec<String> = (0..220).map(|n| format!("w{n:03}")).collect();
+        let long = words.join(" ");
+        assert!(long.len() > 1000, "{}", long.len());
+        let form = a_servers_field_starting_with(&long);
+        let drawn_after = |keys: &[KeyCode]| rows_after(&form, keys, 40, 24);
+        // Backspace then the same character again leaves the text as it was but the person's own.
+        let retyped = [KeyCode::Backspace, KeyCode::Char('9')];
+        for rows in [drawn_after(&[]), drawn_after(&retyped)] {
+            let screen = rows.join("\n");
+            assert!(screen.contains('\u{258F}'), "no caret:\n{screen}");
+            assert!(
+                screen.contains("enter answer") && screen.contains("cancel the form"),
+                "no keys:\n{screen}"
+            );
+            assert!(screen.contains("w219"), "the end is not drawn:\n{screen}");
+            assert!(
+                !screen.contains("w100"),
+                "the field is not bounded:\n{screen}"
+            );
+            assert!(screen.contains('\u{2570}'), "no bottom border:\n{screen}");
+        }
+        // The whole default is still what Enter sends.
+        assert_eq!(
+            answers(&form, &[KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Typed(long), Answer::Chosen(vec![0])])
+        );
+    }
+
     /// SERVERS-28, E30: Esc and Ctrl-C leave a server's form whole with no answers, which is how the
     /// server is told `cancel`, whatever was typed, and at the question that sends as well. Declining
     /// is its own row. Rejects: Esc at a typed field skipping the question and going on to the send
@@ -4055,18 +4188,31 @@ mod tests {
             "the message did not wrap:\n{}",
             rows.join("\n")
         );
-        for row in reached {
+        for row in &reached {
             let inside = row.trim_start().trim_start_matches('\u{2502}').trim_start();
             assert!(
                 inside.starts_with(bar),
                 "a row of the server's message is outside the margin: {row:?}"
             );
         }
+        let at = |row: &String| rows.iter().position(|other| other == row);
+        let last_of_message = (0..40)
+            .rev()
+            .find_map(|n| {
+                rows.iter()
+                    .position(|row| row.contains(&format!("w{n:02}")))
+            })
+            .expect("the last words of the message");
         let ours = rows
             .iter()
             .find(|row| row.contains("Send these answers to weather?"))
             .expect("the question that sends");
         assert!(!ours.contains(bar), "{ours:?}");
+        assert!(
+            at(ours).is_some_and(|send| last_of_message < send),
+            "the message does not end above the question that sends:\n{}",
+            rows.join("\n")
+        );
         let plain = rows_after(&a_servers_form(false, None), &[], 60, 24).join("\n");
         assert!(!plain.contains("w00"), "{plain}");
     }
