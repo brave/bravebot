@@ -673,14 +673,31 @@ fn add_dir_and_cd_refuse_a_network_path_before_resolving_it() {
         session.transcript[0].text
     );
 
-    let moved = workspace
-        .change_root(&doubled)
-        .expect_err("/cd moved to a network path");
-    assert!(
-        moved.to_string().contains("network or device path"),
-        "{moved}"
+    let rules = starting_rules(&mut session, &root.join("state"), workspace.root());
+    let mut answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+    let before = session.transcript.len();
+    let moved = change_directory(
+        &mut session,
+        &mut workspace,
+        &mut answers,
+        "a-session",
+        &doubled,
+        never_asked,
     );
+    assert_eq!(moved, Changed::Stayed, "/cd moved to a network path");
     assert_eq!(workspace.root(), root_before);
+    assert_eq!(
+        session.transcript.len(),
+        before + 1,
+        "/cd reported nothing, or more than the refusal"
+    );
+    assert!(
+        session.transcript[before]
+            .text
+            .contains("network or device path"),
+        "/cd did not say why it stayed: {}",
+        session.transcript[before].text
+    );
 
     std::fs::remove_dir_all(&root).ok();
 }
