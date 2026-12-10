@@ -909,8 +909,8 @@ already in the read buffer is read however late it is.
 
 **A known cost.** A line that is only `exit` or `quit` is sent as a prompt and starts a turn, where
 the interface that draws says so in the row under the box while the turn runs
-([CMD-2](commands.md#CMD-2)). This mode has no slash commands and no row, and the end of the input
-is its only way out.
+([CMD-2](commands.md#CMD-2)). This mode has no slash commands, except the one word below, and no
+row, and the end of the input is its only way out.
 
 **One word that is not a prompt.** A line that is `/event`, or `/event` followed by an MCP server's
 alias and one of the three fixed questions ([SERVERS-29](mcp-servers.md#SERVERS-29)), is read here as
