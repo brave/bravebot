@@ -11,15 +11,6 @@ export function afterPick(report: EffortReport, level: EffortLevel | null): Effo
   return { ...report, recorded: level, inForce: report.overriddenByProject ? report.inForce : level }
 }
 
-/**
- * The level a new conversation is sent: the folder's settings or record where one decides, and the
- * global record otherwise. The editable rows show `recorded` where nothing outranks it, so this is
- * the level the account's notice compares with the one its conversation began with.
- */
-export function levelForNewConversations(report: EffortReport): EffortLevel | null {
-  return report.outranked || report.overriddenByProject ? report.inForce : report.recorded
-}
-
 /** The note under the Reasoning rows, or null where there is none. */
 export type EffortNote = 'settings' | 'takes-none' | 'project'
 

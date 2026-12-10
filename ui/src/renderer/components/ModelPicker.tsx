@@ -5,7 +5,7 @@ import { arrange } from '../../shared/model-preferences'
 import { EFFORT_LEVELS, type EffortLevel, type EffortReport, type ModelCatalogue, type ModelOption } from '../../shared/protocol'
 import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
-import { afterPick, effortNote, levelForNewConversations } from '../effort-report'
+import { afterPick, effortNote } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
@@ -220,8 +220,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const effortLocked = !effort || effort.outranked || takesNoLevel
   /** The level the rows check: the editable record, or the folder's where its settings outrank it. */
   const chosenLevel = effort ? (effort.outranked ? effort.inForce : effort.recorded) : null
-  /** The level a new conversation is sent, which the account's notice compares with the one its conversation began with. */
-  const levelForNew = effort ? levelForNewConversations(effort) : null
+  /** The level a new conversation is sent, as the bridge reports it, which the account's notice compares with the one its conversation began with. */
+  const levelForNew = effort ? effort.inForce : null
   const note = effortNote(effort, takesNoLevel)
   // A model of the ChatGPT account is sent the level its conversation began with (CHATGPT-10), so
   // where another is chosen the picker says which one the account gets. A model that takes no

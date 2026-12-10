@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadSync } from './render-support.mjs'
 
-const { afterPick, effortNote, levelForNewConversations } = loadSync('src/renderer/effort-report.ts')
+const { afterPick, effortNote } = loadSync('src/renderer/effort-report.ts')
 
 const report = (over = {}) => ({ recorded: 'high', inForce: 'high', outranked: false, overriddenByProject: false, ...over })
 
@@ -33,12 +33,4 @@ test('a model that takes no level is said so even where the project has a level'
   assert.equal(effortNote(report(), false), null)
   assert.equal(effortNote(report({ outranked: true }), true), 'settings', 'a folder file that sets the level is said first')
   assert.equal(effortNote(null, false), null)
-})
-
-test('a new conversation is sent the level in force, not the editable global record', () => {
-  assert.equal(levelForNewConversations(report({ recorded: 'high', inForce: 'high' })), 'high')
-  assert.equal(levelForNewConversations(report({ recorded: 'high', inForce: 'low', overriddenByProject: true })), 'low', 'the project level decides')
-  assert.equal(levelForNewConversations(report({ recorded: 'high', inForce: null, overriddenByProject: true })), null, 'a project that chose no level sends none')
-  assert.equal(levelForNewConversations(report({ recorded: 'high', inForce: 'max', outranked: true })), 'max', 'the folder settings decide')
-  assert.equal(levelForNewConversations(report({ recorded: 'low', inForce: 'low' })), 'low')
 })
