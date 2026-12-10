@@ -3243,6 +3243,8 @@ also puts a question no mode answers and is refused where nobody can ask.
 
 `verified-by: bravebot_agent::mcp::a_delegate_a_bypassing_turn_and_a_plan_run_are_answered_cancel_without_a_form`
 `verified-by: bravebot_agent::mcp::a_confirmer_that_cannot_put_the_form_is_answered_cancel_without_one`
+`verified-by: bravebot_agent::mcp::a_timed_confirmer_says_what_the_one_behind_it_says_about_a_servers_form`
+`verified-by: bravebot_agent::mcp::an_answer_a_field_does_not_take_cancels_the_form_and_a_fitting_one_is_sent`
 `verified-by: bravebot_agent::mcp::a_grant_withdrawn_is_answered_cancel_and_the_form_is_not_put`
 `verified-by: bravebot_agent::mcp::a_turn_that_can_ask_puts_the_form_and_sends_what_the_person_chose`
 `verified-by: bravebot_agent::mcp::a_server_is_told_it_may_ask_only_where_a_person_approved_it_and_the_mode_is_not_bypass`
@@ -3264,6 +3266,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
 `verified-by: bravebot_mcp::stdio::a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed`
 `verified-by: bravebot_mcp::stdio::a_server_that_never_reads_its_input_does_not_hold_a_request_past_its_bound`
+`verified-by: bravebot_mcp::stdio::a_line_is_refused_once_more_than_the_cap_waits_for_a_server_that_does_not_read`
 `verified-by: bravebot_agent::mcp::a_plan_steps_call_to_an_asking_server_is_answered_cancel_without_a_form`
 `verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`

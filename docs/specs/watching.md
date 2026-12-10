@@ -413,6 +413,7 @@ nobody typing: it starts nothing.
 `verified-by: bravebot_tui::render::tests::a_narrow_row_keeps_the_count_and_loses_the_end_of_the_task`
 `verified-by: bravebot_tui::render::tests::the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count`
 `verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
+`verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_the_events_part_after_the_shortcuts_and_before_the_jobs_and_the_loop`
 `verified-by: bravebot_tui::render::tests::the_row_that_says_what_the_turn_is_doing_leaves_the_key_to_the_hint_line`
 `verified-by: bravebot_tui::render::tests::the_hint_line_names_the_delegate_key_once_one_has_run`
 `verified-by: bravebot_tui::render::tests::the_hint_line_counts_what_each_way_into_the_view_opens`

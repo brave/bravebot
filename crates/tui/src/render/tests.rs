@@ -6805,6 +6805,69 @@ fn the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count() {
     assert!(!gone.contains("event"), "{gone}");
 }
 
+/// SERVERS-29, WATCH-11: a narrow terminal gives up the events part after the parts a person learns
+/// once and before the jobs and the loop, in the ordinary line and in shell mode. The line is drawn
+/// at each width from wide to narrow with an event waiting, a job and a loop, and the width at which
+/// each part first goes missing gives the order.
+///
+/// The wrong implementations it rejects: `EVENTS` moved ahead of the shortcuts in the ordinary list
+/// or of the cancel hint in the shell list, and `EVENTS` moved behind the jobs or the loop.
+#[test]
+fn a_narrow_terminal_gives_up_the_events_part_after_the_shortcuts_and_before_the_jobs_and_the_loop()
+{
+    let events = t!(events_hint, alias = "weather", count = 2usize).to_string();
+    let jobs = "1 in the background".to_string();
+    let looping = t!(loop_hint).to_string();
+    for shell in [false, true] {
+        let mut session = Session::new("kernel-enforced");
+        session.shell = shell;
+        session.start_loop(
+            crate::loops::request("5m check the deploy"),
+            Vec::new(),
+            Vec::new(),
+            crate::state::NamesFrom::nothing(),
+        );
+        job_event(&mut session, started("job:1"));
+        session.note_events_waiting(vec![("weather".to_string(), 2)]);
+        let wide = hint_row_at(&session, 200, 24);
+        for part in [&events, &jobs, &looping] {
+            assert!(
+                wide.contains(part.as_str()),
+                "shell {shell}: {part:?} is not drawn: {wide}"
+            );
+        }
+        let first = if shell {
+            "esc to cancel"
+        } else {
+            SHORTCUTS_HINT
+        };
+        let gone_at = |part: &str| {
+            (10..=200u16)
+                .rev()
+                .find(|width| !hint_row_at(&session, *width, 24).contains(part))
+                .unwrap_or(0)
+        };
+        let (first_gone, events_gone, jobs_gone, loop_gone) = (
+            gone_at(first),
+            gone_at(&events),
+            gone_at(&jobs),
+            gone_at(&looping),
+        );
+        assert!(
+            first_gone > events_gone,
+            "shell {shell}: {first:?} is kept to {first_gone} and the events part to {events_gone}"
+        );
+        assert!(
+            events_gone > jobs_gone,
+            "shell {shell}: the events part is kept to {events_gone} and the jobs to {jobs_gone}"
+        );
+        assert!(
+            jobs_gone > loop_gone,
+            "shell {shell}: the jobs are kept to {jobs_gone} and the loop to {loop_gone}"
+        );
+    }
+}
+
 /// SERVERS-29: the part is the same for any events of one server whatever they say, because the
 /// line is drawn from an alias and a count and never from an event. Two sessions that hold the same
 /// count give the same part, and the part holds no word but the alias, the count and the fixed

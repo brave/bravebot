@@ -3542,6 +3542,68 @@ pub(crate) mod tests {
         .expect("a form")
     }
 
+    /// A form with a number, a boolean and a one-of field, in the alphabetical order the fields are
+    /// asked in, none of them required.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_of_each_kind() -> ElicitationRequest {
+        ElicitationRequest::from_line(
+            r#"{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"message":"Which?","requestedSchema":{"type":"object","properties":{"a_age":{"type":"integer"},"b_agree":{"type":"boolean"},"c_colour":{"type":"string","enum":["red","green"]}}}}}"#,
+        )
+        .expect("a form")
+    }
+
+    /// SERVERS-28, E34: an answer a field does not take makes the reply `cancel`. A boolean takes the
+    /// row 0 or the row 1 and nothing else, a one-of takes exactly one row, and each field takes the
+    /// kind of answer its type is read from: text and numbers are typed, a boolean and a one-of are
+    /// chosen. The accepted control shows the same fixture is sent where every answer fits.
+    ///
+    /// The regressions it rejects: a boolean read from any chosen row, a one-of read from none or
+    /// from several, and an answer of the wrong kind taken for a value instead of ending the form.
+    /// Each case is made from the accepted answers with one changed, so removing the matching arm
+    /// of `reply_for` fails the case that reaches it.
+    #[test]
+    fn an_answer_a_field_does_not_take_cancels_the_form_and_a_fitting_one_is_sent() {
+        let request = a_form_of_each_kind();
+        let send = ask::Answer::Chosen(vec![0]);
+        let fitting = [
+            ask::Answer::Typed("30".into()),
+            ask::Answer::Chosen(vec![0]),
+            ask::Answer::Chosen(vec![1]),
+        ];
+        let with = |at: usize, answer: ask::Answer| {
+            let mut answers = fitting.to_vec();
+            answers[at] = answer;
+            answers.push(send.clone());
+            answers
+        };
+        let mut accepted = fitting.to_vec();
+        accepted.push(send.clone());
+        assert_eq!(
+            reply_for(&request, &accepted).into_result(),
+            json!({"action": "accept", "content": {"a_age": 30, "b_agree": true, "c_colour": "green"}})
+        );
+        for (at, answer, why) in [
+            (
+                1,
+                ask::Answer::Chosen(vec![2]),
+                "a boolean row past the two",
+            ),
+            (1, ask::Answer::Chosen(vec![0, 1]), "two rows for a boolean"),
+            (1, ask::Answer::Chosen(Vec::new()), "no row for a boolean"),
+            (1, ask::Answer::Typed("yes".into()), "text for a boolean"),
+            (2, ask::Answer::Chosen(Vec::new()), "no row for a one-of"),
+            (2, ask::Answer::Chosen(vec![0, 1]), "two rows for a one-of"),
+            (2, ask::Answer::Typed("red".into()), "text for a one-of"),
+            (0, ask::Answer::Chosen(vec![0]), "a row for a number"),
+        ] {
+            assert_eq!(
+                reply_for(&request, &with(at, answer)),
+                ElicitationReply::Cancel,
+                "{why}"
+            );
+        }
+    }
+
     /// What the handler answers to `a_form` for a call made by `caller` through `confirmer`, with the
     /// call holding the grant for `server` where `granted` says so, and what the call was told.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -3639,6 +3701,27 @@ pub(crate) mod tests {
         assert_eq!(
             reporter.notices,
             [t!(mcp_elicit_timed_out, alias = "weather")]
+        );
+    }
+
+    /// SERVERS-28, E14: a turn's call wraps its confirmer in `Timed`, so `Timed` has to say what the
+    /// confirmer behind it says about a server's form. A confirmer that can put one is put one
+    /// through the wrapper, and one that cannot is answered with its reason and not with the trait's
+    /// default, which is `Headless` for every wrapper that forgets to forward.
+    /// Rejects: a `Timed` with no forward, which answers every server's form `cancel` in every
+    /// turn, whatever the front end can do.
+    #[test]
+    fn a_timed_confirmer_says_what_the_one_behind_it_says_about_a_servers_form() {
+        let mut able = can();
+        assert_eq!(
+            crate::confirm::Timed::new(&mut able).can_put_a_server_question(),
+            Ok(())
+        );
+        let mut bypassing = can();
+        bypassing.can = Err(NobodyToAsk::Bypass);
+        assert_eq!(
+            crate::confirm::Timed::new(&mut bypassing).can_put_a_server_question(),
+            Err(NobodyToAsk::Bypass)
         );
     }
 

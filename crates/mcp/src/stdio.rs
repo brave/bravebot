@@ -890,6 +890,47 @@ mod tests {
         assert!(answered, "the request was not answered");
     }
 
+    /// SERVERS-28: once more than `MAX_UNWRITTEN_BYTES` wait unwritten for a server that has stopped
+    /// reading, the next line is refused and told as the server not reading its input, and a line
+    /// under the cap is handed over.
+    ///
+    /// The writer blocks on its first write until the test lets it go, so nothing is written and the
+    /// count only grows. A line just over the cap is handed over (the check is made before it is
+    /// counted), and the one after it is refused with the sentence naming what was to be sent.
+    /// Rejects: a writer with no cap, which holds every line a server never reads without end.
+    #[test]
+    fn a_line_is_refused_once_more_than_the_cap_waits_for_a_server_that_does_not_read() {
+        struct Stuck(mpsc::Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.recv().ok();
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (release, held) = mpsc::channel();
+        let writer = Writer::start(Stuck(held));
+
+        assert!(writer.send("{}".to_string(), "a ping").is_ok());
+        let over = "x".repeat(MAX_UNWRITTEN_BYTES);
+        assert!(
+            writer.send(over, "a large reply").is_ok(),
+            "a line was refused before the cap was passed"
+        );
+        let refused = writer.send("{}".to_string(), "a reply");
+        assert!(
+            matches!(
+                &refused,
+                Err(McpError::Transport(why))
+                    if why == "could not send a reply: the server is not reading its input"
+            ),
+            "{refused:?}"
+        );
+        drop(release);
+    }
+
     /// SERVERS-29: one look between requests takes at most `MOST_LINES_PER_LOOK` lines of what the
     /// server wrote and leaves the rest for the next look, so a server that keeps writing cannot keep
     /// the terminal that looks at rest from its input, and no line is lost to the limit.
