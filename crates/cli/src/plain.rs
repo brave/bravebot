@@ -1752,6 +1752,52 @@ pub(crate) fn numbered_row<'a, T>(answer: &str, rows: &'a [T]) -> Option<&'a T> 
     rows.get(number.checked_sub(1)?)
 }
 
+/// Read one line into `line` for a form that closes at `at`, and say how many bytes it holds, or
+/// `None` where the time passed before the line was complete.
+///
+/// `ready` is asked before each read of the source, with the time left, and a read is made only
+/// where it says yes, so no single read waits past `at`. A read of text with no newline, which a
+/// terminal delivers when the end of the input is typed after some text, is followed by another
+/// look and not by a read that waits for the rest of the line. The end of the input ends the line
+/// as it does for `read_line`.
+fn read_line_by(
+    input: &mut impl BufRead,
+    ready: &dyn Fn(std::time::Duration) -> bool,
+    at: std::time::Instant,
+    line: &mut String,
+) -> std::io::Result<Option<usize>> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        if !ready(at.saturating_duration_since(std::time::Instant::now())) {
+            return Ok(None);
+        }
+        let (used, whole) = {
+            let available = input.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(at) => {
+                    bytes.extend_from_slice(&available[..=at]);
+                    (at + 1, true)
+                }
+                None => {
+                    bytes.extend_from_slice(available);
+                    (available.len(), false)
+                }
+            }
+        };
+        input.consume(used);
+        if whole {
+            break;
+        }
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not utf-8"))?;
+    line.push_str(&text);
+    Ok(Some(text.len()))
+}
+
 /// What a line is being waited for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Waiting {
@@ -1873,18 +1919,15 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
         }
         let mut line = String::new();
         // Only a server's form has a time, and the clock is the one thing compared with it. Input
-        // already waiting is read, however late: the look is a wait of no length then.
-        let out_of_time = match (&self.ready, self.closing_at) {
-            (Some(ready), Some(at)) => {
-                !ready(at.saturating_duration_since(std::time::Instant::now()))
-            }
-            _ => false,
+        // already waiting is read, however late: the look is a wait of no length then. The line is
+        // taken a read at a time, each after a look, so that text without its newline, which a
+        // terminal gives up on Ctrl-D, cannot leave the read waiting past the time.
+        let read = match (&self.ready, self.closing_at) {
+            (Some(ready), Some(at)) => read_line_by(&mut self.input, ready.as_ref(), at, &mut line),
+            _ => self.input.read_line(&mut line).map(Some),
         };
-        self.closed_on_the_clock = out_of_time;
-        let read = match out_of_time {
-            true => Ok(0),
-            false => self.input.read_line(&mut line),
-        };
+        self.closed_on_the_clock = matches!(read, Ok(None));
+        let read = read.map(|length| length.unwrap_or(0));
         let _ = writeln!(self.output);
         let _ = self.output.flush();
         let line = match read {
@@ -6862,6 +6905,52 @@ mod tests {
             1,
             "a line held in the buffer was looked for on the descriptor"
         );
+    }
+
+    /// SERVERS-28: a line is read a piece at a time, each after a look at the clock, so text that
+    /// arrives without its newline does not leave the read waiting for the rest past the form's
+    /// time. The source gives "ab" and would then block for ever, and the look says yes once and no
+    /// after it. Rejects: a `read_line` over the source, which reads again for the newline and
+    /// blocks.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn text_without_its_newline_does_not_hold_a_form_past_its_time() {
+        struct GivesOnceThenBlocks(bool);
+        impl std::io::Read for GivesOnceThenBlocks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert!(!self.0, "a second read was made for the rest of the line");
+                self.0 = true;
+                buf[..2].copy_from_slice(b"ab");
+                Ok(2)
+            }
+        }
+        let looks = std::cell::Cell::new(0);
+        let ready = |_: std::time::Duration| {
+            looks.set(looks.get() + 1);
+            looks.get() == 1
+        };
+        let mut input = std::io::BufReader::new(GivesOnceThenBlocks(false));
+        let mut line = String::new();
+        let read = read_line_by(
+            &mut input,
+            &ready,
+            std::time::Instant::now() + std::time::Duration::from_secs(300),
+            &mut line,
+        )
+        .expect("no read failed");
+        assert_eq!(read, None, "the time passed before the line was whole");
+        assert_eq!(looks.get(), 2);
+
+        // With the rest in time, the line is the same one `read_line` gives.
+        let mut input = std::io::Cursor::new("first\nsecond\n");
+        let mut line = String::new();
+        let all_in_time = |_: std::time::Duration| true;
+        let at = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        assert_eq!(
+            read_line_by(&mut input, &all_in_time, at, &mut line).expect("a line"),
+            Some(6)
+        );
+        assert_eq!(line, "first\n");
     }
 
     /// SERVERS-28: part of a line in the buffer is not a line. The look still waits on the descriptor
