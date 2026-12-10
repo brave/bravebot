@@ -210,6 +210,32 @@ fn a_method_the_host_does_not_offer_is_refused_and_does_nothing() {
     client.leave();
 }
 
+/// The Tip of the Day preference is the person's at the window: a client of the host is refused
+/// both methods through the host's request gate, the setter with the value that turns tips off
+/// too, and is answered with no result. The faults this rejects are a method moved to the offered
+/// list and one dropped from the denied list, which `host_allowlist.rs` reads as a table and does
+/// not send.
+#[test]
+fn the_tip_of_the_day_methods_are_refused_to_a_client_of_the_host() {
+    let mut client = Client::attach(a_host(Vec::new()));
+    for (method, params) in [
+        ("tip_of_the_day.get", json!({})),
+        ("tip_of_the_day.set", json!({"enabled": false})),
+        ("tip_of_the_day.set", json!({"enabled": true})),
+    ] {
+        let answered = client.answered(method, params.clone());
+        assert_eq!(
+            answered["error"]["code"], "not_allowed",
+            "{method} {params}: {answered}"
+        );
+        assert!(
+            answered.get("ok").is_none(),
+            "{method} {params} was served: {answered}"
+        );
+    }
+    client.leave();
+}
+
 /// A reply that gives an answer the person did not let this client give is refused before the
 /// bridge sees it, whatever it names. One the client may give goes on to the bridge, which finds
 /// no such session. A host that checked only the method would let a client without `trust`
