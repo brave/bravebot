@@ -2283,6 +2283,96 @@ mod tests {
             .collect()
     }
 
+    /// Runs `command` to its end and returns what it printed, or `None` once `limit` has passed,
+    /// after killing the process and waiting for it. The output is read on threads of their own, so
+    /// a full pipe does not hold the deadline check back.
+    #[cfg(unix)]
+    fn output_within(
+        command: &mut Command,
+        limit: std::time::Duration,
+    ) -> Option<std::process::Output> {
+        use std::io::Read;
+        use std::process::Stdio;
+
+        fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        }
+
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+        let deadline = std::time::Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
+        status.map(|status| std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
+    /// A child test that does not end is stopped at its deadline and reported as not ended, which
+    /// lets a case of the environment test fail with its name under `cargo test`, where nothing else
+    /// bounds the wait. The control is a process that ends, whose output and status come back whole.
+    /// The regression it rejects: a wait with no deadline, which returns only when the process ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_does_not_end_is_stopped_at_its_deadline_and_one_that_ends_is_not() {
+        if !Path::new("/bin/sleep").exists() || !Path::new("/bin/echo").exists() {
+            eprintln!("skipped: /bin/sleep or /bin/echo is absent");
+            return;
+        }
+        let begun = std::time::Instant::now();
+        let mut stuck = start(
+            &Resolved::written_in_source("/bin/sleep"),
+            Inherits::All,
+            SearchPath::Inherited,
+            CodeSelectors::Kept,
+        );
+        stuck.arg("600");
+        assert!(
+            output_within(&mut stuck, std::time::Duration::from_millis(300)).is_none(),
+            "a process that sleeps ten minutes was reported as ended"
+        );
+        assert!(
+            begun.elapsed() < std::time::Duration::from_secs(60),
+            "the wait outlasted its deadline"
+        );
+
+        let mut ends = start(
+            &Resolved::written_in_source("/bin/echo"),
+            Inherits::All,
+            SearchPath::Inherited,
+            CodeSelectors::Kept,
+        );
+        ends.arg("done");
+        let output = output_within(&mut ends, std::time::Duration::from_secs(60))
+            .unwrap_or_else(|| panic!("echo did not end within a minute"));
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+    }
+
     /// A caller that sets a withheld name after `start` takes it off again, and the other rules
     /// take nothing off. The regressions it rejects: a `withhold` that does nothing, which lets an
     /// assignment bring a withheld name back, and one that removes names under a rule that names none.
@@ -3434,7 +3524,8 @@ mod tests {
             if let Some(home) = home {
                 child.env("HOME", home);
             }
-            let output = child.output().unwrap();
+            let output = output_within(&mut child, std::time::Duration::from_secs(120))
+                .unwrap_or_else(|| panic!("{case}: the child test did not end within 120 seconds"));
             assert!(mark.exists(), "{case}: the child did not run the test");
             assert!(
                 output.status.success(),
