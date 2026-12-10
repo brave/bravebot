@@ -3556,4 +3556,38 @@ mod tests {
             "image picker must not render the ordinary this-session heading:\n{after}"
         );
     }
+
+    /// `/image-model` has no project scope, so Tab and Shift-Tab take its picker between every
+    /// session and this session only and never rest in the project scope, and its first footer line
+    /// names the session as the one Tab goes to.
+    ///
+    /// Rejects: a Tab that stops the image picker in the project scope, where its pick would be
+    /// kept for this session only under a heading that says so, and a footer that offers a project.
+    #[test]
+    fn the_image_picker_skips_the_project_scope_on_tab_and_shift_tab() {
+        let mut picker = Picker::new(offered(), None).for_image_models();
+        assert_eq!(picker.scope(), Scope::EverySession);
+        let footer = rendered_at(&picker, 80, 20);
+        assert!(
+            footer.contains(t!(image_model_picker_scope_every_session)),
+            "the footer did not name the session as Tab's target:\n{footer}"
+        );
+        assert!(
+            !footer.contains(t!(model_picker_scope_every_session)),
+            "the footer offered a project:\n{footer}"
+        );
+
+        for expected in [Scope::ThisSession, Scope::EverySession, Scope::ThisSession] {
+            handle_key(&mut picker, KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(picker.scope(), expected, "Tab");
+        }
+        for expected in [Scope::EverySession, Scope::ThisSession] {
+            handle_key(&mut picker, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(picker.scope(), expected, "Shift-Tab");
+        }
+
+        let mut ordinary = Picker::new(offered(), None);
+        handle_key(&mut ordinary, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(ordinary.scope(), Scope::ThisProject);
+    }
 }
