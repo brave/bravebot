@@ -4000,6 +4000,10 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the step's call and the apply call, each set up the same way, then the turn's call as the control"
+    )]
     fn a_plan_steps_call_to_an_asking_server_is_answered_cancel_without_a_form() {
         let Some(reached) = reach_asking(
             "asking-plan-step",
