@@ -3348,7 +3348,10 @@ client says the same on its hint line while an event waits ([LOOP-13](loop.md#LO
 box is at rest, so an event that arrives between turns is on the line within about a second, with
 nothing typed. The look takes events in and starts nothing. One look between requests takes at most
 64 lines the server wrote and leaves the rest for the next, so a server that keeps writing cannot
-keep the box from its input. `/event` lists what waits as an alias and
+keep the box from its input. The read made before a call that holds an elicitation handler is not
+such a look: it takes every line already queued, so a request among them is answered `cancel` as one
+with no request outstanding ([MCP-4](mcp.md#MCP-4)), and it ends the call as a timeout where the
+call's bound passes first. `/event` lists what waits as an alias and
 a count, on the terminal client and in the plain interface, where it is the one line that interface
 takes that is not a prompt ([CLI-14](cli.md#CLI-14)).
 
@@ -3422,6 +3425,7 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
 `verified-by: bravebot_tui::render::tests::the_idle_look_for_events_is_spaced_and_reports_only_a_change_of_the_hint`
 `verified-by: bravebot_mcp::stdio::a_look_between_requests_takes_a_bounded_number_of_lines_and_leaves_the_rest`
+`verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
 `verified-by: bravebot_tui::app::tests::commands_words::the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word`
 `verified-by: bravebot_tui::app::tests::commands_words::the_event_command_refuses_words_that_are_not_a_server_and_a_fixed_question`
 `verified-by: bravebot_tui::app::tests::commands_words::the_bare_event_command_says_that_nothing_waits_where_nothing_does`

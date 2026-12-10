@@ -88,7 +88,11 @@ own id afterwards. A line is classified by its method and id and by nothing else
 `elicitation/create` request is handed to a handler the caller supplies, and only while a request of this
 process is outstanding and only for a server the handshake offered it to. An `elicitation/create`
 that arrives with no request outstanding, from a server not offered it, or with no handler is answered
-`cancel` and is never handed on. A `ping` is answered with an empty result, and every other method
+`cancel` and is never handed on. What the server wrote before a call that holds a handler is read
+before the call's request is written, every line already queued with no cap on their number, so an
+`elicitation/create` among them is answered `cancel` as one that arrived with no request outstanding
+and is not handed to the call's handler. That read stops at the call's bound, and a call whose bound
+passes during it ends as a timeout. A `ping` is answered with an empty result, and every other method
 (sampling, roots, one this client does not know) with the error for a method not found (-32601),
 without its parameters being read, so a server does not wait on a client that skipped its request. A
 notification other than the tool-list notice ([MCP-12](#MCP-12)) and an event ([MCP-17](#MCP-17)) is
@@ -133,6 +137,7 @@ carry no content.
 `verified-by: bravebot_mcp::stdio::any_other_server_request_is_refused_without_reading_its_parameters`
 `verified-by: bravebot_mcp::stdio::an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::stdio::a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting`
+`verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
 `verified-by: bravebot_mcp::stdio::an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::elicitation::a_flat_form_of_the_five_kinds_is_read_with_its_required_flags_and_counts`
 `verified-by: bravebot_mcp::elicitation::a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form`
