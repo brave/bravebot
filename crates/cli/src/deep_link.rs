@@ -5,6 +5,7 @@
 //! never looked at: they are carried to the box as a paste is, and the only decisions made here are
 //! about the link's own shape and about which directory the session may start in.
 
+use bravebot_core::spelling::is_network_path;
 use bravebot_i18n::t;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +36,11 @@ pub(crate) enum Refused {
     Encoding,
     /// A `dir` that is not an absolute path.
     Directory,
+    /// A `dir` that is a network or device path (`\\host\share`, `//host/share`, `\\?\UNC\...`,
+    /// `\\.\...`). Told from its text, on every host, before any file-system call, since on
+    /// Windows a call on one connects to the host it names. Not named in the message: the path is
+    /// the link's own text.
+    NetworkPath,
 }
 
 impl Refused {
@@ -45,6 +51,7 @@ impl Refused {
             Refused::Parameter => t!(deep_link_parameter).to_string(),
             Refused::Encoding => t!(deep_link_encoding).to_string(),
             Refused::Directory => t!(deep_link_directory).to_string(),
+            Refused::NetworkPath => t!(deep_link_network_path).to_string(),
         }
     }
 }
@@ -72,7 +79,14 @@ pub(crate) fn parse(text: &str) -> Result<Link, Refused> {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         match key {
             "dir" if link.dir.is_none() => {
-                let dir = PathBuf::from(decode(value)?);
+                let text = decode(value)?;
+                // Read from the text, before a `Path` is made of it and before any call on it: on
+                // Windows `is_dir` and `canonicalize` of `\\host\share` connect to the host, and
+                // `Path` knows those prefixes only where it is compiled for Windows (LINK-3).
+                if is_network_path(&text) {
+                    return Err(Refused::NetworkPath);
+                }
+                let dir = PathBuf::from(text);
                 if !dir.is_absolute() {
                     return Err(Refused::Directory);
                 }
@@ -139,6 +153,11 @@ pub(crate) struct Placement {
 /// that named a place nobody trusted would otherwise open a session in the one directory the page
 /// chose. A link naming no directory starts in the home directory and says nothing, since a
 /// handler run from a shell would otherwise load the settings and instructions of wherever it was.
+///
+/// A network or device path is never asked about: neither `listed` nor the file system is called
+/// for it, so it goes home with the note. [`parse`] refuses one before this is reached, and this
+/// holds for a caller that did not come through it. `listed` is asked before the directory is
+/// looked at, so a directory is not looked at for a link nobody vouched for.
 pub(crate) fn place(
     asked: Option<&Path>,
     home: Option<&Path>,
@@ -150,7 +169,7 @@ pub(crate) fn place(
             note: None,
         };
     };
-    if asked.is_dir() && listed(asked) {
+    if !is_network_path(&asked.to_string_lossy()) && listed(asked) && asked.is_dir() {
         return Placement {
             start_in: Some(asked.to_path_buf()),
             note: None,
@@ -252,6 +271,121 @@ mod tests {
         ] {
             assert_eq!(parse(text), Err(Refused::Directory), "{text}");
         }
+    }
+
+    /// LINK-3: a `dir` that is a share, a verbatim share or a device path is refused with the link,
+    /// read from its text so the answer is the same on every host, whatever separators it mixes and
+    /// however the percent escapes spell them. A directory on this machine is not one of them: the
+    /// verbatim form of a drive and an ordinary absolute path are not refused as a network path.
+    #[test]
+    fn a_network_path_as_the_directory_is_refused_from_its_text() {
+        for dir in [
+            "%5C%5Chost%5Cshare%5Cx",
+            "%5C%5C192.0.2.55%5Cshare%5Cx",
+            "%2F%2Fhost%2Fshare%2Fx",
+            "%5C%2Fhost%5Cshare",
+            "%2F%5Chost%2Fshare",
+            "%5C%5C%3F%5CUNC%5Chost%5Cshare%5Cx",
+            "%5C%5C%3F%5Cunc%5Chost%5Cshare%5Cx",
+            "%5C%5C.%5Cpipe%5Cx",
+            "%5C%5C.%5CC%3A%5Cother",
+            "%5C%5Clocalhost%5CC%24%5Cwork",
+            "%5C%3F%3F%5CUNC%5Chost%5Cshare",
+        ] {
+            let text = format!("bravebot://open?prompt=hi&dir={dir}");
+            assert_eq!(parse(&text), Err(Refused::NetworkPath), "{text}");
+        }
+        // Not told to be a network path: the verbatim form of a drive and a drive path are
+        // directories on this machine. Where the host does not read them as absolute they are
+        // refused as that, and where it does they are kept.
+        for dir in ["%5C%5C%3F%5CC%3A%5Cwork", "C%3A%5Cwork", "%2Fsrv%2Fapp"] {
+            let text = format!("bravebot://open?dir={dir}");
+            assert_ne!(parse(&text), Err(Refused::NetworkPath), "{text}");
+        }
+        assert!(parse("bravebot://open?dir=%2Fsrv%2Fapp").is_ok());
+    }
+
+    /// LINK-1, LINK-3: the refusal of a network path says what it refused and does not repeat the
+    /// path, which is the sender's text.
+    #[test]
+    fn the_refusal_of_a_network_path_does_not_repeat_it() {
+        let said = Refused::NetworkPath.said();
+        assert_ne!(said, Refused::Directory.said());
+        assert!(said.contains("network"), "{said}");
+    }
+
+    /// LINK-3: `place` asks `listed` about a directory before it looks at the file system, so a
+    /// directory nobody vouched for is not examined. A directory that is not there is still
+    /// answered with the home directory and the note after `listed` said yes.
+    #[test]
+    fn the_list_of_vouched_directories_is_asked_before_the_directory_is_looked_at() {
+        let home = Path::new("/home/person");
+        let missing = Path::new("/no/such/directory/anywhere");
+        let asked = std::cell::Cell::new(false);
+        let placed = place(Some(missing), Some(home), |_| {
+            asked.set(true);
+            true
+        });
+        assert!(
+            asked.get(),
+            "a directory was looked at before `listed` was asked"
+        );
+        assert_eq!(placed.start_in.as_deref(), Some(home));
+        assert!(placed.note.is_some());
+    }
+
+    /// LINK-3: `place` asks neither `listed` nor the file system about a network path, so it cannot
+    /// make a Windows host connect to the machine the path names. The share is unroutable, and it is
+    /// asked about in a thread with a bound, since a connection attempt would block. On a Windows
+    /// host a call that reached it fails this test by the bound.
+    #[test]
+    fn a_network_path_is_not_looked_at_or_listed_by_place() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+
+        let home = Path::new("/home/person");
+        let asked = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&asked);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let placed = place(
+                Some(Path::new(r"\\192.0.2.55\share\x")),
+                Some(Path::new("/home/person")),
+                |_| {
+                    seen.store(true, Ordering::SeqCst);
+                    true
+                },
+            );
+            sender.send(placed).ok();
+        });
+        let placed = receiver
+            .recv_timeout(Duration::from_secs(30))
+            .expect("place did not return: it asked the file system about a share");
+        assert!(
+            !asked.load(Ordering::SeqCst),
+            "`listed` was asked about a share"
+        );
+        assert_eq!(placed.start_in.as_deref(), Some(home));
+        assert!(placed.note.is_some());
+    }
+
+    /// LINK-3: `//` before a real directory is an ordinary directory to a host that separates with
+    /// `/` alone and a network path to the text check, so `place` sends it home on that host even
+    /// where `listed` says yes. This shows the refusal is made from the text and not by the host.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_directory_spelled_with_two_leading_separators_is_not_entered() {
+        let home = Path::new("/home/person");
+        let real = format!("/{}", env!("CARGO_MANIFEST_DIR"));
+        assert!(Path::new(&real).is_dir(), "{real} is not a directory here");
+        let placed = place(Some(Path::new(&real)), Some(home), |_| true);
+        assert_eq!(
+            placed.start_in.as_deref(),
+            Some(home),
+            "{real} was entered as a directory"
+        );
+        assert!(placed.note.is_some());
     }
 
     /// LINK-3: the link cannot make a directory trusted. The only thing that puts it in the
