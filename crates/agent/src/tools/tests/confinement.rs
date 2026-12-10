@@ -3166,7 +3166,6 @@ fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
     };
     use bravebot_core::ask::{Answer, Asking};
 
-    /// Declines every question and counts the ones about reach.
     #[derive(Default)]
     struct CountsPathQuestions {
         asked: usize,
