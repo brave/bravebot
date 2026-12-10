@@ -20,6 +20,18 @@ const TURN_OFF = '[data-test="tip-turn-off"]'
 const TOGGLE = '[data-test="settings-view"] [data-test="tip-of-the-day-control"]'
 const BACK = '[data-test="settings-view"] .settings-back'
 
+/** Resolves once the General Settings switch is enabled again (the save has answered) and shows `checked`. */
+async function switchSettled(page, checked) {
+  await page.waitForFunction(
+    ([selector, expected]) => {
+      const control = document.querySelector(selector)
+      return control && !control.hasAttribute('disabled') && control.checked === expected
+    },
+    [TOGGLE, checked],
+    { timeout: 5000 },
+  )
+}
+
 async function openGeneral({ app, page }) {
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].webContents.send('bravebot:command', 'view.theme', null)
@@ -83,7 +95,7 @@ try {
   const toggleOff = await openGeneral({ app, page })
   check(await toggleOff.evaluate((el) => el.checked) === true, 'General Settings toggle starts on')
   await toggleOff.click()
-  await page.waitForFunction(() => document.querySelector('[data-test="settings-view"] [data-test="tip-of-the-day-control"]')?.checked === false)
+  await switchSettled(page, false)
   check(JSON.parse(readFileSync(settingsFile, 'utf8')).tipOfTheDay === false, 'turning off persisted tipOfTheDay: false')
   await leaveSettings(page)
   check(await page.locator(CARD).count() === 0, 'welcome card hidden immediately after turning off in General Settings')
@@ -91,7 +103,7 @@ try {
   const toggleOn = await openGeneral({ app, page })
   check(await toggleOn.evaluate((el) => el.checked) === false, 'General Settings toggle reflects off state')
   await toggleOn.click()
-  await page.waitForFunction(() => document.querySelector('[data-test="settings-view"] [data-test="tip-of-the-day-control"]')?.checked === true)
+  await switchSettled(page, true)
   check(JSON.parse(readFileSync(settingsFile, 'utf8')).tipOfTheDay === true, 'turning on persisted tipOfTheDay: true')
   await leaveSettings(page)
   await page.locator(CARD).waitFor()
