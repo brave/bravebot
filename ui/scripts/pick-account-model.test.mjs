@@ -277,7 +277,11 @@ test('the model picker adds why no account offered a model to its own warnings, 
 test('the window keeps why no account offered a model only under the accounts it was said for', () => {
   const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
   assert.match(app, /setAccountModelAsks\(\{\}\); setAccountModelUnserved\(null\) \}, \[accountsRevision\]\)/)
-  assert.match(app, /setAccountModelUnserved\(warnings\.length > 0/)
+  // An answer that asks nothing and names no reason (the ended sign-in was already removed) keeps
+  // the reason said before it, with its way to sign in, until the accounts change.
+  const branch = app.match(/if \(!answer\.asks\) \{[\s\S]*?\n {8}return\n {6}\}/)?.[0] ?? ''
+  assert.match(branch, /if \(warnings\.length > 0\) \{\n\s*setAccountModelUnserved\(\{ warnings,/)
+  assert.doesNotMatch(branch, /setAccountModelUnserved\(null\)|: null\)/, 'a reply with no reason clears the kept one')
   assert.equal((app.match(/setAccountModelUnserved\(/g) ?? []).length, 3)
   // The picker is the store's one reader of the kept reasons, and draws them with its own warnings.
   const picker = readFileSync(new URL('../src/renderer/components/ModelPicker.tsx', import.meta.url), 'utf8')

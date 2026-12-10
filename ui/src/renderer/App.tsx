@@ -607,9 +607,11 @@ export function App(): React.JSX.Element {
         // Where no account offered a row there is nothing to choose, so nothing waits on the person:
         // why is said in a toast, once for these accounts and not for each conversation, and the
         // model picker says it again with the way to sign in for as long as these accounts stand.
-        setAccountModelUnserved(warnings.length > 0
-          ? { warnings, commands: answer.warningCommands ?? warnings.map(() => null) }
-          : null)
+        // A reply that names no reason keeps the one already said: listing the accounts again after
+        // an ended sign-in was removed finds none to ask and says nothing new about it.
+        if (warnings.length > 0) {
+          setAccountModelUnserved({ warnings, commands: answer.warningCommands ?? warnings.map(() => null) })
+        }
         if (warnings.length > 0 && toldNoAccountModel.current !== revision && now?.handle === current.handle) {
           toldNoAccountModel.current = revision
           showToast(words.uiPickAccountModelNoneTitle(), warnings.join(' '), 'note')
