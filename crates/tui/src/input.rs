@@ -1188,6 +1188,12 @@ mod tests {
         let mut looks = Vec::new();
         let ready = wait_until_ready(Duration::from_millis(30), |left| {
             looks.push(left);
+            // A helper that kept retrying past its time would never return, so the look that
+            // follows the one given no time ends the test with the sequence seen.
+            assert!(
+                looks.len() <= 2,
+                "the wait was repeated after its time was used up: {looks:?}"
+            );
             std::thread::sleep(Duration::from_millis(60));
             Err(Errno::INTR)
         });

@@ -411,6 +411,16 @@ mod tests {
             None,
             "a tool call is not an event read"
         );
+        assert_eq!(
+            ruling(&["Mcp", "other:kind"]),
+            Some(Ruling::Allow),
+            "the rule that allows the server's tools does decide a tool call"
+        );
+        assert_eq!(
+            ruling(&["Event", "other:kind"]),
+            None,
+            "a rule for a server's tools is not a rule for its events"
+        );
     }
 
     /// CLI-30: words that name no call are refused rather than read as some other call.
