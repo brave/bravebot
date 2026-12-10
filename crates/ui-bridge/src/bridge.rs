@@ -9215,11 +9215,10 @@ mod additional_directories_tests {
         let beside = tempfile::tempdir().unwrap();
         let doubled = format!("/{}", beside.path().canonicalize().unwrap().display());
         let mut bridge = Bridge::new(Box::new(|_| {}));
-        for name in [
-            doubled.as_str(),
-            "//attacker-host/share/x",
-            r"\\attacker-host\share\x",
-        ] {
+        // Built in two pieces: tests/layering.rs cuts a line at its first two slashes, and a
+        // string literal holding them would leave that scan inside a string for the rest of the module.
+        let share = concat!("/", "/attacker-host/share/x");
+        for name in [doubled.as_str(), share, r"\\attacker-host\share\x"] {
             let request = Request::parse(
                 &json!({"id": 1, "method": "session.new", "params": {
                     "directory": project.path(),

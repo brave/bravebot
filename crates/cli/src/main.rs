@@ -6365,6 +6365,7 @@ mod tests {
     /// said, before the file system is asked about it. `//<path>` is an existing directory on a Unix
     /// host, so a door that resolved the name first would open it.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved() {
         let scratch = Scratch::new("add-dir-network");
         let mut workspace = Workspace::new(scratch.directory("project")).expect("a workspace");

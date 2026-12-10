@@ -553,6 +553,7 @@ fn a_named_directory_is_refused_rather_than_asked_about_where_reads_stay_in_the_
 /// The failure this rejects is a name resolved before it is refused, which on Windows connects to
 /// the host it names before the person has seen a question.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_network_path_a_settings_file_names_is_said_and_not_asked_about() {
     let root = crate::testutil::scratch_dir("bravebot-named-network-test");
     let project = root.join("project");
@@ -640,6 +641,7 @@ fn add_dir_is_refused_where_reads_stay_in_the_workspace() {
 /// first would open it or move to it. Nothing is opened, vouched for, or moved, and the transcript
 /// says why.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn add_dir_and_cd_refuse_a_network_path_before_resolving_it() {
     let root = crate::testutil::scratch_dir("bravebot-add-dir-network-test");
     let project = root.join("project");

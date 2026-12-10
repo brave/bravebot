@@ -302,7 +302,10 @@ mod tests {
             let text = format!("bravebot://open?dir={dir}");
             assert_ne!(parse(&text), Err(Refused::NetworkPath), "{text}");
         }
-        assert!(parse("bravebot://open?dir=%2Fsrv%2Fapp").is_ok());
+        assert_eq!(
+            parse("bravebot://open?dir=%2Fsrv%2Fapp").is_ok(),
+            Path::new("/srv/app").is_absolute()
+        );
     }
 
     /// LINK-1, LINK-3: the refusal of a network path says what it refused and does not repeat the
@@ -339,6 +342,7 @@ mod tests {
     /// asked about in a thread with a bound, since a connection attempt would block. On a Windows
     /// host a call that reached it fails this test by the bound.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_network_path_is_not_looked_at_or_listed_by_place() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, mpsc};
