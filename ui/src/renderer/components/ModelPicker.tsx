@@ -377,7 +377,8 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
         <Hr />
         <div className="model-notices">
           {problem && <Alert type="error" size="small" className="model-status" role="alert">{problem}</Alert>}
-          {catalogue && <ModelWarnings {...withUnserved(catalogue.warnings, catalogue.warningCommands, unserved)} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
+          {/* Why no account offered a model is said, with its way to sign in, even where the listing failed. */}
+          {(catalogue || unserved) && <ModelWarnings {...withUnserved(catalogue?.warnings ?? [], catalogue?.warningCommands, unserved)} session={session} onSignedIn={() => setRevision((n) => n + 1)} />}
         </div>
         <div className="model-columns">
           <div className="model-rail" role="toolbar" aria-orientation="vertical" aria-label="Model services" data-test="model-rail">

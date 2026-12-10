@@ -286,6 +286,7 @@ test('the window keeps why no account offered a model only under the accounts it
   // The picker is the store's one reader of the kept reasons, and draws them with its own warnings.
   const picker = readFileSync(new URL('../src/renderer/components/ModelPicker.tsx', import.meta.url), 'utf8')
   assert.match(picker, /const \{ unserved \} = useAccountModelState\(\)/)
-  assert.match(picker, /<ModelWarnings \{\.\.\.withUnserved\(catalogue\.warnings, catalogue\.warningCommands, unserved\)\}/,
-    'the model picker draws only its own listing\'s warnings')
+  // A listing that failed leaves no catalogue, and the kept reason is still drawn with its sign-in.
+  assert.match(picker, /\{\(catalogue \|\| unserved\) && <ModelWarnings \{\.\.\.withUnserved\(catalogue\?\.warnings \?\? \[\], catalogue\?\.warningCommands, unserved\)\}/,
+    'the model picker draws only its own listing\'s warnings, or none where its listing failed')
 })
