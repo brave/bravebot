@@ -3899,17 +3899,22 @@ mod tests {
     /// PROMPT-3: the answer to a question the planner asked is drawn whole, however many rows it wraps
     /// onto, as it was before a server's form had a cap. Rejects: a row cap applied to every typed
     /// field, which hides the start of an ordinary answer on a terminal that had room for all of it.
+    ///
+    /// The answer is 80 words, 400 characters and so under the typing cap of `MAX_TYPED`, which wraps
+    /// onto about 10 rows of the box, past `FIELD_ROWS`, so a cap on this field cuts its start and the
+    /// test fails on "the start is cut".
     #[test]
     fn a_typed_answer_to_the_planner_is_not_cut_to_the_rows_a_servers_field_has() {
         let question = one(&prompt(false));
-        let words: Vec<String> = (0..60).map(|n| format!("w{n:02}")).collect();
+        let words: Vec<String> = (0..80).map(|n| format!("w{n:03}")).collect();
         let long = words.join(" ");
+        assert!(long.chars().count() < MAX_TYPED, "the typing cap cuts it");
         let mut keys = vec![KeyCode::Char('o')];
         keys.extend(long.chars().map(KeyCode::Char));
-        let rows = rows_after(&question, &keys, 48, 60);
+        let rows = rows_after(&question, &keys, 48, 80);
         let screen = rows.join("\n");
-        assert!(screen.contains("w00"), "the start is cut:\n{screen}");
-        assert!(screen.contains("w59"), "the end is cut:\n{screen}");
+        assert!(screen.contains("w000"), "the start is cut:\n{screen}");
+        assert!(screen.contains("w079"), "the end is cut:\n{screen}");
     }
 
     /// SERVERS-28, E30: Esc and Ctrl-C leave a server's form whole with no answers, which is how the
