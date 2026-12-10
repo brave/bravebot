@@ -3518,6 +3518,7 @@ mod tests {
                 .env(EXPECT, expect)
                 .env(MARK, &mark)
                 .env_remove("PYENV_ROOT")
+                .env_remove("BRAVEBOT_HOME")
                 .env_remove("HOME");
             if let Some(pyenv_root) = pyenv_root {
                 child.env("PYENV_ROOT", pyenv_root);
