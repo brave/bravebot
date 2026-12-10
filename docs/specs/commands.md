@@ -2288,7 +2288,11 @@ shortcut.
   while a turn runs is written when that turn saves, as the mid-turn table above has it
   ([SESSION-19](sessions.md#SESSION-19)). A chat the window does not have open is renamed by its
   directory and id, and is refused, with a sentence saying why and nothing written, while another
-  process holds its record. A name that trims to nothing renames nothing.
+  process holds its record. A name that trims to nothing renames nothing. Neither the right-click
+  menu nor the row offers a rename for a chat the window knows a background process holds, nor the
+  row for a draft kept with no chat open, which has no record to name. A rename answered while a
+  turn runs leaves that turn's end offering no Undo, and a name the person chose, "New Chat"
+  included, is not replaced by the chat's first prompt.
 
 Three terminal commands already have a desktop equivalent, and the desktop adds no item for them.
 New Chat stands in for `/clear`. Fork From Here… on an entry of the transcript stands in for
@@ -2321,7 +2325,8 @@ code the terminal calls, so both front ends send the same requests and refuse th
 `verified-by: bravebot_ui_bridge::renaming::a_stored_chat_not_open_here_is_renamed`
 `verified-by: bravebot_ui_bridge::renaming::a_chat_this_window_holds_is_not_renamed_by_id`
 `verified-by: bravebot_ui_bridge::renaming::an_empty_name_renames_nothing_and_keeps_the_rewind_points`
-`verified-by: by-construction (the desktop menu and router are not a crate this workspace compiles, so ui/scripts/commands.test.mjs asserts the Compact Conversation…, Hand Off to New Chat… and Continue in Background… rows, that each requires an open idle chat and that the router handles each, that a chat a background process holds offers Stop Background Session and not Open and that the router sends its id to stopBackground, and ui/scripts/compacting.test.mjs asserts the notice each ending of a compaction gives; make check-ui runs both)`
+`verified-by: bravebot_ui_bridge::bridge::a_rename_after_the_holder_saved_is_written_once_it_lets_go`
+`verified-by: by-construction (the desktop menu and router are not a crate this workspace compiles, so ui/scripts/commands.test.mjs asserts the Compact Conversation…, Hand Off to New Chat… and Continue in Background… rows, that each requires an open idle chat and that the router handles each, that a chat a background process holds offers Stop Background Session and not Open and that the router sends its id to stopBackground, ui/scripts/compacting.test.mjs asserts the notice each ending of a compaction gives, and ui/scripts/rename.test.mjs asserts that Rename Chat… is enabled on an open chat during a turn, that the right-click menu offers Rename… and a background-held chat's does not, that a row offers Rename conversation… except on a background-held chat or an unsent draft, that a chat open here is renamed through the handle taken when the dialog opened, that a turn's end after a rename answered in it offers no Undo, and that a chosen name survives the first prompt; make check-ui runs all three)`
 
 ## Setting the effort level for one session
 
