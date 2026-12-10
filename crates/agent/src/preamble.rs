@@ -2112,6 +2112,9 @@ mod tests {
             r"\\.\pipe\x.md",
             r"\??\UNC\host\share\x.md",
             "//?/UNC/host/share/x.md",
+            r"\\?\unc\host\share\x.md",
+            "/??/UNC/host/share/x.md",
+            r"\\?\GLOBALROOT\Device\Mup\host\share\x.md",
             r"\\localhost\C$\work\x.md",
         ] {
             for text in [
