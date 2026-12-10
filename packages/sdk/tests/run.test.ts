@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { ProcessError, ProtocolError, run, stream, type BravebotEvent } from '../src/index.js'
+import { start } from '../src/process.js'
 import { fake } from './support/fake.js'
 import { processGone, within } from './support/wait.js'
 
@@ -245,37 +246,40 @@ test('an async onEvent that rejects fails a run and stops the process, and the f
   })
 })
 
-test('a run does not resolve until an async onEvent has settled, and one that rejects after the process ended fails the run', async () => {
+test('an operation does not end until a promise an observer returned has settled, and one that rejects after the process is over fails it', async () => {
   await withFake('echo', async (stand) => {
     let release: () => void = () => undefined
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
     let settled = false
-    const done = run('x', {
-      command: stand.command,
-      env: stand.env,
-      onEvent: (event) => (event.event === 'usage' ? held.then(() => Promise.reject(new Error('rejected late'))) : undefined) as never,
-    }).then(
-      () => {
+    let finish: (how: unknown) => void = () => undefined
+    const outcome = new Promise<unknown>((resolve) => {
+      finish = resolve
+    })
+    const running = start(['--json-stream', '-p', 'x'], { command: stand.command, env: stand.env }, {
+      message: (message) => (message.type === 'event' && message.event.event === 'usage' ? held.then(() => Promise.reject(new Error('rejected late'))) : undefined),
+      failed: (error) => {
         settled = true
-        return 'resolved'
+        finish(error)
       },
-      (error: unknown) => {
+      ended: () => {
         settled = true
-        return error
+        finish('ended')
       },
-    )
-    const pid = await startedPid(stand)
-    await processGone(pid, 'the process to end')
-    // The process is over and its result was read, but the observer has not settled. Nothing can be
-    // waited for, since the check is that the run has not settled: the delay is long enough for the
-    // process's close to have been handled.
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(settled, false, 'the run waits for the observer')
-    release()
-    const outcome = await within(done, 'the run to settle')
-    assert.ok(outcome instanceof Error && outcome.message === 'rejected late', 'the late rejection failed the run')
+    })
+    try {
+      running.endInput()
+      // `exited` resolves from the close handler after it has reported or deferred the end, so what
+      // follows is the state after the process's close was handled, with the observer still pending.
+      await within(running.exited, 'the process to close')
+      assert.equal(settled, false, 'the operation waits for the observer')
+      release()
+      const how = await within(outcome, 'the operation to settle')
+      assert.ok(how instanceof Error && how.message === 'rejected late', 'the late rejection failed the operation')
+    } finally {
+      release()
+    }
   })
 })
 
@@ -494,27 +498,30 @@ test('aborting the signal rejects a run whose observer never settles', async () 
   })
 })
 
-test('aborting the signal after the process ended rejects a run that is still waiting for an observer', async () => {
+test('aborting the signal after the process is over fails an operation that is still waiting for an observer, without waiting for it', async () => {
   await withFake('echo', async (stand) => {
     const controller = new AbortController()
     let release: () => void = () => undefined
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
+    let finish: (how: unknown) => void = () => undefined
+    const outcome = new Promise<unknown>((resolve) => {
+      finish = resolve
+    })
+    const running = start(['--json-stream', '-p', 'x'], { command: stand.command, env: stand.env, signal: controller.signal }, {
+      message: (message) => (message.type === 'event' && message.event.event === 'usage' ? held : undefined),
+      failed: finish,
+      ended: () => finish('ended'),
+    })
     try {
-      const pending = run('x', {
-        command: stand.command,
-        env: stand.env,
-        signal: controller.signal,
-        onEvent: (event) => (event.event === 'usage' ? held : undefined) as never,
-      })
-      const pid = await startedPid(stand)
-      await processGone(pid, 'the process to end')
-      // Nothing can be waited for here, since the run has no way to say it is waiting: the delay lets the
-      // process's close be handled, so the abort comes after the process is over.
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      running.endInput()
+      // `exited` resolves from the close handler, so the abort comes after the close was handled and
+      // the observer's promise is still pending. The failure must arrive before `held` is released.
+      await within(running.exited, 'the process to close')
       controller.abort()
-      await assert.rejects(within(pending, 'the rejection'), ProcessError)
+      const how = await within(outcome, 'the abort to fail the operation', 5_000)
+      assert.ok(how instanceof ProcessError, 'the abort failed the operation with a ProcessError')
     } finally {
       release()
     }
