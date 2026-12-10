@@ -308,6 +308,7 @@ fn the_next_turn_with(
             "s1",
             &project,
             &[],
+            &LiveMode::default(),
             &mut confirmer,
             &worker_cancel,
         );
