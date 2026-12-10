@@ -339,8 +339,9 @@ A path that starts with two separators, each `\` or `/`, is a network path on Wi
 `//host/share`, `\\?\UNC\host\share`, `\\.\pipe\x`, `\??\UNC\host\share`), and asking the file
 system about it connects to the host the path names. It is refused from its text, on every host and
 before `is_dir`, `is_file` or `metadata` is called, in `dropped` and in `attachments`. The verbatim
-form of a drive (`\\?\C:\work`) names a directory on this machine and is not refused for that. An
-ACP `resource_link` whose decoded path is one (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`)
+form of a drive (`\\?\C:\work`) is a drive path like `C:\work` and is not refused for that; the text
+does not say whether the letter is a local disk or a mapped share. An ACP `resource_link` whose
+decoded path is one (`file:////host/share/x`, `file:///%2F%2Fhost/share/x`)
 names no path, as a link to another host does, so the prompt is refused before it reaches either list.
 
 **Why a refusal rather than an entry left out.** A turn that lost the file it was sent with is not
@@ -349,8 +350,8 @@ what the path was for and can say so; the turn cannot.
 
 `verified-by: bravebot_ui_bridge::dispatch::a_dropped_path_that_names_no_file_is_refused`
 `verified-by: bravebot_ui_bridge::dispatch::a_relative_dropped_path_is_refused`
-`verified-by: bravebot_ui_bridge::bridge::a_dropped_network_path_is_refused_before_the_file_system_is_asked`
-`verified-by: bravebot_ui_bridge::attached::a_dropped_picture_on_a_network_path_is_refused_as_one`
+`verified-by: bravebot_ui_bridge::bridge::a_dropped_network_path_is_refused_without_asking_the_file_system`
+`verified-by: bravebot_ui_bridge::attached::a_dropped_picture_on_a_network_path_is_refused_without_asking_the_file_system`
 `verified-by: bravebot_ui_bridge::attached::a_name_is_a_network_path_when_it_starts_with_two_separators`
 `verified-by: bravebot_ui_bridge::acp::a_file_link_spelling_a_network_path_names_no_path`
 `verified-by: bravebot_ui_bridge::dispatch::a_turn_may_name_files_or_none_and_none_is_the_default`

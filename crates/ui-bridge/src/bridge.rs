@@ -5250,6 +5250,13 @@ fn snapshot_answer((sequence, omitted): (u64, u64)) -> Value {
 /// than refused. Those are a front end built against a different version of this protocol, which
 /// is the case the leniency exists for.
 fn dropped_paths(request: &Request) -> Result<Vec<String>, Failure> {
+    dropped_paths_on(&crate::attached::Disk, request)
+}
+
+fn dropped_paths_on(
+    disk: &impl crate::attached::FileSystem,
+    request: &Request,
+) -> Result<Vec<String>, Failure> {
     let Some(entries) = request.params.get("dropped").and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
@@ -5268,12 +5275,12 @@ fn dropped_paths(request: &Request) -> Result<Vec<String>, Failure> {
                  a path inside the project belongs in `files`"
             )));
         }
-        if path.is_dir() {
+        if disk.is_dir(path) {
             return Err(Failure::bad_request(format!(
                 "{named} is a directory, and dropping one attaches nothing"
             )));
         }
-        if !path.is_file() {
+        if !disk.is_file(path) {
             return Err(Failure::bad_request(format!(
                 "{named} names no file to drop"
             )));
@@ -7493,11 +7500,11 @@ pub(crate) mod test_profile;
 mod coverage_tests {
     use super::*;
 
-    /// A network path in `dropped` is refused for being one, before the file system is asked
-    /// whether it is a directory or a file. On Windows that question connects to the host, and on
-    /// any host the answer for a share would otherwise read "names no file to drop".
+    /// A network path in `dropped` is refused for being one, and the file system is asked nothing
+    /// about it: on Windows `is_dir` on a share connects to its host. A name on this machine is
+    /// asked about, so the recording file system is the one the function used.
     #[test]
-    fn a_dropped_network_path_is_refused_before_the_file_system_is_asked() {
+    fn a_dropped_network_path_is_refused_without_asking_the_file_system() {
         for named in [
             "//host/share/x.txt",
             r"\\host\share\x.txt",
@@ -7508,13 +7515,28 @@ mod coverage_tests {
                 method: "turn.send".to_string(),
                 params: json!({ "dropped": [named] }),
             };
-            let failure = dropped_paths(&request).unwrap_err();
+            let disk = crate::attached::Asked::default();
+            let failure = dropped_paths_on(&disk, &request).unwrap_err();
             assert_eq!(failure.code, ErrorCode::BadRequest);
             assert!(
                 failure.message.contains("network path"),
                 "{named}: {failure:?}"
             );
+            assert_eq!(disk.0.borrow().as_slice(), &[] as &[String], "{named}");
         }
+        let here = std::env::temp_dir().join("x.txt").display().to_string();
+        let request = Request {
+            id: 1,
+            method: "turn.send".to_string(),
+            params: json!({ "dropped": [here] }),
+        };
+        let disk = crate::attached::Asked::default();
+        let failure = dropped_paths_on(&disk, &request).unwrap_err();
+        assert!(failure.message.contains("names no file"), "{failure:?}");
+        assert_eq!(
+            disk.0.borrow().as_slice(),
+            [format!("is_dir {here}"), format!("is_file {here}")]
+        );
     }
 
     /// An aside charged to a session that already holds the largest count the gateway can state
