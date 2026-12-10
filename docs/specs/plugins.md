@@ -401,7 +401,9 @@ approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). T
 replaced by the update, so the directory matches its record afterwards and neither is stopped as
 changed. A hook is stopped, with no question and no notice, where the digest in the record
 is not the one it was read at, so a hook read before an update, or before a remove and an add of the
-same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
+same name, does not run on a yes given for the earlier files. The record is compared with the digest the
+hook was read at before the question is put, and not again when the answer returns (see Known costs).
+A `file-changed` entry in that state is
 read again from the plugin's current files at the next change of its watched file, and is asked about as
 the first time, whether the plugin was updated by a `/plugin` command in the session, in another
 terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
@@ -873,6 +875,14 @@ work lands, in the same commit as the code.
 - An update replaces the directory with two renames, so a crash between them leaves the old copy under
   `.<name>.previous`, which the next update puts back before it begins. A failure after the withdrawal
   leaves the old plugin working and asking again for its hooks and servers.
+- A plugin hook's first-use question compares the plugin's record and tree with the digest the hook was
+  read at before the question is put, and does not compare them again when the answer returns. Where a
+  `/plugin update` is accepted, in another session or on the desktop Plugins page, while the question is
+  open, a yes is recorded against the digest of the earlier install and the hook runs the files now
+  installed, which are the updated ones, in that session. The update was the person's own action and its
+  listing showed the changed files, including a hook declaration it removed and a script it changed. The
+  recorded yes is for the earlier digest and does not match the updated tree, so the next moment, the next
+  session and the hooks of the updated plugin ask again ([PLUGIN-9](#PLUGIN-9)).
 - A server a live session reached is stopped as updated where its plugin's record holds another tree
   digest or another install token, but the list of a session's servers (`Session::offering`, which the terminal client's status
   line reads) reports the tools it was offered until the terminal client's `/plugin` command or the
