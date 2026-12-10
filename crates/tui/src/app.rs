@@ -2877,23 +2877,60 @@ fn watch_files(
 /// page asks the same question ([`bravebot_agent::plugin_hooks::Answers::after_plugin_change`]); the
 /// commands that only flip the enabled flag leave the answers (PLUGIN-11).
 ///
+/// The servers the session holds are brought up to date too ([`without_replaced_plugin_servers`]):
+/// one a plugin carried that an update replaced, or a removal took away, is dropped, and the person
+/// is told which.
+///
 /// What is compared is the command's own result, and the name it carries is one the plugin
 /// commands accepted as a plugin's name. A name that matched nothing drops nothing.
 fn after_a_plugin_command(
     changed: Option<&crate::plugin_command::Changed>,
     home: Option<&Path>,
     directory: &Path,
-    account: &bravebot_agent::chatgpt::AccountSession,
+    session: &mut Session,
     watching: &mut Option<bravebot_agent::hooks::Watching>,
 ) {
     let Some(changed) = changed else {
         return;
     };
+    let account = session.account_session().clone();
     account
         .plugin_hook_answers()
         .after_plugin_change(&changed.plugin, changed.change);
     // The old watcher is dropped when it is replaced, which tells its thread to stop.
-    *watching = watch_files(home, directory, account);
+    *watching = watch_files(home, directory, &account);
+    without_replaced_plugin_servers(session, home);
+}
+
+/// Drop from the session each server of a plugin that is no longer the one it was reached over, and
+/// say which (PLUGIN-7, PLUGIN-9). A server stays connected to the declaration its approval was
+/// about, so after an update the person accepted, or a removal, the connection is not kept. A
+/// plugin turned off or on keeps its record and its digest, so its servers stay (PLUGIN-11).
+///
+/// Nothing is started or asked here. A server the plugin still carries is settled again by
+/// `/mcp reconnect`, which puts the question for the plugin's tree as it is now; a turn reaches no
+/// server. The digests compared were computed by the driver, and the comparison only refuses.
+fn without_replaced_plugin_servers(session: &mut Session, home: Option<&Path>) {
+    let Some(held) = session.servers.session.take() else {
+        return;
+    };
+    let machine = bravebot_agent::servers::Machine {
+        home: bravebot_agent::servers::Home {
+            directory: home.map(Path::to_path_buf),
+            writable: false,
+        },
+        managed: bravebot_config::Managed::default(),
+    };
+    let after = bravebot_agent::servers::after_a_plugin_change(&held, &machine);
+    session.servers.session = after.session;
+    crate::mcp_command::refresh(&mut session.servers);
+    // The servers the plugins still carry are left to `/mcp reconnect`, which puts the question.
+    for said in [after.stopped, after.stopped_off, after.gone]
+        .into_iter()
+        .flatten()
+    {
+        session.note(said);
+    }
 }
 
 /// `/plugin <argument>`: carry out the command, then bring up to date what the interface read from
@@ -2913,13 +2950,7 @@ fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
     watching: &mut Option<bravebot_agent::hooks::Watching>,
 ) {
     let changed = crate::plugin_command::run(session, home, directory, argument, asker);
-    after_a_plugin_command(
-        changed.as_ref(),
-        home,
-        opened_in,
-        session.account_session(),
-        watching,
-    );
+    after_a_plugin_command(changed.as_ref(), home, opened_in, session, watching);
 }
 
 /// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
