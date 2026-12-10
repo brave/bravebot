@@ -1148,4 +1148,51 @@ mod tests {
         assert!(!wait_until_ready(limit, |_| Ok(false)));
         assert!(!wait_until_ready(Duration::ZERO, |_| Err(Errno::INTR)));
     }
+
+    /// SERVERS-28: the time an interrupted wait has already spent is taken off what the repeat is
+    /// given, and a wait whose interruptions use the whole time up ends without input. Each look
+    /// here takes 40 ms before it is interrupted, so the second is given at most the limit less 40 ms
+    /// and the third less 80 ms.
+    /// Rejects: a repeat given the original limit, which every comparison between looks passes
+    /// when nothing is spent, and a wait that is repeated for as long as it is interrupted.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_wait_gives_the_repeat_only_the_time_that_is_left() {
+        use rustix::io::Errno;
+        let spent = Duration::from_millis(40);
+        let limit = Duration::from_secs(60);
+
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(limit, |left| {
+            looks.push(left);
+            if looks.len() < 3 {
+                std::thread::sleep(spent);
+                Err(Errno::INTR)
+            } else {
+                Ok(true)
+            }
+        });
+        assert!(ready);
+        assert_eq!(looks.len(), 3);
+        assert!(
+            looks[1] <= limit - spent,
+            "the time spent was not taken off: {looks:?}"
+        );
+        assert!(
+            looks[2] <= looks[1] - spent,
+            "the time spent was not taken off: {looks:?}"
+        );
+
+        // Interruptions that outlast the limit end the wait with no input, after one look with none
+        // of the time left.
+        let mut looks = Vec::new();
+        let ready = wait_until_ready(Duration::from_millis(30), |left| {
+            looks.push(left);
+            std::thread::sleep(Duration::from_millis(60));
+            Err(Errno::INTR)
+        });
+        assert!(!ready, "a wait out of time was taken for input");
+        assert_eq!(looks.last(), Some(&Duration::ZERO), "{looks:?}");
+        assert!(looks.len() <= 2, "{looks:?}");
+    }
 }
