@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { ProcessError, ProtocolError, run, stream, type BravebotEvent } from '../src/index.js'
 import { fake } from './support/fake.js'
@@ -17,6 +18,35 @@ async function withFake<T>(scenario: string, body: (stand: ReturnType<typeof fak
     stand.dispose()
   }
 }
+
+test('disposing a stand-in ends the one still running and signals no process it does not own', async () => {
+  const stand = fake('hang')
+  const bystander = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'], { stdio: 'ignore' })
+  try {
+    const running = spawn(stand.command, [], { env: stand.env, stdio: 'ignore' })
+    const pid = await within(
+      (async () => {
+        for (;;) {
+          const found = stand.pid()
+          if (found !== undefined) return found
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      })(),
+      'the stand-in to start',
+    )
+    assert.equal(pid, running.pid)
+    stand.dispose()
+    await processGone(pid, 'the stand-in to end itself')
+    // A pid file that names a process the fixture never started is not a reason to signal it.
+    const other = fake('hang')
+    writeFileSync(other.env.FAKE_PID_FILE as string, String(bystander.pid))
+    other.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.doesNotThrow(() => process.kill(bystander.pid as number, 0), 'the unrelated process was not signalled')
+  } finally {
+    bystander.kill()
+  }
+})
 
 test('a one-shot run resolves with the events in order and the result object, and unknown fields and event kinds pass through', async () => {
   await withFake('echo', async (stand) => {

@@ -2,12 +2,20 @@
 // A stand-in for the `bravebot` command line that writes what a scenario says, so the library's
 // handling of the stream can be tested without a model. FAKE_SCENARIO picks the scenario.
 // FAKE_ARGV_FILE receives the command line it was started with, and FAKE_STDIN_FILE each line it read.
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 
 const scenario = process.env.FAKE_SCENARIO ?? 'echo'
 if (process.env.FAKE_ARGV_FILE) writeFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(process.argv.slice(2)))
-// Every scenario records its process id, so a test can check that the process ended and cleanup can stop it.
-if (process.env.FAKE_PID_FILE) writeFileSync(process.env.FAKE_PID_FILE, String(process.pid))
+// Every scenario records its process id, so a test can check that the process ended. The process
+// also ends itself once that file is gone: the test's cleanup removes the directory, and the process
+// that is still running notices, so cleanup never signals a process id that may have been reused.
+if (process.env.FAKE_PID_FILE) {
+  const pidFile = process.env.FAKE_PID_FILE
+  writeFileSync(pidFile, String(process.pid))
+  setInterval(() => {
+    if (!existsSync(pidFile)) process.exit(0)
+  }, 50).unref()
+}
 
 const result = (reply, extra = {}) => ({
   schema: 1,

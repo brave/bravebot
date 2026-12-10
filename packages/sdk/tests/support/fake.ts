@@ -57,15 +57,9 @@ export function fake(scenario: string): Fake {
       }
     },
     dispose: () => {
-      // A stand-in a failed assertion left running is stopped here, so it cannot hold the test worker open.
-      const left = pidOf()
-      if (left !== undefined) {
-        try {
-          process.kill(left, 'SIGKILL')
-        } catch {
-          // It already ended.
-        }
-      }
+      // A stand-in a failed assertion left running ends itself once this directory is gone (see
+      // test-fixtures/fake-bravebot.mjs), so it cannot hold the test worker open. No process id is
+      // signalled here: one recorded earlier may belong to an unrelated process by now.
       rmSync(scratch, { recursive: true, force: true })
     },
   }
