@@ -117531,30 +117531,44 @@ fn a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_n
         std::fs::write(path, contents).unwrap();
     }
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(vec![
-        (
-            "ROOT-NESTED",
-            vec![
-                two_tool_requests(
-                    ("read_file", r#"{"path":"docs/other.md"}"#),
-                    ("spawn_agent", r#"{"kind":"reader","task":"CHILD-ONE"}"#),
-                ),
-                reply_with("waiting"),
-                reply_with("relayed"),
-                tool_request("spawn_agent", r#"{"kind":"reader","task":"CHILD-TWO"}"#),
-                reply_with("waiting"),
-                reply_with("relayed"),
-                reply_with("done"),
-            ],
-        ),
-        ("CHILD-ONE", vec![reply_with("reported")]),
-        ("CHILD-TWO", vec![reply_with("reported")]),
-    ]);
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "ROOT-NESTED",
+                vec![
+                    two_tool_requests(
+                        ("read_file", r#"{"path":"docs/other.md"}"#),
+                        ("spawn_agent", r#"{"kind":"reader","task":"CHILD-ONE"}"#),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"CHILD-TWO"}"#),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    reply_with("done"),
+                ],
+            ),
+            ("CHILD-ONE", vec![reply_with("reported")]),
+            ("CHILD-TWO", vec![reply_with("reported")]),
+        ],
+        // Each child is held until the planner's request that waits on it has arrived: the second
+        // request of the first turn, the fifth of the two. A child that finished sooner would be
+        // collected by the planner's own next request, which would then answer in place of the
+        // scripted `waiting`, and the second turn would take the first's leftover reply.
+        Order::StagedAll(&[
+            ("CHILD-ONE", "ROOT-NESTED", 2),
+            ("CHILD-TWO", "ROOT-NESTED", 5),
+        ]),
+    );
     let config = config_for(&endpoint);
     let mut conversation = bravebot_agent::Conversation::new();
     for words in ["ROOT-NESTED ONE-WORDS", "ROOT-NESTED TWO-WORDS"] {
         run_turn_saying_notices(&config, &workspace, &mut conversation, &Task::new(words));
     }
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a child was not held until the planner's request that waits on it"
+    );
 
     let bodies = every_request(&received);
     let planner: Vec<serde_json::Value> = bodies
