@@ -55,6 +55,7 @@ answered as an unknown tool even in plan mode or read-only sandbox. No delegate 
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_is_offered_outside_core_and_never_to_a_delegate`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_refused_as_unknown_when_unconfigured_even_in_plan_mode`
+`verified-by: bravebot_agent::turn::an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_model_is_in_force`
 
 <a id="IMAGEGEN-3"></a>
 ### IMAGEGEN-3: fixed schema, no `model` or `path_ref`, and refused in plan mode and read-only sandbox
