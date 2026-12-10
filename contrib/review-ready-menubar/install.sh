@@ -1,13 +1,16 @@
 #!/bin/sh
 # Builds the review-ready menu bar app and installs it for the current user.
 #
-#   contrib/review-ready-menubar/install.sh [--interval SECONDS] [--make-args "REVIEWER=login"]
+#   contrib/review-ready-menubar/install.sh [--interval SECONDS] [--reviewer LOGIN]... [--make-args ARGS]
 #                                           [--login] [--dir DIRECTORY]
 #   contrib/review-ready-menubar/install.sh --uninstall
 #
 # The app is built from ReviewReadyMenu.swift with swiftc (Xcode or the Command Line Tools) into
 # ~/Applications/ReviewReadyMenu.app and runs `make review-ready` in the checkout this script is in,
 # with the directories this shell finds gh and python3 in at the front of its PATH.
+# --reviewer names a login that has to approve and can be repeated; the app passes them all to make as
+# one REVIEWER argument. --make-args is split on spaces with no quote handling, so it cannot carry a
+# REVIEWER with several logins.
 # --login also installs a LaunchAgent so it starts at login. --dir changes where the app is put.
 set -eu
 
@@ -16,6 +19,7 @@ repo=$(cd "$here/../.." && pwd)
 dir="$HOME/Applications"
 interval=300
 make_args=""
+reviewers=""
 login=0
 uninstall=0
 label="com.brave.bravebot.review-ready-menu"
@@ -25,6 +29,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --interval) interval=$2; shift 2 ;;
         --make-args) make_args=$2; shift 2 ;;
+        --reviewer) reviewers="${reviewers:+$reviewers }$2"; shift 2 ;;
         --dir) dir=$2; shift 2 ;;
         --login) login=1; shift ;;
         --uninstall) uninstall=1; shift ;;
@@ -80,6 +85,7 @@ EOF
 plutil -insert ReviewReadyRepoPath -string "$repo" "$plist"
 plutil -insert ReviewReadyIntervalSeconds -string "$interval" "$plist"
 plutil -insert ReviewReadyMakeArguments -string "$make_args" "$plist"
+plutil -insert ReviewReadyReviewers -string "$reviewers" "$plist"
 # The app gets launchd's minimal PATH, so it is given the directories this shell finds gh and python3 in.
 tool_path=""
 for tool in gh python3; do

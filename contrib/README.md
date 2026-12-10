@@ -81,7 +81,7 @@ refuses is named in the menu as an error, which stays until the next add or Refr
 are still queued.
 
 ```sh
-contrib/review-ready-menubar/install.sh [--interval SECONDS] [--make-args "REVIEWER=login"] [--login] [--dir DIRECTORY]
+contrib/review-ready-menubar/install.sh [--interval SECONDS] [--reviewer LOGIN]... [--make-args ARGS] [--login] [--dir DIRECTORY]
 contrib/review-ready-menubar/install.sh --uninstall
 ```
 
@@ -90,7 +90,11 @@ contrib/review-ready-menubar/install.sh --uninstall
 the script is in, so `gh` has to be signed in. A menu bar app gets launchd's minimal `PATH`, so the
 app searches the directories `install.sh` finds `gh` and `python3` in, then `/opt/homebrew/bin`,
 `/usr/local/bin` and the system directories. Run `install.sh` again after moving either one.
-`--make-args` adds make arguments, `--interval` sets the seconds between
+`--reviewer` names a login that has to approve and can be repeated. The app passes all of them to
+make as the one argument `REVIEWER="a b"`, as `REVIEWER` is read by `make review-ready`; without it the
+make target's default list applies. `--make-args` adds make arguments, split on spaces with no quote
+handling, so an argument cannot hold a space and `--make-args "REVIEWER='a b'"` reaches make as
+`REVIEWER='a` and `b'`. `--interval` sets the seconds between
 refreshes (300 by default, never under 30), `--login` installs a LaunchAgent that starts the app at
 login, and `--dir` changes where the app is put. `--uninstall` stops the app and removes it, the
 LaunchAgent and the cache.
