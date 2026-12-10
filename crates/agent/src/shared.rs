@@ -862,8 +862,8 @@ mod tests {
     /// moves forward.
     ///
     /// Rejects reporting the first request as zero, measuring from the run's start, measuring per
-    /// handle so a delegate's first request reads none, and taking the previous request's own end
-    /// where a longer request finished later.
+    /// handle so a delegate's first request reads none, taking the previous request's own end
+    /// where a longer request finished later, and an unclocked request that clears the latest end.
     #[test]
     fn a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate() {
         let origin = std::time::Instant::now();
@@ -884,13 +884,19 @@ mod tests {
             let mut unclocked = a_request_between(origin, 0, 0);
             unclocked.interval = None;
             turn.request_spent(unclocked, a_total(5));
+            // The next clocked request is measured from the 6400 ms end the unclocked one left in
+            // place, and starts 500 ms after it.
+            turn.request_spent(a_request_between(origin, 6_900, 7_000), a_total(6));
         }
         let since: Vec<Option<u64>> = recording
             .requests_spent
             .iter()
             .map(|request| request.since_previous_request_ms)
             .collect();
-        assert_eq!(since, [None, Some(4_000), Some(0), Some(300), None]);
+        assert_eq!(
+            since,
+            [None, Some(4_000), Some(0), Some(300), None, Some(500)]
+        );
     }
 
     /// A delegate that lends its own handle onward and runs a turn beneath it reports through two
