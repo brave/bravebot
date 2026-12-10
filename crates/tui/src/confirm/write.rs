@@ -1120,6 +1120,45 @@ mod tests {
         assert!(reached_the_end, "the scroll never reached the end");
     }
 
+    /// A prompt of ordinary length that a short box cannot show at once takes no yes until its last
+    /// row has been drawn, because a yes sends all of it. Rejects counting the outgoing rows with
+    /// the body below the deciding rows, which leaves a yes available while the end of the prompt is
+    /// still off the screen.
+    #[test]
+    fn a_yes_waits_for_the_end_of_an_outgoing_prompt_that_does_not_fit_the_box() {
+        let text = (0..30)
+            .map(|n| format!("prompt line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = a_request_sending(text);
+        let mut terminal = Terminal::new(TestBackend::new(80, 14)).expect("terminal");
+        let mut seen = Seen::default();
+        let mut scroll = 0u16;
+        let mut answerable_before_the_end = false;
+        let mut answerable_at_the_end = false;
+        for _ in 0..100 {
+            let mut drawn = Drawn::default();
+            terminal
+                .draw(|frame| drawn = draw(frame, &request, scroll, &mut seen))
+                .expect("draw");
+            let next = drawn.moved(scroll, drawn.page());
+            if next == scroll {
+                answerable_at_the_end = drawn.answerable();
+                break;
+            }
+            answerable_before_the_end |= drawn.answerable();
+            scroll = next;
+        }
+        assert!(
+            !answerable_before_the_end,
+            "a yes was taken while the end of the prompt had not been drawn"
+        );
+        assert!(
+            answerable_at_the_end,
+            "a yes was still refused once every row of the prompt had been drawn"
+        );
+    }
+
     #[test]
     fn a_new_file_prompt_shows_the_path_and_body() {
         let output = rendered(&request("fn main() {}", None));
