@@ -1524,6 +1524,7 @@ read from a file.
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_every_session_scope_is_recorded`
 `verified-by: bravebot_tui::app::tests::commands_other::model_scope_lines_under_a_definition_naming_a_model_are_refused_as_model_is`
+`verified-by: bravebot_tui::app::tests::commands_other::project_model_precedence_clear_and_conflict_refusals`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_tui::app::tests::commands_other::an_incognito_session_takes_a_session_only_pick_and_writes_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope`

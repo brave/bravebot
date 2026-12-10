@@ -478,6 +478,7 @@ and the pick is the later of the two.
 `verified-by: bravebot_session::store::a_checkouts_model_cannot_displace_the_saved_pick_and_the_home_file_does_not`
 `verified-by: bravebot_tui::persist::a_recorded_model_answers_over_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
+`verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_settings_model_over_an_exported_default`
 `verified-by: bravebot_tui::app::tests::backends_models::a_session_only_pick_is_asked_for_over_every_other_source_and_the_next_session_ignores_it`
@@ -4001,6 +4002,7 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_tui::persist::a_level_chosen_for_this_session_is_recorded_nowhere_and_the_next_session_ignores_it`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
 `verified-by: bravebot_session::store::a_project_choice_of_no_level_is_kept_and_outranks_the_global_level`
+`verified-by: bravebot_session::store::project_pick_outranks_global_pick_and_yields_to_outranking_settings`
 `verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_ui_bridge::effort::the_picker_reads_the_level_recorded_for_the_folder`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
