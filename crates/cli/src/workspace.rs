@@ -227,6 +227,22 @@ pub(crate) fn add_dir_values(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// [`count_written_roots`] for the names `--add-dir` gave, which skips every name that is a
+/// network or device path ([`bravebot_core::spelling::is_network_path`]).
+///
+/// The text decides, before the name is joined to the working directory or resolved, because on
+/// Windows `canonicalize` of `\\host\share` connects to the host it names, and this runs before
+/// [`open_directories`] refuses the name (CLI-11, TRUST-18). A name skipped here is still refused
+/// there, which says why.
+pub(crate) fn count_added_directories(names: &[String]) {
+    let local: Vec<String> = names
+        .iter()
+        .filter(|name| !bravebot_core::spelling::is_network_path(name))
+        .cloned()
+        .collect();
+    count_written_roots(&local, false);
+}
+
 /// Record the directories the command line names as ones a stage may write, before the settings
 /// are layered: on a platform that cannot hold one file back, whether the file `--settings` named
 /// may grant depends on them (#2599), and [`open_directories`] runs after the settings load.
@@ -401,6 +417,46 @@ mod tests {
         assert!(counted.contains(&real), "{counted:?}");
         assert!(!counted.contains(&spelled), "{counted:?}");
         assert!(!counted.contains(&missing), "{counted:?}");
+    }
+
+    /// CLI-11, TRUST-18: a name `--add-dir` gave that is a network or device path is not looked at
+    /// before `open_directories` refuses it, since on Windows resolving `\\host\share` connects to
+    /// the host. `//<path>` is an existing directory on a Unix host, so a count that resolved the
+    /// name first would record it as a directory a stage may write. The same directory named
+    /// plainly is counted, so the first is skipped for its spelling and not for another reason.
+    ///
+    /// The failure this rejects is the startup count taking `count_written_roots` for `--add-dir`
+    /// names without the text check.
+    #[cfg(unix)]
+    #[test]
+    fn a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch/workspace-added-network");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).expect("create the scratch directory");
+        let base = base.canonicalize().expect("canonical directory");
+        let real = base.join("real");
+        let doubled = format!("/{}", real.display());
+        assert!(
+            std::path::Path::new(&doubled).is_dir(),
+            "the fixture must name a directory that exists on a Unix host"
+        );
+
+        count_added_directories(&[doubled, "//attacker-host/share/x".to_string()]);
+        let after_the_network_name = bravebot_config::added_writable_directories();
+        count_added_directories(&[real.display().to_string()]);
+        let after_the_plain_name = bravebot_config::added_writable_directories();
+        bravebot_config::close_writable_directory(&real);
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(
+            !after_the_network_name.contains(&real),
+            "a network path was resolved and counted: {after_the_network_name:?}"
+        );
+        assert!(
+            after_the_plain_name.contains(&real),
+            "the plain name was not counted: {after_the_plain_name:?}"
+        );
     }
 
     /// `--add-dir` values are read from the line without taking them out of it, so the roots can

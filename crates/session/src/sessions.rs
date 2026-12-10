@@ -4476,8 +4476,10 @@ fn find_git(directory: &Path) -> Option<PathBuf> {
             && let Ok(contents) = std::fs::read_to_string(&git)
             && let Some(path) = contents.trim().strip_prefix("gitdir: ")
         {
-            let path = path.trim();
-            if is_network_path(path) {
+            // Only the check reads the value trimmed. The join keeps the value as the file spells
+            // it after the prefix, so a relative directory whose name begins with a space still
+            // leads to that directory, as it did before the check existed.
+            if is_network_path(path.trim()) {
                 return None;
             }
             return Some(candidate.join(path));
@@ -6520,6 +6522,44 @@ mod tests {
             );
             assert_eq!(branch_of(&work), Some("story".to_string()));
         }
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// SESSION-3: a relative `gitdir:` whose directory name begins with a space leads to that
+    /// directory, as it did before the network check. The value after `gitdir: ` is joined as the
+    /// file spells it, and only the check reads it trimmed. A directory with the trimmed name is
+    /// beside it holding another branch, so a join of the trimmed value reads that one instead.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_relative_gitdir_with_a_leading_space_in_its_name_still_leads_there() {
+        let root = crate::testutil::scratch_dir("bravebot-sessions-gitdir-leading-space");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("root");
+        let work = root.join("work");
+        git_directory_on(
+            &work.join(" admin"),
+            "leading",
+            "https://github.com/own/leading",
+        );
+        git_directory_on(
+            &work.join("admin"),
+            "trimmed",
+            "https://github.com/own/trimmed",
+        );
+
+        // Two spaces after the colon: the prefix takes one, so the value is ` admin`.
+        std::fs::write(work.join(".git"), "gitdir:  admin\n").expect(".git file");
+        assert_eq!(branch_of(&work), Some("leading".to_string()));
+        assert_eq!(
+            origin_of(&work),
+            Some("https://github.com/own/leading".to_string())
+        );
+
+        // A value whose spaces are not part of a name is still a network path read from its text.
+        std::fs::write(work.join(".git"), "gitdir:  //host/share/x\n").expect(".git file");
+        assert_eq!(branch_of(&work), None);
 
         std::fs::remove_dir_all(&root).ok();
     }

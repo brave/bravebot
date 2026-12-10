@@ -2009,6 +2009,50 @@ pub open spec fn path_key(path: Seq<char>) -> Seq<char> {
     }
 }
 
+/// A character a path separates its segments with in some spelling a host reads: a backslash or a
+/// slash.
+pub open spec fn is_separator(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+/// A character a drive is named by: an ASCII letter.
+pub open spec fn is_drive_letter(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
+/// Whether `path` names a drive from offset `at`: a drive letter and a colon, and then either the
+/// end of the path or a separator, so `C:`, `C:\work` and `C:/work` do and `C:work` does not.
+pub open spec fn names_a_drive_at(path: Seq<char>, at: int) -> bool {
+    path.len() >= at + 2 && is_drive_letter(path[at]) && path[at + 1] == ':' && (path.len() == at
+        + 2 || is_separator(path[at + 2]))
+}
+
+/// Whether `path` is the verbatim form of a drive, which the platform spells a directory on this
+/// machine with: two separators, `?`, a separator, and then a drive (`\\?\C:\work`).
+pub open spec fn is_a_verbatim_drive(path: Seq<char>) -> bool {
+    path.len() >= 4 && is_separator(path[0]) && is_separator(path[1]) && path[2] == '?'
+        && is_separator(path[3]) && names_a_drive_at(path, 4)
+}
+
+/// Whether `path` is the native form of a name that is not a drive: a separator, `??`, a
+/// separator, and then anything but a drive (`\??\UNC\host\share`).
+pub open spec fn is_a_native_device_name(path: Seq<char>) -> bool {
+    path.len() >= 4 && is_separator(path[0]) && path[1] == '?' && path[2] == '?'
+        && is_separator(path[3]) && !names_a_drive_at(path, 4)
+}
+
+/// Whether a name is read as on another machine or a device, from its text alone: it starts with
+/// two separators, each a backslash or a slash in any mix, except the verbatim form of a drive; or
+/// it starts with the native `\??\` and what follows is not a drive. A drive path, a name from the
+/// root of the current drive and a relative name are not.
+pub open spec fn is_network_path(path: Seq<char>) -> bool {
+    if path.len() >= 2 && is_separator(path[0]) && is_separator(path[1]) {
+        !is_a_verbatim_drive(path)
+    } else {
+        is_a_native_device_name(path)
+    }
+}
+
 pub proof fn lemma_split_segments_push(s: Seq<char>, c: char)
     ensures
         split_segments(s.push(c)) == (if c == '/' {

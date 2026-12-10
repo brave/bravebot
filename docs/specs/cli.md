@@ -635,7 +635,9 @@ not absolute once resolved, does not exist, is not a directory, or is already in
 one is refused by name and the run stops before the turn. So is a path that is a network path
 (`\\host\share`, `//host/share`, `\\?\UNC\host\share`, a `\\.\` device path), which is refused
 from its text before the file system is asked about it, since on Windows that call connects to the
-host ([TRUST-18](trust-map.md#TRUST-18)). This machine's own share, `\\localhost\C$\work`, is
+host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the count of the
+written roots that runs at startup, ahead of the settings load, so no call on the name is made
+before the refusal. This machine's own share, `\\localhost\C$\work`, is
 resolved as the drive path it names.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
@@ -687,6 +689,7 @@ in, over a file it was told it could open.
 `verified-by: bravebot_cli::main::a_relative_directory_the_command_line_named_is_resolved_against_the_working_directory`
 `verified-by: bravebot_cli::main::a_directory_that_cannot_be_opened_stops_the_run`
 `verified-by: bravebot_cli::main::a_network_path_named_by_add_dir_stops_the_run_before_it_is_resolved`
+`verified-by: bravebot_cli::workspace::a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count`
 `verified-by: bravebot_cli::main::a_trusted_run_trusts_the_directories_the_command_line_opened_and_nothing_beside_them`
 `verified-by: bravebot_cli::main::an_untrusted_run_trusts_no_directory_the_command_line_opened`
 `verified-by: bravebot_cli::main::a_run_trusting_a_kept_answer_trusts_the_directories_the_command_line_opened`

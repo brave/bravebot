@@ -93,8 +93,12 @@ Windows `is_dir` and `canonicalize` of a share connect to the host it names, and
 prefixes only where it is compiled for Windows. The verbatim form of a drive (`\\?\C:\work`) is a
 directory on this machine and is not refused for that. `//host/share` is refused on a host that reads
 it as an ordinary path as well, so a link is refused alike wherever it is read. `place` asks neither
-`listed` nor the file system about a network path, and asks `listed` before it looks at a directory,
-so a directory nobody vouched for is not examined. The session starts there only when it is a
+`listed` nor the file system about a network path. For any other directory it asks `listed` before it
+makes a file-system call of its own, so `place` makes none on a directory nobody vouched for. The
+lookup `listed` stands for, `bravebot_agent::trusted::honoured`, resolves the directory to find the
+record of an answer about it, which is a call on a directory of this machine: a kept answer is
+compared with the directory as it is now, and resolving it is how its identity and the root of its
+worktree are found. The session starts there only when it is a
 directory that a kept answer to the startup question covers ([TRUST-23](trust-map.md#TRUST-23)), that
 is the answer a session started there by hand would have settled on without asking. Otherwise the
 session starts in the person's home directory, and its first line says that the link named a directory that is not

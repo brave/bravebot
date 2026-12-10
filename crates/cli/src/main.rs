@@ -336,7 +336,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // The same for `--add-dir`, which is read here without taking it out of `args`, since the
     // invocation parses it again. Counted before the load below because the host list, the git
     // identities and the proxy are settled from it once and keep that answer.
-    crate::workspace::count_written_roots(&crate::workspace::add_dir_values(args), false);
+    crate::workspace::count_added_directories(&crate::workspace::add_dir_values(args));
     bravebot_config::settle_sandbox_filesystem(&sandbox_lists);
 
     // The host list a stage is held to and the key each owner's repositories are pushed with,
@@ -1221,7 +1221,7 @@ fn prepare_the_run(
     // matched, because the model it asks for is the definition's where the definition names one.
     // A continued session may be recorded as having worked under one, which is not known until its
     // record is read.
-    crate::workspace::count_written_roots(&directories, false);
+    crate::workspace::count_added_directories(&directories);
     let settings = bravebot_config::Settings::load();
     // The `agent` setting stands in for `--agent` where there is none, except in a manifest run,
     // which no definition addresses (ADDRESS-13).

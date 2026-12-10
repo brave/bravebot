@@ -156,8 +156,11 @@ pub(crate) struct Placement {
 ///
 /// A network or device path is never asked about: neither `listed` nor the file system is called
 /// for it, so it goes home with the note. [`parse`] refuses one before this is reached, and this
-/// holds for a caller that did not come through it. `listed` is asked before the directory is
-/// looked at, so a directory is not looked at for a link nobody vouched for.
+/// holds for a caller that did not come through it. For any other directory `listed` is asked
+/// first, so `place` itself makes no file-system call on one nobody vouched for. What `listed`
+/// does is its own: [`bravebot_agent::trusted::honoured`] resolves the directory to find the record
+/// of an answer about it, which is a call on a directory of this machine, and a link to a directory
+/// that nobody vouched for is not started in.
 pub(crate) fn place(
     asked: Option<&Path>,
     home: Option<&Path>,
@@ -302,10 +305,14 @@ mod tests {
             let text = format!("bravebot://open?dir={dir}");
             assert_ne!(parse(&text), Err(Refused::NetworkPath), "{text}");
         }
-        assert_eq!(
-            parse("bravebot://open?dir=%2Fsrv%2Fapp").is_ok(),
-            Path::new("/srv/app").is_absolute()
-        );
+        // A directory that is absolute on the host is kept, so a host that read it as a network
+        // path or as not absolute would refuse every directory.
+        let dir = if cfg!(windows) {
+            "C%3A%5Csrv%5Capp"
+        } else {
+            "%2Fsrv%2Fapp"
+        };
+        assert!(parse(&format!("bravebot://open?dir={dir}")).is_ok());
     }
 
     /// LINK-1, LINK-3: the refusal of a network path says what it refused and does not repeat the
@@ -317,9 +324,9 @@ mod tests {
         assert!(said.contains("network"), "{said}");
     }
 
-    /// LINK-3: `place` asks `listed` about a directory before it looks at the file system, so a
-    /// directory nobody vouched for is not examined. A directory that is not there is still
-    /// answered with the home directory and the note after `listed` said yes.
+    /// LINK-3: `place` asks `listed` about a directory before it looks at the file system itself,
+    /// so it makes no call on a directory nobody vouched for. A directory that is not there is
+    /// still answered with the home directory and the note after `listed` said yes.
     #[test]
     fn the_list_of_vouched_directories_is_asked_before_the_directory_is_looked_at() {
         let home = Path::new("/home/person");
