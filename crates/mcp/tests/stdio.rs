@@ -2132,6 +2132,42 @@ fn a_server_request_queued_before_a_call_is_cancelled_and_not_handed_to_its_hand
     std::fs::remove_file(&script).ok();
 }
 
+/// A server that closes its input and keeps its output open and its process running cannot be
+/// written to, and a call to it ends with the transport's failure when the write fails, not at its
+/// bound. A transport that reported the failure only to the next request would hold this call until
+/// the bound and stop the server as a timeout.
+#[test]
+fn a_call_to_a_server_that_closed_its_input_fails_when_the_write_fails_and_not_at_its_bound() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("closed-input", "#!/bin/sh\nexec <&-\nexec sleep 60\n");
+    let mut server = launched(sandbox.as_ref(), &script);
+    server.set_bound(std::time::Duration::from_secs(30));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    // The server closes its input as it starts, so a line written later has nowhere to go.
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+
+    let started = std::time::Instant::now();
+    let error = server
+        .call_tool(&mut policy, "echo", serde_json::json!({}))
+        .expect_err("the line could not be written");
+
+    assert!(
+        matches!(error, McpError::Transport(_)),
+        "a timeout or another failure: {error}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the call waited for its bound: {:?}",
+        started.elapsed()
+    );
+
+    std::fs::remove_file(&script).ok();
+}
+
 /// The handshake says `elicitation` only where the caller opted in, and `{}` otherwise, as the
 /// server received it.
 #[test]

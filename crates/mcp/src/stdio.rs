@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -97,6 +97,9 @@ const LINES_AHEAD: usize = 16;
 /// What is left is taken by the next look, so nothing is dropped.
 const MOST_LINES_PER_LOOK: usize = 64;
 
+/// How long a request waits for a line before it looks whether a write to the server failed.
+const WRITE_CHECK_EVERY: Duration = Duration::from_millis(50);
+
 /// The most bytes handed to the writer and not yet written to the server's stdin.
 ///
 /// A server that reads what it is sent keeps far fewer waiting. One that has stopped reading fills
@@ -113,6 +116,9 @@ struct Writer {
     lines: mpsc::Sender<String>,
     /// Bytes handed over and not yet written, newlines included.
     unwritten: Arc<AtomicUsize>,
+    /// Set by the writing thread when a write failed, which a request that is waiting for its reply
+    /// reads, since the server may keep its output open after it closed its input.
+    failed: Arc<AtomicBool>,
 }
 
 impl Writer {
@@ -120,17 +126,29 @@ impl Writer {
         let (lines, queue) = mpsc::channel::<String>();
         let unwritten = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&unwritten);
+        let failed = Arc::new(AtomicBool::new(false));
+        let broken = Arc::clone(&failed);
         std::thread::spawn(move || {
             for line in queue {
                 let written = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
                 counted.fetch_sub(line.len().saturating_add(1), Ordering::SeqCst);
                 if written.is_err() {
+                    broken.store(true, Ordering::SeqCst);
                     // The receiver is dropped with this thread, so the next line is refused.
                     return;
                 }
             }
         });
-        Self { lines, unwritten }
+        Self {
+            lines,
+            unwritten,
+            failed,
+        }
+    }
+
+    /// Whether a line handed over could not be written to the server.
+    fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
     }
 
     /// Hand `line`, which is `what` to the server, to the thread that writes it. A line that would
@@ -528,8 +546,11 @@ impl StdioServer {
         }
         // What the server wrote before this request is idle output, whichever call is made next: a
         // request in it is answered as one that arrived with nothing outstanding, so a form is
-        // never put to a person under a call that did not exist when the server asked (MCP-4).
-        self.read_idle_lines();
+        // never put to a person under a call that did not exist when the server asked (MCP-4). A
+        // call with no handler answers every request `cancel` in its own loop, so it needs no look.
+        if asking.is_some() {
+            self.read_idle_lines();
+        }
         let id = self.next_id;
         self.next_id += 1;
 
@@ -551,10 +572,11 @@ impl StdioServer {
             if Instant::now() >= deadline {
                 return Err(self.time_out(method));
             }
-            let line = match self
-                .lines
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            {
+            let line = match self.lines.recv_timeout(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(WRITE_CHECK_EVERY),
+            ) {
                 Ok(Ok(line)) => line,
                 // The reader reports `InvalidData` for a line past the bound or one that is not
                 // UTF-8, which are replies, and stops after any error it sends.
@@ -570,7 +592,17 @@ impl StdioServer {
                         "the server closed its output before replying".into(),
                     ));
                 }
-                Err(RecvTimeoutError::Timeout) => return Err(self.time_out(method)),
+                Err(RecvTimeoutError::Timeout) => {
+                    // Nothing came in this slice. A line that could not be written is never
+                    // answered, so the call ends now and not at its bound.
+                    if self.writer.has_failed() {
+                        return Err(McpError::Transport(format!(
+                            "could not send {method}: the server's input is closed"
+                        )));
+                    }
+                    // The deadline is looked at before the next line is taken.
+                    continue;
+                }
             };
             if line.trim().is_empty() {
                 continue;
@@ -852,7 +884,9 @@ mod tests {
                 .allow_subprocesses(),
             SandboxPolicy::allow_read,
         );
-        let mut server = StdioServer::launch(
+        // Confinement the backend refuses is a platform without it, which the caller skips. Any
+        // other failure to start the server is a fault the tests exist to catch.
+        let mut server = match StdioServer::launch(
             "fake",
             program,
             args,
@@ -860,8 +894,11 @@ mod tests {
             sandbox.as_ref(),
             &policy,
             Stream::Null,
-        )
-        .ok()?;
+        ) {
+            Ok(server) => server,
+            Err(McpError::Confinement(_)) => return None,
+            Err(error) => panic!("the server did not launch: {error}"),
+        };
         let (sender, lines) = mpsc::sync_channel(room);
         server.lines = lines;
         Some((server, sender))
