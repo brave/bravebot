@@ -1055,14 +1055,11 @@ impl ElicitationRequest {
 }
 
 /// A person's typed number as the JSON number it is: an integer where one is asked or where the text
-/// is one, whether it fits a signed or only an unsigned 64-bit integer, and any other finite number
-/// as a float.
+/// is one, in any spelling (`12`, `12.0`, `1.2e1`) and whether it fits a signed or only an unsigned
+/// 64-bit integer, and any other finite number as a float.
 fn number(typed: &str, integer: bool) -> Option<Value> {
-    if let Ok(whole) = typed.parse::<i64>() {
-        return Some(Value::from(whole));
-    }
-    if let Ok(whole) = typed.parse::<u64>() {
-        return Some(Value::from(whole));
+    if let Some(whole) = exact_whole(typed) {
+        return Some(whole);
     }
     if integer {
         return None;
@@ -1072,6 +1069,69 @@ fn number(typed: &str, integer: bool) -> Option<Value> {
         .ok()
         .and_then(serde_json::Number::from_f64)
         .map(Value::Number)
+}
+
+/// The whole number `typed` spells, exactly, where it fits a signed or an unsigned 64-bit integer.
+///
+/// A digit string, a decimal point with only zeros after it and an exponent that moves the point
+/// past every non-zero digit are all read from the digits themselves, so no spelling of a whole
+/// number passes through a float, which holds 53 bits. Text that is not a whole number in range, or
+/// not a number, is `None`.
+fn exact_whole(typed: &str) -> Option<Value> {
+    // An exponent this large cannot bring a value into range from a mantissa that has a digit.
+    const LARGEST_EXPONENT: i64 = 1000;
+    let (mantissa, exponent) = match typed.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (typed, 0),
+    };
+    if exponent.abs() > LARGEST_EXPONENT {
+        return None;
+    }
+    let (negative, mantissa) = match mantissa.as_bytes().first()? {
+        b'-' => (true, &mantissa[1..]),
+        b'+' => (false, &mantissa[1..]),
+        _ => (false, mantissa),
+    };
+    let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if before.len() + after.len() == 0
+        || !before
+            .bytes()
+            .chain(after.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = format!("{before}{after}");
+    let digits = digits.trim_start_matches('0');
+    // The value is `digits` times ten to the `shift`.
+    let shift = exponent - i64::try_from(after.len()).ok()?;
+    let whole = if digits.is_empty() {
+        String::from("0")
+    } else if shift >= 0 {
+        // Past 20 digits no 64-bit integer holds it.
+        if i64::try_from(digits.len()).ok()?.checked_add(shift)? > 20 {
+            return None;
+        }
+        format!("{digits}{}", "0".repeat(usize::try_from(shift).ok()?))
+    } else {
+        let cut = digits.len().checked_sub(usize::try_from(-shift).ok()?)?;
+        let (kept, dropped) = digits.split_at(cut);
+        if dropped.bytes().any(|b| b != b'0') {
+            return None;
+        }
+        if kept.is_empty() {
+            String::from("0")
+        } else {
+            kept.to_string()
+        }
+    };
+    if negative {
+        return format!("-{whole}").parse::<i64>().ok().map(Value::from);
+    }
+    match whole.parse::<i64>() {
+        Ok(whole) => Some(Value::from(whole)),
+        Err(_) => whole.parse::<u64>().ok().map(Value::from),
+    }
 }
 
 /// One property of a form, or `None` for one this client cannot put to a person.

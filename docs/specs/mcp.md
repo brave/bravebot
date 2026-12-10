@@ -114,7 +114,9 @@ entry of its own.
 
 The answer to accept a form is built by `ElicitationRequest::reply` from what the person typed, by
 the kind of each field: a text is a string, a number a JSON number (an integer where the field is an
-`integer`, and a whole number up to the largest unsigned 64-bit integer sent exactly), a boolean a
+`integer`, and a whole number up to the largest unsigned 64-bit integer sent exactly, however it is
+written: `12`, `12.0` and `1.2e1` are all the integer 12, and a spelling that is not a whole number
+is refused by an `integer` field), a boolean a
 boolean, and a one-of the option's own value. A field left empty is left
 out, and where `required` names it the answer is refused with an error, which the caller treats as a
 cancel or asks again. A value of another kind, a number that is not finite, an integer field given
@@ -141,6 +143,7 @@ carry no content.
 `verified-by: bravebot_mcp::elicitation::typed_values_are_made_into_content_by_the_kind_of_each_field`
 `verified-by: bravebot_mcp::elicitation::an_answer_that_does_not_fit_its_field_cannot_be_accepted`
 `verified-by: bravebot_mcp::elicitation::a_whole_number_above_the_signed_range_is_sent_exactly`
+`verified-by: bravebot_mcp::elicitation::a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly`
 `verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
 
 <a id="MCP-5"></a>

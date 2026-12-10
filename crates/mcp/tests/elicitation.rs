@@ -441,6 +441,69 @@ fn a_whole_number_above_the_signed_range_is_sent_exactly() {
     );
 }
 
+/// A whole number written with a decimal point or an exponent is read from its digits, so it is sent
+/// exactly where a 64-bit float would round it, to an integer field and to a number field, and a
+/// spelling that is not a whole number is still refused by an integer field.
+#[test]
+fn a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly() {
+    let request = answers_form();
+    let sent = |at: usize, typed: &str| {
+        let mut answers = vec![Some(Answer::Text("t".into())), None, None, None, None];
+        answers[at] = Some(Answer::Number(typed.into()));
+        request.reply(&answers)
+    };
+    let key = |at: usize| if at == 1 { "b_number" } else { "c_whole" };
+    // 2^63 + 1 is odd and above 2^53, so a float cannot hold it.
+    for typed in [
+        "9223372036854775809.0",
+        "9223372036854775809.000",
+        "922337203685477580.9e1",
+        "9223372036854775809e0",
+        "92233720368547758090e-1",
+    ] {
+        for at in [1, 2] {
+            let content = content_of(sent(at, typed).expect(typed));
+            assert_eq!(
+                content[key(at)].as_u64(),
+                Some(9_223_372_036_854_775_809),
+                "{typed}: {content}"
+            );
+        }
+    }
+    for (typed, expected) in [
+        ("12.0", 12),
+        ("1.2e1", 12),
+        ("1200e-2", 12),
+        ("-5.0", -5),
+        ("0.0", 0),
+    ] {
+        for at in [1, 2] {
+            let content = content_of(sent(at, typed).expect(typed));
+            assert_eq!(
+                content[key(at)].as_i64(),
+                Some(expected),
+                "{typed}: {content}"
+            );
+        }
+    }
+    for typed in ["18446744073709551616.0", "1.8446744073709551616e19", "1e30"] {
+        assert_eq!(
+            sent(2, typed).expect_err(typed),
+            AnswerError::NotANumber { field: 2 },
+            "{typed}"
+        );
+    }
+    for typed in ["12.5", "1e-1", "0.05", "1.25e1"] {
+        assert_eq!(
+            sent(2, typed).expect_err(typed),
+            AnswerError::NotANumber { field: 2 },
+            "{typed}"
+        );
+        let content = content_of(sent(1, typed).expect(typed));
+        assert!(content[key(1)].is_f64(), "{typed}: {content}");
+    }
+}
+
 /// A value that does not fit its field, and a required field left empty, cannot be accepted.
 #[test]
 fn an_answer_that_does_not_fit_its_field_cannot_be_accepted() {
