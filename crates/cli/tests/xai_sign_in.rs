@@ -684,6 +684,14 @@ struct Release {
 const WATCHDOG: Duration = Duration::from_secs(20);
 
 impl Release {
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fails by panicking where its fixture cannot be made"
+    )]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the watchdog releases a file the test may already have removed"
+    )]
     fn new(name: &str) -> Self {
         let file = std::env::temp_dir().join(format!("bravebot-{name}-{}", std::process::id()));
         std::fs::write(&file, "").expect("the file that holds the output open");
@@ -718,6 +726,10 @@ impl Release {
 }
 
 impl Drop for Release {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the file may already be removed, and the watchdog ends either way"
+    )]
     fn drop(&mut self) {
         self.done.store(true, Ordering::SeqCst);
         let _ = std::fs::remove_file(&self.file);
