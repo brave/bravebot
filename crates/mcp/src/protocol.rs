@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::time::Duration;
 
 pub const JSONRPC_VERSION: &str = "2.0";
 
@@ -1293,6 +1294,14 @@ pub trait ElicitationHandler<S: Sink> {
     /// the fixed reason `why`. The request is not given, so a handler that tells the person learns
     /// the reason and nothing the server wrote. Does nothing unless a handler says otherwise.
     fn unasked(&mut self, _why: NobodyToAsk) {}
+
+    /// How long a form was open for a person during the last [`Self::elicit`], given `handled`, the
+    /// time that call took. That is the time the call's bound is not charged with (SERVERS-28). A
+    /// handler that answers `cancel` without asking anybody had no form open and says so by
+    /// returning zero. The default takes the whole call for a handler that cannot tell.
+    fn open_for(&mut self, handled: Duration) -> Duration {
+        handled
+    }
 }
 
 impl<S: Sink, F: FnMut(ElicitationRequest) -> ElicitationReply> ElicitationHandler<S> for F {

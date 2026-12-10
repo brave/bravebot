@@ -2265,6 +2265,59 @@ fn asked_slowly(
     (first, later)
 }
 
+/// SERVERS-28: the time a handler takes is credited to the call only as far as the handler says a
+/// form was open. One that answers `cancel` after a delay and reports no form open leaves the call's
+/// bound running, so the call times out as it would with no form at all.
+///
+/// The wrong implementation credits the whole time the handler took, so a request that put nobody a
+/// form extends the deadline of a call by however long that handler took.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_time_a_handler_takes_without_a_form_open_is_charged_to_the_calls_bound() {
+    use bravebot_mcp::{ElicitationHandler, ElicitationReply};
+    struct Unasked(std::time::Duration);
+    impl ElicitationHandler<RecordingSink> for Unasked {
+        fn elicit(
+            &mut self,
+            _: &mut bravebot_core::policy::Policy<'_, RecordingSink>,
+            _: ElicitationRequest,
+        ) -> ElicitationReply {
+            std::thread::sleep(self.0);
+            ElicitationReply::Cancel
+        }
+        fn open_for(&mut self, _: std::time::Duration) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("elicit-unasked", &eliciting(&elicitation_request("900")));
+    let mut server = launched(sandbox.as_ref(), &script);
+    server
+        .initialize_offering("bravebot", "0.1.0", true)
+        .expect("handshake");
+    // The server asks, then answers the call at once. The handler takes longer than the bound, so
+    // the call is over its bound by the time the handler returns, and a deadline extended for a form
+    // nobody saw would let the reply through.
+    server.set_bound(std::time::Duration::from_millis(300));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let mut handler = Unasked(std::time::Duration::from_millis(900));
+    let result = server.call_tool_asking(
+        &mut policy,
+        "ask",
+        serde_json::json!({}),
+        Some(&mut handler),
+    );
+    assert!(
+        matches!(result, Err(McpError::TimedOut { .. })),
+        "the time of a handler that had no form open extended the call: {result:?}"
+    );
+    std::fs::remove_file(&script).ok();
+}
+
 /// SERVERS-28, E16, E38: an answer that comes after the limit is not delivered, the server is
 /// written `cancel` instead, and the call goes on to its own reply with the server still running.
 /// The regression it rejects is a transport that writes whatever the person answered however late,

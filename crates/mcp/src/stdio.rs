@@ -154,6 +154,13 @@ impl Writer {
         self.failed.load(Ordering::SeqCst)
     }
 
+    /// Record that a line this process had to send could not be, so that a call waiting for its
+    /// reply ends with the transport's failure and a call made later is not sent as though the
+    /// server had been answered.
+    fn mark_failed(&self) {
+        self.failed.store(true, Ordering::SeqCst);
+    }
+
     /// Hand `line`, which is `what` to the server, to the thread that writes it. A line that would
     /// take the bytes waiting past [`MAX_UNWRITTEN_BYTES`], its newline included, is refused.
     fn send(&self, line: String, what: &str) -> McpResult<()> {
@@ -438,8 +445,15 @@ impl StdioServer {
                 let incoming = classify(&line);
                 self.note(&incoming, &line);
                 if let Incoming::Request { id, method } = incoming {
-                    self.answer_request::<NullSink>(id, &method, &line, None)
-                        .ok();
+                    // A reply the writer refuses is a server that does not read what it is sent. It
+                    // is lost, so the connection is marked failed and the next call reports it,
+                    // where a call that went on would wait for a server that was never answered.
+                    if self
+                        .answer_request::<NullSink>(id, &method, &line, None)
+                        .is_err()
+                    {
+                        self.writer.mark_failed();
+                    }
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
@@ -516,11 +530,15 @@ impl StdioServer {
                     (Some((policy, handler)), Some(request)) if self.elicitation => {
                         let waited = Instant::now();
                         let answered = handler.elicit(policy, request);
-                        form_open = waited.elapsed();
+                        let handled = waited.elapsed();
+                        // Only the time a form was open for a person is credited to the call, so a
+                        // request the handler answers `cancel` without asking anybody costs the
+                        // call nothing and extends no deadline (SERVERS-28).
+                        form_open = handler.open_for(handled);
                         // An answer that came after the limit is not delivered: the person was
                         // told the question had closed, and the server is told `cancel`. The
                         // server is not stopped for it.
-                        if form_open > self.elicitation_limit {
+                        if handled > self.elicitation_limit {
                             ElicitationReply::Cancel
                         } else {
                             answered
@@ -1036,6 +1054,50 @@ mod tests {
         assert!(refused_for(&refused, "a large reply"), "{refused:?}");
         // What was refused took no room, so a line that fits is still handed over.
         assert!(writer.send("{}".to_string(), "a ping").is_ok());
+        drop(release);
+    }
+
+    /// MCP-4: a reply to a request the server made between calls that the writer refuses, because the
+    /// server has stopped reading, is not lost silently. The connection is marked failed, so the call
+    /// made next ends with the transport's failure and not at its bound.
+    ///
+    /// The writer is blocked with its queue at the cap, an idle `ping` is queued, and a look takes it.
+    /// Rejects: an idle reply whose refusal is discarded, after which the next call is written to a
+    /// server that was never answered and waits for it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_idle_reply_the_writer_refuses_fails_the_next_call_and_is_not_lost_silently() {
+        struct Stuck(mpsc::Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0.recv().ok();
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], 16) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        let (release, held) = mpsc::channel();
+        server.writer = Writer::start(Stuck(held));
+        assert!(server.writer.send("{}".to_string(), "a ping").is_ok());
+        server
+            .writer
+            .send("x".repeat(MAX_UNWRITTEN_BYTES - 4), "a large reply")
+            .expect("a line up to the cap is handed over");
+        sender
+            .send(Ok(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#.to_string()))
+            .ok();
+
+        server.take_tools_changed();
+
+        assert!(
+            server.writer.has_failed(),
+            "the reply the writer refused was dropped and the connection kept"
+        );
         drop(release);
     }
 
