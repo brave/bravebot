@@ -1206,6 +1206,7 @@ mod tests {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn image_generate_schema_rejects_model_path_ref_plan_mode_and_read_only_sandbox() {
         let mut offered = Vec::new();
