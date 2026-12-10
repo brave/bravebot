@@ -182,6 +182,7 @@ a pick applies to the session only and changes no inherited default
 `verified-by: bravebot_aichat::models::supports_image_generation_checks_output_modalities_and_known_ids`
 `verified-by: bravebot_aichat::models::every_offered_image_family_is_one_the_request_gets_base64_from`
 `verified-by: bravebot_config::settings::the_named_layers_image_model_is_what_the_loader_admitted_of_it`
+`verified-by: bravebot_config::settings::a_named_file_that_states_no_usable_image_model_leaves_the_home_choice_in_force`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_picker_filters_to_image_capable_api_key_models`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_pick_persists_every_session_and_preserves_other_keys`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_session_scope_does_not_write_settings`

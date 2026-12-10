@@ -2164,6 +2164,14 @@ impl Settings {
             // file is not the named layer, so only the file the command line named is recorded.
             if named_file_here && !own {
                 facts.named_image_model = word(&root.root, IMAGE_MODEL_KEY);
+                // A blank or non-string value names no model, so it is absence as everywhere else
+                // `word` reads a key, and does not displace the home file's choice in the merge.
+                // Without this the merge lets the key override while the record above says the file
+                // names nothing, and a saved choice would be inherited in a process a restart with
+                // the same arguments reads differently.
+                if facts.named_image_model.is_none() {
+                    root.root.remove(IMAGE_MODEL_KEY);
+                }
             }
             facts.narrow_only(&mut root, &mut merged, &path, own, named_here);
             facts.retention(&root, &path, own);
@@ -14192,6 +14200,36 @@ mod tests {
             None,
             "a named file the loader ignored was reported as the named layer"
         );
+    }
+
+    /// A blank or non-string `imageModel` in the named file is absence, as it is in any layer, so a
+    /// restart with the same arguments reads the home file's model and the loader reports no named
+    /// layer model.
+    #[test]
+    fn a_named_file_that_states_no_usable_image_model_leaves_the_home_choice_in_force() {
+        // The same answer a restart reads: a blank or non-string value is absence, so it neither
+        // overrides the home file's model nor is reported as the named layer's.
+        for (name, stated) in [
+            ("blank", r#"{"imageModel": ""}"#),
+            ("spaces", r#"{"imageModel": "   "}"#),
+            ("null", r#"{"imageModel": null}"#),
+            ("number", r#"{"imageModel": 5}"#),
+        ] {
+            let settings = Layers::new(&format!("image-model-named-unusable-{name}"))
+                .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+                .named(stated)
+                .read();
+            assert_eq!(
+                settings.image_model(),
+                Some("openai/gpt-image-1"),
+                "a named file stating {stated} displaced the home file's image model"
+            );
+            assert_eq!(
+                settings.named_image_model(),
+                None,
+                "a named file stating {stated} was reported as naming a model"
+            );
+        }
     }
 
     /// A project or local file is never the named layer, so it cannot be reported as one.
