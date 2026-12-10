@@ -39,23 +39,25 @@ pub fn is_refused_as_a_typed_network_path(directory: &str) -> bool {
     is_network_path(directory) && own_share_drive_path(directory).is_none()
 }
 
-/// Why a network path is not opened, in the language of the catalog. Given for every name
-/// [`is_network_path`] answers `true` for, including `//x` on a host that reads it as an ordinary
-/// path.
+/// Why a network path is not opened. Given for every name [`is_network_path`] answers `true` for,
+/// including `//x` on a host that reads it as an ordinary path. Carries no wording: the planner's
+/// and a person's are chosen where it is shown ([`WorkspaceError::NetworkPath`]).
 fn refused_as_a_network_path(directory: &str) -> WorkspaceError {
-    WorkspaceError::Invalid {
+    WorkspaceError::NetworkPath {
         path: directory.to_string(),
-        reason: t!(session_directory_network_path),
     }
 }
 
-/// Refuse `directory`, a name a settings file gave, where it is a network path
+/// Refuse `directory`, a name that was not typed by a person here, where it is a network path
 /// ([`is_network_path`]), this machine's own share (`\\localhost\C$\x`) included.
 ///
-/// Decided from the text alone, before the name is joined, expanded or resolved, so no call on it
-/// reaches the host it names. A checkout supplies the settings layers that are merged into
-/// `additionalDirectories`, so the name is not one a person typed, and a person who wants a drive
-/// that is a share writes the drive letter (TRUST-18, PERM-13).
+/// The strict check for every route whose names come from somewhere else: a settings file, an
+/// editor's `additionalDirectories` (ACP-9) and the path a tool asks to be opened. Decided from the
+/// text alone, before the name is joined, expanded or resolved, so no call on it reaches the host it
+/// names. A checkout supplies the settings layers that are merged into `additionalDirectories`, so
+/// the name is not one a person typed, and a person who wants a drive that is a share writes the
+/// drive letter (TRUST-18, PERM-13). The person-typed rule is
+/// [`is_refused_as_a_typed_network_path`].
 pub fn refuse_network_path_from_settings(directory: &str) -> Result<(), WorkspaceError> {
     match is_network_path(directory) {
         true => Err(refused_as_a_network_path(directory)),

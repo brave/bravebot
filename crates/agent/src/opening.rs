@@ -634,11 +634,10 @@ mod tests {
             .collect();
         assert_eq!(said, network.iter().map(String::as_str).collect::<Vec<_>>());
         assert!(
-            resolved.refused.iter().all(|(_, problem)| matches!(
-                problem,
-                WorkspaceError::Invalid { reason, .. }
-                    if reason.starts_with("is a network or device path")
-            )),
+            resolved
+                .refused
+                .iter()
+                .all(|(_, problem)| matches!(problem, WorkspaceError::NetworkPath { .. })),
             "{:?}",
             resolved.refused
         );

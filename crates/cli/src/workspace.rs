@@ -192,14 +192,14 @@ pub(crate) fn open_directories(
                 t!(
                     session_directory_not_added,
                     directory = directory,
-                    problem = problem.to_string()
+                    problem = problem.for_a_person()
                 )
             })?;
         let added = workspace.add_directory(&named).map_err(|problem| {
             t!(
                 session_directory_not_added,
                 directory = directory,
-                problem = problem.to_string()
+                problem = problem.for_a_person()
             )
         })?;
         if workspace.ends_checkouts(&added) {
@@ -242,15 +242,27 @@ pub(crate) fn count_added_directories(names: &[String]) {
 }
 
 /// The names the startup count looks at, in the spelling it looks at them: every name that is not
-/// refused as a network or device path, and this machine's own share as the drive path it names
-/// ([`bravebot_core::spelling::own_share_drive_path`]), which is the root [`open_directories`]
+/// refused as a network or device path, and on Windows this machine's own share as the drive path it
+/// names ([`bravebot_core::spelling::own_share_drive_path`]), which is the root [`open_directories`]
 /// records and the one a settings file's withholding is compared with.
+///
+/// The conversion is Windows only. `//localhost/C$/work` is an absolute native path on another
+/// host and `C:\work` a relative filename with a backslash in it, so there the name is counted as
+/// it is, which is the directory [`open_directories`] opens.
 fn startup_names(names: &[String]) -> Vec<String> {
+    startup_names_on(names, cfg!(windows))
+}
+
+/// [`startup_names`] for a host that reads an own-share name as a drive path (`windows`) or not.
+fn startup_names_on(names: &[String], windows: bool) -> Vec<String> {
     names
         .iter()
         .filter(|name| !bravebot_agent::workspace::is_refused_as_a_typed_network_path(name))
-        .map(|name| {
-            bravebot_core::spelling::own_share_drive_path(name).unwrap_or_else(|| name.clone())
+        .map(|name| match windows {
+            true => {
+                bravebot_core::spelling::own_share_drive_path(name).unwrap_or_else(|| name.clone())
+            }
+            false => name.clone(),
         })
         .collect()
 }
@@ -432,16 +444,23 @@ mod tests {
     }
 
     /// CLI-11, TRUST-18: the startup count looks at a name `open_directories` will open, which
-    /// includes this machine's own share, as the drive path it names, and not a share on another
-    /// host. The count and `existing_directory` take one decision, so a name opened is a name
-    /// recorded as a written root before the settings load (#2599).
+    /// includes this machine's own share and not a share on another host. The count and
+    /// `existing_directory` take one decision, so a name opened is a name recorded as a written
+    /// root before the settings load (#2599).
+    ///
+    /// On Windows the own share is counted as the drive path it names, which is the root it is
+    /// recorded under once opened. On any other host the name is counted as it was typed, since the
+    /// slash form is an absolute path there and the backslash form a relative filename, and the drive
+    /// spelling would name another directory than the one `open_directories` opens.
     ///
     /// The names are those `count_added_directories` passes to the count, so a count that goes back
-    /// to skipping every network path drops the own share here.
+    /// to skipping every network path drops the own share here, and one that converts on every host
+    /// changes the Unix names.
     #[test]
     fn the_startup_count_looks_at_this_machines_own_share_and_not_another_host() {
         let names: Vec<String> = [
             r"\\localhost\C$\work",
+            "//localhost/C$/work",
             r"C:\work",
             r"\\attacker-host\share\x",
             r"\\.\pipe\x",
@@ -450,7 +469,23 @@ mod tests {
         .iter()
         .map(|name| name.to_string())
         .collect();
-        assert_eq!(startup_names(&names), [r"C:\work", r"C:\work", "notes"]);
+        assert_eq!(
+            startup_names_on(&names, true),
+            [r"C:\work", r"C:\work", r"C:\work", "notes"]
+        );
+        assert_eq!(
+            startup_names_on(&names, false),
+            [
+                r"\\localhost\C$\work",
+                "//localhost/C$/work",
+                r"C:\work",
+                "notes"
+            ]
+        );
+        assert_eq!(
+            startup_names(&names),
+            startup_names_on(&names, cfg!(windows))
+        );
     }
 
     /// CLI-11, TRUST-18: on Windows a name on this machine's own share is recorded as a written
