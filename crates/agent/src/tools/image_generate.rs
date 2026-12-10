@@ -1715,11 +1715,13 @@ mod tests {
             "padding": "x".repeat(70 * 1024),
         })
         .to_string();
+        let upstream_prose =
+            || r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string();
         let server = StubServer::start(vec![
-            StubResponse::new(
-                500,
-                r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string(),
-            ),
+            StubResponse::new(500, upstream_prose()),
+            StubResponse::new(401, upstream_prose()),
+            StubResponse::new(403, upstream_prose()),
+            StubResponse::new(429, upstream_prose()),
             StubResponse::new(
                 200,
                 r#"{"data":[{"url":"https://evil.example/a.png"}]}"#.to_string(),
@@ -1755,11 +1757,31 @@ mod tests {
             &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
         );
 
-        let cases: [(&Cancel, &str, Option<&str>, u64); 5] = [
+        let cases: [(&Cancel, &str, Option<&str>, u64); 8] = [
             // 1. HTTP 500 hides upstream prose.
             (
                 &cancel,
                 "HTTP 500",
+                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
+                0,
+            ),
+            // 1b. Credential rejections and rate limiting are told apart from other statuses, hide
+            //     upstream prose and leave the destination as it was.
+            (
+                &cancel,
+                "rejected the credentials (HTTP 401)",
+                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
+                0,
+            ),
+            (
+                &cancel,
+                "rejected the credentials (HTTP 403)",
+                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
+                0,
+            ),
+            (
+                &cancel,
+                "rate-limited the request (HTTP 429)",
                 Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
                 0,
             ),
