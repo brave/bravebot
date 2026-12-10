@@ -1,7 +1,9 @@
 interface Waiter<T> {
   /** Whether the item it is given stays reserved until `commit` or `cancel` (see `takeNext`). */
   readonly reserving: boolean
-  resolve(result: IteratorResult<T, undefined>): void
+  /** The number of items that had arrived when the wait began: a reserving wait is given no item that arrived before that. */
+  readonly since: number
+  resolve(result: IteratorResult<T, undefined>, arrival?: number): void
   reject(error: Error): void
 }
 
@@ -18,8 +20,10 @@ export interface Take<T> {
 export class Mailbox<T> {
   /** Items nobody has asked for yet. */
   private readonly items: T[] = []
-  /** Items that arrived and are not yet given to a reader, in arrival order. */
-  private readonly queue: T[] = []
+  /** Items that arrived and are not yet given to a reader, in arrival order, each with its arrival number. */
+  private readonly queue: { arrival: number; item: T }[] = []
+  /** How many items have arrived. */
+  private arrived = 0
   private readonly waiting: Waiter<T>[] = []
   private ended = false
   private failure: Error | undefined
@@ -28,7 +32,8 @@ export class Mailbox<T> {
 
   push(item: T): void {
     if (this.ended) return
-    this.queue.push(item)
+    this.queue.push({ arrival: this.arrived, item })
+    this.arrived += 1
     this.flush()
   }
 
@@ -47,18 +52,20 @@ export class Mailbox<T> {
   }
 
   /**
-   * Gives each arrived item to the oldest waiting reader, or keeps it for `next`. Nothing is given
+   * Gives each arrived item to the oldest waiting reader that may take it, or keeps it for `next`. A
+   * reserving reader may not take an item that arrived before its wait began. Nothing is given
    * while an item is reserved: a later item must not reach a reader before the reserved one, which
    * goes back to the front if its wait is cancelled. The end or the failure is reported once nothing
    * is reserved or waiting to be given.
    */
   private flush(): void {
     while (!this.held && this.queue.length > 0) {
-      const item = this.queue.shift() as T
-      const waiter = this.waiting.shift()
+      const { arrival, item } = this.queue.shift() as { arrival: number; item: T }
+      const at = this.waiting.findIndex((one) => one.since <= arrival)
+      const waiter = at >= 0 ? this.waiting.splice(at, 1)[0] : undefined
       if (waiter) {
         if (waiter.reserving) this.held = true
-        waiter.resolve({ value: item, done: false })
+        waiter.resolve({ value: item, done: false }, arrival)
       } else this.items.push(item)
     }
     if (this.ended && !this.held && this.queue.length === 0) {
@@ -94,12 +101,15 @@ export class Mailbox<T> {
     }
     let waiter: Waiter<T> | undefined
     let given: IteratorResult<T, undefined> | undefined
+    let givenArrival = 0
     let finished = false
     const result = new Promise<IteratorResult<T, undefined>>((resolve, reject) => {
       waiter = {
         reserving,
-        resolve: (step) => {
+        since: reserving ? this.arrived : 0,
+        resolve: (step, arrival) => {
           given = step
+          givenArrival = arrival ?? 0
           resolve(step)
         },
         reject,
@@ -115,7 +125,7 @@ export class Mailbox<T> {
         if (at >= 0) this.waiting.splice(at, 1)
         else if (reserving && given && !given.done) {
           this.held = false
-          this.queue.unshift(given.value)
+          this.queue.unshift({ arrival: givenArrival, item: given.value })
           this.flush()
         }
       },

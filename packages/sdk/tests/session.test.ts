@@ -425,6 +425,51 @@ test('a turn a prompt keeps is not given again, and a later turn goes to the wai
   assert.equal((await turnOf(reader)).result.reply, 'b')
 })
 
+test('two prompts that are both refused after earlier turns ended give those turns back to nextTurn in the order they ended', async () => {
+  const { session, handlers } = driven()
+  session.send('a')
+  session.send('b')
+  const first = session.prompt('')
+  const second = session.prompt('')
+  // Both earlier turns end before the command line has read the third and fourth lines.
+  handlers.message({ type: 'result', result: finished('a') })
+  handlers.message({ type: 'result', result: finished('b') })
+  await nextMacrotask()
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 3, reason: 'bad_field' } })
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 4, reason: 'bad_field' } })
+  await assert.rejects(within(first, 'the first refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 3)
+  await assert.rejects(within(second, 'the second refusal'), (error: unknown) => error instanceof InputRefusedError && error.line === 4)
+  assert.equal((await turnOf(session.nextTurn())).result.reply, 'a')
+  assert.equal((await turnOf(session.nextTurn())).result.reply, 'b')
+})
+
+test('a prompt sent after a turn ended does not take that turn when another prompt releases it, and waits for a turn that ends after its line', async () => {
+  const { session, handlers, sent } = driven()
+  session.send('a')
+  session.send('b')
+  const first = session.prompt('p1')
+  handlers.message({ type: 'result', result: finished('a') })
+  await until(() => sent.length === 4, 'the probe of the first prompt')
+  // The turn of b ends while the first prompt still holds the turn of a for its probe, and before the second prompt is sent.
+  handlers.message({ type: 'result', result: finished('b') })
+  let settled = false
+  const second = session.prompt('p2').then((turn) => {
+    settled = true
+    return turn
+  })
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 4, reason: 'no_such_question' } })
+  assert.equal((await within(first, 'the first prompt')).result.reply, 'a')
+  // Nothing can be waited for, since the check is that the second prompt did not settle: a macrotask
+  // runs after every promise reaction that the release of the first prompt queued.
+  await nextMacrotask()
+  assert.equal(settled, false, 'the turn that ended before the second prompt was sent stays for nextTurn')
+  assert.equal((await turnOf(session.nextTurn())).result.reply, 'b')
+  handlers.message({ type: 'result', result: finished('c') })
+  await until(() => sent.length === 6, 'the probe of the second prompt')
+  handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: 6, reason: 'no_such_question' } })
+  assert.equal((await within(second, 'the second prompt')).result.reply, 'c', 'the turn that ended after the line was sent')
+})
+
 test('a prompt the command line refuses after an earlier turn ended rejects, and leaves that turn for nextTurn', async () => {
   const { session, handlers } = driven()
   session.send('earlier')
