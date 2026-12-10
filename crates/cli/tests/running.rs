@@ -10796,6 +10796,7 @@ fn wait_for_terminal_text(
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -10861,7 +10862,8 @@ fn in_a_terminal_stepping(
         let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
             drop(child.kill());
             drop(child.wait());
-            break None;
+            let so_far = String::from_utf8_lossy(&drawn).into_owned();
+            panic!("the command did not exit within the deadline:\n{so_far}");
         };
         match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
             Ok(Some(bytes)) => drawn.extend_from_slice(&bytes),
