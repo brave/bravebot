@@ -5,6 +5,7 @@ import { arrange } from '../../shared/model-preferences'
 import { EFFORT_LEVELS, type EffortLevel, type EffortReport, type ModelCatalogue, type ModelOption } from '../../shared/protocol'
 import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
+import { afterPick } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
 import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
 import { IconButton } from './IconButton'
@@ -249,8 +250,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   const chooseEffort = (level: EffortLevel | null) => {
     if (effortLocked) return
     const was = effort
-    // The spread keeps `sessionBegan`: choosing a level does not change what the session began with.
-    setEffort((report) => report && { ...report, recorded: level, inForce: level })
+    setEffort((report) => report && afterPick(report, level))
     void window.bravebot.request<{ recorded: EffortLevel | null }>('effort.set', { level }).then((answer) => {
       if (answer.error) { setEffort(was); setEffortProblem(answer.error.message) } else setEffortProblem(null)
     }).catch(() => { setEffort(was); setEffortProblem('Could not save the reasoning level. Try again.') })
@@ -438,7 +438,9 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
             </div>
             {effort?.outranked
               ? <p className="model-effort-note" data-test="model-effort-note">This folder’s settings set the level.</p>
-              : takesNoLevel && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
+              : effort?.overriddenByProject
+                ? <p className="model-effort-note" data-test="model-effort-project">This project has its own level, {effortLabel(effort.inForce)}, which applies here instead.</p>
+                : takesNoLevel && <p className="model-effort-note" data-test="model-effort-note">This model takes no reasoning level.</p>}
             {effortProblem && <p className="model-effort-note" role="alert">{effortProblem}</p>}
           </div>
         </div>
