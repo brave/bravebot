@@ -431,10 +431,12 @@ impl State {
         let name = form.name.clone();
         let purpose = form.purpose.clone();
         let model = form.model.clone();
+        let shows_model = form.shows_model();
         let Some(folder) = self.data_folder.clone() else {
             self.message = Some(Refused::NoFolder.to_string());
             return;
         };
+        let apply_model = shows_model && self.turn_running_for.as_deref() != editing.as_deref();
         let result = match editing {
             None => bravebot_agent::bots::make(
                 &folder,
@@ -452,11 +454,7 @@ impl State {
                 Changes {
                     name: Some(name),
                     purpose: Some(purpose),
-                    model: self
-                        .form
-                        .as_ref()
-                        .and_then(|form| form.shows_model().then(|| model_change(&model)))
-                        .flatten(),
+                    model: apply_model.then(|| model_change(&model)).flatten(),
                     avatar: None,
                 },
             )
@@ -594,7 +592,7 @@ impl State {
         }
     }
 
-    fn reread(&mut self) {
+    pub(crate) fn reread(&mut self) {
         let Some(folder) = self.data_folder.clone() else {
             return;
         };
@@ -795,7 +793,8 @@ fn draw_conversations(buffer: &mut Buffer, area: Rect, state: &State, focused: b
                 NO_MARKER
             };
             let folder = crate::render::printable(&conversation.directory);
-            lines.push(Line::from(Span::raw(format!("{mark}{folder}"))));
+            let id = crate::render::printable(&conversation.id);
+            lines.push(Line::from(Span::raw(format!("{mark}{folder} {id}"))));
         }
     }
     Paragraph::new(lines).render(area, buffer);
@@ -1630,6 +1629,46 @@ mod tests {
             !text.contains("/talk/11"),
             "switching back kept the old window:\n{text}"
         );
+    }
+
+    /// BOT-11. Two conversations in one directory are two rows, so the identifier is drawn after
+    /// the folder. The marker alone would make the selected row look different.
+    #[test]
+    fn two_conversations_in_one_directory_are_drawn_as_different_lines() {
+        let directory = "/talk/same";
+        let mut state = State::listing(
+            Listing {
+                rows: vec![row(
+                    "keeper",
+                    "Keeper",
+                    0.0,
+                    vec![
+                        Conversation {
+                            id: "alpha".to_string(),
+                            directory: directory.to_string(),
+                        },
+                        Conversation {
+                            id: "beta".to_string(),
+                            directory: directory.to_string(),
+                        },
+                    ],
+                )],
+                ..Listing::default()
+            },
+            None,
+        );
+        state.set_focus(Focus::Panes);
+        state.press(key(KeyCode::Tab));
+        let text = drawn(&state, 48, 8);
+        let lines: Vec<String> = text
+            .lines()
+            .filter(|line| line.contains(directory))
+            .map(|line| line.replace('\u{276f}', " "))
+            .collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert_ne!(lines[0].trim(), lines[1].trim(), "{text}");
+        assert!(lines.iter().any(|line| line.contains("alpha")), "{text}");
+        assert!(lines.iter().any(|line| line.contains("beta")), "{text}");
     }
 
     fn names_of(state: &State) -> Vec<String> {

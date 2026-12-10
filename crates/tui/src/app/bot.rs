@@ -314,6 +314,8 @@ pub(super) fn record_finished_turn(
     let prompt = (!failed).then_some(prompt).flatten();
     if let Err(refused) = bots::record_conversation(&data, &slug, id, directory, prompt) {
         session.note(refused.to_string());
+    } else {
+        session.bots_mut().reread();
     }
 }
 
@@ -1019,6 +1021,79 @@ mod tests {
             "the record saved at the canonical directory was not loaded"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// BOT-11. The pane lists a conversation the moment the turn records it. Archive, edit and
+    /// leaving are not what puts it on the list.
+    #[test]
+    fn a_finished_turn_is_listed_in_the_pane_without_archive_edit_or_leaving() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": "/bots/keeper",
+        }]));
+        let mut session =
+            crate::state::Session::new("none").with_bots(crate::bots_pane::State::read());
+        session.as_bot("keeper".to_string());
+        session
+            .bots_mut()
+            .press(ratatui::crossterm::event::KeyEvent::new(
+                ratatui::crossterm::event::KeyCode::Tab,
+                ratatui::crossterm::event::KeyModifiers::NONE,
+            ));
+        assert!(session.bots().list_is_conversations());
+        let before = pane_text(session.bots());
+        assert!(
+            !before.contains("/talk/one"),
+            "the conversation was listed before the turn:\n{before}"
+        );
+
+        super::record_finished_turn(
+            &mut session,
+            "sess-1",
+            std::path::Path::new("/talk/one"),
+            false,
+            None,
+        );
+        let stored = bravebot_agent::home::directory().expect("the state directory");
+        let file = std::fs::read_to_string(bravebot_agent::bots::bots_file(&stored))
+            .expect("the bots file");
+        assert!(
+            file.contains("sess-1") && file.contains("/talk/one"),
+            "the turn was not recorded:\n{file}"
+        );
+
+        let after = pane_text(session.bots());
+        assert!(
+            after.contains("/talk/one"),
+            "the recorded conversation was not listed:\n{after}"
+        );
+        assert!(session.bots().message().is_none(), "{after}");
+    }
+
+    fn pane_text(state: &crate::bots_pane::State) -> String {
+        let width = 48;
+        let height = 8;
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("terminal");
+        terminal
+            .draw(|frame| crate::bots_pane::draw(frame.buffer_mut(), area, state, true))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn write_bots(entries: &serde_json::Value) {

@@ -92,6 +92,37 @@ test('a legacy bot is sent under the migrated definition, and only after the mig
   }
 })
 
+test('a migration that answers with a definition that is not a slug sends no turn', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-bot-send-'))
+  const home = mkdtempSync(join(tmpdir(), 'bravebot-bot-home-'))
+  const file = fakeBots([botRow({ slug: 'custodian', name: 'Custodian', home, definition: null })])
+  const main = load(profile, file)
+  const held = { ...file.rows[0] }
+  const log = []
+  const sent = []
+  main.useBotsBridge(async (method, params) => {
+    log.push(method)
+    if (method === 'bot.migrate') {
+      const row = file.rows.find((each) => each.slug === params.slug)
+      return { bot: { ...row, definition: '../x' } }
+    }
+    return file.request(method, params)
+  })
+  try {
+    const answer = await main.sendBotTurn({
+      ...world(home, sent),
+      request: async (method, params) => { log.push(method); sent.push(params); return { accepted: true } },
+    }, 'session-1', held, 'hello', {})
+    assert.ok(answer.error)
+    assert.equal(log.includes('turn.send'), false)
+    assert.equal(log.includes('bot.migrate'), true)
+    assert.equal(file.rows.find((row) => row.slug === 'custodian').definition, null)
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('a missing bridge sends no turn', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'bravebot-bot-send-'))
   const home = mkdtempSync(join(tmpdir(), 'bravebot-bot-home-'))
