@@ -2259,7 +2259,13 @@ fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_pa
         );
         asked += 1;
     }
-    assert!(asked >= 8, "only {asked} rows were asked");
+    // A volume may hold the case and normalization rows apart, and the second path to the tree
+    // exists on some hosts only, so only the rows that cannot be skipped are required.
+    let required = ALIASES.iter().filter(|row| !row.skippable).count();
+    assert!(
+        asked >= required,
+        "only {asked} rows were asked, and {required} cannot be skipped"
+    );
 }
 
 /// CMDLINE-5, TRUST-2: a `<` source spelled with a `..` that the path reaches the denied file by
@@ -2274,8 +2280,11 @@ fn a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_s
     let sub = fixture.project.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join("denied.txt"), "plain").unwrap();
-    std::fs::write(fixture.project.join("note.md"), "plain").unwrap();
-    std::fs::write(fixture.project.join("note.md "), "plain").unwrap();
+    // A volume may reject a trailing space or open the two names as one file, so the whitespace
+    // case is asked only where it holds them apart.
+    let apart = fixture.project.join("whitespace");
+    std::fs::create_dir_all(&apart).unwrap();
+    let holds_them_apart = crate::testutil::aliases::two_files(&apart, "note.md", "note.md ");
     let judged = |source: &std::path::Path| {
         with_tools(&workspace, |tools| {
             tools.profile = Some(fixture.home);
@@ -2306,10 +2315,13 @@ fn a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_s
         "a path through a directory that is not there was let through"
     );
     drop(held);
-    let _held = scripted_filesystem::hold(entry(fixture.project.join("note.md")));
-    assert!(judged(&fixture.project.join("note.md")).is_some());
+    if !holds_them_apart {
+        return;
+    }
+    let _held = scripted_filesystem::hold(entry(apart.join("note.md")));
+    assert!(judged(&apart.join("note.md")).is_some());
     assert_eq!(
-        judged(&fixture.project.join("note.md ")),
+        judged(&apart.join("note.md ")),
         None,
         "a name with a space at its end was taken for the name without it"
     );
