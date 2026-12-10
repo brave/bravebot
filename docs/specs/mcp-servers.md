@@ -3408,6 +3408,7 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_agent::mcp::a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_told_one_sentence`
 `verified-by: bravebot_agent::mcp::a_rule_has_an_event_read_only_where_it_names_the_server_and_the_question_and_somebody_can_be_asked`
 `verified-by: bravebot_agent::mcp::an_event_read_answered_by_another_model_than_the_configured_one_says_so`
+`verified-by: bravebot_agent::mcp::two_questions_read_in_one_batch_by_another_model_are_said_once`
 `verified-by: bravebot_agent::mcp::a_delegate_reads_no_event_whatever_it_is_given`
 `verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`
 `verified-by: bravebot_core::policy::a_servers_event_is_recorded_as_its_alias_its_label_its_length_and_the_counts`

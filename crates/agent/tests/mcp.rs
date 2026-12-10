@@ -12682,6 +12682,52 @@ fn an_event_read_answered_by_another_model_than_the_configured_one_says_so() {
     }
 }
 
+/// SERVERS-29, PROC-13: where a rule has two questions about one event read in one batch and the
+/// processor model that answered is not the one `processorModel` named, both reads complete and the
+/// person is told once, not once for each question.
+///
+/// A wrong implementation says it for each question of the batch, so a person with two rules is told
+/// the same thing twice.
+#[test]
+fn two_questions_read_in_one_batch_by_another_model_are_said_once() {
+    let said = "A processor asked for a-model-the-service-does-not-hold and was answered by a \
+                different model";
+    let scratch = Scratch::new("event-read-substituted-batch");
+    let Some(session) = a_session_with_an_event_waiting(&scratch, true) else {
+        eprintln!("SKIPPED (no confinement here)");
+        return;
+    };
+    let (endpoint, chat) = serve_chat(event_answers("2"));
+    let later = a_later_turn_configured(
+        &scratch,
+        &session,
+        (PermissionMode::Ask, true),
+        (endpoint, chat),
+        ("what next", false),
+        |config| config.processor_model = Some("a-model-the-service-does-not-hold".to_string()),
+        |task| {
+            task.with_permissions(event_rules(
+                &[],
+                &[],
+                &["Event(weather:actionable)", "Event(weather:urgency)"],
+            ))
+        },
+    );
+    let reads = later
+        .processors()
+        .iter()
+        .filter(|request| request.contains(EVENT_WORDS[0]))
+        .count();
+    assert_eq!(reads, 2, "both questions were not read: {reads}");
+    let count = later
+        .reporter
+        .notices
+        .iter()
+        .filter(|notice| notice.as_str() == said)
+        .count();
+    assert_eq!(count, 1, "{:?}", later.reporter.notices);
+}
+
 /// Who asked for the event to be read in a row of the rule test.
 #[derive(Clone, Copy)]
 enum Asker {
