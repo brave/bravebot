@@ -504,6 +504,31 @@ fn a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly() {
     }
 }
 
+/// An exponent at either end of the signed 64-bit range, and one just past the readable range, is
+/// refused by an integer field and does not stop the process.
+#[test]
+fn an_exponent_at_the_end_of_the_signed_range_is_refused_and_does_not_panic() {
+    let request = answers_form();
+    let sent = |at: usize, typed: &str| {
+        let mut answers = vec![Some(Answer::Text("t".into())), None, None, None, None];
+        answers[at] = Some(Answer::Number(typed.into()));
+        request.reply(&answers)
+    };
+    for typed in [
+        "1e-9223372036854775808",
+        "1e-9223372036854775807",
+        "1e9223372036854775807",
+        "1e1001",
+        "1e-1001",
+    ] {
+        assert_eq!(
+            sent(2, typed).expect_err(typed),
+            AnswerError::NotANumber { field: 2 },
+            "{typed}"
+        );
+    }
+}
+
 /// A value that does not fit its field, and a required field left empty, cannot be accepted.
 #[test]
 fn an_answer_that_does_not_fit_its_field_cannot_be_accepted() {

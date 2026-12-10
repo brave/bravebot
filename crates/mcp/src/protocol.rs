@@ -1084,7 +1084,7 @@ fn exact_whole(typed: &str) -> Option<Value> {
         Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
         None => (typed, 0),
     };
-    if exponent.abs() > LARGEST_EXPONENT {
+    if !(-LARGEST_EXPONENT..=LARGEST_EXPONENT).contains(&exponent) {
         return None;
     }
     let (negative, mantissa) = match (mantissa.strip_prefix('-'), mantissa.strip_prefix('+')) {
