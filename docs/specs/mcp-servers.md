@@ -2957,7 +2957,9 @@ session: `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the termina
 next turn on the desktop. The terminal client drops the stopped server from the session after the `/plugin`
 command that replaced or removed the plugin and says which aliases it dropped, and `/mcp reconnect`
 then asks about a server the plugin still carries against the new tree. The desktop drops it at the
-start of the next turn or plan run and puts that question to the window there. A plugin turned off and
+start of the next turn or plan run, releases the stopped server before it starts the replacement, and
+puts that question to the window there. A turn or run stopped while the question waits leaves the
+replacement to be asked about by the next one. A plugin turned off and
 on again keeps its record and digest, so nothing is dropped and nothing is asked. The alias a plugin's
 file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
@@ -3054,6 +3056,8 @@ decide what runs under that name.
 `verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
 `verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`

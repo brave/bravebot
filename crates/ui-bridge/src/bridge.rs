@@ -6767,8 +6767,12 @@ pub(crate) fn session_servers(
 /// carries. A plugin only turned off or on keeps its record and digest, so its servers stay
 /// (PLUGIN-11).
 ///
-/// A turn or run stopped while the question waits leaves the session as it was, so the next one
-/// settles again, as an unfinished first start does.
+/// The replaced servers are dropped from the session before their replacements start, so a
+/// process of the earlier tree has stopped when the new one starts and cannot hold a resource the
+/// new one needs. The aliases still to be reached are kept in `State::mcp_settling` until they have
+/// been reached or answered, so a turn or run stopped while the question waits leaves them for the
+/// next one, which asks again, as an unfinished first start does. The earlier server is not used
+/// in between.
 fn settle_replaced_plugin_servers(
     state: &mut State,
     emitter: &Emitter,
@@ -6777,19 +6781,34 @@ fn settle_replaced_plugin_servers(
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) {
-    let Mcp::Started(Some(started)) = &state.mcp else {
+    let Mcp::Started(held) = &state.mcp else {
         return;
     };
     let machine = bravebot_agent::servers::Machine::current();
-    let after = bravebot_agent::servers::after_a_plugin_change(started, &machine);
-    if !after.dropped_any() {
+    if let Some(started) = held {
+        let after = bravebot_agent::servers::after_a_plugin_change(started, &machine);
+        if after.dropped_any() {
+            // The earlier connections are released here, before anything is started.
+            state.mcp = Mcp::Started(after.session);
+            for alias in after.again {
+                if !state.mcp_settling.again.contains(&alias) {
+                    state.mcp_settling.again.push(alias);
+                }
+            }
+            // The desktop reaches the servers the plugins still carry at once, so only the note
+            // for the ones that are gone is kept.
+            state.mcp_settling.notes.extend(after.gone);
+        }
+    }
+    if state.mcp_settling.is_empty() {
         return;
     }
-    let again = after.again;
-    // The desktop reaches the servers the plugins still carry at once, so only the note for the ones
-    // that are gone is kept.
-    let mut notes: Vec<String> = after.gone.into_iter().collect();
-    let mut now = after.session;
+    let again = state.mcp_settling.again.clone();
+    let mut now = match &state.mcp {
+        Mcp::Started(kept) => kept.clone(),
+        Mcp::Unstarted => None,
+    };
+    let mut reached_notes = Vec::new();
     let mut confined = false;
     let mut reached_names = Vec::new();
     if !again.is_empty() {
@@ -6811,7 +6830,7 @@ fn settle_replaced_plugin_servers(
         }
         confined = reached.confined();
         reached_names = reached.aliases();
-        notes.extend(reached.notes.iter().cloned());
+        reached_notes.extend(reached.notes.iter().cloned());
         if let Some(reached) = reached.session() {
             now = Some(match now {
                 Some(kept) => kept.joined_by(&reached),
@@ -6820,6 +6839,9 @@ fn settle_replaced_plugin_servers(
         }
     }
     state.mcp = Mcp::Started(now);
+    state.mcp_settling.again.clear();
+    let mut notes = std::mem::take(&mut state.mcp_settling.notes);
+    notes.extend(reached_notes);
     emitter.send(Event::new(
         "mcp.started",
         session,

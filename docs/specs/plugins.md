@@ -410,7 +410,9 @@ the session as a plain sentence. That sentence names the way to be asked in the 
 the desktop. The server is dropped from the session where the interface changed
 the plugin itself. The terminal client drops it after the `/plugin` command that replaced or removed
 the plugin and says which aliases it dropped, and the desktop drops it at the start of the next turn
-or plan run, whichever way the record changed. A server the plugin still carries is then
+or plan run, whichever way the record changed. The servers it drops are released before the ones the
+plugin still carries are started, and a server dropped is not used in between. A server the plugin
+still carries is then
 asked about again against the tree as it is now: the desktop puts the question at the start of that
 turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
 changed in another terminal leaves the server held and stopped in the session, and `/mcp reconnect`
@@ -466,6 +468,8 @@ the script changed.
 `verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace

@@ -167,13 +167,30 @@ fn holding_the_plugins_server() -> Held {
 /// What a turn's first step does with the session's servers, answering the question it puts yes.
 /// Returns the session it holds afterwards, the events it sent, and how many questions it put.
 fn the_next_turn_starts(held: &Held) -> (Option<bravebot_agent::mcp::Session>, Vec<Event>, usize) {
+    the_next_turn_starts_answering(held, Some(bravebot_agent::servers::Answer::Once))
+}
+
+/// As [`the_next_turn_starts`], giving `answer` to each question put, or, where it is `None`,
+/// stopping the turn while the first question is waiting.
+fn the_next_turn_starts_answering(
+    held: &Held,
+    answer: Option<bravebot_agent::servers::Answer>,
+) -> (Option<bravebot_agent::mcp::Session>, Vec<Event>, usize) {
     let (sender, said) = mpsc::channel();
-    let emitter = Emitter::new(Box::new(move |event| {
-        sender.send(event).ok();
-    }));
     let (answers, replies) = mpsc::channel();
     let pending: Pending = Arc::new(Mutex::new(None));
     let cancel = Cancel::new();
+    // With no answer to give, the turn is stopped as the question goes out, so it is stopped while
+    // the person is still deciding.
+    let stopping = answer.is_none().then(|| cancel.clone());
+    let emitter = Emitter::new(Box::new(move |event| {
+        if event.name == "mcp-server.request"
+            && let Some(cancel) = &stopping
+        {
+            cancel.cancel();
+        }
+        sender.send(event).ok();
+    }));
     let mut confirmer = BridgeConfirmer::new(
         emitter.clone(),
         "s1",
@@ -182,11 +199,13 @@ fn the_next_turn_starts(held: &Held) -> (Option<bravebot_agent::mcp::Session>, V
         Arc::new(AtomicU64::new(0)),
         cancel.clone(),
     );
-    // A question is answered from the channel at once, so each one put is answered yes.
-    for _ in 0..4 {
-        answers
-            .send(Reply::McpServer(bravebot_agent::servers::Answer::Once))
-            .expect("the confirmer is listening");
+    // A question is answered from the channel at once, so each one put gets `answer`.
+    if let Some(answer) = answer {
+        for _ in 0..4 {
+            answers
+                .send(Reply::McpServer(answer))
+                .expect("the confirmer is listening");
+        }
     }
     let mut state = held.bridge.open[&held.handle]
         .state
@@ -324,6 +343,89 @@ fn the_next_turn_after_a_disable_and_an_enable_keeps_the_server() {
         events.iter().all(|event| !event.name.starts_with("mcp")),
         "{events:?}"
     );
+}
+
+/// PLUGIN-9: a no to the question about the replacement leaves the session with no server of the
+/// plugin. The server approved for the earlier tree is not used in its place, and the replacement is
+/// not reached.
+///
+/// Rejects: a `session_servers` that keeps the earlier server when the replacement is declined, or
+/// reaches the replacement without a yes.
+#[test]
+fn declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked) =
+        the_next_turn_starts_answering(&held, Some(bravebot_agent::servers::Answer::No));
+
+    assert_eq!(asked, 1, "the replacement was asked about: {events:?}");
+    assert!(after.is_none(), "a server is held after a no: {after:?}");
+    let started = events
+        .iter()
+        .find(|event| event.name == "mcp.started")
+        .expect("the window is told");
+    assert_eq!(started.data["servers"], json!([]));
+    assert!(matches!(
+        held.bridge.open[&held.handle]
+            .state
+            .lock()
+            .expect("the state")
+            .mcp,
+        Mcp::Started(None)
+    ));
+}
+
+/// PLUGIN-9: a turn stopped while the question about the replacement waits has not answered it, so
+/// the next turn that is not stopped asks again and reaches the replacement. The earlier server is
+/// not held in between.
+///
+/// Rejects: a `session_servers` that treats the stopped question as a no and forgets the
+/// replacement, which leaves the plugin without its server for the rest of the session.
+#[test]
+fn a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (stopped, events, asked) = the_next_turn_starts_answering(&held, None);
+
+    assert_eq!(asked, 1, "control: the question was put: {events:?}");
+    assert!(
+        events.iter().all(|event| event.name != "mcp.started"),
+        "a stopped turn reported the servers as settled: {events:?}"
+    );
+    assert!(
+        stopped.is_none(),
+        "the earlier server is still held while the question is open"
+    );
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(asked, 1, "the next turn did not ask again: {events:?}");
+    let after = after.expect("the replacement is reached by the next turn");
+    assert_eq!(after.aliases(), [SERVER]);
 }
 
 /// The Plugins page does not wait for a running turn: a turn holds its session's state for as long
