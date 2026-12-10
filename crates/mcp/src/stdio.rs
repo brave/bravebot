@@ -1145,6 +1145,105 @@ mod tests {
         );
     }
 
+    /// MCP-13: a line the reader could not use, found by a look made while nothing waited for a
+    /// reply or by the look before a call, is kept, so the next request is told it was a reply this
+    /// client could not use and not that the server went away or ran out of time.
+    ///
+    /// The error is queued as the reader sends it, ahead of a reply that would otherwise answer.
+    /// Rejects: an idle read that drops the error, which leaves the request to wait out its bound.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_line_that_could_not_be_used_is_remembered_by_a_look_made_between_requests() {
+        struct Never;
+        impl ElicitationHandler<bravebot_core::event::RecordingSink> for Never {
+            fn elicit(
+                &mut self,
+                _: &mut Policy<'_, bravebot_core::event::RecordingSink>,
+                _: ElicitationRequest,
+            ) -> ElicitationReply {
+                ElicitationReply::Cancel
+            }
+        }
+        let unusable = || {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "a line longer than 16777216 bytes",
+            ))
+        };
+        let is_unusable = |result: McpResult<Value>| matches!(result, Err(McpError::Unusable(_)));
+
+        // A look between turns.
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], LINES_AHEAD) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.set_bound(Duration::from_secs(2));
+        sender.send(unusable()).expect("queued");
+        assert!(!server.take_tools_changed());
+        assert!(is_unusable(server.send_request("ping", None)));
+
+        // The look before a call that holds a handler.
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], LINES_AHEAD) else {
+            return;
+        };
+        server.set_bound(Duration::from_secs(2));
+        sender.send(unusable()).expect("queued");
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "call a server");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::McpCall(
+                    bravebot_core::capability::ServerAlias::new("fake"),
+                ),
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut handler = Never;
+        let result = server.send_request_asking(
+            "ping",
+            None,
+            Some((&mut policy, &mut handler as &mut dyn ElicitationHandler<_>)),
+        );
+        assert!(is_unusable(result));
+    }
+
+    /// MCP-4: a write that failed ends a request that is waiting even where the server keeps
+    /// writing lines that are not its reply, since a receive that returns a line never reaches a
+    /// timeout.
+    ///
+    /// Three notifications and then a reply are queued and the writer has failed. Rejects: a check
+    /// of the writer made only when a receive slice times out, which returns the reply.
+    #[test]
+    fn a_failed_write_ends_a_request_while_the_server_keeps_writing_other_lines() {
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], LINES_AHEAD) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.set_bound(Duration::from_secs(10));
+        for _ in 0..3 {
+            sender
+                .send(Ok(
+                    r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#.to_string(),
+                ))
+                .ok();
+        }
+        sender.send(Ok(A_QUEUED_REPLY.to_string())).ok();
+        server.writer.failed.store(true, Ordering::SeqCst);
+
+        let started = Instant::now();
+        let result = server.send_request("ping", None);
+
+        assert!(
+            matches!(&result, Err(McpError::Transport(why)) if why.contains("input is closed")),
+            "{result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     fn texts(got: Vec<std::io::Result<String>>) -> Vec<String> {
         got.into_iter()
             .map(|line| line.expect("a line within the limit"))
