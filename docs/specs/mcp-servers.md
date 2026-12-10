@@ -3201,7 +3201,8 @@ reasons are:
 | a request that is not a form | See above. |
 
 **The bound.** A form is open for 5 minutes, measured on the clock from when it is put. A key or
-anything the server sends does not restart it. When it passes, the form is closed, the server is sent
+anything the server sends does not restart it, and keys still queued when the 5 minutes pass are not
+read: the full-screen client closes the form first. When it passes, the form is closed, the server is sent
 `cancel` and is not stopped, the call goes on, and the person is told in a notice. An answer that
 arrives later is not delivered. The time a person spends on a form is not charged to the call's
 bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to the check
@@ -3262,6 +3263,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_servers_form_is_cancelled_by_escape_and_by_ctrl_c_whatever_was_typed`
 `verified-by: bravebot_tui::ask::the_keys_of_a_servers_form_say_that_escape_cancels_the_form`
 `verified-by: bravebot_tui::ask::a_servers_form_is_closed_on_the_clock_and_a_key_does_not_restart_it`
+`verified-by: bravebot_tui::ask::a_servers_form_closes_at_its_deadline_though_keys_are_still_queued`
 `verified-by: bravebot_tui::ask::a_servers_words_are_drawn_behind_the_margin_on_every_row_they_reach`
 `verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`

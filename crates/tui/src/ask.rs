@@ -352,6 +352,14 @@ fn converse<B: Backend>(
         }
         ignored = false;
 
+        // A server's form is closed at its absolute deadline before another event is taken, however
+        // much input is still queued, since the server was told when the form ends and a key does not
+        // give it more time (SERVERS-28). A person's own question takes a key waiting at the deadline
+        // first, below.
+        if left == Some(Duration::ZERO) && picker.is_a_servers_form() {
+            return picker.time_out();
+        }
+
         let key = match events.next(left) {
             Ok(Some(taken)) => match input::key_of(&taken) {
                 // Presses only. The interface asks the terminal for disambiguated keys, which
@@ -3791,6 +3799,35 @@ mod tests {
         );
         assert_eq!(given, Vec::<Answer>::new());
         assert_eq!(ended, Duration::from_secs(6));
+    }
+
+    /// SERVERS-28: a server's form closes at its absolute deadline even where keys that would answer
+    /// it are still queued, so a stream of ready input cannot hold the form open past the bound the
+    /// server was told. A person's own question, which takes a key waiting when the loop is late, is
+    /// the control. Rejects: a form that reads the queued keys first, which answers it five minutes
+    /// late and is delivered as an answer.
+    #[test]
+    fn a_servers_form_closes_at_its_deadline_though_keys_are_still_queued() {
+        let queued = vec![
+            (50, pressed(KeyCode::Char('a'))),
+            (51, pressed(KeyCode::Enter)),
+            (52, pressed(KeyCode::Enter)),
+        ];
+        let (given, _) = waited_after_a_stall(
+            &a_servers_form(false, None),
+            None,
+            queued,
+            Duration::from_secs(400),
+        );
+        assert_eq!(given, vec![Answer::TimedOut, Answer::TimedOut]);
+
+        let (given, _) = waited_after_a_stall(
+            &one(&prompt(false)),
+            Some(60),
+            vec![(50, pressed(KeyCode::Enter))],
+            Duration::from_secs(100),
+        );
+        assert_eq!(given, vec![Answer::Chosen(vec![0])]);
     }
 
     /// SERVERS-28, E16, E38: a server's form closes on the clock the server was told, with no
