@@ -375,13 +375,13 @@ impl<'a> ResponsesClient<'a> {
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        for (name, value) in self.provider.fixed_headers() {
+        for (name, value) in Provider::fixed_headers_for(self.provider.protocol_for(&self.key)) {
             http = http.header(*name, *value);
         }
         if let Some(token) = token.map(Secret::expose) {
             // Kept on the socket the request was addressed to, so a redirect to another host does
             // not carry the key along, which is the footing a bearer token has everywhere here.
-            let (name, value) = self.provider.credential_header(token);
+            let (name, value) = self.provider.credential_header_for(&self.key, token);
             http = http.socket_header(name, value);
         }
         if let Some(account) = &self.account {

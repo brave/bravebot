@@ -27,7 +27,7 @@ pub mod protocol;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, Usage};
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, addressed,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, OpenCall, Progress, ReplyWithin, addressed,
     attempts_allowed, learned_key, pause_before_retry, read_in_background, refuses_the_body,
     reply_bound, worth_another_attempt,
 };
@@ -366,10 +366,14 @@ impl<'a> AnthropicClient<'a> {
             self.provider.messages_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            bound,
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

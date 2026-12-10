@@ -965,6 +965,7 @@ what keeps a known name usable against a proxy or a private deployment.
 `verified-by: bravebot_config::lib::a_provider_entry_named_chatgpt_keeps_the_name_and_no_model_is_the_accounts`
 `verified-by: bravebot_config::lib::a_name_qualified_with_a_known_service_that_has_no_block_is_flagged`
 `verified-by: bravebot_config::lib::a_name_for_amazon_bedrock_is_flagged_where_only_the_tier_variables_configure_the_account`
+`verified-by: bravebot_config::provider::a_models_own_npm_moving_it_off_messages_with_no_stated_endpoint_keeps_the_entrys_protocol`
 
 <a id="BACKEND-18"></a>
 ### BACKEND-18: a model name may say which gateway is meant, and only the rest of it is sent
@@ -4946,6 +4947,10 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_config::import::an_ai_sdk_anthropic_entry_under_a_chosen_id_is_offered`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_move_a_cloudflare_ids_generated_endpoint_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_anthropic_sdk_moves_only_that_model_to_messages`
+`verified-by: bravebot_config::provider::a_models_own_npm_naming_the_openai_compatible_sdk_moves_only_that_model_off_messages`
+`verified-by: bravebot_config::provider::a_header_a_listed_models_own_protocol_fixes_is_refused_though_the_entry_speaks_another`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 
 <a id="BACKEND-58"></a>
 ### BACKEND-58: a `google-vertex` entry naming no project is reached through the native `generateContent` API, with its key in `x-goog-api-key` and nowhere else
@@ -5078,6 +5083,7 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_aichat::conversation::a_user_message_after_user_text_starts_a_new_paragraph`
 `verified-by: bravebot_config::provider::google_vertex_naming_the_anthropic_sdk_keeps_its_own_routing`
 `verified-by: bravebot_config::import::the_anthropic_sdk_does_not_reach_amazon_bedrock_or_google_vertex`
+`verified-by: bravebot_config::provider::a_models_own_npm_under_google_vertex_never_outranks_the_entrys_own_protocol`
 
 <a id="BACKEND-59"></a>
 ### BACKEND-59: a streamed chat-completions reply hands the thinking it sends in `reasoning_content` to the screen and to nothing else
@@ -5998,6 +6004,7 @@ short rather than refused.
 `verified-by: bravebot_aichat::ollama_chat::protocol::the_last_line_states_the_cost_and_whether_the_ceiling_stopped_it`
 `verified-by: bravebot_aichat::ollama_chat::protocol::a_call_in_a_reply_is_given_an_id_and_its_arguments_as_a_string`
 `verified-by: bravebot_aichat::ollama_chat::protocol::an_error_line_is_a_failure_and_not_a_reply`
+`verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 
 <a id="BACKEND-71"></a>
 ### BACKEND-71: the desktop window keeps which models each service shows in its picker, and in what order

@@ -22,7 +22,7 @@ use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, SseDecoder, ToolCall, Usage};
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, addressed, learned_key,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, refuses_the_body, reply_bound,
     worth_another_attempt_or_report,
 };
@@ -253,14 +253,19 @@ impl<'a> GenerateContentClient<'a> {
         let body =
             serde_json::to_vec(&body).map_err(|error| ChatError::Encode(error.to_string()))?;
 
+        let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
         Ok(addressed(
             url,
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING)),
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 

@@ -17,7 +17,7 @@ use crate::anthropic::what_was_written;
 use crate::call::{CallState, Concession, Driven, Plan, drive};
 use crate::protocol::{ChatRequest, ToolCall, Usage};
 use crate::{
-    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, addressed, learned_key,
+    Arrived, BACKOFF, ChatError, Completion, CutOff, Progress, ReplyWithin, addressed, learned_key,
     pause_before_retry, read_in_background, reply_bound, worth_another_attempt_or_report,
 };
 use bravebot_config::Secret;
@@ -220,14 +220,19 @@ impl<'a> OllamaChatClient<'a> {
         // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
         // gives the entry's protocol: this client is built only where `self.model`'s own is
         // Ollama's, which a model's `npm` may state though the entry's does not.
+        let bound = reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING));
         Ok(addressed(
             self.provider.ollama_chat_url(),
             body,
             self.provider,
+            &self.key,
             self.token.as_ref(),
             &self.headers,
-            streaming,
-            reply_bound(self.stated_ceiling().unwrap_or(ASSUMED_CEILING)),
+            if streaming {
+                ReplyWithin::Streamed(bound)
+            } else {
+                ReplyWithin::Whole(bound)
+            },
         ))
     }
 
