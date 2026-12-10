@@ -2062,6 +2062,33 @@ mod tests {
         assert_eq!(complete_argument("/schedule add --cron", &[]), None);
     }
 
+    /// Tab after `/image-model ` completes `session` and `off` from their first letter, and leaves
+    /// a typed model id and a second word alone. Rejects an argument completer with no branch for
+    /// `/image-model`, which leaves Tab doing nothing there, and a branch that completes the words
+    /// of another command.
+    #[test]
+    fn tab_completes_the_image_model_words() {
+        assert_eq!(
+            complete_argument("/image-model s", &[]),
+            Some("/image-model session".to_string())
+        );
+        assert_eq!(
+            complete_argument("/image-model o", &[]),
+            Some("/image-model off".to_string())
+        );
+        assert_eq!(
+            complete_argument("/image-model OF", &[]),
+            Some("/image-model off".to_string())
+        );
+        assert_eq!(complete_argument("/image-model session", &[]), None);
+        assert_eq!(
+            complete_argument("/image-model openai/gpt-image-1", &[]),
+            None
+        );
+        assert_eq!(complete_argument("/image-model session o", &[]), None);
+        assert_eq!(complete_argument("/image-model ", &[]), None);
+    }
+
     /// Tab after `/panel task ` offers only the numbers of finished tasks, the ones the command
     /// opens, and steps through them where several are finished. Rejects offering an unfinished
     /// task's number, completing a number the plan lacks, and doing nothing where more than one

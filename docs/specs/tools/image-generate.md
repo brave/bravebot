@@ -199,3 +199,4 @@ a pick applies to the session only and changes no inherited default
 `verified-by: bravebot_tui::app::tests::image_model::image_model_pick_masked_by_a_named_settings_file_keeps_its_precedence_and_says_so`
 `verified-by: bravebot_tui::app::tests::image_model::an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_each_frame`
 `verified-by: bravebot_tui::app::tests::image_model::image_model_command_sets_model_and_turns_off`
+`verified-by: bravebot_tui::command_table::tab_completes_the_image_model_words`
