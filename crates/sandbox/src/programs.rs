@@ -1828,8 +1828,8 @@ fn pyenv_shims_over_a_row(
 /// Whether a stage may write something inside `root`: a row recorded for it lies inside, a row held
 /// where the account can write lies inside and the account can write it or something inside it, or
 /// `root` lies inside such a row and the account can write it or something inside it. A root that
-/// is a link is walked as the directory it leads to only where that directory lies inside such a
-/// row, and as written only where the link does.
+/// is a link is walked as the directory it leads to, and only where that directory lies inside such
+/// a row. The link as written is asked of the entry's own ancestors by [`outside_the_rows`].
 fn a_root_holds_what_a_stage_may_write(
     root: &Path,
     out: &Rows,
@@ -1843,7 +1843,6 @@ fn a_root_holds_what_a_stage_may_write(
     let resolved = resolve_existing(root).unwrap_or_else(|| root.to_path_buf());
     holds_any(root, &resolved, where_the_account_can, &walked)
         || (within_any(&resolved, where_the_account_can) && walked(&resolved))
-        || (within_any(root, where_the_account_can) && walked(root))
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called

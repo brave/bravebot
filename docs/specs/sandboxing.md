@@ -4930,9 +4930,8 @@ file. A new spawn that looks a name up through
   `..` is not searched at all, since a `..` after a part that does not exist is not resolved and
   a stage that may write there can make the entry lead into such a root. The same refusal
   applies to an absolute value written with a `..` anywhere in it, a last part included, which
-  `may_be_run` does not accept. A root that is a link is walked as the directory it leads to where
-  that directory lies inside a row held where the account can write, and as written where the link
-  does. The cost
+  `may_be_run` does not accept. A root that is a link is walked as the directory it leads to, and
+  only where that directory lies inside a row held where the account can write. The cost
   is that a person whose session directory is inside their pyenv root has no pyenv shim found,
   and runs the program an entry later on `PATH` names, and that an entry written with a `..` is
   not searched. An asdf root is not left out of the lookup, because an asdf shim reads
