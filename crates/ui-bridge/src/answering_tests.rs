@@ -1376,8 +1376,10 @@ fn a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobod
 }
 
 /// SERVERS-28, E29: the desktop and the editor are never offered a server's form, whatever they can
-/// answer: it is answered cancel with nobody asked. Rejects: a bridge that inherits a yes from the
-/// hook check, which a client that draws plugin hooks passes.
+/// answer: a server started there is not told it may ask, and a request it sends anyway is answered
+/// cancel with nobody asked. Rejects: a bridge that inherits a yes from the hook check, which a
+/// client that draws plugin hooks passes, and a bridge whose `can_put_a_form` is true, which offers
+/// elicitation at the handshake while every form is cancelled.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked() {
@@ -1395,6 +1397,10 @@ fn the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked() {
         assert_eq!(
             confirmer.can_put_a_server_question(),
             Err(bravebot_core::policy::NobodyToAsk::Headless)
+        );
+        assert!(
+            !bravebot_agent::servers::Asker::can_put_a_form(&confirmer),
+            "a server started here was told it may ask"
         );
         assert!(turn.nothing_was_published());
     }
