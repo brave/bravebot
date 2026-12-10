@@ -51,8 +51,13 @@ const same = (before, after) => before && after && before.length === after.lengt
 /**
  * Draw `render()` and keep drawing it as state changes. `expand` says which components to call:
  * their `name`s, or a function of the component.
+ *
+ * With `strict`, a state updater function is called twice for each change, as React's StrictMode
+ * does in development, and the second result is kept. An updater that sends a request or starts
+ * any other effect runs it twice there, so a test that mounts the window the way `main.tsx` does
+ * sets it.
  */
-export function mount(render, expand) {
+export function mount(render, expand, { strict = false } = {}) {
   const expands = typeof expand === 'function' ? expand : (type) => expand.includes(type.name)
   const fibers = new Map()
   let tree = null
@@ -69,7 +74,10 @@ export function mount(render, expand) {
         if (!('value' in mine)) {
           mine.value = typeof initial === 'function' ? initial() : initial
           mine.set = (next) => {
-            mine.value = typeof next === 'function' ? next(mine.value) : next
+            if (typeof next === 'function') {
+              if (strict) next(mine.value)
+              mine.value = next(mine.value)
+            } else mine.value = next
             draw()
           }
         }
@@ -170,7 +178,18 @@ export function mount(render, expand) {
   }
 }
 
-/** Let the promises a handler started, and the ones those start, finish. */
-export async function settle() {
-  for (let round = 0; round < 5; round++) await new Promise((resolve) => setTimeout(resolve, 0))
+/**
+ * Wait until `condition()` is truthy and return what it returned. The condition is first read after
+ * one timer turn, so the promise callbacks a handler started have run, and is read again each turn
+ * until `timeout` milliseconds have passed. Past that it throws, naming `what` is missing, so a
+ * broken implementation fails with the effect that did not happen rather than at a later assertion.
+ */
+export async function until(condition, what, timeout = 2000) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    const found = condition()
+    if (found) return found
+    if (Date.now() >= deadline) throw new Error(`timed out after ${timeout} ms waiting for ${what}`)
+  }
 }
