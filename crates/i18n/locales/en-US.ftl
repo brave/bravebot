@@ -2140,15 +2140,17 @@ servers-plugin-shadowed =
     { $alias } is declared in mcp.json, so the server the plugin { $plugin } carries under that
     name is not used
 servers-plugin-updated =
-    { $alias } was stopped: the plugin { $plugin } was updated after the server was started, and you
-    have not been asked about the server it now carries. In the terminal client, /mcp disable { $alias }
-    and then /mcp reconnect { $alias } ask about it in this session, and the desktop asks at its next
-    turn. Where there is no /mcp command, start a new session
+    { $alias } was stopped: the plugin { $plugin } was updated after the server was started. If the
+    plugin still carries { $alias }, you have not been asked about it yet: in the terminal client,
+    /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
+    desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
+    Where there is no /mcp command, start a new session
 servers-plugin-stopped-updated =
     A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
-    started, and you have not been asked about the server it now carries. In the terminal client,
-    /mcp disable and then /mcp reconnect with the server's name ask about it in this session, and the
-    desktop asks at its next turn. Where there is no /mcp command, start a new session.
+    started. For a server the plugin still carries, you have not been asked yet: in the terminal
+    client, /mcp disable and then /mcp reconnect with the server's name ask about it in this session,
+    and the desktop asks at its next turn. A server the update removed is not asked about again.
+    Where there is no /mcp command, start a new session.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files

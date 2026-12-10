@@ -401,9 +401,11 @@ terminal or on the desktop Plugins page. The hooks of the other moments are read
 turn, so they are asked about at the next turn. A `session-ended` hook is read when the session begins
 and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#HOOK-11)).
 
-A server that a live session has already reached is held to the digest of the plugin's tree that its
-approval was over. Where the plugin's record holds another digest, as after an update the person
-accepted, the session stops the server as updated, with no question: each call and prompt to it is
+A server that a live session has already reached is held to the install of the plugin that its
+approval was over: the tree digest and a token the record holds that is new at each install and each
+update that replaces the plugin. Where the plugin's record holds another one, as after an update the
+person accepted, or after a removal and an install of the same files, the session stops the server as
+updated, with no question: each call and prompt to it is
 refused, a turn leaves its tools out, and a turn that finds it in that state names the plugin once in
 the session as a plain sentence. That sentence names the way to be asked in the same session:
 `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the next turn on
@@ -418,7 +420,7 @@ turn or run, and the terminal client puts it at `/mcp reconnect`. In the termina
 changed in another terminal leaves the server held and stopped in the session, and `/mcp reconnect`
 answers that the server is already running. `/mcp disable <alias>` followed by `/mcp reconnect
 <alias>` drops it and asks about the server against the tree as it is now, and a new session asks as
-well. An enable and a disable keep the plugin's record and digest, so they drop nothing and ask
+well. An enable and a disable keep the plugin's record, digest and token, so they drop nothing and ask
 nothing ([PLUGIN-11](#PLUGIN-11), [SERVERS-27](mcp-servers.md#SERVERS-27)).
 
 **Why.** The install is one yes to a list. Running a program the first time is a decision about that
@@ -468,6 +470,9 @@ the script changed.
 `verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
 
@@ -510,8 +515,9 @@ old plugin in place. All of them are withdrawn and not only those of changed par
 each approval includes the plugin's tree ([PLUGIN-7](#PLUGIN-7)), so every hook and every server asks
 again. The answers the live session holds about the plugin's hooks, a yes and a no, are dropped too
 where the interface keeps them, after an add, an update that replaced the plugin, a remove, an
-enable and a disable. The servers the live session has reached are held to the tree digest their
-approval was over, so an update that replaced the plugin, or a remove, stops each server of the plugin
+enable and a disable. The servers the live session has reached are held to the install their
+approval was over (the tree digest and the install token), so an update that replaced the plugin, or
+a remove, stops each server of the plugin
 in the session and drops it, and every server asks again ([PLUGIN-7](#PLUGIN-7)). In the
 full-screen interface a `/plugin` command also rebuilds the session's watcher of `file-changed` entries
 at once. An update made by another means is found at the next change of a watched file, which reads the
@@ -520,7 +526,8 @@ directory is replaced through `.<name>.updating` and `.<name>.previous` and the 
 through a temporary file and a rename, and a failure after the swap puts the old directory back. The
 record's temporary file is created exclusively under a name that cannot be guessed, so a link planted
 at a name a process could guess is not written through ([STATE-1](state-directory.md#STATE-1)). The
-record keeps whether the plugin is enabled and takes the new version, source, commit and digest. A
+record keeps whether the plugin is enabled and takes the new version, source, commit, digest and
+install token. A
 plugin whose directory no longer matches its record is still updated, since the record is the baseline.
 No plugin updates on its own and no session start checks for one or makes a request for one.
 

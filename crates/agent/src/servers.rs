@@ -630,7 +630,7 @@ fn held_as_their_plugins(
                 .servers()
                 .iter()
                 .find(|read| read.alias == server.alias())
-                .map(plugin_servers::Server::tree);
+                .map(plugin_servers::Server::binding);
             match tree {
                 Some(tree) => Some(server.of_plugin(plugin, tree)),
                 None => {

@@ -79,13 +79,16 @@ pub struct Server {
     install_dir: PathBuf,
     /// The digest of the plugin's tree the install recorded.
     tree: String,
+    /// What the install recorded that a session binds a server to: the tree digest and the token of
+    /// the install ([`plugins::Installed::binding`]).
+    binding: String,
 }
 
 impl Server {
-    /// The digest of the plugin's tree the install recorded when this entry was read, which a
-    /// session binds the server it reaches to ([`may_continue`]).
-    pub fn tree(&self) -> &str {
-        &self.tree
+    /// What a session binds the server it reaches to, which the plugin's record has to hold still
+    /// for the server to be used ([`may_continue`]).
+    pub fn binding(&self) -> &str {
+        &self.binding
     }
 
     /// Whether this entry cannot be used because `<plugin>_<alias>` is longer than an alias may be,
@@ -158,6 +161,7 @@ impl PluginServers {
                     declaration,
                     install_dir: plugins::installed_dir(home, &installed.name),
                     tree: installed.digest.clone(),
+                    binding: installed.binding(),
                 });
             }
         }
@@ -216,44 +220,44 @@ pub enum Stop {
     /// Its directory does not hash to the digest the install recorded, cannot be hashed, or has no
     /// record to be held to (PLUGIN-7).
     Changed,
-    /// The plugin's record holds another tree digest than the one the server was reached over: the
-    /// plugin was updated, or removed and added again, since. What the person approved was the
-    /// declaration of the earlier tree, so the server is not used until it is settled again
-    /// (PLUGIN-7, PLUGIN-9).
+    /// The plugin's record holds another binding than the one the server was reached over: the
+    /// plugin was updated, or removed and installed again, since, even with the same files. What the
+    /// person approved was the declaration of the earlier install, so the server is not used until
+    /// it is settled again (PLUGIN-7, PLUGIN-9).
     Updated,
 }
 
-/// Why the plugin's server may not be used now, with the digest it was reached over: [`may_start`]
-/// and, before it, the plugin's record holding another digest than `tree` (an update, or a removal
+/// Why the plugin's server may not be used now, with the binding it was reached over: [`may_start`]
+/// and, before it, the plugin's record holding another binding than `bound` (an update, or a removal
 /// and a new install, since the server was reached).
 ///
-/// A server a session already holds is not a start, so the digest it was approved over is what it
-/// is held to: an accepted update rewrites the record to the new digest, the directory then matches
-/// it, and [`may_start`] alone says yes to the server of the tree that was replaced. The answer is
-/// used only to refuse. Both digests are ones the driver computed at an install or an update, so
-/// the comparison reads nothing out of the plugin, as [`crate::plugin_hooks`] holds a hook to the
-/// digest it was read at.
-pub fn may_continue(home: &Path, plugin: &str, tree: &str) -> Result<(), Stop> {
-    match updated_since(home, plugin, tree) {
+/// A server a session already holds is not a start, so the install it was approved over is what it
+/// is held to: an accepted update rewrites the record, the directory then matches it, and
+/// [`may_start`] alone says yes to the server of the tree that was replaced. The answer is used only
+/// to refuse. Both bindings were made by the driver at an install or an update, so the comparison
+/// reads nothing out of the plugin, as [`crate::plugin_hooks`] holds a hook to the digest it was read
+/// at.
+pub fn may_continue(home: &Path, plugin: &str, bound: &str) -> Result<(), Stop> {
+    match updated_since(home, plugin, bound) {
         true => Err(Stop::Updated),
         false => may_start(home, plugin),
     }
 }
 
-/// Whether the plugin called `plugin` has a record that holds another tree digest than `tree`, the
-/// one a server was reached over. A plugin with no record is not counted: [`may_start`] refuses it
-/// as changed. Reads the record and hashes no directory.
-pub fn updated_since(home: &Path, plugin: &str, tree: &str) -> bool {
-    plugins::read_record(home, plugin).is_some_and(|record| record.digest != tree)
+/// Whether the plugin called `plugin` has a record that holds another binding than `bound`, the one
+/// a server was reached over. A plugin with no record is not counted: [`may_start`] refuses it as
+/// changed. Reads the record and hashes no directory.
+pub fn updated_since(home: &Path, plugin: &str, bound: &str) -> bool {
+    plugins::read_record(home, plugin).is_some_and(|record| record.binding() != bound)
 }
 
-/// Whether a server reached over the tree whose digest is `tree` is no longer the plugin's: the
-/// plugin has no record, as after a removal, or its record holds another digest, as after an
-/// accepted update or a removal and a new install. A plugin that is only turned off or on keeps its
-/// record and its digest, so it is not replaced, and an approval keyed on the digest stays what
-/// decides whether it asks (PLUGIN-11). Reads the record and hashes no directory.
-pub fn replaced_since(home: &Path, plugin: &str, tree: &str) -> bool {
-    plugins::read_record(home, plugin).is_none_or(|record| record.digest != tree)
+/// Whether a server reached over the install whose binding is `bound` is no longer the plugin's: the
+/// plugin has no record, as after a removal, or its record holds another binding, as after an
+/// accepted update or a removal and a new install of the same files. A plugin that is only turned
+/// off or on keeps its record and its binding, so it is not replaced, and an approval keyed on the
+/// digest stays what decides whether it asks (PLUGIN-11). Reads the record and hashes no directory.
+pub fn replaced_since(home: &Path, plugin: &str, bound: &str) -> bool {
+    plugins::read_record(home, plugin).is_none_or(|record| record.binding() != bound)
 }
 
 /// Whether the plugin called `plugin` may have a server started now: it is enabled and its

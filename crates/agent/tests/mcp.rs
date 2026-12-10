@@ -11766,6 +11766,19 @@ fn a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session() {
         updated.contains("/mcp disable") && updated.contains("/mcp reconnect"),
         "the sentence names the routes that ask in this session: {updated}"
     );
+    // The routes ask only about a server the updated plugin still carries, and the sentences say so,
+    // for the turn's notice and for the note naming one alias.
+    let for_one = bravebot_agent::servers::stopped_note(
+        bravebot_agent::plugin_servers::Stop::Updated,
+        "demo_weather",
+        "demo",
+    );
+    for sentence in [&updated, &for_one] {
+        assert!(
+            sentence.contains("still carries") && sentence.contains("removed"),
+            "the sentence promises a question for a server the update removed: {sentence}"
+        );
+    }
 
     let (endpoint, _chat) = serve_chat(vec![
         reply_with("one"),

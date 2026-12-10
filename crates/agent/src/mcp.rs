@@ -137,9 +137,10 @@ pub struct Reached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Carrier {
     name: String,
-    /// The digest the plugin's record held when the server was settled. A record that holds another
-    /// one later belongs to a plugin updated, or removed and added again, since, and the server is
-    /// not used ([`crate::plugin_servers::may_continue`]).
+    /// The binding the plugin's record held when the server was settled: the tree digest and the
+    /// token of the install. A record that holds another one later belongs to a plugin updated, or
+    /// removed and added again, since, and the server is not used
+    /// ([`crate::plugin_servers::may_continue`]).
     tree: String,
 }
 
@@ -3215,7 +3216,7 @@ mod tests {
         let home = crate::plugin_servers::tests::install(root, "home", "demo", PLUGINS_SERVERS);
         let tree = crate::plugins::read_record(&home, "demo")
             .expect("a record")
-            .digest;
+            .binding();
         (home, tree)
     }
 
@@ -3408,6 +3409,40 @@ mod tests {
         assert_eq!(aliases_of(&on), ["demo_weather", "own"], "on");
     }
 
+    /// PLUGIN-9, SERVERS-27: a plugin removed and installed again with the same files has the same
+    /// tree digest and is another install, so a session that reached its server before the removal
+    /// drops it, and a call on the session is refused as for an update. Turning the plugin off and on
+    /// again is not another install and keeps the server (PLUGIN-11).
+    ///
+    /// Rejects: a check that compares the tree digest alone, which the second install matches again
+    /// and so keeps the connection the person approved the first install for.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again() {
+        let root = scratch_root_named("session-same-files-again");
+        let (home, session) = demo_with_two_servers(&root);
+        crate::plugins::set_enabled(&home, "demo", false).expect("disable");
+        crate::plugins::set_enabled(&home, "demo", true).expect("enable");
+        let kept = session.without_replaced_plugin_servers();
+        assert!(kept.replaced.is_empty(), "control: {:?}", kept.replaced);
+        let digest = crate::plugins::read_record(&home, "demo")
+            .expect("a record")
+            .digest;
+        crate::plugins::remove(&home, "demo").expect("remove");
+        crate::plugins::install(&root.join("src-demo"), &home).expect("install the same files");
+        let installed = crate::plugins::read_record(&home, "demo").expect("a record");
+        assert_eq!(installed.digest, digest, "control: the same files");
+
+        let after = session.without_replaced_plugin_servers();
+
+        assert_eq!(
+            after.replaced,
+            ["demo_weather", the_odd_alias().as_str()],
+            "the servers of the earlier install were kept"
+        );
+        assert_eq!(aliases_of(&after), ["own"]);
+    }
+
     /// A session with no state directory holds no plugin's server to a record, so it keeps what it has
     /// and says nothing was replaced; its calls refuse a plugin's server as before.
     #[test]
@@ -3448,7 +3483,7 @@ mod tests {
         let home = crate::plugin_servers::tests::install(root, "home", "demo", TWO_SERVERS);
         let tree = crate::plugins::read_record(&home, "demo")
             .expect("a record")
-            .digest;
+            .binding();
         let session = Session::new(
             vec![
                 server_at(

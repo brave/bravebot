@@ -576,7 +576,13 @@ fn record_path(home: &Path, name: &str) -> PathBuf {
 /// before git sources still reads. The source, the ref and the version hold no control character or
 /// whitespace (the classifier and the manifest reader refuse one), so a value is one line and is
 /// written as it is.
-fn record_text(source: &Source, version: &str, enabled: bool, digest: &str) -> String {
+fn record_text(
+    source: &Source,
+    version: &str,
+    enabled: bool,
+    digest: &str,
+    install: &str,
+) -> String {
     let git = match source {
         Source::Local(_) => String::new(),
         Source::Git {
@@ -590,7 +596,21 @@ fn record_text(source: &Source, version: &str, enabled: bool, digest: &str) -> S
             format!("{asked}commit = {commit}\n")
         }
     };
-    format!("source = {source}\n{git}version = {version}\nenabled = {enabled}\ndigest = {digest}\n")
+    let made = match install.is_empty() {
+        true => String::new(),
+        false => format!("install = {install}\n"),
+    };
+    format!(
+        "source = {source}\n{git}version = {version}\nenabled = {enabled}\ndigest = {digest}\n{made}"
+    )
+}
+
+/// A token for one install of a plugin: new at each install and each update that replaces the
+/// plugin, and kept by enable and disable. A server a session reached is bound to it as well as to
+/// the tree digest, so removing a plugin and installing the same files again, which gives the same
+/// digest, is still a different install (PLUGIN-9).
+fn new_install_token() -> String {
+    format!("{:032x}", crate::home::unpredictable())
 }
 
 /// Reads the record beside an installed plugin. `None` when there is no record or it does not say
@@ -601,7 +621,8 @@ pub fn read_record(home: &Path, name: &str) -> Option<Installed> {
 
 fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
     let text = std::fs::read_to_string(plugins.join(format!("{name}{RECORD_SUFFIX}"))).ok()?;
-    let (mut source, mut version, mut enabled, mut digest) = (None, None, None, None);
+    let (mut source, mut version, mut enabled, mut digest, mut install) =
+        (None, None, None, None, None);
     let (mut requested_ref, mut commit) = (None, None);
     for line in text.lines() {
         let (key, value) = line.split_once(" = ")?;
@@ -618,6 +639,9 @@ fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
                 }
             }
             "digest" => digest = Some(value.to_string()),
+            "install" if !value.is_empty() && value.chars().all(|c| c.is_ascii_hexdigit()) => {
+                install = Some(value.to_string())
+            }
             _ => return None,
         }
     }
@@ -637,6 +661,7 @@ fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
         version: version?,
         enabled: enabled?,
         digest: digest?,
+        install: install.unwrap_or_default(),
     })
 }
 
@@ -701,6 +726,7 @@ pub fn commit_install(staged: Staged, home: &Path) -> Result<(), Refusal> {
             &staged.manifest.version,
             true,
             &staged.digest,
+            &new_install_token(),
         ),
     )
     .map_err(|error| {
@@ -1214,6 +1240,7 @@ fn commit_update(staged: &Staged, installed: &Installed, home: &Path) -> Result<
         version: staged.manifest.version.clone(),
         enabled: installed.enabled,
         digest: staged.digest.clone(),
+        install: new_install_token(),
     };
     if let Err(ManageRefusal::Io(kind)) = write_record(home, &replacement) {
         std::fs::remove_dir_all(&target).ok();
@@ -1246,6 +1273,21 @@ pub struct Installed {
     pub version: String,
     pub enabled: bool,
     pub digest: String,
+    /// The token of this install, empty in a record written before there was one. Enable and disable
+    /// keep it; an install and an update that replaces the plugin make a new one.
+    pub install: String,
+}
+
+impl Installed {
+    /// What a server reached over this install is bound to: the tree digest, and the install token
+    /// where the record has one. A session holds a server to this and not to the digest alone, so
+    /// the same files installed again are another install.
+    pub fn binding(&self) -> String {
+        match self.install.is_empty() {
+            true => self.digest.clone(),
+            false => format!("{}@{}", self.digest, self.install),
+        }
+    }
 }
 
 /// Why list, remove or enable and disable did not happen.
@@ -1314,6 +1356,7 @@ fn write_record(home: &Path, installed: &Installed) -> Result<(), ManageRefusal>
         &installed.version,
         installed.enabled,
         &installed.digest,
+        &installed.install,
     );
     crate::home::replace_through(&stem, &record_path(home, &installed.name), text.as_bytes())
         .map_err(|error| ManageRefusal::Io(error.kind()))
@@ -1923,8 +1966,10 @@ mod tests {
                 version: "1.0.0".to_string(),
                 enabled: true,
                 digest: digest.clone(),
+                install: read_record(&home, "demo").unwrap().install,
             })
         );
+        assert!(!read_record(&home, "demo").unwrap().install.is_empty());
         // The digest recorded is the digest of the tree that is there now.
         assert_eq!(digest_tree(&installed).unwrap(), digest);
         // Nothing but the plugins directory was made under the state directory.
@@ -2169,6 +2214,54 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    /// PLUGIN-9, PLUGIN-11: each install has a token of its own that enable and disable keep and
+    /// that a remove and a new install of the same files replaces, so the record of the same tree
+    /// binds a server of the earlier install to nothing the new one holds.
+    ///
+    /// Rejects: a record whose binding is the tree digest alone, which a removal and an identical
+    /// install leaves as it was, and an enable or a disable that makes a new token.
+    #[test]
+    fn the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = offering(scratch.path(), "demo", "a", None);
+        install(&source, &home).unwrap();
+        let first = read_record(&home, "demo").unwrap();
+
+        set_enabled(&home, "demo", false).unwrap();
+        set_enabled(&home, "demo", true).unwrap();
+        assert_eq!(
+            read_record(&home, "demo").unwrap().binding(),
+            first.binding()
+        );
+
+        remove(&home, "demo").unwrap();
+        install(&source, &home).unwrap();
+        let again = read_record(&home, "demo").unwrap();
+        assert_eq!(again.digest, first.digest, "control: the same files");
+        assert_ne!(again.binding(), first.binding());
+    }
+
+    /// A record written before installs had a token still reads, and its binding is its digest.
+    ///
+    /// Rejects: a record reader that refuses a record with no `install` line, which would make every
+    /// plugin installed earlier read as not installed.
+    #[test]
+    fn a_record_with_no_install_token_reads_and_binds_to_its_digest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        install(&offering(scratch.path(), "demo", "a", None), &home).unwrap();
+        let record = read_record(&home, "demo").unwrap();
+        let older = record_text(&record.source, &record.version, true, &record.digest, "");
+        assert!(!older.contains("install ="), "{older}");
+        std::fs::write(record_path(&home, "demo"), older).unwrap();
+
+        let read = read_record(&home, "demo").unwrap();
+
+        assert!(read.install.is_empty());
+        assert_eq!(read.binding(), record.digest);
+    }
+
     #[test]
     fn disable_then_enable_rewrites_only_the_recorded_state() {
         let scratch = tempfile::tempdir().unwrap();
@@ -2389,11 +2482,12 @@ mod tests {
         let digest = staged.digest.clone();
         commit_install(staged, &home).unwrap();
         let text = std::fs::read_to_string(record_path(&home, "demo")).unwrap();
+        let install_token = read_record(&home, "demo").unwrap().install;
         assert_eq!(
             text,
             format!(
                 "source = https://example.com/demo.git\nrequested-ref = release-2\ncommit = {commit}\n\
-                 version = 1.0.0\nenabled = true\ndigest = {digest}\n"
+                 version = 1.0.0\nenabled = true\ndigest = {digest}\ninstall = {install_token}\n"
             )
         );
         let read = read_record(&home, "demo").unwrap();
