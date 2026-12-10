@@ -338,12 +338,16 @@ whatever whoever made it chose.
 `verified-by: bravebot_tui::panel::the_model_section_names_a_tier_rather_than_the_tail_of_its_arn`
 `verified-by: bravebot_tui::panel::the_info_panel_marks_a_session_only_pick_and_names_the_model_either_way`
 `verified-by: bravebot_tui::panel::the_info_panel_marks_a_session_only_level_and_names_it_either_way`
+`verified-by: bravebot_tui::panel::the_info_panel_marks_a_project_model_and_names_it_either_way`
+`verified-by: bravebot_tui::panel::the_info_panel_marks_a_project_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_the_command_line_named_or_the_files_settled_is_not_marked_as_this_sessions`
 `verified-by: bravebot_tui::panel::only_the_drawn_model_and_effort_rows_are_click_targets`
 `verified-by: bravebot_tui::panel::the_sandbox_section_follows_the_model_and_names_the_mode_in_force`
 `verified-by: bravebot_tui::panel::the_sandbox_row_is_a_click_target`
 `verified-by: bravebot_tui::status::the_status_line_names_a_session_only_pick_as_it_names_a_recorded_one`
 `verified-by: bravebot_tui::status::the_status_line_says_a_session_only_level_is_for_this_session_only`
+`verified-by: bravebot_tui::status::the_status_line_says_a_project_model_is_for_this_project`
+`verified-by: bravebot_tui::status::the_status_line_says_a_project_level_is_for_this_project`
 `verified-by: bravebot_tui::status::on_the_account_a_session_only_level_is_said_to_apply_from_clear_and_not_the_next_session`
 `verified-by: bravebot_tui::app::tests::backends_effort::the_status_of_a_session_names_the_scope_of_a_level_chosen_with_effort_session`
 `verified-by: bravebot_tui::status::the_model_line_names_a_tier_and_keeps_its_arn_beneath`

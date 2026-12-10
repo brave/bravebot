@@ -934,6 +934,11 @@ fn project_effort_precedence_clear_and_conflict_refusals() {
     effort_picked(&mut session_a, Some(Effort::Medium), Scope::ThisProject);
     assert_eq!(session_a.effort(), Some(Effort::Xhigh));
     assert!(last_note(&session_a).contains("/effort session clear"));
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        Some(Some(Effort::High)),
+        "a refused project pick overwrote the saved project level"
+    );
 
     // `/effort session clear` falls back to project effort.
     carry_out_effort_line(&mut session_a, "/effort session clear");

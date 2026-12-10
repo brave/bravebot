@@ -2108,6 +2108,44 @@ mod tests {
         );
     }
 
+    /// PANEL-9. `/status` says a model chosen with `/model project` is for this project, a model
+    /// chosen with `/model session` is for this session only, and a recorded model says neither.
+    /// Where both flags are set the session-only pick is the one in force, so it is the one named.
+    /// Rejects: a project pick that gets the recorded note, one that gets the session-only note,
+    /// a project note on a recorded pick, and a project note that outranks a session-only pick.
+    #[test]
+    fn the_status_line_says_a_project_model_is_for_this_project() {
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let model_note = |project: bool, session: bool| {
+            let mut facts = facts(&config, &trust);
+            facts.model = Some("the-project-pick");
+            facts.model_for_this_project = project;
+            facts.model_for_this_session = session;
+            let report = report(&facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_model))
+                .expect("a model line");
+            assert_eq!(line.value, "the-project-pick");
+            line.note.clone()
+        };
+
+        let note = model_note(true, false);
+        assert_eq!(note, t!(status_model_chosen_project));
+        assert_eq!(note, "chosen with /model project, for this project");
+        assert_ne!(note, t!(status_model_chosen_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        assert_eq!(model_note(false, false), t!(status_model_chosen));
+        assert_eq!(
+            model_note(true, true),
+            t!(status_model_chosen_session),
+            "a project note was given to a model picked for this session only"
+        );
+    }
+
     /// A model a `provider` block named is shown by the name the block gave it, as written: that
     /// name is the person's own words and already says which service answers. One it gave no name
     /// is drawn by its id, with no second line quoting the same id.
@@ -3603,6 +3641,83 @@ mod tests {
         unread.effort_for_this_session = true;
         unread.model_reads_effort = false;
         assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
+    }
+
+    /// PANEL-9. The Effort line says a level chosen with `/effort project` is for this project, not
+    /// for this session only. A project choice of no level is the line for no level, a level the
+    /// model reads none of keeps its own note, and a level chosen for this session only wins over
+    /// a project level. On a model of the account the note says the project level applies from the
+    /// next session. Rejects: the recorded or session-only note for a project level, a scope note
+    /// on no level, a scope note replacing the one for a level the model does not read, and a
+    /// project note that outranks a session-only level.
+    #[test]
+    fn the_status_line_says_a_project_level_is_for_this_project() {
+        use bravebot_aichat::protocol::Effort;
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let effort_line = |facts: &Facts<'_>| {
+            let report = report(facts);
+            let line = report
+                .lines
+                .iter()
+                .find(|line| line.label.trim() == t!(status_effort))
+                .expect("an Effort line");
+            (line.value.clone(), line.note.clone())
+        };
+
+        let mut project = facts(&config, &trust);
+        project.effort = Some(Effort::High);
+        project.effort_for_this_project = true;
+        let (value, note) = effort_line(&project);
+        assert_eq!(value, "high");
+        assert_eq!(note, t!(status_effort_chosen_project));
+        assert_eq!(note, "chosen with /effort project, for this project");
+        assert_ne!(note, t!(status_effort_chosen_this_session));
+        assert!(!note.contains("this session only"), "{note}");
+
+        let mut recorded = facts(&config, &trust);
+        recorded.effort = Some(Effort::High);
+        assert_eq!(effort_line(&recorded).1, t!(status_effort_chosen));
+
+        let mut both = facts(&config, &trust);
+        both.effort = Some(Effort::High);
+        both.effort_for_this_project = true;
+        both.effort_for_this_session = true;
+        assert_eq!(
+            effort_line(&both).1,
+            t!(status_effort_chosen_this_session),
+            "a project note was given to a level chosen for this session only"
+        );
+
+        let mut none = facts(&config, &trust);
+        none.effort_for_this_project = true;
+        assert_eq!(
+            effort_line(&none),
+            (
+                t!(effort_unset).to_string(),
+                t!(status_effort_default).to_string()
+            ),
+            "a project choice of no level was given a scope note"
+        );
+
+        let mut unread = facts(&config, &trust);
+        unread.effort = Some(Effort::Max);
+        unread.effort_for_this_project = true;
+        unread.model_reads_effort = false;
+        assert_eq!(effort_line(&unread).1, t!(status_effort_not_read));
+
+        let mut account = facts(&config, &trust);
+        account.effort = Some(Effort::High);
+        account.account_effort = Some(Some(Effort::Low));
+        account.effort_for_this_project = true;
+        let (value, note) = effort_line(&account);
+        assert_eq!(value, "low", "the level sent was not named");
+        assert_eq!(
+            note,
+            t!(status_effort_kept_for_account_project, chosen = "high")
+        );
+        assert!(note.contains("/effort project"), "{note}");
+        assert!(note.contains("applies from the next session"), "{note}");
     }
 
     /// CHATGPT-10, BACKEND-43. On a model of the account a level chosen with `/effort session`

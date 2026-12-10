@@ -1555,8 +1555,61 @@ mod tests {
             Some(project_marker.as_str()),
             "the project model marker is not drawn under claude-opus: {drawn:?}"
         );
-        assert!(session.clear_model_for_this_project());
+        assert_eq!(
+            session.clear_model_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
         assert!(!rows(&session).contains(&project_marker));
+    }
+
+    /// PANEL-9. A model chosen with `/model project` has a row under it saying `this project`, the
+    /// model is named either way, a pick made for this session only above it takes the row's place
+    /// with the session-only marker, and the row goes when the project pick is cleared. Rejects: no
+    /// marker for a project pick, the project marker replacing the model's name, both markers
+    /// drawn together, a project marker under a session-only pick, and one that outlives the
+    /// cleared pick.
+    #[test]
+    fn the_info_panel_marks_a_project_model_and_names_it_either_way() {
+        let project_marker = t!(panel_model_this_project).to_string();
+        let session_marker = t!(panel_model_this_session).to_string();
+        let rows = |session: &Session| texts(&lines(session, WIDTH, 40));
+        let under = |drawn: &[String], row: &str| {
+            drawn
+                .windows(2)
+                .find(|pair| pair[0] == row)
+                .map(|pair| pair[1].clone())
+        };
+
+        let mut session = Session::new("none");
+        session.choose_model_for_this_project("claude-opus", &model_config());
+        let drawn = rows(&session);
+        assert_eq!(
+            under(&drawn, "claude-opus"),
+            Some(project_marker.clone()),
+            "no project marker under the model: {drawn:?}"
+        );
+        assert!(!drawn.contains(&session_marker), "{drawn:?}");
+
+        session.choose_model_for_this_session("claude-haiku");
+        let drawn = rows(&session);
+        assert_eq!(under(&drawn, "claude-haiku"), Some(session_marker.clone()));
+        assert!(
+            !drawn.contains(&project_marker),
+            "the project marker was drawn under a session-only pick: {drawn:?}"
+        );
+
+        assert!(session.clear_model_for_this_session());
+        let drawn = rows(&session);
+        assert_eq!(under(&drawn, "claude-opus"), Some(project_marker.clone()));
+
+        assert_eq!(
+            session.clear_model_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
+        assert!(
+            !rows(&session).contains(&project_marker),
+            "the marker outlived the cleared project pick"
+        );
     }
 
     /// PANEL-9. The effort row names the level in force whatever scope it was
@@ -1699,7 +1752,10 @@ mod tests {
             Some(project_marker.as_str()),
             "no project marker under the level: {drawn:?}"
         );
-        assert!(session.clear_effort_for_this_project());
+        assert_eq!(
+            session.clear_effort_for_this_project(),
+            crate::state::ProjectClear::Cleared
+        );
         assert!(!rows(&session).contains(&project_marker));
     }
 
