@@ -716,6 +716,81 @@ fn composed(name: &str, files: &[(&str, &str)], trusted: &[&str]) -> preamble::P
     )
 }
 
+/// A pointer and an `@` import name a file through a directory that is a link. When its target is
+/// `//<the real directory>`, which a Unix host reads as that directory, the file is not followed, as
+/// it would be on Windows, where the call connects to a host. The same layout with a local target is
+/// the control, so the refusal is the target's (TRUST-18).
+#[cfg(unix)]
+#[test]
+fn a_pointer_and_an_import_through_a_link_to_a_network_path_are_not_followed() {
+    let scratch = Scratch::new("network-link");
+    let project = scratch.directory("project").canonicalize().unwrap();
+    let real = project.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("x.md"), "LINKED-RULES").unwrap();
+    std::os::unix::fs::symlink(&real, project.join("plain")).unwrap();
+    let mut doubled_target = std::ffi::OsString::from("/");
+    doubled_target.push(&real);
+    std::os::unix::fs::symlink(&doubled_target, project.join("doubled")).unwrap();
+    let workspace = Workspace::new(&project).unwrap();
+
+    let compose = || {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink, &["."]);
+        preamble::compose(
+            &mut policy,
+            &workspace,
+            None,
+            &Catalogue::default(),
+            None,
+            None,
+            &Attribution::default(),
+        )
+    };
+
+    // The pointer.
+    std::fs::write(
+        project.join("AGENTS.md"),
+        "See plain/x.md for the conventions.",
+    )
+    .unwrap();
+    let followed = compose();
+    assert!(
+        followed.text.contains("LINKED-RULES"),
+        "the control pointer was not followed: {}",
+        followed.text
+    );
+    let pointer = "See doubled/x.md for the conventions.";
+    std::fs::write(project.join("AGENTS.md"), pointer).unwrap();
+    let refused = compose();
+    assert!(
+        !refused.text.contains("LINKED-RULES") && refused.text.contains(pointer),
+        "a pointer through a link to a network path was followed: {}",
+        refused.text
+    );
+
+    // The import.
+    std::fs::write(project.join("AGENTS.md"), "ROOT @plain/x.md END").unwrap();
+    let followed = compose();
+    assert!(
+        followed.text.contains("ROOT LINKED-RULES END"),
+        "the control import was not expanded: {}",
+        followed.text
+    );
+    std::fs::write(project.join("AGENTS.md"), "ROOT @doubled/x.md END").unwrap();
+    let refused = compose();
+    assert!(
+        refused.text.contains("ROOT @doubled/x.md END") && !refused.text.contains("LINKED-RULES"),
+        "an import through a link to a network path was expanded: {}",
+        refused.text
+    );
+    assert!(
+        refused.notices.is_empty(),
+        "the import is silent, as one naming no file is: {:?}",
+        refused.notices
+    );
+}
+
 /// A long document that splits its conventions across files: the import is replaced where it
 /// stands, and a nested import is resolved against the file it is written in, not the project root.
 #[test]

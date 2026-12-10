@@ -41,6 +41,8 @@ use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use std::path::Path;
 
+use crate::workspace::leads_to_a_network_path;
+
 /// The file a project or a user states their conventions in.
 pub(crate) const AGENTS_FILE: &str = "AGENTS.md";
 /// The person's rules for one project, under `projects/<dir>` in the state directory (RECALL-2).
@@ -60,6 +62,10 @@ const WORKSPACE_AGENT_FILES: &[&str] = &[AGENTS_FILE, "CLAUDE.md", ".claude/CLAU
 /// path and tested with `is_file` cannot tell the two apart. The directory's own listing holds the
 /// spelling the entry was made with. Only entry names are compared, never what a file holds.
 pub fn lists_entry_named(directory: &Path, name: &str) -> bool {
+    // Before the listing: on Windows reading a directory that is a link to a share connects to it.
+    if leads_to_a_network_path(directory) {
+        return false;
+    }
     let Ok(entries) = std::fs::read_dir(directory) else {
         return false;
     };
@@ -79,7 +85,9 @@ pub(crate) fn names_include(
 /// Whether `directory` holds a file spelled exactly `name` (INSTR-1). A link to a file counts, as
 /// it does for `is_file`.
 pub(crate) fn holds_file_named(directory: &Path, name: &str) -> bool {
-    lists_entry_named(directory, name) && directory.join(name).is_file()
+    lists_entry_named(directory, name)
+        && !leads_to_a_network_path(&directory.join(name))
+        && directory.join(name).is_file()
 }
 
 /// Whether `relative`, a `/`-separated path under `root`, names a file with every component spelled
@@ -92,7 +100,7 @@ fn holds_file_spelled(root: &Path, relative: &str) -> bool {
         }
         at.push(part);
     }
-    at.is_file()
+    !leads_to_a_network_path(&at) && at.is_file()
 }
 
 /// How long a file may be and still be read as a pointer to the real one.
@@ -894,9 +902,15 @@ fn missing_dependency_guidance(scratch: bool, beside: crate::tools::Beside) -> &
 /// directory, so both spellings count: a planner told "no" in a worktree would avoid git in a
 /// checkout that has one.
 fn is_git_repository(directory: &Path) -> bool {
-    directory
-        .ancestors()
-        .any(|candidate| candidate.join(".git").exists())
+    directory.ancestors().any(holds_a_git_marker)
+}
+
+/// Whether `directory` itself holds a `.git`, file or directory, that is not reached through a link
+/// whose target is a network path (TRUST-18). Asked of one directory, so a test can tell the
+/// refusal from a marker in an ancestor of wherever it runs.
+fn holds_a_git_marker(directory: &Path) -> bool {
+    let git = directory.join(".git");
+    !leads_to_a_network_path(&git) && git.exists()
 }
 
 /// The kernel's release string, which is what a person means by the OS version.
@@ -1300,6 +1314,7 @@ fn pick_workspace_agents<S: Sink>(
     // support, and following one is how a cycle becomes a hang.
     let mut pointed = None;
     if let Some(target) = pointer_target(&text, name)
+        && !leads_to_a_network_path(&workspace.root().join(&target))
         && workspace.root().join(&target).is_file()
     {
         if workspace.rule_denies_reading(policy, &target) {
@@ -1491,7 +1506,8 @@ impl<S: Sink> Expansion<'_, '_, S> {
     }
 
     fn import(&mut self, target: &str) -> Option<String> {
-        if !self.workspace.root().join(target).is_file() {
+        let file = self.workspace.root().join(target);
+        if leads_to_a_network_path(&file) || !file.is_file() {
             // Nothing there: a mention of something shaped like an import, not a refusal.
             return None;
         }
@@ -1679,6 +1695,69 @@ fn names_a_network_path(named: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
+    /// An instruction file, the directory that holds one and a `.git` marker are not asked about
+    /// through a link whose target is a network path. The target is `//<a real path>`, which a Unix
+    /// host reads as that path, so a lookup that follows the link before reading its target finds
+    /// the file and one that reads the target first does not. The same layout with a local target is
+    /// found, so the refusal is the target's.
+    #[cfg(unix)]
+    #[test]
+    fn an_instruction_file_reached_through_a_link_to_a_network_path_is_not_found() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir_all(real.join(".git")).unwrap();
+        std::fs::write(real.join(AGENTS_FILE), "x").unwrap();
+        std::fs::write(real.join("CLAUDE.md"), "x").unwrap();
+
+        // The file is the link.
+        let by_file = base.path().join("by_file");
+        std::fs::create_dir_all(&by_file).unwrap();
+        std::os::unix::fs::symlink(real.join(AGENTS_FILE), by_file.join(AGENTS_FILE)).unwrap();
+        assert!(holds_file_named(&by_file, AGENTS_FILE));
+        std::fs::remove_file(by_file.join(AGENTS_FILE)).unwrap();
+        std::os::unix::fs::symlink(
+            doubled_of(&real.join(AGENTS_FILE)),
+            by_file.join(AGENTS_FILE),
+        )
+        .unwrap();
+        assert!(!holds_file_named(&by_file, AGENTS_FILE));
+
+        // The directory that holds the file is the link.
+        let plain = base.path().join("plain");
+        let doubled = base.path().join("doubled");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled).unwrap();
+        assert!(holds_file_named(&plain, AGENTS_FILE));
+        assert!(!holds_file_named(&doubled, AGENTS_FILE));
+        assert!(lists_entry_named(&plain, AGENTS_FILE));
+        assert!(!lists_entry_named(&doubled, AGENTS_FILE));
+
+        // A component of a spelled path is the link.
+        let nested = base.path().join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::os::unix::fs::symlink(&real, nested.join(".claude")).unwrap();
+        std::fs::write(real.join("CLAUDE.md"), "x").unwrap();
+        assert!(holds_file_spelled(&nested, ".claude/CLAUDE.md"));
+        std::fs::remove_file(nested.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), nested.join(".claude")).unwrap();
+        assert!(!holds_file_spelled(&nested, ".claude/CLAUDE.md"));
+
+        // The repository marker is the link. Asked of the one directory, since a temporary
+        // directory inside a checkout would make the ancestors' answer true.
+        assert!(holds_a_git_marker(&plain));
+        assert!(!holds_a_git_marker(&doubled));
+        assert!(is_git_repository(&plain));
+    }
 
     /// INSTR-1: a listing that holds `agents.md` is not one that holds `AGENTS.md`. Decided on
     /// the names alone, so it holds on a host whose volume does not fold case as well. Rejects a
