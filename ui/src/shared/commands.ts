@@ -216,9 +216,9 @@ export const COMMANDS: readonly Command[] = [
   // Kept on the record and never sent to the model (SESSION-36). Not while a turn runs: the
   // turn holds the record until it ends.
   { id: 'session.note', label: 'Add Note…', requires: 'forkable' },
-  // The desktop's /rename for the open chat. A row's menu and a right-click rename during a turn
-  // too, and then the name is written when the turn saves.
-  { id: 'session.rename', label: 'Rename Chat…', requires: 'forkable' },
+  // The desktop's /rename for the open chat, as are a row's menu and a right-click. Offered while a
+  // turn runs (CMD-34): a name typed then is written when the turn saves.
+  { id: 'session.rename', label: 'Rename Chat…', requires: 'session' },
   // The desktop's /status, /cost, /context and /request (CMD-8, CMD-15, CMD-19, TRACE-9). Offered
   // while a turn runs: the bridge answers them from a store the turn writes into, not from the
   // state the turn holds (CMD-8). A status asked mid-turn says the rules are held by the turn.

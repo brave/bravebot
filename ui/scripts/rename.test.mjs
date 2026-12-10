@@ -107,13 +107,14 @@ test('a right-click on a conversation offers Rename…, and one on a chat a back
   assert.deepEqual(CONTEXT['session-background'].map((each) => each.id), ['context.session.copy-path', 'context.session.stop-background'])
 })
 
-test('the Chat menu offers Rename Chat… next to Add Note…, on an open chat between turns', async () => {
+test('the Chat menu offers Rename Chat… next to Add Note…, on an open chat, during a turn too', async () => {
   const { command, NOTHING_OPEN, isEnabled } = await components()
   const rename = command('session.rename')
   assert.equal(rename.label, 'Rename Chat…')
-  assert.equal(rename.requires, 'forkable')
+  assert.equal(rename.requires, 'session')
   assert.equal(isEnabled(rename.requires, NOTHING_OPEN), false)
   assert.equal(isEnabled(rename.requires, { ...NOTHING_OPEN, hasSession: true }), true)
+  assert.equal(isEnabled(rename.requires, { ...NOTHING_OPEN, hasSession: true, running: true }), true)
   assert.match(readFileSync('src/main/menu.ts', 'utf8'), /item\('session\.note'\),\s*item\('session\.rename'\)/)
 })
 
