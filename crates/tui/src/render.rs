@@ -1205,6 +1205,14 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     let offered = session.offered();
     let room = body.height.saturating_sub(input_height + 1);
     let beneath = lines_beneath_the_box(session, body.width, usize::from(room), &offered, columns);
+    let (beneath, offered_first) = fit_to_room(
+        session,
+        body.width,
+        columns,
+        &offered,
+        beneath,
+        usize::from(room),
+    );
     let offered_height = u16::try_from(beneath.len()).unwrap_or(room).min(room);
     let [list, input, offered_area] = Layout::default()
         .direction(Direction::Vertical)
@@ -1231,7 +1239,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
             list,
         ),
     }
-    draw_input(frame, input, session);
+    let input_targets = draw_input(frame, input, session);
     frame.render_widget(Paragraph::new(beneath), offered_area);
     let hint = if list_pane.is_some() {
         t!(bots_hint, chord = session.bindings().panes_name())
@@ -1240,7 +1248,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
     };
     draw_line_beside_the_note(frame, hint_row, session, &hint);
 
-    let laid = Laid {
+    let mut laid = Laid {
         columns,
         panes: [
             (crate::select::Pane::Bots, list_pane.unwrap_or_default()),
@@ -1253,6 +1261,17 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
         .collect(),
         ..Laid::default()
     };
+    laid.offered_first = offered_first;
+    laid.targets.extend(input_targets);
+    laid.targets.extend(offered_picks(
+        session,
+        body.width,
+        columns,
+        usize::from(room),
+        &offered,
+        offered_first,
+        offered_area,
+    ));
     highlight_selection(frame, session, &laid);
     laid
 }

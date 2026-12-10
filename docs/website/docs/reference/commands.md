@@ -1016,7 +1016,9 @@ the chord in force, where the plan has room for it.
 Ends this session and opens the layout named. The layouts are `default`, which is the chat, and `bots`,
 which lists your bots with their faces and begins with no session. `/layout bots` leaves the session
 where it is recorded, so `--resume` finds it. `/layout default` from the bots layout begins a fresh
-session, and nothing the earlier one read or was allowed carries into it. `bravebot --layout bots`
+session. The transcript, what the earlier session read, the directories it added, the paths and hosts
+it was allowed to reach, and the answers it was given do not carry into the new session. The sandbox
+mode and the Model Context Protocol servers carry until the process ends. `bravebot --layout bots`
 opens the bots layout from the start.
 
 It is refused, with a line saying why and nothing ended, while a turn runs, while lines wait to be
