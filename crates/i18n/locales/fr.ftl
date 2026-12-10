@@ -5050,6 +5050,9 @@ deep-link-too-long = Ce lien dépasse les { $limit } octets lus
 deep-link-parameter = Un lien peut porter dir et prompt, chacun une fois, et rien d'autre
 deep-link-encoding = Le texte de ce lien n'est pas de l'UTF-8 encodé en pourcentage valide
 deep-link-directory = Le dir du lien n'est pas un chemin absolu
+# Un dir qui est un partage sur une autre machine ou un chemin de périphérique. Il n'est pas ouvert,
+# car l'ouvrir sous Windows se connecte à la machine qu'il désigne.
+deep-link-network-path = Le dir du lien est un chemin réseau ou de périphérique, qu'un lien ne peut pas ouvrir
 # La première ligne d'une session qu'un lien a démarrée dans le répertoire personnel à cause de ce
 # qu'il désignait. Le chemin est celui du lien et arrive échappé.
 deep-link-started-in-home = Le lien désignait { $dir }, qui n'est pas un répertoire auquel vous avez accordé votre confiance ici, donc cette session a démarré dans votre répertoire personnel

@@ -6686,6 +6686,9 @@ deep-link-too-long = That link is longer than the { $limit } bytes read
 deep-link-parameter = A link may carry dir and prompt, each once, and nothing else
 deep-link-encoding = That link's text is not valid percent-encoded UTF-8
 deep-link-directory = The link's dir is not an absolute path
+# A dir that is a share on another machine or a device path. Not opened, since opening it on Windows
+# connects to the machine it names.
+deep-link-network-path = The link's dir is a network or device path, which a link may not open
 # The first line of a session a link started in the home directory because of where it pointed. The
 # path is the link's own and arrives escaped.
 deep-link-started-in-home = The link named { $dir }, which is not a directory you have trusted here, so this session started in your home directory

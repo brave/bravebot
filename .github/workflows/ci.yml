@@ -1438,6 +1438,11 @@ jobs:
   # characters it opens as an ASCII letter and whether a deny rule covers the program word spelled
   # with each (PERM-5). The last step asks the volume which characters it opens as one file and
   # holds the trust map's folds against that (TRUST-2).
+  #
+  # One step, not counted in that order, runs the tests of a `bravebot://open` link's `dir` (LINK-3).
+  # A call on a share from a Windows host connects to the host the share names and blocks while it
+  # tries. The test that gives `place` a share on an address that does not answer fails after a
+  # bound when `place` makes such a call, which no other host shows.
   names-windows:
     name: Awkward names on Windows
     runs-on: windows-latest
@@ -1517,6 +1522,18 @@ jobs:
             workspace::tests::a_name_on_this_machines_own_share_is_asked_of_the_map_as_the_drive_path_it_names \
             | tee "$RUNNER_TEMP/own-share-key.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/own-share-key.log"
+
+      - name: Test that a link's directory on a share is refused before any call reaches the share
+        # `Path` reads `\\host\share` as a prefix only on Windows, and `is_dir` on one connects to
+        # the host. The first test reads the directory as text, the second gives `place` an
+        # address that does not answer and fails after 30 seconds if it is asked about (LINK-3).
+        # `2 passed` fails the step if a filter matched nothing after a rename.
+        run: |
+          cargo test -p bravebot-cli --locked --bin bravebot -- --exact \
+            deep_link::tests::a_network_path_as_the_directory_is_refused_from_its_text \
+            deep_link::tests::a_network_path_is_not_looked_at_or_listed_by_place \
+            | tee "$RUNNER_TEMP/link-share.log"
+          grep -q 'test result: ok. 2 passed' "$RUNNER_TEMP/link-share.log"
 
       - name: Test a resumed record's rules on the host where a backslash separates
         # A record's rules replay under the host's own answer about what separates, which only this

@@ -280,6 +280,16 @@ changed, and the reason is a sentence the driver wrote that holds no part of the
 chose the reason from the name, read the name's host, or let the text decide anything but whether to
 resolve, would be a violation of shape 1.
 
+Whether a `bravebot://open` link's `dir` is refused as a network path (`parse` in
+`crates/cli/src/deep_link.rs`, and `place`, which sends one home without asking `listed` or the file
+system) is the same shape. The link is the person's own command-line argument, decoded in the
+command-line program, and is not content any context holds. The branch is on the text of `dir` alone,
+`bravebot_core::spelling::is_network_path`, taken before a `Path` is made of it. Its effect is that the
+link starts nothing, with a sentence the driver wrote that holds no part of the path, and that the file
+system is not asked about the name, which on Windows would connect to the host it names. No label is
+built or changed. A change that put the path in that sentence, or chose from it anything but whether to
+refuse, would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
