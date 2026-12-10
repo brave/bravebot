@@ -68,6 +68,9 @@ pub struct StdioServer {
     /// and the server is told `cancel` (SERVERS-28). The call's own bound does not run while they
     /// do, and the server is not stopped for it.
     elicitation_limit: Duration,
+    /// Where the call's deadline and the read before it take the time from. `Instant::now`, except
+    /// in a test that needs to count what a call spends of its bound.
+    now: fn() -> Instant,
     /// The senders whose events the person's declaration lets this server hand over (SERVERS-29).
     /// Empty, which is the default, listens for no event at all.
     event_senders: Vec<String>,
@@ -333,6 +336,7 @@ impl StdioServer {
             tools_changed: false,
             elicitation: false,
             elicitation_limit: ELICITATION_WAIT,
+            now: Instant::now,
             event_senders: Vec::new(),
             events: VecDeque::new(),
             events_dropped: 0,
@@ -416,7 +420,7 @@ impl StdioServer {
     fn read_all_idle_lines(&mut self, until: Instant) -> bool {
         while let Ok(line) = self.lines.try_recv() {
             self.take_idle_line(line);
-            if Instant::now() >= until {
+            if (self.now)() >= until {
                 return false;
             }
         }
@@ -571,7 +575,7 @@ impl StdioServer {
         // charged to the call's bound and the wait for the reply has only what is left (MCP-4). The
         // time a form was open for a person, and none other, is added to it later, since a call that
         // waits for a person is not slow (SERVERS-28).
-        let mut deadline = Instant::now() + self.bound;
+        let mut deadline = (self.now)() + self.bound;
         // What the server wrote before this request is idle output, whichever call is made next: a
         // request in it is answered as one that arrived with nothing outstanding, so a form is
         // never put to a person under a call that did not exist when the server asked (MCP-4). A
@@ -601,7 +605,7 @@ impl StdioServer {
         loop {
             // Before the next line is taken, so a server that keeps its queue full cannot postpone
             // the end of the bound: a line already waiting is returned however late it is.
-            if Instant::now() >= deadline {
+            if (self.now)() >= deadline {
                 return Err(self.time_out(method));
             }
             // A line that could not be written is never answered, so the call ends now and not at
@@ -613,7 +617,7 @@ impl StdioServer {
             }
             let line = match self.lines.recv_timeout(
                 deadline
-                    .saturating_duration_since(Instant::now())
+                    .saturating_duration_since((self.now)())
                     .min(WRITE_CHECK_EVERY),
             ) {
                 Ok(Ok(line)) => line,
@@ -1217,15 +1221,26 @@ mod tests {
     /// wait for the reply has only the time that is left and the call does not take nearly twice its
     /// bound.
     ///
-    /// 100 000 notices are queued and the time the look takes to read them is measured. The same
-    /// queue is then queued again and a call is made whose bound is three times that time, so the
-    /// look ends inside the bound and spends part of it. No reply is written, so the call ends as a
-    /// timeout, and it must end within the bound plus half of the look's time, not after the look's
-    /// time and then a whole bound.
-    /// Rejects: a reply wait that takes a fresh `Instant::now() + bound` after the look.
+    /// The server's clock is replaced by one that moves a millisecond each time it is read, so the
+    /// count of reads is the count of milliseconds spent and nothing depends on how fast the machine
+    /// is. The bound is 40 ms. Ten notices are queued, and reading them takes ten reads of the clock,
+    /// so the look ends 10 ms in, inside the bound, and the request is written. No reply is
+    /// queued, so the call ends as a timeout, and the clock must then have moved by the bound and
+    /// at most one more pass of the reply wait (two reads), not by the look and then a whole bound.
+    /// Rejects: a reply wait that takes a fresh deadline after the look, which moves the clock by
+    /// about 51 ms, and a look that ends the call before the request is written, which moves it by
+    /// fewer than 40.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_look_before_a_call_is_charged_to_the_calls_bound() {
+        use std::sync::OnceLock;
+        use std::sync::atomic::AtomicU64;
+        static START: OnceLock<Instant> = OnceLock::new();
+        static MILLIS: AtomicU64 = AtomicU64::new(0);
+        fn ticking() -> Instant {
+            *START.get_or_init(Instant::now)
+                + Duration::from_millis(MILLIS.fetch_add(1, Ordering::SeqCst))
+        }
         struct Never;
         impl ElicitationHandler<bravebot_core::event::RecordingSink> for Never {
             fn elicit(
@@ -1236,35 +1251,19 @@ mod tests {
                 ElicitationReply::Cancel
             }
         }
-        let Some((mut server, _unused)) = serving_with("/bin/cat", &[], 1) else {
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], 16) else {
             eprintln!("SKIPPED (no confinement backend)");
             return;
         };
-        let fill = || {
-            let (sender, lines) = mpsc::sync_channel(100_000);
-            for _ in 0..100_000 {
-                sender
-                    .send(Ok(
-                        r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#
-                            .to_string(),
-                    ))
-                    .ok();
-            }
-            (sender, lines)
-        };
-        let (_kept, lines) = fill();
-        server.lines = lines;
-        let measuring = Instant::now();
-        assert!(server.read_all_idle_lines(Instant::now() + Duration::from_secs(60)));
-        let look = measuring.elapsed();
-        assert!(
-            look >= Duration::from_millis(20),
-            "the look took {look:?}, too little to tell one deadline from two"
-        );
-        // The sender stays alive, so the queue is empty and not closed once the look has read it.
-        let (_sender, lines) = fill();
-        server.lines = lines;
-        server.set_bound(look * 3);
+        for _ in 0..10 {
+            sender
+                .send(Ok(
+                    r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#.to_string(),
+                ))
+                .ok();
+        }
+        server.now = ticking;
+        server.set_bound(Duration::from_millis(40));
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = bravebot_core::policy::Routing::new();
         routing.insert_trusted("task", "call a server");
@@ -1280,22 +1279,22 @@ mod tests {
         )
         .expect("policy");
         let mut handler = Never;
-        let started = Instant::now();
+        let before = MILLIS.load(Ordering::SeqCst);
         let result = server.send_request_asking(
             "ping",
             None,
             Some((&mut policy, &mut handler as &mut dyn ElicitationHandler<_>)),
         );
+        let spent = MILLIS.load(Ordering::SeqCst) - before;
         assert!(
             matches!(result, Err(McpError::TimedOut { .. })),
             "{result:?}"
         );
         assert!(
-            started.elapsed() < look * 3 + look / 2,
-            "the call took {:?}, more than its bound of {:?} and the slack",
-            started.elapsed(),
-            look * 3
+            (40..=43).contains(&spent),
+            "the call spent {spent} ms of a 40 ms bound, with the look of ten lines in it"
         );
+        drop(sender);
     }
 
     /// MCP-4: a write that failed ends a request that is waiting even where the server keeps
