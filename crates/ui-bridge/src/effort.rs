@@ -25,7 +25,7 @@ pub fn get(
     let recorded = store::load_effort();
     let in_force = store::effort_for_project(project_recorded, recorded, settings);
     let mut report = json!({
-        "recorded": project_recorded.or(recorded).map(Effort::as_str),
+        "recorded": project_recorded.unwrap_or(recorded).map(Effort::as_str),
         "inForce": in_force.map(Effort::as_str),
         "outranked": settings.effort_outranks_a_pick(),
     });
@@ -89,5 +89,49 @@ mod tests {
             get(None, &settings, Some(Some(Effort::High)))["sessionBegan"],
             "high"
         );
+    }
+
+    /// BACKEND-43: the picker reads the level recorded for the folder it is open for. A project's
+    /// level is the one recorded and in force over the global level, a project's choice of no level
+    /// is reported as no level and not as the global one, a folder with no record of its own is
+    /// answered by the global level, and a checkout's settings that outrank a pick still answer.
+    ///
+    /// Rejects: a report that reads the global record alone, and one that treats a project's no
+    /// level as an absent record.
+    #[test]
+    fn the_picker_reads_the_level_recorded_for_the_folder() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let settings = Settings::default();
+        let with_a_level = test_profile::project("effort-get-level");
+        let with_none = test_profile::project("effort-get-none");
+        let with_nothing = test_profile::project("effort-get-nothing");
+        store::save_effort(Some(Effort::High));
+        store::save_project_effort(&with_a_level, Some(Effort::Low));
+        store::save_project_effort(&with_none, None);
+
+        let report = get(Some(&with_a_level), &settings, None);
+        assert_eq!(report["recorded"], "low");
+        assert_eq!(report["inForce"], "low");
+        let report = get(Some(&with_none), &settings, None);
+        assert_eq!(report["recorded"], Value::Null, "{report}");
+        assert_eq!(report["inForce"], Value::Null, "{report}");
+        let report = get(Some(&with_nothing), &settings, None);
+        assert_eq!(report["recorded"], "high");
+        assert_eq!(report["inForce"], "high");
+
+        let checkout = test_profile::project("effort-get-checkout");
+        std::fs::create_dir_all(checkout.join(".bravebot")).unwrap();
+        std::fs::write(
+            checkout.join(".bravebot/settings.json"),
+            r#"{"effort": "max"}"#,
+        )
+        .unwrap();
+        store::save_project_effort(&checkout, Some(Effort::Low));
+        let outranking = crate::settings::layers(Some(&checkout), None);
+        let report = get(Some(&checkout), &outranking, None);
+        assert_eq!(report["inForce"], "max", "{report}");
+        assert_eq!(report["outranked"], true);
     }
 }

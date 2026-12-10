@@ -3947,8 +3947,12 @@ machine-level layer of [BACKEND-38](#BACKEND-38) does not pin it.
 
 A level chosen with `/effort project` or `/effort project <level>` is stored per project under
 `~/.bravebot/project-effort/<key>`, outranks a global `/effort` pick in that project, yields when a
-checkout's settings or `--settings` outrank a pick, and is cleared with `/effort project clear`. A
-level chosen with `/effort session` ranks as a level chosen in the running session does: above
+checkout's settings or `--settings` outrank a pick, and is cleared with `/effort project clear`. The
+`default` row of the picker in the project scope, which asks for no level, records the word `none`
+in that file: the project then asks for no level, whatever the global level is, and the word is a
+choice of its own, so a file that is absent leaves the question to the global level. A file holding
+a word that is neither a level nor `none` is no choice. A level
+chosen with `/effort session` ranks as a level chosen in the running session does: above
 `/effort project`, above `--effort`, above the global recorded level and above every settings file,
 for the session that chose it and for no other. It is written to no file of the effort setting, so
 the next session opens on the level it would have had without it, and is cleared with
@@ -3995,6 +3999,8 @@ what drifting costs is a word no service defines in a request field.
 `verified-by: bravebot_tui::persist::a_recorded_level_answers_between_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_tui::persist::a_level_chosen_for_this_session_is_recorded_nowhere_and_the_next_session_ignores_it`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
+`verified-by: bravebot_session::store::a_project_choice_of_no_level_is_kept_and_outranks_the_global_level`
+`verified-by: bravebot_ui_bridge::effort::tests::the_picker_reads_the_level_recorded_for_the_folder`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_resume_after_a_session_only_level_opens_on_the_recorded_level`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_turn_begun_after_effort_session_is_asked_for_that_level`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`

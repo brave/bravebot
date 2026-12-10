@@ -2352,7 +2352,11 @@ as a level to record that is none, and is refused naming everything typed after 
 
 The session says the level it holds in the transcript, in the words it uses for a recorded one.
 The row of the picker that asks for no level, taken in the scope that records nothing, puts no level
-in force for this session and leaves the recorded level in the file. Typed while a turn runs,
+in force for this session and leaves the recorded level in the file. Taken in the project scope, the
+same row records the word `none` for the project: the project then asks for no level while a global
+level is recorded, a session opened in it starts on none, another project is not affected, and
+`/effort project clear` removes the record and brings the global level back
+([BACKEND-43](backends.md#BACKEND-43)). Typed while a turn runs,
 `/effort session <level>` is carried out as it is typed, said under the turn, and `/effort session`
 opens its picker as a mode of the session ([CMD-8](#CMD-8)). A line that waited in the queue is
 read by the parse a line typed at rest is read by. A turn is sent with the level in force when it
@@ -2419,6 +2423,8 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_effort::a_recorded_level_replaces_a_session_only_one_and_ends_the_mark`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_the_command_line_named_or_the_files_settled_is_not_marked_as_this_sessions`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
+`verified-by: bravebot_tui::app::tests::commands_effort::project_effort_precedence_clear_and_conflict_refusals`
+`verified-by: bravebot_tui::app::tests::commands_effort::the_default_row_in_the_project_picker_keeps_no_level_for_the_project`
 `verified-by: bravebot_tui::app::tests::backends_effort::an_incognito_session_takes_a_session_only_level_and_writes_nothing`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`

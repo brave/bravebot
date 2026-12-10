@@ -1231,8 +1231,9 @@ pub struct Session {
     effort: Option<Effort>,
     /// The global/settings/CLI effort layer.
     base_effort: Option<Effort>,
-    /// The project-level effort override (`/effort project`), if set.
-    project_effort: Option<Effort>,
+    /// The project-level effort choice (`/effort project`), if made (`Some(None)` means the project
+    /// explicitly sends no level).
+    project_effort: Option<Option<Effort>>,
     /// The session-only effort override (`/effort session`), if set (`Some(None)` means explicitly
     /// no level for this session). Recorded nowhere.
     session_effort: Option<Option<Effort>>,

@@ -883,7 +883,7 @@ fn project_effort_precedence_clear_and_conflict_refusals() {
     assert!(!session_a.effort_is_for_this_session());
     assert_eq!(
         bravebot_session::store::load_project_effort(&project_a),
-        Some(Effort::High)
+        Some(Some(Effort::High))
     );
     assert_eq!(
         bravebot_session::store::load_project_effort(&project_b),
@@ -919,7 +919,7 @@ fn project_effort_precedence_clear_and_conflict_refusals() {
     assert!(!session_a.effort_is_for_this_project());
     assert_eq!(
         bravebot_session::store::load_project_effort(&project_a),
-        Some(Effort::High)
+        Some(Some(Effort::High))
     );
 
     // Both global and project `/effort` are refused while session effort is active.
@@ -957,4 +957,59 @@ fn project_effort_precedence_clear_and_conflict_refusals() {
     // Clearing project effort again prints notice and changes nothing.
     carry_out_effort_line(&mut session_a, "/effort project clear");
     assert_eq!(last_note(&session_a), t!(session_effort_project_not_set));
+}
+
+/// CMD-35, BACKEND-43: taking the `default` row (no level) of the `/effort project` picker keeps a
+/// project choice of no level. The level in force is none while a global level is recorded, a new
+/// session in the project opens on none, another project opens on the global level, and
+/// `/effort project clear` brings the global level back.
+///
+/// Rejects: a project pick of no level that removes the project record, so the global level
+/// answers although the person asked for none, and a record of none that another project reads.
+#[test]
+fn the_default_row_in_the_project_picker_keeps_no_level_for_the_project() {
+    use crate::model_prompt::Scope;
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project_a = crate::test_profile::project("project-effort-none-a");
+    let project_b = crate::test_profile::project("project-effort-none-b");
+    bravebot_session::store::clear_project_effort(&project_a);
+    bravebot_session::store::clear_project_effort(&project_b);
+    bravebot_session::store::save_effort(Some(Effort::Low));
+    let settings = bravebot_config::Settings::default();
+
+    let mut session = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    session.adopt_effort(&settings);
+    assert_eq!(session.effort(), Some(Effort::Low));
+
+    effort_picked(&mut session, None, Scope::ThisProject);
+    assert_eq!(session.effort(), None, "the global level answered");
+    assert!(session.effort_is_for_this_project());
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        Some(None)
+    );
+
+    let mut next_a = Session::new("none")
+        .in_workspace(&project_a)
+        .with_stored_history();
+    next_a.adopt_effort(&settings);
+    assert_eq!(next_a.effort(), None);
+    assert!(next_a.effort_is_for_this_project());
+    let mut next_b = Session::new("none")
+        .in_workspace(&project_b)
+        .with_stored_history();
+    next_b.adopt_effort(&settings);
+    assert_eq!(next_b.effort(), Some(Effort::Low));
+
+    carry_out_effort_line(&mut session, "/effort project clear");
+    assert_eq!(session.effort(), Some(Effort::Low));
+    assert_eq!(
+        bravebot_session::store::load_project_effort(&project_a),
+        None
+    );
 }

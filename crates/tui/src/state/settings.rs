@@ -277,7 +277,10 @@ impl Session {
     fn sync_effort(&mut self) {
         self.effort = match self.session_effort {
             Some(level) => level,
-            None => self.project_effort.or(self.base_effort),
+            None => match self.project_effort {
+                Some(level) => level,
+                None => self.base_effort,
+            },
         };
     }
 
@@ -599,7 +602,7 @@ impl Session {
         {
             bravebot_session::store::save_project_effort(project, effort);
         }
-        self.project_effort = effort;
+        self.project_effort = Some(effort);
         self.sync_effort();
     }
 

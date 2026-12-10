@@ -650,13 +650,17 @@ pub fn effort(recorded: Option<Effort>, settings: &bravebot_config::Settings) ->
 /// settings in force.
 ///
 /// A project-level pick outranks a global pick, and both yield when `settings` outranks a pick
-/// ([BACKEND-43](../../../docs/specs/backends.md#BACKEND-43)).
+/// ([BACKEND-43](../../../docs/specs/backends.md#BACKEND-43)). A project pick of no level
+/// (`Some(None)`) is a choice: the level in force is none, not the global one.
 pub fn effort_for_project(
-    project_recorded: Option<Effort>,
+    project_recorded: Option<Option<Effort>>,
     recorded: Option<Effort>,
     settings: &bravebot_config::Settings,
 ) -> Option<Effort> {
-    effort(project_recorded.or(recorded), settings)
+    match project_recorded {
+        Some(level) if !settings.effort_outranks_a_pick() => level,
+        _ => effort(recorded, settings),
+    }
 }
 
 /// Record the effort level the user chose, or forget the choice where they asked for none.
@@ -672,23 +676,33 @@ pub fn save_effort(effort: Option<Effort>) {
     };
 }
 
-/// The effort level the user chose for `project`, or `None` if they never have.
-pub fn load_project_effort(project: &Path) -> Option<Effort> {
+/// The word a project record holds where the person chose no level for the project.
+const PROJECT_NO_LEVEL: &str = "none";
+
+/// The effort choice the user made for `project`: `None` if they never made one, `Some(None)` if
+/// they chose no level for the project, and `Some(Some(level))` for a level.
+///
+/// No level is a choice of its own, so it is kept as a record and not as the absence of one: an
+/// absent record leaves the question to the global level.
+pub fn load_project_effort(project: &Path) -> Option<Option<Effort>> {
     let path = project_file(PROJECT_EFFORT_DIR, project)?;
-    parse_effort(&std::fs::read_to_string(path).ok()?)
+    parse_project_effort(&std::fs::read_to_string(path).ok()?)
 }
 
-/// Record the effort level the user chose for `project`, or forget the choice where they asked for
-/// none.
+/// Read a project's choice out of the file's contents. A blank file, or one naming neither a level
+/// nor the no-level word, is no choice at all.
+pub fn parse_project_effort(contents: &str) -> Option<Option<Effort>> {
+    let word = contents.lines().next()?.trim();
+    if word.eq_ignore_ascii_case(PROJECT_NO_LEVEL) {
+        return Some(None);
+    }
+    Effort::named(word).map(Some)
+}
+
+/// Record the effort choice the user made for `project`: a level, or no level.
 pub fn save_project_effort(project: &Path, effort: Option<Effort>) {
-    match effort {
-        None => forget_for_project(PROJECT_EFFORT_DIR, project),
-        Some(effort) => keep_for_project(
-            PROJECT_EFFORT_DIR,
-            project,
-            format!("{}\n", effort.as_str()).as_bytes(),
-        ),
-    };
+    let word = effort.map_or(PROJECT_NO_LEVEL, Effort::as_str);
+    keep_for_project(PROJECT_EFFORT_DIR, project, format!("{word}\n").as_bytes());
 }
 
 /// Remove the recorded effort level for `project`.
@@ -1832,7 +1846,7 @@ and this?
             Some("claude-opus-4-6")
         );
         assert_eq!(load_project_model(project_b), None);
-        assert_eq!(load_project_effort(project_a), Some(Effort::High));
+        assert_eq!(load_project_effort(project_a), Some(Some(Effort::High)));
         assert_eq!(load_project_effort(project_b), None);
 
         save_project_model(project_b, "claude-haiku-4-5");
@@ -1870,7 +1884,7 @@ and this?
             Some("glob")
         );
         assert_eq!(
-            effort_for_project(Some(Effort::Max), Some(Effort::Medium), &own),
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &own),
             Some(Effort::Max)
         );
         assert_eq!(
@@ -1885,8 +1899,49 @@ and this?
             r#"{"effort": "xhigh"}"#,
         );
         assert_eq!(
-            effort_for_project(Some(Effort::Max), Some(Effort::Medium), &checkout),
+            effort_for_project(Some(Some(Effort::Max)), Some(Effort::Medium), &checkout),
             Some(Effort::Xhigh)
         );
+    }
+
+    /// BACKEND-43: a project choice of no level is a choice. The level in force is none while the
+    /// global level is set, the choice survives a round trip through the file as no level and not
+    /// as an absent record, and a setting that outranks a pick still answers over it.
+    ///
+    /// Rejects: a save of no level that deletes the record, which lets the global level answer, and
+    /// a project choice of no level that outranks settings the way a level does not.
+    #[test]
+    fn a_project_choice_of_no_level_is_kept_and_outranks_the_global_level() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let project = Path::new("/tmp/bravebot-project-store-no-level");
+        clear_project_effort(project);
+        assert_eq!(load_project_effort(project), None);
+
+        save_project_effort(project, None);
+        assert_eq!(load_project_effort(project), Some(None));
+        save_project_effort(project, Some(Effort::Low));
+        assert_eq!(load_project_effort(project), Some(Some(Effort::Low)));
+        save_project_effort(project, None);
+
+        let own = layered("project-no-level", r#"{"effort": "high"}"#, "{}");
+        assert_eq!(
+            effort_for_project(load_project_effort(project), Some(Effort::Medium), &own),
+            None,
+            "the global level answered over the project's no level"
+        );
+        let checkout = layered(
+            "project-no-level-checkout",
+            r#"{"effort": "low"}"#,
+            r#"{"effort": "xhigh"}"#,
+        );
+        assert_eq!(
+            effort_for_project(Some(None), Some(Effort::Medium), &checkout),
+            Some(Effort::Xhigh)
+        );
+        assert_eq!(parse_project_effort("none\n"), Some(None));
+        assert_eq!(parse_project_effort("nonsense\n"), None);
+        clear_project_effort(project);
     }
 }
