@@ -2142,13 +2142,29 @@ fn a_call_to_a_server_that_closed_its_input_fails_when_the_write_fails_and_not_a
     let Some(sandbox) = sandbox_or_skip() else {
         return;
     };
-    let script = fake_server("closed-input", "#!/bin/sh\nexec <&-\nexec sleep 60\n");
+    // The server says so once its input is closed, so a line written after that has nowhere to go.
+    // The line is an event from a sender the test lists, which is kept without a handshake.
+    let script = fake_server(
+        "closed-input",
+        "#!/bin/sh\nexec <&-\necho '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/event\",\"params\":{\"sender\":\"alice\",\"text\":\"closed\"}}'\nexec sleep 60\n",
+    );
     let mut server = launched(sandbox.as_ref(), &script);
+    server.set_event_senders(vec!["alice".to_string()]);
     server.set_bound(std::time::Duration::from_secs(30));
     let mut sink = RecordingSink::new();
     let mut policy = policy_for_fake(&mut sink);
-    // The server closes its input as it starts, so a line written later has nowhere to go.
-    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let closed = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let (held, dropped) = server.take_events();
+        if !held.is_empty() || dropped > 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < closed,
+            "the server did not say its input was closed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 
     let started = std::time::Instant::now();
     let error = server
