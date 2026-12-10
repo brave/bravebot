@@ -36,9 +36,11 @@ kept for it under its origin are not deleted and are not read there. To keep the
 the directory the path names, then move the origin's directory to it if that one does not exist yet:
 
 1. In the checkout's top directory (the one that holds the `.git` file), on macOS or Linux, run
-   `printf %s "$(pwd -P)" | shasum -a 256 | cut -c1-16`. It prints the name of the path's directory
+   `printf %s "$(pwd -P)" | shasum -a 256 | cut -c1-16`, or the same line with `sha256sum` in place
+   of `shasum -a 256` where `shasum` is not installed. It prints the name of the path's directory
    under `~/.bravebot/projects` (or under `$BRAVEBOT_HOME/projects` where that is set), and reads
-   nothing the `.git` file names.
+   nothing the `.git` file names. This recovery is not documented for Windows, where the name is
+   the hash of the `\\?\C:\...` form of the checkout's path.
 2. The origin's directory is the one in `~/.bravebot/projects` whose `id` file holds the origin URL
    without its scheme, such as `github.com/brave/bravebot`.
 3. If the directory from step 1 does not exist, move the origin's directory to that name.
