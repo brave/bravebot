@@ -2827,16 +2827,28 @@ mod tests {
         );
     }
 
-    /// The welcome menu offers direct sign-in options and manual import in a stable order.
+    /// The welcome menu offers each setup in a stable order, with each choice paired with its own
+    /// label, so a row that signed in the wrong way would be caught.
     #[test]
     fn welcome_menu_offers_direct_setup_and_manual_import() {
         let (choices, options) = welcome_menu();
         assert_eq!(choices.len(), options.len());
-        assert_eq!(choices[0], OnboardingChoice::ChatGpt);
-        assert!(choices.contains(&OnboardingChoice::ImportManual));
-        assert!(choices.contains(&OnboardingChoice::Gateway));
-        assert!(choices.contains(&OnboardingChoice::Bedrock));
-        assert!(choices.contains(&OnboardingChoice::Google));
-        assert!(choices.contains(&OnboardingChoice::Brave));
+        let labelled: Vec<(OnboardingChoice, &str)> = choices
+            .iter()
+            .copied()
+            .zip(options.iter().map(|option| option.label.as_str()))
+            .collect();
+        assert_eq!(
+            labelled,
+            vec![
+                (OnboardingChoice::ChatGpt, "Sign in with ChatGPT"),
+                (OnboardingChoice::Xai, "Sign in with xAI"),
+                (OnboardingChoice::Gateway, "Add an API key"),
+                (OnboardingChoice::Google, "Sign in with Google"),
+                (OnboardingChoice::Bedrock, "Connect AWS Bedrock"),
+                (OnboardingChoice::ImportManual, "Import from another tool"),
+                (OnboardingChoice::Brave, "Sign in with Brave"),
+            ]
+        );
     }
 }

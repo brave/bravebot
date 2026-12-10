@@ -11060,6 +11060,78 @@ fn a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_
     assert!(scratch.settings().exists(), "the import was not written");
 }
 
+/// CLI-18, IMPORT-1: choosing `Add an API key` from the first-run welcome list runs the gateway
+/// sign-in, stores the key under the offer that was picked and not the first one, records that
+/// service in the settings, and ends the start with the refusal for a configured service that names
+/// no model, without returning to the list.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_welcome_list_add_an_api_key_entry_stores_the_key_under_the_selected_gateway() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-select");
+    // Rows are ChatGPT, xAI, `Add an API key`; offers are `openrouter`, `openai`, ...
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "j\r"),
+            ("not shown as you type", "sk-test-openai-key\r"),
+            ("name one of your own with the `model` key", ""),
+        ],
+        false,
+    );
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    let stored = std::fs::read_to_string(scratch.path.join(".bravebot/gateway-keys.json"))
+        .unwrap_or_else(|why| panic!("no gateway key was written ({why}): {transcript}"));
+    let keys: serde_json::Value = serde_json::from_str(&stored).expect("keys json");
+    assert_eq!(keys["gateways"]["openai"], "sk-test-openai-key", "{stored}");
+    assert!(
+        keys["gateways"].get("openrouter").is_none(),
+        "key was stored under the first offer instead of the selected one: {stored}"
+    );
+    let recorded = std::fs::read_to_string(scratch.settings()).expect("settings written");
+    let settings: serde_json::Value = serde_json::from_str(&recorded).expect("settings json");
+    assert!(
+        settings["provider"]["openai"].is_object(),
+        "provider block was not recorded for openai: {recorded}"
+    );
+    assert!(
+        !transcript.contains("Choose another option"),
+        "a configured service sent the start back to the list: {transcript}"
+    );
+}
+
+/// CLI-18, IMPORT-1: cancelling the gateway list reached from the welcome list writes nothing and
+/// returns to the welcome list with the retry text, since no service was configured.
+#[cfg(unix)]
+#[test]
+fn cancelling_the_gateway_list_from_the_welcome_list_returns_to_the_welcome_list() {
+    let scratch = Scratch::new("cli-running-welcome-gateway-cancel");
+    let (_, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        NOTHING_CONFIGURED,
+        &[],
+        &[
+            ("Welcome to bravebot", "jj\r"),
+            ("Services a key can be stored for", "q"),
+            ("Choose another option", "q"),
+        ],
+        false,
+    );
+    assert!(
+        transcript.contains("Choose another option")
+            && transcript.contains("no model service is configured yet"),
+        "{transcript}"
+    );
+    assert!(!scratch.path.join(".bravebot/gateway-keys.json").exists());
+    assert!(!scratch.settings().exists());
+}
+
 /// CLI-18: cancelling the interactive `auth login gateway` list stops before any key or project
 /// prompt and writes neither credentials nor settings.
 #[cfg(unix)]
