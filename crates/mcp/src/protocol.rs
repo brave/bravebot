@@ -1287,12 +1287,12 @@ pub fn classify(line: &str) -> Incoming {
     struct Message {
         // Read as a value whatever it is, so that `null` is a member that is present and not an
         // absent one, which `Option`'s own reading would make of it.
-        #[serde(default, deserialize_with = "present")]
+        #[serde(default, deserialize_with = "member_as_value")]
         id: Option<Value>,
         #[serde(default)]
         method: Option<Value>,
     }
-    fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    fn member_as_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
         Value::deserialize(d).map(Some)
     }
     // A struct would also be read from a JSON array, so only an object is looked at.
