@@ -1720,8 +1720,9 @@ fn kept_out(writable: &[PathBuf]) -> Vec<PathBuf> {
 /// names directories, so the check on the file a lookup resolves to has no counterpart there.
 ///
 /// The `shims` directory of a pyenv root that holds a row is not searched either
-/// ([`pyenv_shims_over_a_row`]). The root is the directory the process's `PYENV_ROOT` names, or one
-/// named `.pyenv`.
+/// ([`pyenv_shims_over_a_row`]). The root is the directory the process's `PYENV_ROOT` names, the
+/// `.pyenv` directly in the process's `HOME` where pyenv reads its root from when the variable is
+/// unset, or one named `.pyenv`.
 ///
 /// An entry holding a `..` is not searched. A `..` after a part that does not exist yet is not
 /// resolved, so the entry is read by the names written in it, and a stage that may write where the
@@ -1732,22 +1733,42 @@ fn is_searched(entry: &Path, out: &Rows, where_the_account_can: &Rows) -> bool {
         entry,
         out,
         where_the_account_can,
-        std::env::var_os("PYENV_ROOT").as_deref(),
+        &pyenv_roots_named(
+            std::env::var_os("PYENV_ROOT").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        ),
     )
 }
 
-/// [`is_searched`] with the `PYENV_ROOT` the process holds given, for a test that names its own.
+/// The directories a process with this `PYENV_ROOT` and `HOME` names as pyenv's root: the variable's
+/// value, and the `.pyenv` directly in `HOME`, which pyenv reads its root from when the variable is
+/// unset. Both are listed whatever the variable holds, which can only leave more entries out.
+fn pyenv_roots_named(pyenv_root: Option<&OsStr>, home: Option<&OsStr>) -> Vec<PathBuf> {
+    let default = home
+        .map(Path::new)
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".pyenv"));
+    pyenv_root
+        .filter(|named| !named.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(default)
+        .collect()
+}
+
+/// [`is_searched`] with the roots the process names given ([`pyenv_roots_named`]), for a test that
+/// names its own.
 fn is_searched_with(
     entry: &Path,
     out: &Rows,
     where_the_account_can: &Rows,
-    pyenv_root: Option<&OsStr>,
+    pyenv_roots: &[PathBuf],
 ) -> bool {
     entry.is_absolute()
         && !entry.components().any(|part| part == Component::ParentDir)
         && !within_any(entry, out)
         && !planted(entry, where_the_account_can)
-        && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_root)
+        && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_roots)
 }
 
 /// Whether `entry`, as written or as resolved, is the `shims` directory of a pyenv root that holds a
@@ -1766,22 +1787,22 @@ fn pyenv_shims_over_a_row(
     entry: &Path,
     out: &Rows,
     where_the_account_can: &Rows,
-    pyenv_root: Option<&OsStr>,
+    pyenv_roots: &[PathBuf],
 ) -> bool {
     let resolved = resolve_existing(entry);
     [Some(entry), resolved.as_deref()]
         .into_iter()
         .flatten()
-        .filter_map(|spelling| pyenv_root_of_shims(spelling, pyenv_root))
+        .filter_map(|spelling| pyenv_root_of_shims(spelling, pyenv_roots))
         .any(|root| a_row_lies_inside(root, out) || a_row_lies_inside(root, where_the_account_can))
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
-/// `shims` that is `PYENV_ROOT` as `pyenv_root` gives it, or is called `.pyenv`. Names are compared
-/// without regard to case, as [`is_version_manager_shim`] compares them. `PYENV_ROOT` is the root
-/// when it is the same name, resolves to the same name, or reaches the same directory, so a
-/// `PYENV_ROOT` that is a link to the root a `PATH` entry names is the root too.
-fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_root: Option<&OsStr>) -> Option<&'a Path> {
+/// `shims` that is one of `pyenv_roots`, or is called `.pyenv`. Names are compared without regard
+/// to case, as [`is_version_manager_shim`] compares them. A named root is the root when it is the
+/// same name, resolves to the same name, or reaches the same directory, so a `PYENV_ROOT`, or a
+/// `~/.pyenv`, that is a link to the root a `PATH` entry names is the root too.
+fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_roots: &[PathBuf]) -> Option<&'a Path> {
     let root = directory.parent()?;
     if !directory.file_name()?.eq_ignore_ascii_case("shims") {
         return None;
@@ -1789,7 +1810,9 @@ fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_root: Option<&OsStr>) -> O
     let is_pyenvs = root
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(".pyenv"))
-        || pyenv_root.is_some_and(|named| names_the_directory(Path::new(named), root));
+        || pyenv_roots
+            .iter()
+            .any(|named| names_the_directory(named, root));
     is_pyenvs.then_some(root)
 }
 
@@ -2874,7 +2897,12 @@ mod tests {
         let out = Rows::new(kept_out(std::slice::from_ref(&row)));
         let held = Rows::new(Vec::new());
         let searched = |entry: &Path, pyenv_root: Option<&Path>| {
-            is_searched_with(entry, &out, &held, pyenv_root.map(Path::as_os_str))
+            is_searched_with(
+                entry,
+                &out,
+                &held,
+                &pyenv_roots_named(pyenv_root.map(Path::as_os_str), None),
+            )
         };
 
         assert!(!searched(&shims, Some(&root)), "PYENV_ROOT names the root");
@@ -2889,7 +2917,7 @@ mod tests {
         let asdf_row = base.join(".asdf").join("installs").join("python");
         let asdf_out = Rows::new(kept_out(std::slice::from_ref(&asdf_row)));
         assert!(
-            is_searched_with(&asdf_shims, &asdf_out, &held, None),
+            is_searched_with(&asdf_shims, &asdf_out, &held, &[]),
             "an asdf root was left out"
         );
     }
@@ -2925,7 +2953,12 @@ mod tests {
             std::os::unix::fs::symlink(&root, &link).unwrap();
             let out = Rows::new(kept_out(std::slice::from_ref(&row)));
             let searched = |entry: &Path, pyenv_root: &Path| {
-                is_searched_with(entry, &out, &held, Some(pyenv_root.as_os_str()))
+                is_searched_with(
+                    entry,
+                    &out,
+                    &held,
+                    &pyenv_roots_named(Some(pyenv_root.as_os_str()), None),
+                )
             };
 
             assert!(!searched(&shims, &link), "{name:?}: entry through the root");
@@ -2952,10 +2985,76 @@ mod tests {
             let to_bare = parent.join("to-bare");
             std::os::unix::fs::symlink(&bare, &to_bare).unwrap();
             assert!(
-                is_searched_with(&bare.join("shims"), &out, &held, Some(to_bare.as_os_str())),
+                is_searched_with(
+                    &bare.join("shims"),
+                    &out,
+                    &held,
+                    &pyenv_roots_named(Some(to_bare.as_os_str()), None)
+                ),
                 "{name:?}: a root that holds no row"
             );
+
+            // The name that is not text and the name its lossy rendering gives are two directories,
+            // and a `PYENV_ROOT` that is the second does not name the first.
+            #[cfg(target_os = "linux")]
+            if name.to_str().is_none() {
+                let lookalike = parent.join(name.to_string_lossy().as_ref());
+                std::fs::create_dir_all(&lookalike).unwrap();
+                assert!(
+                    searched(&shims, &lookalike),
+                    "{name:?}: PYENV_ROOT is the directory named by the lossy rendering"
+                );
+            }
         }
+    }
+
+    /// SANDBOX-30, PATH-004. The regression it rejects: recognising the default pyenv root only by
+    /// the name `.pyenv`, so a `~/.pyenv` that is a link to a root with another name leaves that
+    /// root's `shims` directory searched with a row below it when `PYENV_ROOT` is not set. The
+    /// entry is written through the target and through the link. The controls are a `HOME` whose
+    /// `.pyenv` links to another directory, no `HOME`, and a `HOME` that is not absolute, which
+    /// leave the entry searched.
+    #[cfg(unix)]
+    #[test]
+    fn a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root() {
+        let base = scratch_dir("programs-pyenv-default-root-link");
+        let root = base.join("data").join("python-versions");
+        let row = root.join("versions").join("3.14").join("bin");
+        std::fs::create_dir_all(&row).unwrap();
+        let shims = root.join("shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&root, home.join(".pyenv")).unwrap();
+        let other_home = base.join("other-home");
+        std::fs::create_dir_all(base.join("elsewhere")).unwrap();
+        std::fs::create_dir_all(&other_home).unwrap();
+        std::os::unix::fs::symlink(base.join("elsewhere"), other_home.join(".pyenv")).unwrap();
+        let out = Rows::new(kept_out(std::slice::from_ref(&row)));
+        let held = Rows::new(Vec::new());
+        let searched = |entry: &Path, home: Option<&Path>| {
+            is_searched_with(
+                entry,
+                &out,
+                &held,
+                &pyenv_roots_named(None, home.map(Path::as_os_str)),
+            )
+        };
+
+        assert!(!searched(&shims, Some(&home)), "entry through the target");
+        assert!(
+            !searched(&home.join(".pyenv").join("shims"), Some(&home)),
+            "entry through the link"
+        );
+        assert!(
+            searched(&shims, Some(&other_home)),
+            "a `.pyenv` that links to another directory"
+        );
+        assert!(searched(&shims, None), "no HOME");
+        assert!(
+            searched(&shims, Some(Path::new("home"))),
+            "a HOME that is not absolute"
+        );
     }
 
     /// SANDBOX-30, CMP-001. The regression it rejects: classifying a `PATH` entry that holds a `..`
@@ -2977,7 +3076,8 @@ mod tests {
         std::fs::create_dir_all(&plain).unwrap();
         let out = Rows::new(kept_out(std::slice::from_ref(&row)));
         let held = Rows::new(Vec::new());
-        let searched = |entry: &Path| is_searched_with(entry, &out, &held, Some(root.as_os_str()));
+        let roots = pyenv_roots_named(Some(root.as_os_str()), None);
+        let searched = |entry: &Path| is_searched_with(entry, &out, &held, &roots);
 
         assert!(
             !searched(&root.join("shims")),
@@ -2999,6 +3099,52 @@ mod tests {
             !searched(&plain.join("..").join("bin")),
             "an entry holding a `..` is not searched whatever it leads to"
         );
+    }
+
+    /// SANDBOX-30, TS-004. The regression it rejects: the refusal of a `..` reaching only the check
+    /// of one entry and not the callers that take their entries from it. An entry `<dir>/x/../bin`
+    /// leads to the directory `<dir>/bin`, which holds a program and is not a row. The lookup skips
+    /// the entry and finds the program behind it, the `PATH` a started program inherits drops it, and
+    /// an absolute program named through it is not one `may_be_run` accepts. Each control is the same
+    /// program through the entry written without the `..`, which is found, kept and accepted.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_entry_holding_a_parent_component_is_refused_by_each_caller_of_the_lookup() {
+        let base = scratch_dir("programs-parent-component-callers");
+        let plain = base.join("plain");
+        std::fs::create_dir_all(plain.join("x")).unwrap();
+        let direct = executable(&plain.join("bin"), "git");
+        let behind = executable(&scratch_dir("programs-parent-component-behind"), "git");
+        let safe = behind.parent().unwrap();
+        let through = plain.join("x").join("..").join("bin");
+        let judge = Judge::given(&[], &[]);
+
+        let with_dots = path_of(&[&through, safe]);
+        assert_eq!(
+            find_in_with(OsStr::new("git"), &with_dots, &[], &[]),
+            Some(behind.clone()),
+            "the lookup searched an entry holding a `..`"
+        );
+        assert_eq!(
+            searched_path(&with_dots, &[], &[]).as_deref(),
+            Some(safe.as_os_str()),
+            "the started program's PATH kept an entry holding a `..`"
+        );
+        assert!(
+            !may_be_run(Names::Program, &through.join("git"), &judge),
+            "a program named through an entry holding a `..` was accepted"
+        );
+
+        let plainly = path_of(&[&plain.join("bin"), safe]);
+        assert_eq!(
+            find_in_with(OsStr::new("git"), &plainly, &[], &[]),
+            Some(direct.clone())
+        );
+        assert_eq!(
+            searched_path(&plainly, &[], &[]).as_deref(),
+            Some(plainly.as_os_str())
+        );
+        assert!(may_be_run(Names::Program, &direct, &judge));
     }
 
     /// SANDBOX-30: a caller searching a `PATH` of its own gets the rows a stage given the whole

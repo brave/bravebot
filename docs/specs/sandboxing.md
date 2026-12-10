@@ -54,7 +54,7 @@ guards:
       - crates/tui/src/editor.rs: 2
   - symbol: find_in_with
     sites:
-      - crates/sandbox/src/programs.rs: 17
+      - crates/sandbox/src/programs.rs: 19
       - crates/tui/src/clipboard.rs: 4
 documented-by:
   - docs/website/docs/security/security.md
@@ -4915,7 +4915,9 @@ file. A new spawn that looks a name up through
   stage may write inside ([#5028](https://github.com/brave/bravebot/issues/5028)). The lookup
   therefore does not search the `shims` directory of such a root: `is_searched` leaves out a
   `PATH` entry that is a directory called `shims` directly in a directory called `.pyenv`, or
-  directly in the directory the `PYENV_ROOT` of the process names, when a directory a stage may
+  directly in the directory the `PYENV_ROOT` of the process names, or directly in the directory
+  its `HOME`'s `.pyenv` reaches (the root pyenv uses when the variable is unset, so a `~/.pyenv`
+  that is a link to a root with another name is that root), when a directory a stage may
   write lies inside that root, judged as the start judges the root a kept variable names (as
   written and as resolved, and the rows held where the account can write count as well). The
   started program's own `PATH` drops the entry for the same reason. A pyenv shim in such a root is
@@ -8043,7 +8045,10 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
 `verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_pyenv_root_that_is_a_link_to_its_root`
+`verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root`
 `verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_refused_by_each_caller_of_the_lookup`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`
