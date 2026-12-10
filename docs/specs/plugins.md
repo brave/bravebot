@@ -423,8 +423,9 @@ plugin still carries are started, and a server dropped is not used in between. A
 while the question waits leaves it to the next one. A replacement whose handshake fails or runs out of
 time is asked about and tried again at the next turn or plan run, and the desktop stops asking about
 an alias when it was reached, when the person answered no to it, or when no installed plugin carries
-it any more. The alias of a plugin that is turned off stays pending and dormant, neither asked about nor
-reached, until the plugin is turned on again or removed. A server the plugin
+it any more. A no the person gave stays given when a later question of the same turn or run is stopped,
+and an alias not yet answered stays pending. The alias of a plugin that is turned off stays pending and
+dormant, neither asked about nor reached, until the plugin is turned on again or removed. A server the plugin
 still carries is then
 asked about again against the tree as it is now: the desktop puts the question at the start of that
 turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
@@ -493,6 +494,7 @@ the script changed.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace

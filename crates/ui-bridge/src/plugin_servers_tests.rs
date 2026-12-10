@@ -187,17 +187,20 @@ fn the_next_turn_starts_answering(
     held: &Held,
     answer: Option<bravebot_agent::servers::Answer>,
 ) -> (Option<bravebot_agent::mcp::Session>, Vec<Event>, usize) {
-    let (session, events, asked, _) = the_next_turn_runs(held, answer, None);
+    let replies = answer.map_or_else(Vec::new, |answer| vec![answer; 4]);
+    let (session, events, asked, _) = the_next_turn_runs(held, &replies, None);
     (session, events, asked)
 }
 
-/// As [`the_next_turn_starts_answering`], and where `watching` is a handle of the session the turn
-/// is about to replace, which this takes over, also returns how many handles of it exist at the
-/// moment the first question goes out, `watching` being one of them. A session whose last handle is
-/// gone has stopped its servers' processes, so one where only `watching` is left has been released.
+/// As [`the_next_turn_starts_answering`], giving `replies` to the questions in the order they are
+/// put and stopping the turn while the question after the last of them is waiting. Where `watching`
+/// is a handle of the session the turn is about to replace, which this takes over, also returns how
+/// many handles of it exist at the moment the first question goes out, `watching` being one of them.
+/// A session whose last handle is gone has stopped its servers' processes, so one where only
+/// `watching` is left has been released.
 fn the_next_turn_runs(
     held: &Held,
-    answer: Option<bravebot_agent::servers::Answer>,
+    replies: &[bravebot_agent::servers::Answer],
     watching: Option<bravebot_agent::mcp::Session>,
 ) -> (
     Option<bravebot_agent::mcp::Session>,
@@ -208,20 +211,22 @@ fn the_next_turn_runs(
     let handles_at_the_question = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&handles_at_the_question);
     let (sender, said) = mpsc::channel();
-    let (answers, replies) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
     let pending: Pending = Arc::new(Mutex::new(None));
     let cancel = Cancel::new();
-    // With no answer to give, the turn is stopped as the question goes out, so it is stopped while
-    // the person is still deciding.
-    let stopping = answer.is_none().then(|| cancel.clone());
+    // The turn is stopped as the question after the last reply goes out, so it is stopped while the
+    // person is still deciding.
+    let stopping = cancel.clone();
+    let given = replies.len();
+    let put = std::sync::atomic::AtomicUsize::new(0);
     let watching_any = watching.is_some();
     let emitter = Emitter::new(Box::new(move |event| {
         if event.name == "mcp-server.request" {
             if let Some(watched) = &watching {
                 counted.store(watched.handles(), std::sync::atomic::Ordering::SeqCst);
             }
-            if let Some(cancel) = &stopping {
-                cancel.cancel();
+            if put.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= given {
+                stopping.cancel();
             }
         }
         sender.send(event).ok();
@@ -230,17 +235,15 @@ fn the_next_turn_runs(
         emitter.clone(),
         "s1",
         pending,
-        replies,
+        answered,
         Arc::new(AtomicU64::new(0)),
         cancel.clone(),
     );
-    // A question is answered from the channel at once, so each one put gets `answer`.
-    if let Some(answer) = answer {
-        for _ in 0..4 {
-            answers
-                .send(Reply::McpServer(answer))
-                .expect("the confirmer is listening");
-        }
+    // A question is answered from the channel at once.
+    for answer in replies {
+        answers
+            .send(Reply::McpServer(*answer))
+            .expect("the confirmer is listening");
     }
     // The settlement runs on a worker that reports when it is done, so a settlement that waits for an
     // answer nobody gives fails here at the deadline. The worker is not joined on that path, since
@@ -321,7 +324,7 @@ fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
 
     let (after, events, asked, handles) = the_next_turn_runs(
         &held,
-        Some(bravebot_agent::servers::Answer::Once),
+        &[bravebot_agent::servers::Answer::Once],
         Some(before.clone()),
     );
 
@@ -575,6 +578,75 @@ fn a_pending_replacement_is_forgotten_when_its_plugin_is_removed() {
     assert!(
         pending(&held).is_empty(),
         "an alias no plugin carries is still pending"
+    );
+}
+
+/// PLUGIN-9: a no to one replacement followed by a stop while the question about the next waits
+/// keeps the no. The next turn asks about the replacement that was not answered and does not ask
+/// again about the one that was declined.
+///
+/// Rejects: a `session_servers` that leaves every alias pending when the turn is stopped, which asks
+/// again about a server the person already declined, and one that reads the no a stopped question
+/// falls back to as a decision, which forgets the replacement that was never answered.
+#[test]
+fn a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let (url, _) = serve();
+    std::fs::write(
+        held.scratch.path().join("source").join("servers.json"),
+        format!(
+            r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}},"news":{{"transport":"http","url":"{url}/mcp"}}}}}}"#
+        ),
+    )
+    .expect("a plugin that carries two servers");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+    // The other replacement is waiting as well, as after an earlier turn that did not reach it.
+    held.bridge.open[&held.handle]
+        .state
+        .lock()
+        .expect("the state")
+        .mcp_settling
+        .again
+        .push("demo_news".to_string());
+
+    let (stopped, events, asked, _) =
+        the_next_turn_runs(&held, &[bravebot_agent::servers::Answer::No], None);
+
+    assert_eq!(asked, 2, "control: both were asked about: {events:?}");
+    assert!(stopped.is_none(), "a server is held after a no and a stop");
+    let questions: Vec<&str> = events
+        .iter()
+        .filter(|event| event.name == "mcp-server.request")
+        .filter_map(|event| event.data["alias"].as_str())
+        .collect();
+    let (declined, unanswered) = (questions[0], questions[1]);
+    assert_ne!(declined, unanswered, "control: two different servers");
+    assert_eq!(
+        pending(&held),
+        [unanswered],
+        "the declined server is still pending, or the unanswered one was forgotten: {events:?}"
+    );
+
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(
+        asked, 1,
+        "only the unanswered one is asked about: {events:?}"
+    );
+    let after = after.expect("the unanswered replacement is reached");
+    assert_eq!(after.aliases(), [unanswered]);
+    assert!(
+        pending(&held).is_empty(),
+        "a reached alias is still pending"
     );
 }
 

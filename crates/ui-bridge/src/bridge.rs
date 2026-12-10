@@ -6828,6 +6828,7 @@ fn settle_replaced_plugin_servers(
         ));
         let mut asking = NotingNo {
             asker: confirmer,
+            cancel,
             declined: Vec::new(),
         };
         let reached = bravebot_agent::servers::reach_plugin_servers_on(
@@ -6840,6 +6841,11 @@ fn settle_replaced_plugin_servers(
         );
         declined = asking.declined;
         if cancel.is_cancelled() {
+            // A no given before the stop stays answered; the aliases not answered stay pending.
+            state
+                .mcp_settling
+                .again
+                .retain(|alias| !declined.contains(alias));
             return;
         }
         confined = reached.confined();
@@ -6880,6 +6886,7 @@ fn settle_replaced_plugin_servers(
 /// can tell a server the person declined from one that failed to start, without reading a note.
 struct NotingNo<'a> {
     asker: &'a mut BridgeConfirmer,
+    cancel: &'a Cancel,
     declined: Vec<String>,
 }
 
@@ -6893,7 +6900,8 @@ impl bravebot_agent::servers::Asker for NotingNo<'_> {
         question: &bravebot_agent::servers::Question<'_>,
     ) -> bravebot_agent::servers::Answer {
         let answer = self.asker.ask_to_start(question);
-        if answer == bravebot_agent::servers::Answer::No {
+        // A question stopped with its turn is answered no as a fallback, which is not a decision.
+        if answer == bravebot_agent::servers::Answer::No && !self.cancel.is_cancelled() {
             self.declined.push(question.alias.to_string());
         }
         answer

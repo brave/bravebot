@@ -2964,7 +2964,9 @@ puts that question to the window there. A turn or run stopped while the question
 replacement to be asked about by the next one. A replacement whose handshake fails or runs out of time
 is not reached and is asked about and tried again at the next turn or plan run, since the earlier
 server is already gone. The desktop stops asking about a replacement when it was reached, when the
-person answered no to it, or when no installed plugin carries the alias any more. The alias of a plugin that
+person answered no to it, or when no installed plugin carries the alias any more. A no the person gave
+stays given when a later question of the same turn or run is stopped, and an alias not yet answered stays
+pending. The alias of a plugin that
 is turned off stays pending and dormant, neither asked about nor reached, until the plugin is turned on again
 or removed. A plugin turned off and
 on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
@@ -3072,6 +3074,7 @@ decide what runs under that name.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
