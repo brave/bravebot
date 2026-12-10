@@ -637,8 +637,8 @@ one is refused by name and the run stops before the turn. So is a path that is a
 from its text before the file system is asked about it, since on Windows that call connects to the
 host ([TRUST-18](trust-map.md#TRUST-18)). The same text check comes before the count of the
 written roots that runs at startup, ahead of the settings load, so no call on the name is made
-before the refusal. This machine's own share, `\\localhost\C$\work`, is
-resolved as the drive path it names.
+before the refusal. This machine's own share, `\\localhost\C$\work`, is resolved as the drive path
+it names, and the count applies the same condition, so it is counted there as the name is opened.
 
 Where the map the run starts with trusts its working directory, through `--trust-workspace`
 ([TRUST-26](trust-map.md#TRUST-26)), a kept answer ([TRUST-23](trust-map.md#TRUST-23)) or the
