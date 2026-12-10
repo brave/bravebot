@@ -1438,7 +1438,11 @@ project under `~/.bravebot/project-model/<key>`. `/model session` opens the same
 that records nothing: Enter puts the row in force for this session only and writes nothing to disk,
 so the next session opens on the model it would have had without this one. `/model project clear`
 and `/model session clear` clear the corresponding override, falling back to the next precedence
-level (`session > project > global`), or report that none is set. A session that moves to another
+level (`session > project > global`), or report that none is set. Where `/model project clear` cannot
+remove the saved record, because the state directory could not be prepared or the file could not be
+deleted, the project pick is still gone from this session and the note says the saved model returns
+at the next start; a pick the start set aside stays set aside, so the global pick stays masked,
+until the record is removed. A session that moves to another
 directory with `/cd` reads the project pick of the new directory by the rules the start applied to
 the first one: a model `--model` named is not replaced by it, a checkout's settings that outrank a
 pick are not overridden by it, and a model this machine may not request is set aside as it is at
@@ -2338,7 +2342,10 @@ level per project under `~/.bravebot/project-effort/<key>`. `/effort session <le
 in force for the running session and writes nothing to `~/.bravebot/effort`: the next session opens
 on the level it would have had without this one. `/effort project clear` and `/effort session clear`
 clear the corresponding override, falling back to the next precedence level
-(`session > project > global`), or report that none is set. `/effort <level>` records the level for
+(`session > project > global`), or report that none is set. Where `/effort project clear` cannot
+remove the saved record, because the state directory could not be prepared or the file could not be
+deleted, the project level is still gone from this session and the note says the saved level returns
+at the next start. `/effort <level>` records the level for
 the sessions after this one, as it does without the word, and the bare `/effort` opens the picker in
 the scope that records the pick for every session. `/effort project` and `/effort session` with
 nothing after them open the same picker in the project or session scope, and Tab in the open picker
