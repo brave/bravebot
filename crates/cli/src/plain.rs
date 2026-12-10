@@ -2490,8 +2490,13 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                 let Some(typed) = self.line(on, "> ") else {
                     return Vec::new();
                 };
-                let typed = typed.trim();
-                match (prompt.rows.is_empty(), typed.is_empty()) {
+                // Text the server asked for is kept as it was entered, spaces included, and only
+                // the answer to a list of rows is read without them.
+                let empty = match prompt.rows.is_empty() {
+                    true => typed.is_empty(),
+                    false => typed.trim().is_empty(),
+                };
+                match (prompt.rows.is_empty(), empty) {
                     (_, true) if default.is_some() && prompt.rows.is_empty() => {
                         break Answer::Typed(default.unwrap_or_default().to_string());
                     }
@@ -2502,8 +2507,8 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                         }
                         bravebot_core::ask::LeftEmpty::Answered(answer) => break answer,
                     },
-                    (true, false) => break Answer::Typed(typed.to_string()),
-                    (false, false) => match numbered_row(typed, &prompt.rows) {
+                    (true, false) => break Answer::Typed(typed),
+                    (false, false) => match numbered_row(typed.trim(), &prompt.rows) {
                         Some(row) => break Answer::Chosen(vec![row.index]),
                         None => self.say(t!(mcp_elicit_pick_a_number)),
                     },
@@ -6744,6 +6749,34 @@ mod tests {
             vec![
                 Answer::Typed("alice".into()),
                 Answer::Declined,
+                Answer::Chosen(vec![0])
+            ]
+        );
+    }
+
+    /// SERVERS-28: the text typed into a server's field is sent as it was entered, with its leading
+    /// and trailing spaces, and a line of only spaces is an answer and not an empty line that takes
+    /// the field's default. A number that picks a row is read without its spaces. Rejects: a field's
+    /// text trimmed before it is sent, and spaces alone read as empty so the default is sent in
+    /// their place.
+    #[test]
+    fn a_servers_form_sends_a_fields_text_as_it_was_entered() {
+        let mut asking = Prompting::new("  bob  \n 2 \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("  bob  ".into()),
+                Answer::Chosen(vec![1]),
+                Answer::Chosen(vec![0])
+            ]
+        );
+
+        let mut asking = Prompting::new("   \n1\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&a_servers_form()),
+            vec![
+                Answer::Typed("   ".into()),
+                Answer::Chosen(vec![0]),
                 Answer::Chosen(vec![0])
             ]
         );
