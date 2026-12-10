@@ -3989,6 +3989,148 @@ done
         );
     }
 
+    /// SERVERS-28, MANIFEST-15: a server that asks during a plan step, made through a `SERVER_CALL`
+    /// step and through a call of an `apply` step, on a confirmer that can put a form, is answered
+    /// `cancel`, is put no form, and the person is told nobody was asked because a plan run has no
+    /// moment to ask at. The control is the same call made by a turn, which puts the form.
+    ///
+    /// Rejects a plan step's call that is made as a turn's: it puts a form that a plan run has no
+    /// moment for, and answers `accept` with what a person typed.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_plan_steps_call_to_an_asking_server_is_answered_cancel_without_a_form() {
+        let Some(reached) = reach_asking(
+            "asking-plan-step",
+            &["weather"],
+            crate::servers::Asking::Person,
+            true,
+        ) else {
+            return;
+        };
+        let session = reached
+            .session()
+            .unwrap_or_else(|| panic!("not reached: {:?}", reached.notes));
+        let offer = offer_over_for_test(&session, &[("mcp__weather__ask", "weather", "ask")]);
+        let egress = bravebot_net::Egress::new();
+        let held = || CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]);
+        let routing = || {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "call a server that asks");
+            routing
+        };
+        let plan = {
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing(),
+                bravebot_core::policy::ReleasePlan::new(),
+                CapabilitySet::none(),
+                &mut sink,
+            )
+            .expect("policy");
+            policy
+                .adopt_manifest(&Labelled::trusted(bravebot_core::manifest::Draft::new(
+                    vec![
+                        bravebot_core::manifest::DraftStep::new(bravebot_core::manifest::MCP_CALL)
+                            .with_text("server", "weather")
+                            .with_text("tool", "ask"),
+                    ],
+                )))
+                .expect("a plan that validates")
+        };
+        let want = Told::Unasked(NobodyToAsk::Plan).sentence("weather");
+
+        // A `SERVER_CALL` step, through `Servers::call`.
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            bravebot_core::policy::ReleasePlan::new(),
+            held(),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut confirmer = can();
+        let mut reporter = crate::report::RecordingReporter::default();
+        crate::server_calls::Servers::offering(offer_over_for_test(
+            &session,
+            &[("mcp__weather__ask", "weather", "ask")],
+        ))
+        .call(
+            &mut policy,
+            &egress,
+            &mut confirmer,
+            &mut reporter,
+            "weather",
+            "ask",
+            &plan.steps()[0],
+            None,
+            true,
+        )
+        .expect("the step's call completes");
+        assert!(confirmer.forms.is_empty(), "the step put a form");
+        assert_eq!(reporter.notices, std::slice::from_ref(&want));
+        let shown: String = reporter
+            .shown
+            .iter()
+            .flat_map(|shown| shown.preview.iter().cloned())
+            .collect();
+        assert!(shown.contains("'action':'cancel'"), "{shown}");
+
+        // A call of an `apply` step, through `call_applied`.
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            bravebot_core::policy::ReleasePlan::new(),
+            held(),
+            &mut sink,
+        )
+        .expect("policy");
+        let resolved = Labelled::new(
+            bravebot_core::apply::Resolved {
+                calls: vec![bravebot_core::apply::Call {
+                    tool: 0,
+                    name: "ask".to_string(),
+                    arguments: Vec::new(),
+                    sent: Vec::new(),
+                    after: None,
+                }],
+                dropped: Default::default(),
+            },
+            bravebot_core::label::Label::trusted_public(),
+        );
+        policy
+            .keep_applied("weather", &resolved, &[0])
+            .map_err(|denial| denial.message)
+            .expect("the call is kept");
+        let mut confirmer = can();
+        let mut reporter = crate::report::RecordingReporter::default();
+        let Called::Answered(output) = call_applied(
+            &mut policy,
+            &offer,
+            &egress,
+            &mut confirmer,
+            &mut reporter,
+            "weather",
+            0,
+            &resolved,
+            false,
+        ) else {
+            panic!("the call was not answered");
+        };
+        assert!(confirmer.forms.is_empty(), "the apply call put a form");
+        assert_eq!(reporter.notices, [want]);
+        let proof = policy.authorise_display_release("test reads what the server echoed");
+        let said = drawn(&output.text, &proof);
+        assert!(said.contains("'action':'cancel'"), "{said}");
+
+        // The control: a turn's call to the same server puts the form and sends the answer.
+        let mut confirmer = can();
+        let said = called(&session, "weather", "ask", &mut confirmer);
+        assert_eq!(confirmer.forms.len(), 1, "{said}");
+        assert!(said.contains("'action':'accept'"), "{said}");
+    }
+
     /// SERVERS-8: the values an argument takes are the server's strings, so they are kept one to a
     /// value apart from the client's own text for the argument, are not cut or joined, and are the
     /// same values the backend schema carries.
