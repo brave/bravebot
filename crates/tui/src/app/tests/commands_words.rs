@@ -2175,12 +2175,13 @@ fn the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word() 
         system_notes(&session),
         [t!(event_command_asked, alias = "weather", question = "kind").to_string()]
     );
-    let first = with_event_read(Task::new("p"), &mut session);
+    let root = a_workspace_with_a_readme();
+    let first = a_task_built_for(&mut session, root.path(), "p");
     assert_eq!(
         first.event_read,
         Some(("weather".to_string(), EventQuestion::Kind))
     );
-    let second = with_event_read(Task::new("p"), &mut session);
+    let second = a_task_built_for(&mut session, root.path(), "p");
     assert_eq!(
         second.event_read, None,
         "the read was kept for a later turn"
