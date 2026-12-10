@@ -3133,9 +3133,46 @@ mod tests {
         }
     }
 
-    /// The control for the test above: a name that is not a network path does reach the recorded
-    /// file system calls, so an empty record there means the refusal came first and not that the
-    /// record sees nothing.
+    /// Rejects a classifier that misses a share spelling, including the spellings of this
+    /// machine's own share of a drive, or refuses a drive path spelled in its verbatim form. The
+    /// bridge's readers judge by this function, so this is the table for both.
+    #[test]
+    fn a_name_is_a_network_path_when_it_starts_with_two_separators() {
+        for named in [
+            "//host/share/x",
+            r"\\host\share\x",
+            r"\/host/share",
+            r"/\host/share",
+            r"\\?\UNC\host\share",
+            r"\\.\UNC\host\share",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share",
+            r"//?/UNC/host/share",
+            r"\\localhost\C$\work\a.png",
+            r"\\127.0.0.1\C$\work\a.png",
+            r"\\?\UNC\localhost\C$\work\a.png",
+            "//",
+        ] {
+            assert!(names_a_network_path(Path::new(named)), "{named}");
+        }
+        for named in [
+            "/home/me/a.png",
+            "/home//me/a.png",
+            r"C:\work\a.png",
+            "C:/work/a.png",
+            r"\work\a.png",
+            r"\\?\C:\work\a.png",
+            r"\??\C:\work\a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!names_a_network_path(Path::new(named)), "{named}");
+        }
+    }
+
+    /// The control for the network-path request test above: a name that is not a network path
+    /// does reach the recorded file system calls, so an empty record there means the refusal came
+    /// first and not that the record sees nothing.
     #[test]
     fn a_request_for_a_local_name_asks_the_recorded_file_system() {
         let home = fresh("request-local-home");
