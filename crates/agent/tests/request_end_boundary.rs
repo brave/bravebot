@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 #[path = "../test-support/mock_model.rs"]
 mod mock_model;
-#[allow(
+#[expect(
     dead_code,
     reason = "`turns.rs` is shared by several test binaries, and this one calls only its `run_cancellable`"
 )]
