@@ -2868,6 +2868,9 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Under a question's body in place of the scroll hint when the question has more rows than can be
+# counted, so no yes is taken however far it is read and it can only be refused.
+prompt-too-long-to-approve = This is too long to approve. Answer no.
 
 
 ## Approving a write

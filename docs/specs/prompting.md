@@ -212,7 +212,8 @@ person could reach the last row it can count and still not have been shown the r
 takes no yes and can only be refused, whichever prompt it is: the write, the grant, the server, the
 vetting, the plugin and the hook questions all draw through it. Text the model supplied, such as the
 prompt an `image_generate` approval sends ([IMAGEGEN-6](tools/image-generate.md#IMAGEGEN-6)), is
-what can make a question that long.
+what can make a question that long. The row under the body says so at once, in place of the
+scrolling hint, since no amount of reading takes a yes.
 
 `verified-by: bravebot_tui::confirm::write::an_outgoing_text_too_long_to_count_its_rows_is_never_answerable`
 

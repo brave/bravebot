@@ -235,15 +235,22 @@ pub(super) fn draw(
         && unseen == 0
         && reviewable;
 
-    let hint = match unseen {
-        0 => Line::styled(
-            scroll_hint(laid.furthest - offset),
-            Style::default().fg(theme::brand_primary()),
-        ),
-        _ => Line::styled(
-            format!("   {}", t!(prompt_unseen, count = usize::from(unseen))),
+    let hint = if !reviewable {
+        Line::styled(
+            format!("   {}", t!(prompt_too_long_to_approve)),
             Style::default().fg(theme::running()),
-        ),
+        )
+    } else {
+        match unseen {
+            0 => Line::styled(
+                scroll_hint(laid.furthest - offset),
+                Style::default().fg(theme::brand_primary()),
+            ),
+            _ => Line::styled(
+                format!("   {}", t!(prompt_unseen, count = usize::from(unseen))),
+                Style::default().fg(theme::running()),
+            ),
+        }
     };
     laid.render(
         frame,

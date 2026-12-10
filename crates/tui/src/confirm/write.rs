@@ -1050,6 +1050,7 @@ mod tests {
         let mut seen = Seen::default();
         let mut scroll = 0u16;
         let mut reached_the_end = false;
+        let said = t!(prompt_too_long_to_approve).to_string();
         for _ in 0..200 {
             let mut drawn = Drawn::default();
             terminal
@@ -1058,6 +1059,17 @@ mod tests {
             assert!(
                 !drawn.answerable(),
                 "a yes was taken for a text whose rows cannot all be reached (scroll {scroll})"
+            );
+            let output: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(
+                output.contains(&said),
+                "the question did not say it is too long to approve (scroll {scroll}): {output}"
             );
             let next = drawn.moved(scroll, drawn.page());
             reached_the_end = next == scroll;
