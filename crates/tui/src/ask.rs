@@ -874,15 +874,19 @@ impl<'a> Picker<'a> {
     /// The rows the free-text field is drawn in: behind the margin while it holds a server's default
     /// the person has not touched, and as the person's own line once they have typed.
     ///
-    /// A field takes only [`FIELD_ROWS`] rows. Past that the rows that are drawn are the last ones,
-    /// where the caret is and where a key typed lands, under a row of dots that says the start is out
-    /// of sight, so a long default cannot push the field's own keys off the bottom of a small
-    /// terminal. The whole of a default is still what an Enter sends.
+    /// The field of a server's form takes only [`FIELD_ROWS`] rows. Past that the rows that are drawn
+    /// are the last ones, where the caret is and where a key typed lands, under a row of dots that
+    /// says the start is out of sight, so a long default cannot push the field's own keys off the
+    /// bottom of a small terminal. The whole of a default is still what an Enter sends. The field of
+    /// any other question is drawn whole, as it always was.
     fn field_rows(&self, text: &str, width: usize) -> Vec<Line<'static>> {
         let rows = match self.here.prefilled {
             true => prefilled_rows(text, width),
             false => vec![Line::from(typed_line(text))],
         };
+        if !self.is_a_servers_form() {
+            return rows;
+        }
         let inside = u16::try_from(width).unwrap_or(u16::MAX);
         let drawn = |rows: &[Line<'static>]| -> usize {
             rows.iter().map(|row| drawn_rows(row, inside)).sum()
@@ -3890,6 +3894,22 @@ mod tests {
             answers(&form, &[KeyCode::Enter, KeyCode::Enter]),
             Some(vec![Answer::Typed(long), Answer::Chosen(vec![0])])
         );
+    }
+
+    /// PROMPT-3: the answer to a question the planner asked is drawn whole, however many rows it wraps
+    /// onto, as it was before a server's form had a cap. Rejects: a row cap applied to every typed
+    /// field, which hides the start of an ordinary answer on a terminal that had room for all of it.
+    #[test]
+    fn a_typed_answer_to_the_planner_is_not_cut_to_the_rows_a_servers_field_has() {
+        let question = one(&prompt(false));
+        let words: Vec<String> = (0..60).map(|n| format!("w{n:02}")).collect();
+        let long = words.join(" ");
+        let mut keys = vec![KeyCode::Char('o')];
+        keys.extend(long.chars().map(KeyCode::Char));
+        let rows = rows_after(&question, &keys, 48, 60);
+        let screen = rows.join("\n");
+        assert!(screen.contains("w00"), "the start is cut:\n{screen}");
+        assert!(screen.contains("w59"), "the end is cut:\n{screen}");
     }
 
     /// SERVERS-28, E30: Esc and Ctrl-C leave a server's form whole with no answers, which is how the
