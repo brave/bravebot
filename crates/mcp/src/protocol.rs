@@ -1087,10 +1087,10 @@ fn exact_whole(typed: &str) -> Option<Value> {
     if exponent.abs() > LARGEST_EXPONENT {
         return None;
     }
-    let (negative, mantissa) = match mantissa.as_bytes().first()? {
-        b'-' => (true, &mantissa[1..]),
-        b'+' => (false, &mantissa[1..]),
-        _ => (false, mantissa),
+    let (negative, mantissa) = match (mantissa.strip_prefix('-'), mantissa.strip_prefix('+')) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => (false, mantissa),
     };
     let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     if before.len() + after.len() == 0
