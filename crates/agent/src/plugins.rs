@@ -1227,6 +1227,8 @@ fn commit_update(staged: &Staged, installed: &Installed, home: &Path) -> Result<
     std::fs::remove_dir_all(&partial).ok();
     std::fs::remove_dir_all(&previous).ok();
     move_staged_tree(&staged.tree, &partial)?;
+    #[cfg(test)]
+    reaching::signal(home);
     let _ordered = lock_records(home).map_err(io_refusal)?;
     let withdrawn = bravebot_config::hooks_approved::withdraw(home, name)
         .and_then(|()| bravebot_config::mcp::withdraw_plugin(home, name));
@@ -1348,6 +1350,50 @@ mod refused {
     }
 }
 
+/// Test-only: tells a test that a removal or an update is about to take the records lock, so the
+/// test waits for that event and not for a fixed time. The watchers are kept by state directory,
+/// since tests run in parallel and the removal runs on a thread of its own.
+#[cfg(test)]
+pub(crate) mod reaching {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::{Mutex, PoisonError};
+
+    static WATCHERS: Mutex<Vec<(PathBuf, Sender<()>)>> = Mutex::new(Vec::new());
+
+    /// Called just before `lock_records` by `remove` and by an update that was accepted.
+    pub(super) fn signal(home: &Path) {
+        let watchers = WATCHERS.lock().unwrap_or_else(PoisonError::into_inner);
+        for (watched, sender) in watchers.iter() {
+            if watched == home {
+                sender.send(()).ok();
+            }
+        }
+    }
+
+    /// A message arrives on the receiver each time a removal or an update of the state directory
+    /// `home` is about to take the records lock, until the guard is dropped.
+    pub(crate) fn watch(home: &Path) -> (Receiver<()>, Guard) {
+        let (sender, receiver) = channel();
+        WATCHERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((home.to_path_buf(), sender));
+        (receiver, Guard(home.to_path_buf()))
+    }
+
+    pub(crate) struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            WATCHERS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(watched, _)| *watched != self.0);
+        }
+    }
+}
+
 /// Writes the record beside an installed plugin through a temporary file and a rename, so a
 /// reader sees the old record or the new one and never half of one.
 ///
@@ -1429,6 +1475,8 @@ pub fn remove(home: &Path, name: &str) -> Result<(), ManageRefusal> {
     if !is_present(&directory) && !is_present(&record) {
         return Err(ManageRefusal::NotInstalled(name.to_string()));
     }
+    #[cfg(test)]
+    reaching::signal(home);
     let _ordered = lock_records(home).map_err(|error| ManageRefusal::Io(error.kind()))?;
     bravebot_config::hooks_approved::withdraw(home, name)
         .map_err(|error| ManageRefusal::Io(error.kind()))?;

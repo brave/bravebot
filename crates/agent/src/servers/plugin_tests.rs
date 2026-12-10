@@ -1620,41 +1620,92 @@ fn an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_fo
     );
 }
 
+/// How long a test waits for a removal or an update to reach the records lock, and for it to finish
+/// once the write is done. A broken implementation fails at this deadline with a message.
+const REACHES_THE_LOCK_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long the operation is shown to be held back by the lock while the write of the yes waits.
+const HELD_BACK_FOR: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Runs `operation` on another thread from the seam of [`keep_approvals_between`] that is between
+/// the check of the plugin's record and the read of the file, and returns what it returned once the
+/// yes is written.
+///
+/// The seam waits until the operation signals that it is about to take the records lock
+/// ([`crate::plugins::reaching`]), and then for [`HELD_BACK_FOR`] while the operation has not
+/// finished and the record is still there: it is held back by the lock and has not run first. A
+/// signal that does not come within `deadline`, or an operation that finished before the write,
+/// fails the test with a message. The result is received over a channel with the same deadline, and
+/// the thread is joined only once it has answered.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn overlapping_the_write_of_a_yes<T: Send + 'static>(
+    home: &Path,
+    (unsaved, at): &(Vec<Unsaved>, Home),
+    deadline: std::time::Duration,
+    operation: impl FnOnce(PathBuf) -> T + Send + 'static,
+) -> T {
+    let (reached, _watching) = crate::plugins::reaching::watch(home);
+    let (answer, answered) = std::sync::mpsc::channel();
+    let mut answer = Some(answer);
+    let mut operation = Some(operation);
+    let mut thread = None;
+    let mut failure: Option<String> = None;
+    keep_approvals_between(unsaved, &["demo_weather"], at, &mut Vec::new(), &mut || {
+        let value = home.to_path_buf();
+        let operation = operation.take().expect("the seam runs once");
+        let answer = answer.take().expect("the seam runs once");
+        thread = Some(std::thread::spawn(move || {
+            answer.send(operation(value)).ok();
+        }));
+        if reached.recv_timeout(deadline).is_err() {
+            failure = Some(format!(
+                "the operation did not reach the records lock within {deadline:?}"
+            ));
+        } else if crate::plugins::read_record(home, "demo").is_none() {
+            failure = Some("the record was gone while the write was held".to_string());
+        } else if answered.recv_timeout(HELD_BACK_FOR).is_ok() {
+            failure = Some(
+                    "the operation finished while the write of the yes was held: it was not held back by the lock"
+                        .to_string(),
+                );
+        }
+    });
+    assert_eq!(failure, None);
+    let result = answered
+        .recv_timeout(deadline)
+        .expect("the operation finished within the deadline once the write was done");
+    thread
+        .expect("the operation was started")
+        .join()
+        .expect("the operation did not panic");
+    result
+}
+
 /// PLUGIN-9, SERVERS-27: a removal that starts after the plugin's record was checked and before the
 /// yes is written takes the yes with it, so no approval line for the removed install remains.
 ///
-/// The removal runs on another thread from the seam between the check and the read. Under the lock
-/// it waits until the yes is written and then withdraws it. Rejects a check and a write that are not
-/// under the lock the removal holds: the removal finishes first and the yes is written back.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+/// The removal runs on another thread from the seam between the check and the read, which waits
+/// until the removal has signalled that it is about to take the lock and shows that it has not
+/// finished. Under the lock it waits until the yes is written and then withdraws it. Rejects a check
+/// and a write that are not under the lock the removal holds: the removal finishes first and the
+/// yes is written back.
 #[test]
 fn a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install() {
+    removal_overlapping_the_write(REACHES_THE_LOCK_WITHIN);
+}
+
+/// The body of the test above, with the deadline for the removal to reach the lock given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn removal_overlapping_the_write(deadline: std::time::Duration) {
     let root = root("plugin-server-removal-overlaps-write");
     let home = install(&root, "home", "demo", WEATHER);
     let mut asker = Asked::saying(Answer::Once);
-    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    let held = consent(&root, &home, "demo_weather", &mut asker);
 
-    let mut removal = None;
-    let elsewhere = home.clone();
-    keep_approvals_between(
-        &unsaved,
-        &["demo_weather"],
-        &at,
-        &mut Vec::new(),
-        &mut || {
-            let value = elsewhere.clone();
-            removal = Some(std::thread::spawn(move || {
-                crate::plugins::remove(&value, "demo")
-            }));
-            // Long enough for a removal that is not held back to finish before the write.
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        },
-    );
-    removal
-        .expect("the removal ran")
-        .join()
-        .expect("the removal did not panic")
-        .expect("remove");
+    overlapping_the_write_of_a_yes(&home, &held, deadline, |value| {
+        crate::plugins::remove(&value, "demo")
+    })
+    .expect("remove");
 
     assert_eq!(
         recorded(&home),
@@ -1664,6 +1715,49 @@ fn a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_ins
     assert!(
         crate::plugins::read_record(&home, "demo").is_none(),
         "control: removed"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: an update that starts after the plugin's record was checked and before the
+/// yes is written withdraws the yes with the rest of the earlier install's approvals, so no line for
+/// the earlier install remains although the update rewrote the record with a new install token.
+///
+/// The update runs on another thread from the same seam as the removal test. Rejects an update that
+/// withdraws without the lock the write holds: the withdrawal finishes first and the yes written for
+/// the earlier binding survives.
+#[test]
+fn an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install() {
+    update_overlapping_the_write(REACHES_THE_LOCK_WITHIN);
+}
+
+/// The body of the test above, with the deadline for the update to reach the lock given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn update_overlapping_the_write(deadline: std::time::Duration) {
+    let root = root("plugin-server-update-overlaps-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let before = crate::plugins::read_record(&home, "demo").expect("record");
+    let mut asker = Asked::saying(Answer::Once);
+    let held = consent(&root, &home, "demo_weather", &mut asker);
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+
+    let updated = overlapping_the_write_of_a_yes(&home, &held, deadline, |value| {
+        crate::plugins::update_typed("demo", &value, &mut UpdateYes)
+    });
+    assert_eq!(updated, Ok(crate::plugins::Updated::Replaced));
+
+    let after = crate::plugins::read_record(&home, "demo").expect("record");
+    assert_ne!(
+        after.install, before.install,
+        "control: the update gave the record a new install token"
+    );
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a line for the earlier install was written back"
     );
 }
 
