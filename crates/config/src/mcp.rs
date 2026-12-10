@@ -98,10 +98,43 @@ pub const MAX_EVENT_SENDERS: usize = 32;
 /// Whether `name` may be listed as a sender whose events a server hands over.
 ///
 /// A name the person typed, compared whole and byte for byte with the one a server writes. Any
-/// text without a control character, so a name a service uses (`alice`, `ci-bot`, `@build`) is
-/// one, and a name that could hide or reorder text on a screen is not.
+/// text without a control character and without a character that draws as nothing or reorders
+/// text, so a name a service uses (`alice`, `ci-bot`, `@build`) is one, and two names that differ
+/// only by a zero-width or bidirectional character cannot both be listed and look alike on the
+/// approval page.
 pub fn is_event_sender(name: &str) -> bool {
-    !name.is_empty() && name.len() <= MAX_EVENT_SENDER && !name.chars().any(char::is_control)
+    !name.is_empty()
+        && name.len() <= MAX_EVENT_SENDER
+        && !name
+            .chars()
+            .any(|c| c.is_control() || draws_as_nothing(c) || c == '\u{2800}')
+}
+
+/// Whether `c` is one of Unicode's default ignorable characters, which change how text reads without
+/// being seen: the soft hyphen, the zero-width and bidirectional controls, the variation selectors,
+/// the invisible fillers, the line and paragraph separators and the tags. The same ranges as
+/// `bravebot_core::invisible::draws_as_nothing`, which this crate does not depend on.
+fn draws_as_nothing(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 /// The most a declaration may give either bound, an hour.
@@ -3119,7 +3152,20 @@ mod tests {
     /// that lists senders would look as though events could arrive over HTTP.
     #[test]
     fn an_event_sender_list_holds_plain_names_and_belongs_to_a_local_server() {
-        for entry in ["", "a\nb", "a\u{1b}[31m", "\u{0}"] {
+        for entry in [
+            "",
+            "a\nb",
+            "a\u{1b}[31m",
+            "\u{0}",
+            // A character that draws as nothing or reorders text: two names differing by one look alike.
+            "ali\u{200b}ce",
+            "alice\u{202e}",
+            "\u{feff}alice",
+            "al\u{ad}ice",
+            "alice\u{fe0f}",
+            "alice\u{2800}",
+            "\u{e0041}alice",
+        ] {
             assert_eq!(
                 weather()
                     .handing_over_events_from(words(&[entry]))

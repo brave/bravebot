@@ -3306,7 +3306,10 @@ also puts a question no mode answers and is refused where nobody can ask.
 
 `bravebot mcp add` takes `--event-sender <name>` for a stdio server, once for each sender, written
 spaced or as `--event-sender=<name>`, and the declaration then holds `"event_senders": ["alice"]`. A
-name is 1 to 128 bytes with no control character, at most 32 are listed, and one given twice is
+name is 1 to 128 bytes with no control character and no character that draws as nothing or reorders
+text (a zero-width or bidirectional character, a variation selector, a tag, the blank braille
+pattern), so two names that differ only by one look different on the approval page, at most 32 are
+listed, and one given twice is
 kept once. A remote declaration that lists senders is a problem of that entry, and so is a
 declaration for a server in an OpenShell sandbox: no event reaches a session from either. A
 declaration that lists none leaves no event, and nothing it writes is held or counted.
