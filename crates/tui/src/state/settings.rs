@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// What clearing a project's model or level came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectClear {
+    /// Neither the session nor the saved record held a project pick.
+    NotSet,
+    /// The project pick is gone from the session and from the saved record, or from the session
+    /// alone where nothing is saved.
+    Cleared,
+    /// The project pick is gone from the session and the saved record could not be removed, so
+    /// the next start reads it again.
+    SavedRecordKept,
+}
+
+fn project_clear_outcome(
+    had_layer: bool,
+    forgot: Option<bravebot_session::store::Forgotten>,
+) -> ProjectClear {
+    use bravebot_session::store::Forgotten;
+    match (had_layer, forgot) {
+        (_, Some(Forgotten::Failed)) => ProjectClear::SavedRecordKept,
+        (true, _) | (false, Some(Forgotten::Removed)) => ProjectClear::Cleared,
+        (false, _) => ProjectClear::NotSet,
+    }
+}
+
 impl Session {
     /// Start under the mode a `/resume` carried over, which is the one the person last chose.
     pub fn with_sandbox(mut self, sandbox: crate::sandbox_command::Sandboxed) -> Self {
@@ -264,13 +289,20 @@ impl Session {
         (!self.workspace.as_os_str().is_empty()).then_some(self.workspace.as_path())
     }
 
-    /// Recompute the effective `model` from the three layers (`session > project > global`).
-    fn sync_model(&mut self) {
+    /// Recompute the effective `model`: the model the standing definition names where there is
+    /// one, and otherwise the three layers (`session > project > global`).
+    pub(super) fn sync_model(&mut self) {
         self.model = self
-            .session_model
-            .clone()
+            .standing
+            .as_ref()
+            .and_then(|standing| standing.model.clone())
+            .or_else(|| self.session_model.clone())
             .or_else(|| self.project_model.clone())
-            .or_else(|| self.base_model.clone());
+            .or_else(|| {
+                self.base_model
+                    .clone()
+                    .filter(|_| !self.project_model_set_aside)
+            });
     }
 
     /// Recompute the effective `effort` from the three layers (`session > project > global`).
@@ -332,20 +364,21 @@ impl Session {
         true
     }
 
-    /// Clear the project-level model override (removing the saved file when persisting), falling
-    /// back to the global model unless a session model is active. Returns `true` if a project
-    /// model was set.
-    pub fn clear_model_for_this_project(&mut self) -> bool {
-        if self.project_model.take().is_none() {
-            return false;
-        }
-        if self.persist
-            && let Some(project) = self.project_dir()
-        {
-            bravebot_session::store::clear_project_model(project);
-        }
+    /// Clear the project-level model override and remove the saved record when persisting, falling
+    /// back to the global model unless a session model is active.
+    ///
+    /// The record is removed whether or not it is in force here: a `--model` or a setting that
+    /// outranks a pick, or a pick set aside at the start, leaves the layer empty while the record is
+    /// still on disk. A session that does not write (incognito) clears the layer only.
+    pub fn clear_model_for_this_project(&mut self) -> ProjectClear {
+        let had_layer = self.project_model.take().is_some();
+        let forgot = self
+            .persist
+            .then(|| self.project_dir())
+            .flatten()
+            .map(bravebot_session::store::clear_project_model);
         self.sync_model();
-        true
+        project_clear_outcome(had_layer, forgot)
     }
 
     /// Whether a session-only model override is currently set.
@@ -376,6 +409,7 @@ impl Session {
     pub fn name_model(&mut self, model: String) {
         self.base_model = Some(model);
         self.project_model = None;
+        self.project_model_set_aside = false;
         self.session_model = None;
         self.model_named = true;
         self.sync_model();
@@ -624,20 +658,18 @@ impl Session {
         true
     }
 
-    /// Clear the project-level effort override (removing the saved file when persisting), falling
-    /// back to the global effort unless a session effort is active. Returns `true` if a project
-    /// effort was set.
-    pub fn clear_effort_for_this_project(&mut self) -> bool {
-        if self.project_effort.take().is_none() {
-            return false;
-        }
-        if self.persist
-            && let Some(project) = self.project_dir()
-        {
-            bravebot_session::store::clear_project_effort(project);
-        }
+    /// Clear the project-level effort override and remove the saved record when persisting, falling
+    /// back to the global effort unless a session effort is active. The record is removed whether
+    /// or not it is in force, as [`Session::clear_model_for_this_project`] removes the model's.
+    pub fn clear_effort_for_this_project(&mut self) -> ProjectClear {
+        let had_layer = self.project_effort.take().is_some();
+        let forgot = self
+            .persist
+            .then(|| self.project_dir())
+            .flatten()
+            .map(bravebot_session::store::clear_project_effort);
         self.sync_effort();
-        true
+        project_clear_outcome(had_layer, forgot)
     }
 
     /// Whether a session-only effort override is currently set.
@@ -756,16 +788,19 @@ impl Session {
             .persist
             .then(bravebot_session::store::load_model)
             .flatten();
-        let global_pick = bravebot_agent::backend::pick(
-            config,
-            bravebot_session::store::model(global_recorded, settings),
-        );
         self.model_named = false;
-        let project_consulted = self.settle_project_model(settings, config);
+        let project_recorded = self.recorded_project_model();
+        let picks = bravebot_session::store::model_picks(
+            config,
+            project_recorded,
+            global_recorded,
+            settings,
+        );
+        let project_consulted = self.take_project_pick(picks.project);
         if !project_consulted {
-            self.note_pick(&global_pick);
+            self.note_pick(&picks.global);
         }
-        self.base_model = global_pick.into_model();
+        self.base_model = picks.global.into_model();
         self.session_model = None;
         self.sync_model();
     }
@@ -788,32 +823,50 @@ impl Session {
         }
     }
 
+    /// The project's saved model, read only for a session that persists and where the command line
+    /// named no model.
+    fn recorded_project_model(&self) -> Option<String> {
+        self.persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_model)
+            })
+            .flatten()
+            .filter(|_| !self.model_named)
+    }
+
+    /// Take the project's pick as the project layer, saying what became of one that was set aside
+    /// or refused, and whether a project pick was consulted. A pick that is set aside keeps the
+    /// global layer from showing through, so the configured model answers (BACKEND-47).
+    fn take_project_pick(&mut self, pick: Option<bravebot_agent::backend::Pick>) -> bool {
+        let Some(pick) = pick else {
+            self.project_model = None;
+            self.project_model_set_aside = false;
+            return false;
+        };
+        self.note_pick(&pick);
+        self.project_model_set_aside = matches!(
+            pick,
+            bravebot_agent::backend::Pick::SetAside(_)
+                | bravebot_agent::backend::Pick::Refused { .. }
+        );
+        self.project_model = pick.into_model();
+        true
+    }
+
     /// Settle the project layer of the model from the project's saved pick, by the rules the global
     /// pick follows: not read for a session that does not persist, nor where the command line named
-    /// a model, nor where the settings in force outrank a pick, and run through
-    /// [`bravebot_agent::backend::pick`] so a model this machine may not request is set aside
+    /// a model, nor where the settings in force outrank a pick, and resolved by
+    /// [`bravebot_session::store::model_picks`] so a model this machine may not request is set aside
     /// (BACKEND-11, BACKEND-47). Says whether a project pick was consulted.
     fn settle_project_model(
         &mut self,
         settings: &bravebot_config::Settings,
         config: &bravebot_config::Config,
     ) -> bool {
-        self.project_model = None;
-        let recorded = self
-            .persist
-            .then(|| {
-                self.project_dir()
-                    .and_then(bravebot_session::store::load_project_model)
-            })
-            .flatten()
-            .filter(|_| !self.model_named);
-        let Some(recorded) = bravebot_session::store::model(recorded, settings) else {
-            return false;
-        };
-        let pick = bravebot_agent::backend::pick(config, Some(recorded));
-        self.note_pick(&pick);
-        self.project_model = pick.into_model();
-        true
+        let recorded = self.recorded_project_model();
+        let picks = bravebot_session::store::model_picks(config, recorded, None, settings);
+        self.take_project_pick(picks.project)
     }
 
     /// Settle the project layer of the level from the project's saved choice, by the rules the

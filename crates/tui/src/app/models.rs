@@ -2,6 +2,7 @@
 //! it reads effort or structured output.
 
 use super::*;
+use crate::state::ProjectClear;
 use bravebot_config::{Gateways, RosterAccounts, RosterScope};
 
 /// The model a request names now: the pick where there is one, and otherwise the configured default,
@@ -583,6 +584,18 @@ pub(super) fn adopt_budget_for_current_model(session: &mut Session, config: &mut
 /// How long a turn waits for the lookup that settles its budget: as long as a request for a
 /// roster is allowed to take, and no longer.
 pub(super) const BUDGET_WAIT: std::time::Duration = bravebot_aichat::models::LISTING_TIMEOUTS.reply;
+
+/// Put what the session knows about the model in force back to what a session starts with, and ask
+/// the roster again, for a change of the model in force that no roster row came with: clearing a
+/// project or session pick, and a directory change that reads another project's pick.
+///
+/// The level flag is true until a listing says otherwise, so the model restored does not inherit
+/// the flag learned from the one it replaces; the listing taken from the loop's next pass settles
+/// it, together with the window.
+pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &Config) {
+    session.note_model_reads_effort(true);
+    ask_for_the_budget_of_the_model_in_force(session, config);
+}
 
 /// Take what a roster says about the model in force: its window, what it takes, and whether it
 /// reads an effort level.
@@ -1206,11 +1219,17 @@ pub(super) fn clear_model(
     scope: crate::model_prompt::Scope,
 ) {
     let cleared = match scope {
-        crate::model_prompt::Scope::ThisSession => session.clear_model_for_this_session(),
+        crate::model_prompt::Scope::ThisSession => {
+            if session.clear_model_for_this_session() {
+                ProjectClear::Cleared
+            } else {
+                ProjectClear::NotSet
+            }
+        }
         crate::model_prompt::Scope::ThisProject => session.clear_model_for_this_project(),
         crate::model_prompt::Scope::EverySession => return,
     };
-    if !cleared {
+    if cleared == ProjectClear::NotSet {
         session.note(match scope {
             crate::model_prompt::Scope::ThisSession => t!(session_model_session_not_set),
             crate::model_prompt::Scope::ThisProject => t!(session_model_project_not_set),
@@ -1221,6 +1240,7 @@ pub(super) fn clear_model(
     let active = session.model().unwrap_or(&config.default_model).to_string();
     session.note_model_is_account(config.chatgpt_model(&active).is_some());
     session.note_breakpoints_given_up(breakpoints_given_up_for(config, &active));
+    ask_again_about_the_model_in_force(session, config);
     let shown = session
         .model_label()
         .unwrap_or(&config.default_model)
@@ -1228,6 +1248,9 @@ pub(super) fn clear_model(
     session.note(match scope {
         crate::model_prompt::Scope::ThisSession => {
             t!(session_model_session_cleared, model = shown.as_str())
+        }
+        crate::model_prompt::Scope::ThisProject if cleared == ProjectClear::SavedRecordKept => {
+            t!(session_model_project_not_removed, model = shown.as_str())
         }
         crate::model_prompt::Scope::ThisProject => {
             t!(session_model_project_cleared, model = shown.as_str())

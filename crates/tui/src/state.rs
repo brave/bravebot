@@ -61,7 +61,7 @@ pub use hover::Hovered;
 pub use menu::{Choice, Menu};
 pub use queue::{Bound, Queued};
 pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView};
-pub use settings::wheel_rows_named;
+pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
@@ -1214,6 +1214,10 @@ pub struct Session {
     base_model: Option<String>,
     /// The project-level model override (`/model project`), if set.
     project_model: Option<String>,
+    /// Whether the project has a saved model pick that was set aside or refused, so that the
+    /// configured model answers below the session layer and the global layer does not show through
+    /// (BACKEND-47).
+    project_model_set_aside: bool,
     /// The session-only model override (`/model session`), if set. Recorded nowhere.
     session_model: Option<String>,
     /// The model the turn in flight was begun with.
@@ -1623,6 +1627,7 @@ impl Session {
             model: None,
             base_model: None,
             project_model: None,
+            project_model_set_aside: false,
             session_model: None,
             turn_model: None,
             model_labels: Vec::new(),
@@ -3826,14 +3831,15 @@ impl Session {
     /// a person who wants the planner back starts a new session.
     ///
     /// A model the definition names becomes the session's model, because every turn asks for it,
-    /// so the window, the effort level and `/status` have to be that model's. It is not recorded
-    /// as a pick, so a later session without `--agent` opens on the model it would have.
+    /// so the window, the effort level and `/status` have to be that model's. It ranks above the
+    /// session, project and global layers ([`Session::sync_model`] settles the model from all of
+    /// them), so a directory change that reads another project's pick leaves it in force. It is
+    /// not recorded as a pick, so a later session without `--agent` opens on the model it would
+    /// have.
     pub fn work_under(&mut self, definition: Addressed) {
-        if let Some(model) = &definition.model {
-            self.model = Some(model.clone());
-        }
         self.standing = Some(definition);
         self.standing_by_setting = false;
+        self.sync_model();
     }
 
     /// Carry these words in the system prompt of every turn this session sends (CLI-19).

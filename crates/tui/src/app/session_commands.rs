@@ -2,6 +2,7 @@
 //! the pickers, `/effort`, `/advisor`, `/limit`, `/style`, `/theme`, `/rename`, `/branch`, `/link`.
 
 use super::*;
+use crate::state::ProjectClear;
 use bravebot_config::VariantChoice;
 
 /// Open the theme picker and persist what the person chose.
@@ -81,11 +82,17 @@ pub(super) fn effort_picked(
 /// Clear the effort override for `scope` (`ThisProject` or `ThisSession`) and report the result.
 pub(super) fn clear_effort(session: &mut Session, scope: crate::model_prompt::Scope) {
     let cleared = match scope {
-        crate::model_prompt::Scope::ThisSession => session.clear_effort_for_this_session(),
+        crate::model_prompt::Scope::ThisSession => {
+            if session.clear_effort_for_this_session() {
+                ProjectClear::Cleared
+            } else {
+                ProjectClear::NotSet
+            }
+        }
         crate::model_prompt::Scope::ThisProject => session.clear_effort_for_this_project(),
         crate::model_prompt::Scope::EverySession => return,
     };
-    if !cleared {
+    if cleared == ProjectClear::NotSet {
         session.note(match scope {
             crate::model_prompt::Scope::ThisSession => t!(session_effort_session_not_set),
             crate::model_prompt::Scope::ThisProject => t!(session_effort_project_not_set),
@@ -94,6 +101,11 @@ pub(super) fn clear_effort(session: &mut Session, scope: crate::model_prompt::Sc
         return;
     }
     let message = match (scope, session.effort()) {
+        (crate::model_prompt::Scope::ThisProject, _)
+            if cleared == ProjectClear::SavedRecordKept =>
+        {
+            t!(session_effort_project_not_removed).to_string()
+        }
         (crate::model_prompt::Scope::ThisSession, Some(level)) => {
             t!(session_effort_session_cleared, effort = level.as_str())
         }

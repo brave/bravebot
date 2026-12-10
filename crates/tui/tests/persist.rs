@@ -860,6 +860,71 @@ fn a_pick_the_managed_layer_refuses_is_set_aside_and_names_the_file() {
     });
 }
 
+/// BACKEND-11, BACKEND-47. A project pick nothing serves is set aside for the configured model and
+/// the global pick does not answer in its place; the global pick still answers in a project that
+/// has no record, and a servable project pick answers over the global one. Both records are left as
+/// they are, and the transcript names the pick set aside.
+///
+/// Rejects: a session that falls through to the global pick when the project's is set aside, which
+/// the one-shot run does not do.
+#[test]
+fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_global_pick() {
+    with_temp_home("model-project-set-aside", || {
+        let serde_json::Value::Object(block) = serde_json::json!({"provider": {"openrouter": {
+            "env": ["A_TOKEN_VARIABLE"],
+            "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+            "models": {"configured-default": {}, "global-pick": {}, "served-project-pick": {}}
+        }}}) else {
+            panic!("not an object");
+        };
+        let mut config = a_config(|key| match key {
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://ai-chat.bsg.brave.com"),
+            _ => None,
+        });
+        config.providers = bravebot_config::provider::Provider::all(&block);
+        config.default_model = "configured-default".to_string();
+        let project = std::env::temp_dir().join("bravebot-persist-project-set-aside");
+        let other = std::env::temp_dir().join("bravebot-persist-project-without-a-record");
+        store::save_model("openrouter/global-pick");
+        store::save_project_model(&project, "a-project-pick-nothing-offers");
+        let opened_in = |directory: &std::path::Path| {
+            let mut session = bravebot_tui::state::Session::new("test")
+                .in_workspace(directory)
+                .with_stored_history();
+            session.adopt_model(&settings("{}", "{}"), &config);
+            session
+        };
+
+        let set_aside = opened_in(&project);
+        assert_eq!(
+            set_aside.model(),
+            None,
+            "the global pick answered where the project's was set aside"
+        );
+        let said = set_aside.transcript.last().map(|entry| entry.text.as_str());
+        assert!(
+            said.is_some_and(|text| text.contains("a-project-pick-nothing-offers")),
+            "{said:?}"
+        );
+        assert_eq!(
+            store::load_project_model(&project).as_deref(),
+            Some("a-project-pick-nothing-offers")
+        );
+
+        assert_eq!(
+            opened_in(&other).model(),
+            Some("openrouter/global-pick"),
+            "a project with no record is answered by the global pick"
+        );
+
+        store::save_project_model(&project, "openrouter/served-project-pick");
+        assert_eq!(
+            opened_in(&project).model(),
+            Some("openrouter/served-project-pick")
+        );
+    });
+}
+
 /// CLI-31. A model and a level the command line named are in force over a recorded pick and both
 /// files, and record nothing: the next session opens on the pick it would have without that line.
 /// A session that went through `choose_model` or `choose_effort` would put the line's choice where
