@@ -3203,7 +3203,10 @@ bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to
 ([SERVERS-8](#SERVERS-8)). Only the time a form was open is credited to the call. A `ping`, a method
 this client does not have, a request answered `cancel` unasked and the writing of those replies are
 not, and the call's deadline is checked before each line the server wrote is taken, so a server that
-keeps lines queued cannot hold the call past it.
+keeps lines queued cannot hold the call past it. Every line written to a server's input, a reply and
+a request alike, is handed to a thread that writes it and is never written by the thread that waits,
+so a server that stops reading its input cannot hold a call or a look past its bound. At most 1 MiB
+waits unwritten, and a line past that is refused as not sent.
 
 **Why.** A server sometimes needs a fact only the person has, such as a choice among accounts or a
 confirmation code, and without a way to ask it fails the call or guesses. Asking the person directly
@@ -3258,6 +3261,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
 `verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
 `verified-by: bravebot_mcp::stdio::a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed`
+`verified-by: bravebot_mcp::stdio::a_server_that_never_reads_its_input_does_not_hold_a_request_past_its_bound`
 `verified-by: bravebot_agent::mcp::a_plan_steps_call_to_an_asking_server_is_answered_cancel_without_a_form`
 `verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`
@@ -3310,7 +3314,9 @@ lengths. No event starts a turn, adds text to a conversation or is sent to the p
 client says the same on its hint line while an event waits ([LOOP-13](loop.md#LOOP-13),
 [WATCH-11](watching.md#WATCH-11)) and looks at the servers' pipes at most once a second while the
 box is at rest, so an event that arrives between turns is on the line within about a second, with
-nothing typed. The look takes events in and starts nothing. `/event` lists what waits as an alias and
+nothing typed. The look takes events in and starts nothing. One look between requests takes at most
+64 lines the server wrote and leaves the rest for the next, so a server that keeps writing cannot
+keep the box from its input. `/event` lists what waits as an alias and
 a count, on the terminal client and in the plain interface, where it is the one line that interface
 takes that is not a prompt ([CLI-14](cli.md#CLI-14)).
 
@@ -3379,6 +3385,7 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_tui::render::tests::the_hint_line_says_an_event_is_waiting_as_an_alias_and_a_count`
 `verified-by: bravebot_tui::render::tests::the_events_part_is_the_catalogs_words_around_an_alias_and_a_count_and_nothing_else`
 `verified-by: bravebot_tui::render::tests::the_idle_look_for_events_is_spaced_and_reports_only_a_change_of_the_hint`
+`verified-by: bravebot_mcp::stdio::a_look_between_requests_takes_a_bounded_number_of_lines_and_leaves_the_rest`
 `verified-by: bravebot_tui::app::tests::commands_words::the_event_command_sets_the_next_turns_read_once_and_is_only_the_whole_word`
 `verified-by: bravebot_tui::app::tests::commands_words::the_event_command_refuses_words_that_are_not_a_server_and_a_fixed_question`
 `verified-by: bravebot_tui::app::tests::commands_words::the_bare_event_command_says_that_nothing_waits_where_nothing_does`

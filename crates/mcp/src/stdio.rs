@@ -24,12 +24,14 @@ use bravebot_core::policy::{NobodyToAsk, Policy};
 use bravebot_core::value::Labelled;
 use bravebot_sandbox::policy::SandboxPolicy;
 use bravebot_sandbox::{
-    ConfinedChild, ConfinedStdin, Environment, Sandbox, SandboxError, Stream, Streams, Variables,
+    ConfinedChild, Environment, Sandbox, SandboxError, Stream, Streams, Variables,
 };
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -37,7 +39,9 @@ use std::time::{Duration, Instant};
 pub struct StdioServer {
     /// Kept so the child is killed when this is dropped.
     child: ConfinedChild,
-    stdin: ConfinedStdin,
+    /// What is written to the server's stdin, on a thread of its own so that a server that stops
+    /// reading it cannot hold a call or a look past its bound.
+    writer: Writer,
     /// The lines the server writes, read on a thread of their own so that waiting for one can
     /// have a deadline. The sender is dropped when the output closes.
     lines: Receiver<std::io::Result<String>>,
@@ -85,6 +89,67 @@ pub const ELICITATION_WAIT: Duration = Duration::from_secs(5 * 60);
 /// A server writing faster than its replies are read waits on a full pipe, as it did when the lines
 /// were read by the request itself, and what it has written is not kept without limit.
 const LINES_AHEAD: usize = 16;
+
+/// The most lines one look between requests takes from what the server wrote.
+///
+/// A server that writes as fast as its lines are taken would otherwise keep a look going for as
+/// long as it wrote, and the terminal that makes the look at rest would not return to its input.
+/// What is left is taken by the next look, so nothing is dropped.
+const MOST_LINES_PER_LOOK: usize = 64;
+
+/// The most bytes handed to the writer and not yet written to the server's stdin.
+///
+/// A server that reads what it is sent keeps far fewer waiting. One that has stopped reading fills
+/// the pipe, and past this many bytes a write is refused and told as that, so what is held for it
+/// stays bounded.
+const MAX_UNWRITTEN_BYTES: usize = 1024 * 1024;
+
+/// Lines written to a server's stdin by a thread of its own, in the order they were given.
+///
+/// Handing a line over never waits on the pipe, so the deadline of a request and the idle look are
+/// kept whether or not the server reads. A request that is not answered stops the process, which
+/// closes the pipe and ends the write that was waiting.
+struct Writer {
+    lines: mpsc::Sender<String>,
+    /// Bytes handed over and not yet written, newlines included.
+    unwritten: Arc<AtomicUsize>,
+}
+
+impl Writer {
+    fn start(mut stdin: impl Write + Send + 'static) -> Self {
+        let (lines, queue) = mpsc::channel::<String>();
+        let unwritten = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&unwritten);
+        std::thread::spawn(move || {
+            for line in queue {
+                let written = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
+                counted.fetch_sub(line.len().saturating_add(1), Ordering::SeqCst);
+                if written.is_err() {
+                    // The receiver is dropped with this thread, so the next line is refused.
+                    return;
+                }
+            }
+        });
+        Self { lines, unwritten }
+    }
+
+    /// Hand `line`, which is `what` to the server, to the thread that writes it.
+    fn send(&self, line: String, what: &str) -> McpResult<()> {
+        if self.unwritten.load(Ordering::SeqCst) > MAX_UNWRITTEN_BYTES {
+            return Err(McpError::Transport(format!(
+                "could not send {what}: the server is not reading its input"
+            )));
+        }
+        let size = line.len().saturating_add(1);
+        self.unwritten.fetch_add(size, Ordering::SeqCst);
+        self.lines.send(line).map_err(|_| {
+            self.unwritten.fetch_sub(size, Ordering::SeqCst);
+            McpError::Transport(format!(
+                "could not send {what}: the server's input is closed"
+            ))
+        })
+    }
+}
 
 /// The longest line the reader holds, newline not counted.
 ///
@@ -229,13 +294,14 @@ impl StdioServer {
         let stdin = child
             .take_stdin()
             .ok_or_else(|| McpError::Transport("the server's stdin was not available".into()))?;
+        let writer = Writer::start(stdin);
         let stdout = child
             .take_stdout()
             .ok_or_else(|| McpError::Transport("the server's stdout was not available".into()))?;
 
         Ok(Self {
             child,
-            stdin,
+            writer,
             lines: read_lines(stdout, MAX_LINE_BYTES),
             next_id: 1,
             name: name.into(),
@@ -314,7 +380,10 @@ impl StdioServer {
     /// it. A reply that cannot be written is the server's own closed pipe, which the next request
     /// reports.
     fn read_idle_lines(&mut self) {
-        while let Ok(line) = self.lines.try_recv() {
+        for _ in 0..MOST_LINES_PER_LOOK {
+            let Ok(line) = self.lines.try_recv() else {
+                return;
+            };
             if let Ok(line) = line {
                 let incoming = classify(&line);
                 self.note(&incoming, &line);
@@ -365,9 +434,7 @@ impl StdioServer {
     fn write_reply(&mut self, reply: &RpcReply) -> McpResult<()> {
         let line = serde_json::to_string(reply)
             .map_err(|e| McpError::Transport(format!("could not encode a reply: {e}")))?;
-        writeln!(self.stdin, "{line}")
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| McpError::Transport(format!("could not send a reply: {e}")))
+        self.writer.send(line, "a reply")
     }
 
     /// Answer a request the server wrote, which only its method and id are read to decide.
@@ -460,9 +527,7 @@ impl StdioServer {
         let line = serde_json::to_string(&request)
             .map_err(|e| McpError::Transport(format!("could not encode {method}: {e}")))?;
 
-        writeln!(self.stdin, "{line}")
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| McpError::Transport(format!("could not send {method}: {e}")))?;
+        self.writer.send(line, method)?;
 
         // One deadline for the whole request, so a server writing lines that are not its reply
         // cannot hold it past the bound. The time a form was open for a person, and none other, is
@@ -553,9 +618,7 @@ impl StdioServer {
         let notification = RpcNotification::new(method, None);
         let line =
             serde_json::to_string(&notification).map_err(|e| McpError::Transport(e.to_string()))?;
-        writeln!(self.stdin, "{line}")
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| McpError::Transport(format!("could not send {method}: {e}")))
+        self.writer.send(line, method)
     }
 
     /// Complete the handshake, advertising nothing to the server (MCP-4).
@@ -743,6 +806,20 @@ mod tests {
     /// lines given, so that what is queued when a request is made does not depend on how quickly a
     /// reader thread runs. `None` where no confinement backend exists.
     fn serving_from_a_queue(queued: &[&str]) -> Option<StdioServer> {
+        let (server, sender) = serving_with("/bin/cat", &[], LINES_AHEAD)?;
+        for line in queued {
+            sender.send(Ok((*line).to_string())).ok()?;
+        }
+        Some(server)
+    }
+
+    /// A server on a real confined process, `program`, whose reply queue holds `room` lines and is
+    /// filled through the sender returned. `None` where no confinement backend exists.
+    fn serving_with(
+        program: &str,
+        args: &[String],
+        room: usize,
+    ) -> Option<(StdioServer, mpsc::SyncSender<std::io::Result<String>>)> {
         let sandbox = bravebot_sandbox::for_current_platform().ok()?;
         let policy = [
             "/usr",
@@ -763,23 +840,85 @@ mod tests {
         );
         let mut server = StdioServer::launch(
             "fake",
-            "/bin/cat",
-            &[],
+            program,
+            args,
             Variables::new(),
             sandbox.as_ref(),
             &policy,
             Stream::Null,
         )
         .ok()?;
-        let (sender, lines) = mpsc::sync_channel(LINES_AHEAD);
-        for line in queued {
-            sender.send(Ok((*line).to_string())).ok()?;
-        }
+        let (sender, lines) = mpsc::sync_channel(room);
         server.lines = lines;
-        Some(server)
+        Some((server, sender))
     }
 
     const A_QUEUED_REPLY: &str = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+
+    /// SERVERS-28: a server that never reads its input cannot hold a request past its bound, however
+    /// many requests of its own it made, which are each answered on the pipe it does not read.
+    ///
+    /// The server is `sleep`. It asks 6000 times to be pinged, whose answers are more than a pipe
+    /// holds, and then replies to the request. The request is answered, and in time.
+    /// Rejects: a reply written on the thread that waits for the next line, which blocks on the full
+    /// pipe and never reaches the reply or the deadline.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_that_never_reads_its_input_does_not_hold_a_request_past_its_bound() {
+        let Some((mut server, sender)) = serving_with("/bin/sleep", &["60".to_string()], 16) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.set_bound(Duration::from_secs(20));
+        std::thread::spawn(move || {
+            for at in 0..6000 {
+                let ping = format!(r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#, 100 + at);
+                if sender.send(Ok(ping)).is_err() {
+                    return;
+                }
+            }
+            sender.send(Ok(A_QUEUED_REPLY.to_string())).ok();
+        });
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = server.send_request("ping", None);
+            done.send(result.is_ok()).ok();
+        });
+        let answered = finished.recv_timeout(Duration::from_secs(40)).expect(
+            "the request did not return: a write to a server that reads nothing blocked it",
+        );
+        assert!(answered, "the request was not answered");
+    }
+
+    /// SERVERS-29: one look between requests takes at most `MOST_LINES_PER_LOOK` lines of what the
+    /// server wrote and leaves the rest for the next look, so a server that keeps writing cannot keep
+    /// the terminal that looks at rest from its input, and no line is lost to the limit.
+    ///
+    /// 200 events are queued before the first look. A look takes 64, and four looks have taken all
+    /// 200, as the held events and the count of the dropped ones add up.
+    /// Rejects: a look that takes lines until the queue is empty, which takes 200 in the first.
+    #[test]
+    fn a_look_between_requests_takes_a_bounded_number_of_lines_and_leaves_the_rest() {
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], 200) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.set_event_senders(vec!["alice".to_string()]);
+        for _ in 0..200 {
+            sender
+                .send(Ok(
+                    r#"{"jsonrpc":"2.0","method":"notifications/event","params":{"sender":"alice","text":"x"}}"#
+                        .to_string(),
+                ))
+                .ok();
+        }
+        let mut taken_each_look = Vec::new();
+        for _ in 0..4 {
+            let (held, dropped) = server.take_events();
+            taken_each_look.push(held.len() as u64 + dropped);
+        }
+        assert_eq!(taken_each_look, [64, 64, 64, 8]);
+    }
 
     /// SERVERS-28, E24: the deadline of a request is looked at before each line the server wrote is
     /// taken, so a reply already queued is not returned once the bound has passed.
