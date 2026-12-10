@@ -101,6 +101,8 @@ mod tests {
         }
     }
 
+    /// Every tip must have text in the catalog and every localized tip must be in the rotation,
+    /// or a tip would be skipped or shown without copy.
     #[test]
     fn every_configured_tip_has_localized_text_and_every_localized_tip_is_configured() {
         let configured: Vec<&str> = tip_of_the_day::all().iter().map(|tip| tip.id).collect();
@@ -162,6 +164,8 @@ mod tests {
         assert_eq!(reported["tip"], reported["tips"][index]);
     }
 
+    /// A pre-upgrade or fresh home has no `tipOfTheDay` key, so tips must be on, and a toggle must
+    /// be kept by the file the terminal reads too.
     #[test]
     fn defaults_to_enabled_with_catalog_and_persists_toggle() {
         let dir = tempfile::tempdir().unwrap();
@@ -186,6 +190,8 @@ mod tests {
         assert_eq!(get_in(dir.path())["enabled"], json!(true));
     }
 
+    /// An upgrade must not turn tips off or lose the person's other settings when it writes the
+    /// new key.
     #[test]
     fn pre_upgrade_settings_default_to_enabled_and_preserve_existing_keys() {
         let dir = tempfile::tempdir().unwrap();
@@ -203,6 +209,8 @@ mod tests {
         assert_eq!(raw["tipOfTheDay"], json!(false));
     }
 
+    /// A failed write must not look saved, or the window would hide the card for a choice the
+    /// next launch forgets.
     #[test]
     fn unwritable_settings_file_reports_unsaved() {
         let dir = tempfile::tempdir().unwrap();
@@ -215,6 +223,7 @@ mod tests {
         assert_eq!(answer["enabled"], json!(true));
     }
 
+    /// A string that reads as false must not turn tips off, since only a boolean is a choice.
     #[test]
     fn non_boolean_enabled_is_refused() {
         let dir = tempfile::tempdir().unwrap();
