@@ -695,13 +695,17 @@ impl<'a> Picker<'a> {
             }
             KeyCode::Enter => {
                 // A server's text is kept as it was entered, whitespace included, and only an
-                // empty field is unanswered: the protocol trims numbers itself. A planner's
-                // question keeps its trimmed answer.
+                // empty field is unanswered. A number typed as only spaces is unanswered too, as
+                // the protocol reads it. A planner's question keeps its trimmed answer.
                 let answer = match self.asking.server {
                     Some(_) => text.clone(),
                     None => text.trim().to_string(),
                 };
-                if answer.is_empty() {
+                let unanswered = match &self.asking.server {
+                    Some(form) => form.is_left_empty(self.at, &answer),
+                    None => answer.is_empty(),
+                };
+                if unanswered {
                     // Nothing typed is not an answer. On a server's form the server's list says
                     // whether it is a skipped question or stays open.
                     if let Some(form) = &self.asking.server
@@ -3599,6 +3603,7 @@ mod tests {
                 closes_after: Duration::from_secs(300),
                 defaults: vec![default.map(str::to_string), None],
                 required: vec![required, false],
+                numbers: vec![false, false],
             }),
         }
     }
@@ -3774,6 +3779,46 @@ mod tests {
         assert_eq!(
             answers(&form, &[space, KeyCode::Enter, KeyCode::Enter]),
             Some(vec![Answer::Typed(" ".into()), Answer::Chosen(vec![0])])
+        );
+    }
+
+    /// SERVERS-28: a number typed as only spaces is not an answer, as the protocol reads it, so a
+    /// required number stays open and an optional one is skipped, while a number with spaces around
+    /// it is answered as typed. Rejects: the raw emptiness of a text field applied to a number, which
+    /// answers spaces and cancels the form when it is sent.
+    #[test]
+    fn a_number_typed_as_only_spaces_is_not_an_answer() {
+        let space = KeyCode::Char(' ');
+        let mut required = a_servers_form(true, None);
+        if let Some(form) = required.server.as_mut() {
+            form.numbers = vec![true, false];
+        }
+        let stays = rows_after(&required, &[space, KeyCode::Enter], 80, 24).join("\n");
+        assert!(
+            !stays.contains("Send them"),
+            "spaces answered a required number:\n{stays}"
+        );
+        assert_eq!(
+            answers(
+                &required,
+                &[
+                    space,
+                    KeyCode::Char('4'),
+                    space,
+                    KeyCode::Enter,
+                    KeyCode::Enter
+                ]
+            ),
+            Some(vec![Answer::Typed(" 4 ".into()), Answer::Chosen(vec![0])])
+        );
+
+        let mut optional = a_servers_form(false, None);
+        if let Some(form) = optional.server.as_mut() {
+            form.numbers = vec![true, false];
+        }
+        assert_eq!(
+            answers(&optional, &[space, KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Declined, Answer::Chosen(vec![0])])
         );
     }
 

@@ -2306,6 +2306,12 @@ fn form<S: Sink>(
         .map(|field| field.required())
         .collect();
     required.push(false);
+    let mut numbers: Vec<bool> = request
+        .fields()
+        .iter()
+        .map(|field| matches!(field.kind(), FieldKind::Number { .. }))
+        .collect();
+    numbers.push(false);
     ask::Asking {
         prompts,
         closes_when_idle: false,
@@ -2314,6 +2320,7 @@ fn form<S: Sink>(
             closes_after: limit,
             defaults,
             required,
+            numbers,
         }),
     }
 }
@@ -3606,11 +3613,21 @@ pub(crate) mod tests {
 
     /// What the handler answers to `a_form` for a call made by `caller` through `confirmer`, with the
     /// call holding the grant for `server` where `granted` says so, and what the call was told.
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn put(
         confirmer: &mut Putting1,
         caller: Caller,
         granted: bool,
+    ) -> (ElicitationReply, Vec<Told>) {
+        put_request(confirmer, caller, granted, a_form())
+    }
+
+    /// [`put`] for the request given.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn put_request(
+        confirmer: &mut Putting1,
+        caller: Caller,
+        granted: bool,
+        request: ElicitationRequest,
     ) -> (ElicitationReply, Vec<Told>) {
         let mut sink = RecordingSink::new();
         let held = match granted {
@@ -3636,9 +3653,26 @@ pub(crate) mod tests {
                 told: &told,
             },
             &mut policy,
-            a_form(),
+            request,
         );
         (reply, told.into_inner())
+    }
+
+    /// SERVERS-28: the form says which of its questions are numbers, from the type of each field,
+    /// so an interface can read a number typed as only spaces as left empty and keep a text's
+    /// spaces. The question that sends is not a number. Rejects: every question marked as text or
+    /// as a number, the marks taken from the position of another field, and none for the question
+    /// that sends.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_marks_the_questions_whose_fields_are_numbers() {
+        let mut confirmer = can();
+        put_request(&mut confirmer, Caller::Turn, true, a_form_of_each_kind());
+        let form = confirmer.forms.first().expect("a form was put");
+        let server = form.server.as_ref().expect("marked as a server's");
+        // An integer, a boolean, a one-of, and the question that sends.
+        assert_eq!(server.numbers, [true, false, false, false]);
+        assert_eq!(server.numbers.len(), form.prompts.len());
     }
 
     pub(crate) fn can() -> Putting1 {

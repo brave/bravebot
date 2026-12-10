@@ -1362,6 +1362,7 @@ fn a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobod
         closes_after: Duration::from_secs(300),
         defaults: vec![None],
         required: vec![false],
+        numbers: vec![false],
     });
     let waiting = turn.ask_user(form.clone());
     let (confirmer, got) = waiting

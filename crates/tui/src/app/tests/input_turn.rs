@@ -1882,6 +1882,7 @@ fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript
             closes_after: Duration::from_secs(300),
             defaults: vec![None],
             required: vec![false],
+            numbers: vec![false],
         }),
     };
     let mut session = Session::new("none");

@@ -3171,7 +3171,10 @@ the `required` list. A default fills a text or number field before the person ty
 description is shown with its field.
 
 **What the answers become.** Each answer is typed by the kind of its field: a number is a JSON number,
-a boolean is a boolean, and a choice is the option's own value and not its label. The answer is
+a boolean is a boolean, and a choice is the option's own value and not its label. A text is sent as it
+was typed, spaces included, and only a text with nothing in it is left empty. A number typed as only
+spaces is left empty too, since a number is trimmed. The form says which of its questions are numbers
+from the type of each field, and an interface reads that and no word of the server's. The answer is
 written on the pipe of the server that asked, with the id of that request, and on no other pipe. It is
 never remembered, so the same form put again is asked again. It is not in the transcript, the
 session's record, the trail or any message to the planner, and no rule or earlier answer answers it.
@@ -3260,6 +3263,10 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`
 `verified-by: bravebot_cli::plain::a_servers_form_sends_a_fields_text_as_it_was_entered`
+`verified-by: bravebot_cli::plain::a_number_typed_as_only_spaces_is_left_empty_and_not_sent`
+`verified-by: bravebot_tui::ask::a_number_typed_as_only_spaces_is_not_an_answer`
+`verified-by: bravebot_core::ask::only_a_number_is_left_empty_by_spaces`
+`verified-by: bravebot_agent::mcp::a_form_marks_the_questions_whose_fields_are_numbers`
 `verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
 `verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
 `verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`

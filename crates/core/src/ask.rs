@@ -157,6 +157,10 @@ pub struct ServerForm {
     /// from the request's `required` list and never from its words. An interface does not take an
     /// empty answer to a required question.
     pub required: Vec<bool>,
+    /// For each question of the form, in order, whether its field is a number, read from the
+    /// field's type and never from its words. The protocol takes a number typed as only spaces as
+    /// no answer, so an interface reads it as empty. Text is kept as it was entered.
+    pub numbers: Vec<bool>,
 }
 
 impl Asking {
@@ -198,6 +202,16 @@ impl ServerForm {
     /// The server's default for the question at `at` as display text, where it gave one.
     pub fn default_for(&self, at: usize) -> Option<&str> {
         self.defaults.get(at)?.as_deref()
+    }
+
+    /// Whether the text typed for the question at `at` is no answer: nothing at all for a text
+    /// field, whose spaces are its answer, and nothing but spaces for a number, which the protocol
+    /// reads as left empty. A question the form holds no entry for is read as text.
+    pub fn is_left_empty(&self, at: usize, typed: &str) -> bool {
+        match self.numbers.get(at).copied().unwrap_or(false) {
+            true => typed.trim().is_empty(),
+            false => typed.is_empty(),
+        }
     }
 
     /// What the question at `at` becomes when it is left empty: put again where the server
@@ -738,8 +752,34 @@ mod tests {
         ServerForm {
             alias: "weather".into(),
             closes_after: std::time::Duration::from_secs(300),
+            numbers: vec![false; required.len()],
             defaults,
             required,
+        }
+    }
+
+    /// SERVERS-28: a text field is left empty by nothing at all, so a line of spaces is its answer,
+    /// and a number is left empty by spaces as well, which the protocol reads as no number. The
+    /// form's list decides, by position. Rejects: spaces read as an answer for a number, so a
+    /// required number is sent as missing and a default is skipped, spaces read as empty for text,
+    /// which discards what was typed, and the kind taken from another position.
+    #[test]
+    fn only_a_number_is_left_empty_by_spaces() {
+        let mut form = a_form(vec![true; 3], vec![None; 3]);
+        form.numbers = vec![false, true, false];
+        for (at, typed, empty) in [
+            (0, "", true),
+            (0, "   ", false),
+            (0, " a ", false),
+            (1, "", true),
+            (1, "   ", true),
+            (1, " 4 ", false),
+            (2, "  ", false),
+            // A question the form holds no entry for is text.
+            (3, "  ", false),
+            (3, "", true),
+        ] {
+            assert_eq!(form.is_left_empty(at, typed), empty, "{at} {typed:?}");
         }
     }
 

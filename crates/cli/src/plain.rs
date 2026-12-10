@@ -2490,10 +2490,10 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                 let Some(typed) = self.line(on, "> ") else {
                     return Vec::new();
                 };
-                // Text the server asked for is kept as it was entered, spaces included, and only
-                // the answer to a list of rows is read without them.
+                // Text the server asked for is kept as it was entered, spaces included. A list of
+                // rows and a number are read without them, as the protocol reads a number.
                 let empty = match prompt.rows.is_empty() {
-                    true => typed.is_empty(),
+                    true => form.is_left_empty(at, &typed),
                     false => typed.trim().is_empty(),
                 };
                 match (prompt.rows.is_empty(), empty) {
@@ -6717,6 +6717,7 @@ mod tests {
                 closes_after: std::time::Duration::from_secs(300),
                 defaults: vec![Some("alice".into()), None, None],
                 required: vec![true, false, false],
+                numbers: vec![false, false, false],
             }),
         }
     }
@@ -6780,6 +6781,73 @@ mod tests {
                 Answer::Chosen(vec![0])
             ]
         );
+    }
+
+    /// SERVERS-28: a number typed as only spaces is an empty answer, as the protocol reads it, so it
+    /// takes the field's default or, where the server requires the field, is asked again, and a
+    /// number with spaces around it is sent as typed. Rejects: the raw emptiness check of a text
+    /// field applied to a number, which sends spaces as the answer so the form is cancelled when
+    /// it is sent.
+    #[test]
+    fn a_number_typed_as_only_spaces_is_left_empty_and_not_sent() {
+        use bravebot_core::ask::{Prompt, Row, ServerForm};
+        let number_form = |default: Option<&str>| Asking {
+            prompts: vec![
+                Prompt {
+                    header: "Age".into(),
+                    question: "How old?".into(),
+                    rows: Vec::new(),
+                    multiple: false,
+                    key: "mcp elicitation 0".into(),
+                },
+                Prompt {
+                    header: "weather asked for input".into(),
+                    question: "Send these answers to weather?".into(),
+                    rows: vec![
+                        Row {
+                            index: 0,
+                            label: "Send them".into(),
+                            detail: None,
+                        },
+                        Row {
+                            index: 1,
+                            label: "Decline: tell the server no".into(),
+                            detail: None,
+                        },
+                    ],
+                    multiple: false,
+                    key: "mcp elicitation 1".into(),
+                },
+            ],
+            closes_when_idle: false,
+            server: Some(ServerForm {
+                alias: "weather".into(),
+                closes_after: std::time::Duration::from_secs(300),
+                defaults: vec![default.map(str::to_string), None],
+                required: vec![true, false],
+                numbers: vec![true, false],
+            }),
+        };
+        // Spaces take the default, and a number typed with spaces around it is sent as typed.
+        let mut asking = Prompting::new("   \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(Some("7"))),
+            vec![Answer::Typed("7".into()), Answer::Chosen(vec![0])]
+        );
+        let mut asking = Prompting::new(" 5 \n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(Some("7"))),
+            vec![Answer::Typed(" 5 ".into()), Answer::Chosen(vec![0])]
+        );
+        // A required number with no default is asked again after spaces, and then answered.
+        let mut asking = Prompting::new("   \n5\n1\n".as_bytes(), Vec::new());
+        assert_eq!(
+            asking.ask_user(&number_form(None)),
+            vec![Answer::Typed("5".into()), Answer::Chosen(vec![0])]
+        );
+        // The input ending after spaces cancels the form, where the spaces were not the answer.
+        let mut asking = Prompting::new("   \n".as_bytes(), Vec::new());
+        assert_eq!(asking.ask_user(&number_form(None)), Vec::<Answer>::new());
     }
 
     /// SERVERS-28, E27, E34: a typed field, a numbered choice and the last question answer as typed,
