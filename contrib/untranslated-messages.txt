@@ -311,6 +311,7 @@ fr:plugin-refused-update-renamed
 fr:plugin-removed
 fr:plugin-servers-gone
 fr:plugin-servers-stopped
+fr:plugin-servers-stopped-off
 fr:plugin-update-added
 fr:plugin-update-changed
 fr:plugin-update-commit-installed

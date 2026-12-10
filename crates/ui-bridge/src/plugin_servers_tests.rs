@@ -655,6 +655,12 @@ fn a_turned_off_plugin_that_is_updated_is_asked_about_once_it_is_on_again(disabl
         let (during, events, asked) = the_next_turn_starts(&held);
 
         assert!(during.is_none(), "{disabled_first}: a server is held");
+        assert!(
+            format!("{events:?}").contains(
+                &bravebot_i18n::t!(plugin_servers_stopped_off, aliases = SERVER).to_string()
+            ),
+            "{disabled_first}: the note for a turned off plugin was not sent: {events:?}"
+        );
         assert_eq!(
             asked, 0,
             "{disabled_first}: a turned off plugin was asked about: {events:?}"

@@ -2929,9 +2929,12 @@ cannot add to what plugins request. A server is then put to the person with the 
 [SERVERS-4](#SERVERS-4) describes, with a line naming the plugin that carries it, and its approval is a
 line of its own kind in `~/.bravebot/mcp-approved`: `plugin`, the digest, the plugin's name and the
 alias the plugin gave. The digest is taken over the plugin's name, the directory it is installed in, the
-digest of the plugin's tree recorded at install and the digest of the declaration as expanded, so an
-answer about one install of a plugin is not an answer about another install, another tree or a server
-the person declared. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
+binding of the install (the digest of the plugin's tree recorded at install, and the install token where
+the record has one) and the digest of the declaration as expanded, so an answer about one install of a
+plugin is not an answer about another install, the same files installed again, another tree or a server
+the person declared. A yes given before install tokens existed is over the tree digest alone: it still
+answers for a record that has no token, since that digest is unchanged, and it answers nothing for a
+record that has one, so that server is asked about again. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
 add` and `mcp remove` leave the `plugin` lines as they were.
 
 **What differs from a server the person declared.** [SERVERS-13](#SERVERS-13) lets bypassing answer the
@@ -2969,7 +2972,10 @@ is not reached and is asked about and tried again at the next turn or plan run, 
 server is already gone: a yes given to a plugin's server that then did not complete its handshake is
 not kept in `mcp-approved`, so the retry puts the question again: a yes is written to `mcp-approved`
 only for a server that started, and it is added to the file as it is then, so a start that did not
-reach a server leaves the file as it found it and a yes another session saved stays. The desktop stops asking about a replacement when it was reached, when the
+reach a server leaves the file as it found it and a yes another session saved stays. A yes is also
+written only while the plugin's record still holds the binding the yes was given for: a handshake that
+completes after the plugin was removed, or removed and installed again, writes nothing, so the removal
+keeps what it withdrew. The desktop stops asking about a replacement when it was reached, when the
 person answered no to it, or when no installed plugin carries the alias any more. A no the person gave
 stays given when a later question of the same turn or run is stopped, including a stop that arrives as
 the no is received, and an alias not yet answered stays pending. A yes that arrives with the turn
@@ -2977,7 +2983,10 @@ already stopped approves nothing. A question closed because no connection that c
 left is answered no to the agent for that turn and is not the person's no: the alias stays pending
 and is asked about again. The alias of a plugin that
 is turned off stays pending and dormant, neither asked about nor reached, until the plugin is turned on again
-or removed, including an alias the plugin's update replaced while it was turned off: it is queued at
+or removed, and its note is a note of its own: `/mcp reconnect` cannot start a server of a plugin that is
+turned off, so the note says to turn the plugin on first and to reconnect only if it still carries the
+server, and the note that points to `/mcp reconnect` is for the aliases of enabled plugins alone. This
+includes an alias the plugin's update replaced while it was turned off: it is queued at
 the next turn as the aliases of a plugin that is turned on are, and is asked about once, when the
 plugin is turned on again. A plugin turned off and
 on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
@@ -3068,6 +3077,11 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
 `verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
 `verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
+`verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
+`verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
 `verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`

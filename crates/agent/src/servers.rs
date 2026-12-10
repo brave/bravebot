@@ -280,8 +280,15 @@ pub struct AfterAPluginChange {
     /// settles them again (the desktop at once, leaving the dormant ones pending, the terminal at
     /// `/mcp reconnect`).
     pub again: Vec<String>,
-    /// The note saying `again` was stopped and how to start it, where there is one.
+    /// The aliases among `again` whose plugin is turned off. `/mcp reconnect` cannot start one until
+    /// the plugin is turned on, and it starts it then only if the plugin still carries it.
+    pub dormant: Vec<String>,
+    /// The note saying the aliases of `again` that the enabled plugins carry were stopped and how to
+    /// start them, where there is one.
     pub stopped: Option<String>,
+    /// The note saying the aliases among `dormant` were stopped, that the plugin is to be turned on
+    /// first, and that reconnecting is for the servers it still carries, where there is one.
+    pub stopped_off: Option<String>,
     /// The note saying the aliases dropped that no plugin carries now were stopped, where there are
     /// any.
     pub gone: Option<String>,
@@ -308,7 +315,9 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
         return AfterAPluginChange {
             session: remaining.session,
             again: Vec::new(),
+            dormant: Vec::new(),
             stopped: None,
+            stopped_off: None,
             gone: None,
         };
     }
@@ -321,6 +330,12 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
         .replaced
         .into_iter()
         .partition(|alias| carried.contains(alias) || dormant.contains(alias));
+    // `/mcp reconnect` starts what an enabled plugin carries, so the note that points to it is for
+    // those, and an alias of a plugin that is turned off is told to turn the plugin on first.
+    let (dormant, carried_again): (Vec<String>, Vec<String>) = again
+        .iter()
+        .cloned()
+        .partition(|alias| dormant.contains(alias));
     let drawn = |aliases: &[String]| {
         aliases
             .iter()
@@ -330,11 +345,14 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
     };
     AfterAPluginChange {
         session: remaining.session,
-        stopped: (!again.is_empty())
-            .then(|| t!(plugin_servers_stopped, aliases = drawn(&again)).to_string()),
+        stopped: (!carried_again.is_empty())
+            .then(|| t!(plugin_servers_stopped, aliases = drawn(&carried_again)).to_string()),
+        stopped_off: (!dormant.is_empty())
+            .then(|| t!(plugin_servers_stopped_off, aliases = drawn(&dormant)).to_string()),
         gone: (!gone.is_empty())
             .then(|| t!(plugin_servers_gone, aliases = drawn(&gone)).to_string()),
         again,
+        dormant,
     }
 }
 
@@ -623,6 +641,10 @@ struct Unsaved {
     named: String,
     /// The digest the yes was given for.
     digest: Digest,
+    /// What the install the yes was given for is bound to ([`plugin_servers::Server::binding`]). The
+    /// yes is written only while the plugin's record still holds it, so a handshake that completes
+    /// after the plugin was removed, or removed and installed again, writes nothing (KEPT-001).
+    binding: String,
 }
 
 /// Write the yes of each of `unsaved` whose server is among `started` to `mcp-approved`, so the
@@ -631,8 +653,11 @@ struct Unsaved {
 /// reached on that yes, and the next start asks about it again.
 ///
 /// The file is read again here and the approvals are added to what it holds now, so an approval
-/// another session saved meanwhile stays, and nothing is removed from it. Nothing is read out of the
-/// plugin: the comparison is between aliases this start settled and aliases that started.
+/// another session saved meanwhile stays, and nothing is removed from it. A yes is written only for
+/// a server whose plugin's record still holds the binding the yes was given for: removing the
+/// plugin withdrew its approvals, and what completes afterwards does not write one back. Nothing is
+/// read out of the plugin: the comparison is between aliases this start settled and aliases that
+/// started, and between two bindings the driver made at an install.
 fn keep_approvals_of_started(
     unsaved: &[Unsaved],
     started: &[crate::mcp::Reached],
@@ -651,6 +676,7 @@ fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mu
     let kept: Vec<&Unsaved> = unsaved
         .iter()
         .filter(|held| started.contains(&held.alias.as_str()))
+        .filter(|held| !plugin_servers::replaced_since(directory, &held.plugin, &held.binding))
         .collect();
     if kept.is_empty() {
         return;
@@ -1580,6 +1606,7 @@ fn settle_plugin<A: Asker + ?Sized>(
         plugin: plugin.to_string(),
         named: server.named.clone(),
         digest,
+        binding: server.binding().to_string(),
     });
     if answer == Answer::Project {
         let recorded = projects.add(ways.project)

@@ -2457,8 +2457,9 @@ plugin-removed = Removed { $name }
 plugin-enabled = Turned { $name } on
 plugin-disabled = Turned { $name } off
 # After a /plugin command that replaced or removed a plugin, in the same session: the servers of that plugin the session was
-# running that it stopped, as aliases. The first is for servers the plugin still carries, the second for ones it does not.
+# running that it stopped, as aliases. The first is for servers an enabled plugin still carries, the second for ones whose plugin is turned off, the third for ones it does not carry.
 plugin-servers-stopped = Stopped in this session: { $aliases }. The plugin was changed after the server started, so what you approved is not what it carries now. /mcp reconnect asks about it again and starts it
+plugin-servers-stopped-off = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on with /plugin enable <name> first, then use /mcp reconnect if it still carries the server
 plugin-servers-gone = Stopped in this session: { $aliases }. The plugin was removed or no longer carries the server
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed

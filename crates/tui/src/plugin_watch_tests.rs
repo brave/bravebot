@@ -439,6 +439,37 @@ fn update_drops_the_plugins_server_from_the_session_and_says_so() {
     );
 }
 
+/// PLUGIN-7, PLUGIN-9, PLUGIN-11: a plugin that is turned off and then updated drops its server from
+/// the session, and the note for it says to turn the plugin on first, since `/mcp reconnect` cannot
+/// start a server of a plugin that is turned off. It does not say that `/mcp reconnect` starts it.
+///
+/// Rejects: one note for every alias dropped that points to `/mcp reconnect`, which sends the person
+/// to a command that answers that nothing is requested.
+#[test]
+fn update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting() {
+    let (mut session, root, state, _machine) =
+        holding_the_plugins_server("plugin-watch-update-off-server");
+    let mut watching = None;
+    typed(&mut session, &root, &state, &mut watching, "disable demo");
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+
+    typed(&mut session, &root, &state, &mut watching, "update demo");
+
+    let said = said(&session);
+    assert!(
+        said.contains(&t!(plugin_servers_stopped_off, aliases = "demo_weather").to_string()),
+        "{said:?}"
+    );
+    assert!(
+        !said.contains(&t!(plugin_servers_stopped, aliases = "demo_weather").to_string()),
+        "{said:?}"
+    );
+}
+
 /// PLUGIN-7, SERVERS-27: a plugin updated where this session did not see it (another terminal) leaves
 /// the session holding the server it reached, stopped. The notice for that names `/mcp disable` and
 /// then `/mcp reconnect`, so these are the commands that are typed: `/mcp reconnect` alone answers that

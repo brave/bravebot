@@ -426,7 +426,9 @@ while the question waits leaves it to the next one. A replacement whose handshak
 time is asked about and tried again at the next turn or plan run, and a yes given to it before the
 handshake failed is not kept, so the retry puts the question again: a yes is written to `mcp-approved`
 only for a server that started, and a start that did not reach a server leaves the file as it found
-it. The desktop stops asking about
+it. A yes is also written only while the plugin's record still holds the binding it was given for, so a
+handshake that completes after a removal, or a removal and an install of the same files, writes nothing
+and the removal keeps what it withdrew. The desktop stops asking about
 an alias when it was reached, when the person answered no to it, or when no installed plugin carries
 it any more. A no the person gave stays given when a later question of the same turn or run is
 stopped, including a stop that arrives as the no is received, and an alias not yet answered stays
@@ -434,7 +436,9 @@ pending. A yes that arrives with the turn already stopped approves nothing. A qu
 because no connection that can answer it is left is answered no to the agent for that turn and is not
 the person's no: the alias stays pending and is asked about again. The alias of a plugin
 that is turned off stays pending and dormant, neither asked about nor reached, until the plugin is
-turned on again or removed, including an alias an update replaced while the plugin was turned off. A server the plugin
+turned on again or removed, and its note says to turn the plugin on first and to reconnect only if it
+still carries the server, since `/mcp reconnect` cannot start a server of a plugin that is turned off.
+This includes an alias an update replaced while the plugin was turned off. A server the plugin
 still carries is then
 asked about again against the tree as it is now: the desktop puts the question at the start of that
 turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
@@ -505,6 +509,11 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
 `verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
 `verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
+`verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
+`verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
 `verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
@@ -575,7 +584,11 @@ No plugin updates on its own and no session start checks for one or makes a requ
 `/plugin remove <name>` deletes the directory and its record, and withdraws what was recorded for its
 hooks and servers: the lines of `hooks-approved` that name the plugin and the `plugin` lines of
 `mcp-approved`, before anything is deleted, so a remove that cannot rewrite either file stops with the
-plugin still installed. Installing the same files again is asked about again. `/plugin list` prints each
+plugin still installed. Installing the same files again is asked about again: a server's approval is over
+the install's binding (the tree digest and the install token), so a yes given for one install does not
+answer for another install of the same files, and a handshake that completes after the removal writes no
+yes. An approval written before install tokens existed is over the tree digest alone; it answers for a
+record that has no token and, for a record that has one, the server is asked about again. `/plugin list` prints each
 installed plugin's name, version, source, resolved commit, recorded digest and whether it is enabled,
 reads nothing but that record and starts no program.
 
@@ -594,6 +607,8 @@ nobody saw.
 `verified-by: bravebot_config::hooks_approved::withdrawing_a_plugin_removes_its_lines_and_leaves_the_others_as_they_are`
 `verified-by: bravebot_agent::plugin_hooks::a_removed_plugin_is_asked_about_again_when_it_is_installed_again`
 `verified-by: bravebot_agent::servers::plugin_tests::removing_a_plugin_withdraws_its_servers_answers_and_leaves_the_rest`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
 `verified-by: bravebot_tui::plugin_command::update_is_dispatched_and_says_what_it_did_in_words`
 `verified-by: bravebot_agent::plugins::an_update_of_an_unchanged_local_source_changes_nothing_and_asks_nothing`
 `verified-by: bravebot_agent::plugins::an_update_of_a_changed_local_source_asks_once_and_a_no_changes_nothing`

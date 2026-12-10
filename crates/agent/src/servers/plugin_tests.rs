@@ -1406,6 +1406,195 @@ fn a_failed_start_does_not_remove_a_yes_another_session_saved() {
     );
 }
 
+/// Put the question for `alias` to `asker` as a start does, and return the yes it is holding
+/// unwritten, with the state directory it was given under. What a start does once the server has
+/// completed its handshake is [`keep_approvals`], which a test calls when it wants that to happen.
+fn consent(root: &Path, home: &Path, alias: &str, asker: &mut Asked) -> (Vec<Unsaved>, Home) {
+    let carried = PluginServers::read(home);
+    let at = Home {
+        directory: Some(home.to_path_buf()),
+        writable: true,
+    };
+    let (mut taken, mut notes, mut unsaved) = (Vec::new(), Vec::new(), Vec::new());
+    let plans = settle_with(
+        &requested(root, alias),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        asker,
+        &|_| None,
+        Prelude::current(),
+        (&carried, &mut taken, &mut unsaved),
+        &mut notes,
+    );
+    assert_eq!(plans.len(), 1, "control: {notes:?}");
+    assert_eq!(unsaved.len(), 1, "control: the yes is held");
+    (unsaved, at)
+}
+
+/// PLUGIN-7, SERVERS-27: a yes that is held while a server starts is added to what `mcp-approved`
+/// holds when the server has started, so a different approval another session saved while the
+/// question waited is still there.
+///
+/// Rejects a write that builds the file from an empty store, or from the file as it was before the
+/// question, which deletes the approval the other session saved. The failed-start test above
+/// returns before the file is read, so it cannot show this.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited() {
+    let root = root("plugin-server-started-keeps-other-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let other_digest = Declaration::http("http://127.0.0.1:2/other".into())
+        .expect("declaration")
+        .plugin_digest("other", "/elsewhere/other", "aa");
+    let mut asker = Asked::saying(Answer::Once);
+    let elsewhere = home.clone();
+    asker.edit = Some(Box::new(move || {
+        let mut approvals = Approvals::read(&elsewhere);
+        approvals.approve_plugin("other", "tool", other_digest);
+        std::fs::write(mcp::approvals_file(&elsewhere), approvals.to_text())
+            .expect("the other session's yes");
+    }));
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    assert!(
+        recorded(&home).contains(" other tool"),
+        "control: the other yes was saved while the question waited"
+    );
+
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+
+    let kept = recorded(&home);
+    assert!(kept.contains(" demo weather"), "this start's yes: {kept:?}");
+    assert!(
+        kept.contains(" other tool"),
+        "the yes another session saved was removed: {kept:?}"
+    );
+}
+
+/// PLUGIN-9, KEPT-001: a handshake that completes after the plugin was removed writes no yes, since
+/// the removal withdrew the plugin's approvals and what was given for that install is not for
+/// whatever is installed next.
+///
+/// Rejects a write that checks only that the alias started, and writes back the yes the removal
+/// withdrew.
+#[test]
+fn a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes() {
+    let root = root("plugin-server-removed-before-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+
+    crate::plugins::remove(&home, "demo").expect("remove");
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a removed plugin's yes was written back"
+    );
+}
+
+/// PLUGIN-9, KEPT-001: the same files installed again are another install. A handshake that
+/// completes after the reinstall writes no yes for it, and a yes a session wrote for the earlier
+/// install does not answer for the new one, so the question is put again.
+///
+/// Rejects a persisted approval digest that leaves out the install token, and a write that does
+/// not compare the install it was given for with the one the plugin has now.
+#[test]
+fn an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written() {
+    let root = root("plugin-server-reinstall-asks");
+    let home = install(&root, "home", "demo", WEATHER);
+
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    crate::plugins::remove(&home, "demo").expect("remove");
+    install(&root, "home", "demo", WEATHER);
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a yes for the earlier install was written"
+    );
+    let mut after = Asked::saying(Answer::No);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut after);
+    assert_eq!(after.shown.len(), 1, "the reinstall is asked about");
+
+    let mut yes = Asked::saying(Answer::Once);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut yes);
+    let earlier = recorded(&home);
+    assert!(earlier.starts_with("plugin "), "control: {earlier}");
+    crate::plugins::remove(&home, "demo").expect("remove");
+    install(&root, "home", "demo", WEATHER);
+    std::fs::write(mcp::approvals_file(&home), &earlier).expect("the earlier yes, put back");
+    let mut asker = Asked::saying(Answer::No);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut asker);
+    assert_eq!(
+        asker.shown.len(),
+        1,
+        "a yes given for the earlier install answered for the new one"
+    );
+}
+
+/// PATH-003 for the reach entry point a front end settles a replaced plugin server with: a project
+/// root whose name is not text is not recorded by answer 2 (a line of `mcp-projects` is text), and
+/// the root named by its replacement-character rendering is recorded as that directory and is not
+/// taken for the first.
+///
+/// Rejects a reach that converts the root to text before it is used: the root that is not text would
+/// be recorded as its lookalike, which is a different directory. Linux only, since the volume of
+/// other hosts may not hold a name that is not text.
+#[cfg(target_os = "linux")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike() {
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = root("plugin-server-reach-root-bytes");
+    let home = install(&scratch, "home", "demo", WEATHER);
+    let machine = Machine {
+        home: Home {
+            directory: Some(home.clone()),
+            writable: true,
+        },
+        managed: Managed::default(),
+    };
+    let invalid = scratch.join(std::ffi::OsStr::from_bytes(b"work-\xff"));
+    let lookalike = scratch.join("work-\u{FFFD}");
+    std::fs::create_dir_all(&invalid).expect("the root that is not text");
+    std::fs::create_dir_all(&lookalike).expect("the lookalike");
+    let reach_from = |root: &Path| {
+        let mut asker = Asked::saying(Answer::Project);
+        reach_plugin_servers_on(
+            &machine,
+            root,
+            &["demo_weather".to_string()],
+            Asking::Person,
+            &mut asker,
+            Stream::Null,
+        );
+        assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    };
+
+    reach_from(&invalid);
+    let projects = Projects::read(&home);
+    let lookalike_root = lookalike.canonicalize().expect("the lookalike exists");
+    assert!(
+        !projects.contains(&lookalike_root),
+        "the root that is not text was recorded as its lookalike"
+    );
+    assert_eq!(
+        projects.to_text(),
+        "",
+        "a root that is not text cannot be a line of the file"
+    );
+
+    reach_from(&lookalike);
+    assert!(
+        Projects::read(&home).contains(&lookalike_root),
+        "the lookalike was not recorded as itself"
+    );
+}
+
 /// PLUGIN-7, SERVERS-27: a start whose server does not start writes nothing to `mcp-approved`, so
 /// no yes is left behind where the file cannot be written afterwards.
 ///

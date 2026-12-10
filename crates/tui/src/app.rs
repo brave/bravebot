@@ -2899,7 +2899,10 @@ fn without_replaced_plugin_servers(session: &mut Session, home: Option<&Path>) {
     session.servers.session = after.session;
     crate::mcp_command::refresh(&mut session.servers);
     // The servers the plugins still carry are left to `/mcp reconnect`, which puts the question.
-    for said in [after.stopped, after.gone].into_iter().flatten() {
+    for said in [after.stopped, after.stopped_off, after.gone]
+        .into_iter()
+        .flatten()
+    {
         session.note(said);
     }
 }

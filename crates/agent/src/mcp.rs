@@ -3605,7 +3605,25 @@ mod tests {
         let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
 
         assert_eq!(after.again, ["demo_weather", the_odd_alias().as_str()]);
+        assert_eq!(after.dormant, after.again, "each is dormant");
         assert!(after.gone.is_none(), "{:?}", after.gone);
+        assert!(
+            after.stopped.is_none(),
+            "reconnect cannot start a server of a plugin that is turned off: {:?}",
+            after.stopped
+        );
+        assert_eq!(
+            after.stopped_off.as_deref(),
+            Some(
+                bravebot_i18n::t!(
+                    plugin_servers_stopped_off,
+                    aliases = format!("demo_weather, {}", shown(&the_odd_alias()))
+                )
+                .to_string()
+                .as_str()
+            ),
+            "the note says to turn the plugin on first"
+        );
         assert_eq!(
             crate::servers::dormant_on(&machine_on(&home), &after.again),
             after.again,

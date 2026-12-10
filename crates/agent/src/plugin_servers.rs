@@ -77,8 +77,6 @@ pub struct Server {
     /// wrong with the entry.
     pub declaration: Result<Declaration, Problem>,
     install_dir: PathBuf,
-    /// The digest of the plugin's tree the install recorded.
-    tree: String,
     /// What the install recorded that a session binds a server to: the tree digest and the token of
     /// the install ([`plugins::Installed::binding`]).
     binding: String,
@@ -98,13 +96,16 @@ impl Server {
     }
 
     /// What the first-use question and the approval are about: the declaration as it now stands,
-    /// with the plugin's name and the directory it is installed in (PLUGIN-13).
+    /// with the plugin's name, the directory it is installed in (PLUGIN-13) and the install's
+    /// binding ([`Self::binding`]), so a yes is read back only for the install it was given for
+    /// and the same files installed again are asked about again (PLUGIN-9). A record written before
+    /// install tokens binds to its tree digest alone, so an approval given then still answers for it.
     pub fn digest(&self) -> Option<Digest> {
         let declaration = self.declaration.as_ref().ok()?;
         Some(declaration.plugin_digest(
             &self.plugin,
             &self.install_dir.to_string_lossy(),
-            &self.tree,
+            &self.binding,
         ))
     }
 }
@@ -160,7 +161,6 @@ impl PluginServers {
                     named: entry.alias,
                     declaration,
                     install_dir: plugins::installed_dir(home, &installed.name),
-                    tree: installed.digest.clone(),
                     binding: installed.binding(),
                 });
             }
@@ -404,10 +404,12 @@ pub(crate) mod tests {
         .expect("declaration")
         .storing([("KEY".to_string(), "${PLUGIN_ROOT}/key".to_string())].into())
         .expect("env");
-        let tree = plugins::read_record(&home, "demo").expect("record").digest;
+        let bound = plugins::read_record(&home, "demo")
+            .expect("record")
+            .binding();
         assert_eq!(
             digest_in(&home),
-            expanded.plugin_digest("demo", &dir, &tree)
+            expanded.plugin_digest("demo", &dir, &bound)
         );
         assert_ne!(digest_in(&home), expanded.digest(), "not a home digest");
         assert_ne!(digest_in(&home), digest_in(&elsewhere), "another directory");
