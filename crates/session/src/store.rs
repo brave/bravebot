@@ -2340,6 +2340,7 @@ and this?
     /// Rejects: a write that always goes to the global record and so sits under a project's record
     /// that nothing serves.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_choice_made_at_start_is_recorded_where_the_start_reads_it() {
         if !crate::test_profile::in_isolated_profile() {
             return;
