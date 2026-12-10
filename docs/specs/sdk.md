@@ -203,7 +203,7 @@ refuses the probe with `no_such_question`, in the order it reads lines, and the 
 in the conversation. The refusal of a probe is the library's own: it reaches neither `onEvent` nor the
 `events` of a turn.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, a result that ends an earlier turn before the refusal of the prompt arrives, and the probe line a session without a question handler sends, which is an answer to question 0 whose refusal never reaches `onEvent`; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, a result that ends an earlier turn before the refusal of the prompt arrives, and the probe line a session without a question handler sends, which is an answer to question 0 whose refusal never reaches onEvent; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
 
 <a id="SDK-9"></a>
 ### SDK-9: what the library does not offer
