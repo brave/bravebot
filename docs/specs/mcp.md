@@ -106,7 +106,9 @@ if present, is `form`.
 Anything else (a nested object, an array, an unknown or missing `type`, a url mode, a schema that is
 not an object, too many fields or options, params that do not parse) is not a form: the handler is
 never called and the transport answers `cancel`. The decisions are taken from the JSON `type` of
-each property, whether `required` names it, whether `enum` or `oneOf` is there, and counts. The
+each property, whether `required` names it, whether `enum` or `oneOf` is there, and counts. A
+`required` list that names a property the schema does not declare makes the request not a form,
+since the answer could not hold a value the person had no field to enter. The
 message, titles, descriptions, defaults and option labels are the server's words and decide
 nothing. Each is drawn with every control character and every character that reorders or hides text
 made a space (the filter a tool's description has, [SERVERS-8](mcp-servers.md#SERVERS-8)), cut at
@@ -138,6 +140,7 @@ carry no content.
 `verified-by: bravebot_mcp::stdio::an_elicitation_the_server_was_not_offered_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::stdio::a_server_request_between_calls_is_cancelled_and_the_server_is_not_left_waiting`
 `verified-by: bravebot_mcp::stdio::the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time`
+`verified-by: bravebot_mcp::stdio::the_look_before_a_call_is_charged_to_the_calls_bound`
 `verified-by: bravebot_mcp::stdio::an_elicitation_that_is_not_a_flat_form_is_cancelled_and_not_handed_on`
 `verified-by: bravebot_mcp::elicitation::a_flat_form_of_the_five_kinds_is_read_with_its_required_flags_and_counts`
 `verified-by: bravebot_mcp::elicitation::a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form`
@@ -667,6 +670,7 @@ before.
 `verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls`
 `verified-by: bravebot_mcp::stdio::a_server_whose_declaration_lists_no_sender_has_no_event_held_or_counted`
 `verified-by: bravebot_mcp::stdio::a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_counted`
+`verified-by: bravebot_mcp::stdio::a_request_with_the_event_method_is_answered_method_not_found`
 `verified-by: bravebot_mcp::stdio::an_event_from_a_sender_that_is_not_listed_is_dropped_and_counted_and_nothing_else_is_kept`
 `verified-by: bravebot_mcp::stdio::an_event_past_the_size_bound_is_refused_whole_and_one_at_it_is_kept_whole`
 `verified-by: bravebot_mcp::stdio::events_past_the_depth_are_dropped_and_counted_and_a_flood_does_not_stall_the_call`

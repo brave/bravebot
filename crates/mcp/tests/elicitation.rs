@@ -159,6 +159,7 @@ fn a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form() {
     let required_not_a_list = json!({"type": "object", "properties": {}, "required": "a"});
     let required_not_names = json!({"type": "object", "properties": {}, "required": [1]});
     let required_null = json!({"type": "object", "properties": {}, "required": null});
+    let required_undeclared = flat(json!({"a": {"type": "string"}}), json!(["a", "missing"]));
     for (name, schema) in [
         ("nested object", nested),
         ("array", array),
@@ -176,6 +177,7 @@ fn a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form() {
         ("required not a list", required_not_a_list),
         ("required not names", required_not_names),
         ("required null", required_null),
+        ("required names an undeclared property", required_undeclared),
     ] {
         assert!(form(schema).is_none(), "{name} was read as a form");
     }

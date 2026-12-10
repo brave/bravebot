@@ -990,6 +990,11 @@ impl ElicitationRequest {
                 .collect::<Option<BTreeSet<&str>>>()?,
             Some(_) => return None,
         };
+        // A name `required` lists that no property declares is a field the person has no way to
+        // fill in, so the answer could never be accepted with it present: not a form.
+        if required.iter().any(|name| !properties.contains_key(*name)) {
+            return None;
+        }
         let fields = properties
             .iter()
             .map(|(key, property)| field(key, property, required.contains(key.as_str())))
