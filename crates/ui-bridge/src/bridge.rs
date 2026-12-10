@@ -6918,7 +6918,15 @@ pub(crate) fn session_servers(
             state.mcp = Mcp::Started(started);
         }
     } else {
-        settle_replaced_plugin_servers(state, emitter, session, project, confirmer, cancel);
+        settle_replaced_plugin_servers(
+            state,
+            emitter,
+            session,
+            project,
+            permission_mode,
+            confirmer,
+            cancel,
+        );
     }
     match &state.mcp {
         Mcp::Started(started) => started.clone(),
@@ -6951,6 +6959,7 @@ fn settle_replaced_plugin_servers(
     emitter: &Emitter,
     session: &str,
     project: &Path,
+    permission_mode: &LiveMode,
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) {
@@ -7003,13 +7012,14 @@ fn settle_replaced_plugin_servers(
         ));
         let mut asking = NotingNo {
             asker: confirmer,
+            mode: permission_mode,
             declined: Vec::new(),
         };
         let reached = bravebot_agent::servers::reach_plugin_servers_on(
             &machine,
             project,
             &to_reach,
-            bravebot_agent::servers::Asking::Person,
+            bravebot_agent::servers::Asking::under(permission_mode.get()),
             &mut asking,
             bravebot_sandbox::Stream::Null,
         );
@@ -7058,8 +7068,11 @@ fn settle_replaced_plugin_servers(
 
 /// Puts each question to `asker` and records the alias of each one it answers no to, so a caller
 /// can tell a server the person declined from one that failed to start, without reading a note.
+/// Answers for each server as the session's `mode` says at its decision, as [`FollowingTheMode`]
+/// does for a first start (SERVERS-13, MODE-8).
 struct NotingNo<'a> {
     asker: &'a mut BridgeConfirmer,
+    mode: &'a LiveMode,
     declined: Vec<String>,
 }
 
@@ -7091,6 +7104,13 @@ impl bravebot_agent::servers::Asker for NotingNo<'_> {
 
     fn records(&self) -> bool {
         self.asker.records()
+    }
+
+    fn asking_now(
+        &self,
+        _given: bravebot_agent::servers::Asking,
+    ) -> bravebot_agent::servers::Asking {
+        bravebot_agent::servers::Asking::under(self.mode.get())
     }
 }
 
