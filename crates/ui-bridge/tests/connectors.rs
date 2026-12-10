@@ -630,6 +630,7 @@ fn editing_a_connector_that_names_choice_arguments_keeps_them_and_approves_them(
 /// approves is the digest of the declaration with the list, so a declaration that lost it would be
 /// a different one, and the person's list would be gone.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them() {
     let scratch = Scratch::new("bridge-connectors-event-senders");
     std::fs::write(
