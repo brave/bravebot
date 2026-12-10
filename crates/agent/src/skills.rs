@@ -1587,9 +1587,7 @@ pub(crate) fn goes_through_the_workspace(workspace: &Workspace, path: &Path) -> 
                         followed += 1;
                         // A target that is a network path is not walked: asking about it connects.
                         if followed > MAX_LINKS_TO_A_HOME_SKILL
-                            || bravebot_filetype::network_path::is_network_path(
-                                &target.to_string_lossy(),
-                            )
+                            || bravebot_filetype::network_path::is_network_path(&target)
                         {
                             return true;
                         }
@@ -2064,6 +2062,78 @@ fn holds_skill_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A home skill reached through a link whose target is a network path is taken to go through the
+    /// workspace, so it is not read as the person's own, and one reached through a link to a local
+    /// directory outside the workspace is not. The target is `//<a real directory>`, which a Unix
+    /// host reads as that directory, so a walk that followed the link would find the directory
+    /// outside the workspace and answer false, where one that reads the target first answers true.
+    #[cfg(unix)]
+    #[test]
+    fn a_home_skill_reached_through_a_link_to_a_network_path_goes_through_the_workspace() {
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        let outside = base.path().join("outside");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(outside.join("real/one")).unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let real = std::fs::canonicalize(outside.join("real")).unwrap();
+
+        let plain = outside.join("plain");
+        let doubled = outside.join("doubled");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        std::os::unix::fs::symlink(format!("/{}", real.display()), &doubled).unwrap();
+
+        assert!(!goes_through_the_workspace(&workspace, &plain.join("one")));
+        assert!(goes_through_the_workspace(&workspace, &doubled.join("one")));
+    }
+
+    /// A project's skill root that is a link whose target is a network path is not resolved, so it is
+    /// not among the directories the project's pass reports reading. The target is `//<a real
+    /// directory>`, which a Unix host reads as that directory: a root resolved before its target is
+    /// read is listed, and the same layout with a local target is the control.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_root_that_is_a_link_to_a_network_path_is_not_resolved() {
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        let real = base.path().join("real");
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(&real).unwrap();
+        let real = std::fs::canonicalize(real).unwrap();
+        std::os::unix::fs::symlink(&real, project.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(
+            format!("/{}", real.display()),
+            project.join(".agents/skills"),
+        )
+        .unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        let mut policy = reading_policy(
+            &workspace,
+            trust,
+            bravebot_core::permissions::Permissions::new(),
+            &mut sink,
+        )
+        .unwrap();
+        let roots = discover_workspace(
+            &mut policy,
+            &workspace,
+            false,
+            &mut Catalogue::default(),
+            &mut Vec::new(),
+        );
+
+        assert_eq!(
+            roots,
+            vec![real],
+            "only the root that is a link to a local directory is resolved"
+        );
+    }
 
     /// A directory the skill loader lists, a file it asks about and the files it names beside a
     /// skill are not read through a link whose target is a network path (SKILL-4). The target is

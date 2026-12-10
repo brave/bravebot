@@ -11,29 +11,30 @@
 //! Nothing here touches the file system. The caller supplies the one question that needs it, what a
 //! link points at, so the walk is the same on every host and a test can give it any layout.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 /// The most links followed by hand on the way to one path before it is taken to be a cycle, which is
 /// the limit Linux puts on resolving one path.
 const MOST_LINKS: usize = 40;
 
-fn is_separator(c: char) -> bool {
-    c == '\\' || c == '/'
+fn is_separator(byte: u8) -> bool {
+    byte == b'\\' || byte == b'/'
 }
 
-/// Whether `text` begins with a drive letter and its colon, and then ends or goes on at a
-/// separator.
-fn starts_at_a_drive(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .is_some_and(|letter| letter.is_ascii_alphabetic())
-        && chars.next() == Some(':')
-        && chars.next().is_none_or(is_separator)
+/// Whether `bytes` begin with a drive letter and its colon, and then end or go on at a separator.
+fn starts_at_a_drive(bytes: &[u8]) -> bool {
+    match bytes {
+        [letter, b':', rest @ ..] => {
+            letter.is_ascii_alphabetic() && rest.first().is_none_or(|&byte| is_separator(byte))
+        }
+        _ => false,
+    }
 }
 
-/// Whether `path` names a share on another machine or a device, read from its text alone, so the
-/// answer is the same on every host.
+/// Whether `path` names a share on another machine or a device, read from its encoded bytes alone,
+/// so the answer is the same on every host. Every byte the grammar names is ASCII, so the bytes are
+/// matched as they are and a name that is not UTF-8 is not given a rendering to be judged by.
 ///
 /// A name is one when it starts with two separators, each `\` or `/`: a share (`\\host\share`,
 /// `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) and the device forms
@@ -46,21 +47,22 @@ fn starts_at_a_drive(text: &str) -> bool {
 ///
 /// A host that separates with `/` alone reads `//x` as the ordinary path `/x`, and this answers
 /// `true` for it all the same, so that a name is refused alike wherever it is read.
-pub fn is_network_path(path: &str) -> bool {
-    if let Some(rest) = path
-        .strip_prefix(is_separator)
-        .and_then(|rest| rest.strip_prefix(is_separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(is_separator))
-            .is_some_and(starts_at_a_drive);
-        return !verbatim_drive;
+pub fn is_network_path(path: impl AsRef<OsStr>) -> bool {
+    match path.as_ref().as_encoded_bytes() {
+        [first, second, rest @ ..] if is_separator(*first) && is_separator(*second) => {
+            let verbatim_drive = match rest {
+                [b'?', separator, tail @ ..] if is_separator(*separator) => starts_at_a_drive(tail),
+                _ => false,
+            };
+            !verbatim_drive
+        }
+        [first, b'?', b'?', separator, tail @ ..]
+            if is_separator(*first) && is_separator(*separator) =>
+        {
+            !starts_at_a_drive(tail)
+        }
+        _ => false,
     }
-    path.strip_prefix(is_separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(is_separator))
-        .is_some_and(|tail| !starts_at_a_drive(tail))
 }
 
 /// Whether `path` is a network path ([`is_network_path`]) or the way to it goes through a link whose
@@ -76,14 +78,17 @@ pub fn is_network_path(path: &str) -> bool {
 /// A path that needs more than 40 links is answered `true`, since a cycle names nothing and a
 /// caller that refuses is safe.
 ///
-/// The text of a target is read as it is, so a target that is not UTF-8 is judged by its lossy
-/// rendering. Only its start matters, and a start that is a separator is ASCII, so a name that is
-/// not text neither hides a network path nor is taken for one.
+/// A path and a target are judged by their encoded bytes, and each component is asked about by its
+/// own spelling, so a name that is not UTF-8 is neither merged with the name its lossy rendering
+/// spells nor given a rendering to be judged by.
+///
+/// A relative path is walked from where the call that follows it starts. A `..` with nothing
+/// before it to remove is kept, so the link at `../a` is asked about as `../a` and not as `a`.
 pub fn reaches_a_network_path(
     path: &Path,
     mut read_link: impl FnMut(&Path) -> Option<PathBuf>,
 ) -> bool {
-    if is_network_path(&path.to_string_lossy()) {
+    if is_network_path(path) {
         return true;
     }
     let steps = |path: &Path| -> Vec<PathBuf> {
@@ -102,7 +107,7 @@ pub fn reaches_a_network_path(
                 match read_link(&entry) {
                     Some(target) => {
                         followed += 1;
-                        if followed > MOST_LINKS || is_network_path(&target.to_string_lossy()) {
+                        if followed > MOST_LINKS || is_network_path(&target) {
                             return true;
                         }
                         pending.extend(steps(&target));
@@ -110,9 +115,15 @@ pub fn reaches_a_network_path(
                     None => at = entry,
                 }
             }
-            Some(Component::ParentDir) => {
-                at.pop();
-            }
+            Some(Component::ParentDir) => match at.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    at.pop();
+                }
+                // `/..` is `/`.
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                // Nothing to remove, so the file system reads it from where the path starts.
+                Some(Component::CurDir | Component::ParentDir) | None => at.push(".."),
+            },
             Some(Component::RootDir | Component::Prefix(_)) => at.push(&step),
             Some(Component::CurDir) | None => {}
         }
@@ -300,5 +311,95 @@ mod tests {
         });
         assert!(found);
         assert_eq!(asked, 0, "a link was read on the way to a share");
+    }
+
+    /// A relative path is asked about as it was given. A walk that dropped a `..` with nothing
+    /// before it would ask about `link` for `../link`, which is a different entry, and clear a path
+    /// that reaches a share. A `..` that follows a name still removes it.
+    #[test]
+    fn a_leading_dotdot_of_a_relative_path_is_kept() {
+        let layout = [
+            ("../link", "//host/share"),
+            ("../../deep", r"\\host\share"),
+            ("link", "/local"),
+        ];
+        for path in ["../link", "../link/x", "a/../../link/x", "../../deep/x"] {
+            assert!(
+                reaches_a_network_path(Path::new(path), links(&layout)),
+                "{path} was not found to reach a network path"
+            );
+        }
+        for path in ["a/../link/x", "../other/x", "./link", "/../link"] {
+            assert!(
+                !reaches_a_network_path(Path::new(path), links(&layout)),
+                "{path} was found to reach a network path"
+            );
+        }
+    }
+
+    /// A name that is not UTF-8 and the name its lossy rendering spells are two entries, and the
+    /// walk asks about each by its own spelling. The lookup is keyed on the exact path, so a walk
+    /// that rendered the name as text would ask about the same entry for both and give one of them the
+    /// other's answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_is_not_the_name_its_lossy_rendering_spells() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw = Path::new(OsStr::from_bytes(b"/repo/d\xff"));
+        let rendered = Path::new("/repo/d\u{fffd}");
+        assert_eq!(raw.to_string_lossy(), rendered.to_string_lossy());
+        assert_ne!(raw, rendered);
+
+        let share = PathBuf::from("//host/share");
+        let local = PathBuf::from("/local");
+        let raw_is_the_share: HashMap<PathBuf, PathBuf> = HashMap::from([
+            (raw.to_path_buf(), share.clone()),
+            (rendered.to_path_buf(), local.clone()),
+        ]);
+        let rendered_is_the_share: HashMap<PathBuf, PathBuf> =
+            HashMap::from([(raw.to_path_buf(), local), (rendered.to_path_buf(), share)]);
+        let lookup = |table: &HashMap<PathBuf, PathBuf>| {
+            let table = table.clone();
+            move |link: &Path| table.get(link).cloned()
+        };
+        assert!(reaches_a_network_path(
+            &raw.join("f"),
+            lookup(&raw_is_the_share)
+        ));
+        assert!(!reaches_a_network_path(
+            &rendered.join("f"),
+            lookup(&raw_is_the_share)
+        ));
+        assert!(!reaches_a_network_path(
+            &raw.join("f"),
+            lookup(&rendered_is_the_share)
+        ));
+        assert!(reaches_a_network_path(
+            &rendered.join("f"),
+            lookup(&rendered_is_the_share)
+        ));
+    }
+
+    /// A target and a path that are not UTF-8 are judged by their bytes: the two separators at the
+    /// start decide, and the bytes after them do not.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_is_judged_by_its_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+
+        assert!(is_network_path(OsStr::from_bytes(b"//\xffhost\\share")));
+        assert!(is_network_path(OsStr::from_bytes(b"\\\\\xff")));
+        assert!(!is_network_path(OsStr::from_bytes(b"\xff//host")));
+        assert!(!is_network_path(OsStr::from_bytes(b"C:\\\xff")));
+        assert!(!is_network_path(OsStr::from_bytes(b"\\\\?\\C:\\\xff")));
+
+        let table = HashMap::from([(
+            PathBuf::from("/repo/s"),
+            PathBuf::from(OsStr::from_bytes(b"//\xffhost/share")),
+        )]);
+        assert!(reaches_a_network_path(Path::new("/repo/s/x"), |link| {
+            table.get(link).cloned()
+        }));
     }
 }
