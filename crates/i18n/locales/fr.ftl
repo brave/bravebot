@@ -2183,6 +2183,7 @@ prompt-unseen =
         [one] ↑↓ encore { $count } ligne à lire avant un oui
        *[other] ↑↓ encore { $count } lignes à lire avant un oui
     }
+prompt-too-long-to-approve = Ce texte est trop long pour être approuvé. Répondez non.
 
 
 ## Approuver une écriture
