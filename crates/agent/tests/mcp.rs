@@ -9975,6 +9975,7 @@ fn reach_script(scratch: &Scratch, source: &str, excluded: &[String]) -> Option<
 }
 
 /// [`reach_script`] for a server whose declaration lists `senders` for the events it may hand over.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn reach_script_listing(
     scratch: &Scratch,
     source: &str,

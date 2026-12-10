@@ -861,6 +861,7 @@ mod tests {
 
     /// A server on a real confined process, `program`, whose reply queue holds `room` lines and is
     /// filled through the sender returned. `None` where no confinement backend exists.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn serving_with(
         program: &str,
         args: &[String],
