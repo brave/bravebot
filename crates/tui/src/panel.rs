@@ -979,8 +979,9 @@ fn head(session: &Session, text: usize, refs_room: usize) -> Body {
             ending(&crate::render::printable(chosen), text),
             Style::default(),
         ));
-        // A pick made with `/model session` or `/model project` is marked under the model row
-        // (PANEL-9).
+        // A pick made with `/model session` or `/model project` is not what the next session in
+        // this directory, or one in another directory, opens on, and nothing else on the screen says
+        // so (PANEL-9).
         if session.model_is_for_this_session() {
             model.push(row(t!(panel_model_this_session).to_string(), dim()));
         } else if session.model_is_for_this_project() {

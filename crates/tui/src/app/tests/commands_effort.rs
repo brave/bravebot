@@ -39,12 +39,13 @@ fn a_level_chosen_for_this_session_is_held_and_recorded_nowhere() {
     );
 }
 
-/// A level recorded with `/effort` after a session-only one is written to the effort file and
-/// ends the mark, since the level in force is then the one the next session opens on. The
-/// faults it rejects are a recorded choice that leaves the mark set, so the panel goes on
-/// saying `this session only` about a level that is recorded, and one that stops recording.
+/// A level recorded with `/effort` is refused while a session-only one is in force, and applies
+/// and ends the mark once `/effort session clear` has removed it, since the level in force is then
+/// the one the next session opens on. The faults it rejects are a recorded choice that overrides a
+/// session-only level, a refusal that records anyway, and a recorded choice that leaves the mark
+/// set, so the panel goes on saying `this session only` about a level that is recorded.
 #[test]
-fn a_recorded_level_replaces_a_session_only_one_and_ends_the_mark() {
+fn a_recorded_level_is_refused_under_a_session_only_one_and_applies_once_it_is_cleared() {
     use bravebot_aichat::protocol::Effort;
     if !crate::test_profile::in_isolated_profile() {
         return;
@@ -731,12 +732,13 @@ fn a_word_after_effort_session_that_is_no_level_changes_nothing_and_says_so() {
     }
 }
 
-/// CMD-35. `/effort <level>` records the level, and a recorded level ends the mark a
-/// session-only one left. The faults it rejects are the form
-/// without `session` taking the scope that records nothing, and a recorded level that leaves
-/// the mark set.
+/// CMD-35. `/effort <level>` is refused while a session-only level is in force, and once
+/// `/effort session clear` has removed it, records the level, which leaves no session-only mark.
+/// The faults it rejects are the form without `session` taking the scope that records nothing, a
+/// refused line that records anyway, and a recorded level that leaves the mark set.
 #[test]
-fn a_level_named_without_session_is_recorded_and_ends_a_session_only_mark() {
+fn a_level_named_without_session_is_refused_under_a_session_only_one_and_recorded_once_it_is_cleared()
+ {
     use bravebot_aichat::protocol::Effort;
     if !crate::test_profile::in_isolated_profile() {
         return;

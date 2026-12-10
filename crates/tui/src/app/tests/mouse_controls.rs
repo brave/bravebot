@@ -565,7 +565,7 @@ fn a_click_on_the_panels_model_or_effort_row_opens_that_picker() {
 /// level in force, so a person who clicks to change a recorded level finds the pick will record
 /// nothing, and a click that opens the picker in the scope that records nothing.
 #[test]
-fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_in_force() {
+fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_unless_a_session_level_is_set() {
     use crate::model_prompt::Scope;
     use bravebot_aichat::protocol::Effort;
     let (mut session, _) = panel_with_a_model();

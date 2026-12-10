@@ -2003,9 +2003,6 @@ fn opened_scratch(session: &mut Session, workspace: &mut Workspace) -> Option<Se
     scratch
 }
 
-/// What asking for the model picker does: the picker, or the note that the definition in force
-/// has already named the model. Shared by `/model`, `/model session` and a click on the panel's
-/// model row, which differ only in the scope the picker opens in.
 /// Return the refusal message if setting a model at `scope` is blocked by a higher-precedence
 /// override (`session > project > global`).
 pub(super) fn model_scope_blocked(
