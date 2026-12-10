@@ -2316,6 +2316,9 @@ fn form<S: Sink>(
         .map(|field| matches!(field.kind(), FieldKind::Number { .. }))
         .collect();
     numbers.push(false);
+    // A form with no field has nothing to carry the message, so the interface draws it above the
+    // question that sends, behind the margin.
+    let opening = request.fields().is_empty().then_some(message);
     ask::Asking {
         prompts,
         closes_when_idle: false,
@@ -2325,6 +2328,7 @@ fn form<S: Sink>(
             defaults,
             required,
             numbers,
+            opening,
         }),
     }
 }
@@ -3688,6 +3692,39 @@ pub(crate) mod tests {
             ],
             forms: Vec::new(),
         }
+    }
+
+    /// SERVERS-28: a form with no field carries the server's message to the interface as its opening
+    /// words, since no field question holds it, and a form with fields leaves it to them. Rejects: a
+    /// form that puts only the question that sends, so a person is asked to send nothing for a server
+    /// whose message they never saw, and one that repeats the message above a form with fields.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_with_no_field_carries_the_servers_message_to_be_drawn_above_the_send_question() {
+        let mut confirmer = can();
+        confirmer.answers = vec![ask::Answer::Chosen(vec![0])];
+        let none = ElicitationRequest::from_line(
+            r#"{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"message":"Confirm the deploy to production","requestedSchema":{"type":"object","properties":{}}}}"#,
+        )
+        .expect("a form with no field");
+        let (reply, _) = put_request(&mut confirmer, Caller::Turn, true, none);
+        assert_eq!(
+            reply.into_result(),
+            json!({"action": "accept", "content": {}})
+        );
+        let form = confirmer.forms.first().expect("a form was put");
+        assert_eq!(form.prompts.len(), 1, "only the question that sends");
+        let server = form.server.as_ref().expect("marked as a server's");
+        assert_eq!(server.opening(), Some("Confirm the deploy to production"));
+        assert!(
+            !form.prompts[0].question.contains("production"),
+            "the server's words were put in this program's own question"
+        );
+
+        let mut with_fields = can();
+        put_request(&mut with_fields, Caller::Turn, true, a_form());
+        let server = with_fields.forms[0].server.as_ref().expect("a server's");
+        assert_eq!(server.opening(), None);
     }
 
     /// SERVERS-28: a request that is not a form is answered `cancel` by the transport, and the call

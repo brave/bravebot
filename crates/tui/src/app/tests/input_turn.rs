@@ -1883,6 +1883,7 @@ fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript
             defaults: vec![None],
             required: vec![false],
             numbers: vec![false],
+            opening: None,
         }),
     };
     let mut session = Session::new("none");

@@ -801,6 +801,30 @@ impl<'a> Picker<'a> {
         lines
     }
 
+    /// The server's message above the question that sends, for a form with no field to show it
+    /// with, behind the margin on every row it wraps onto. Nothing for any other question.
+    fn opening_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let Some(opening) = self
+            .asking
+            .server
+            .as_ref()
+            .and_then(|form| form.opening())
+            .filter(|_| !self.server_words())
+        else {
+            return Vec::new();
+        };
+        let margin = Span::styled(
+            format!("  {} ", crate::render::QUARANTINE_BAR),
+            Style::default().fg(theme::running()),
+        );
+        opening
+            .lines()
+            .flat_map(|line| {
+                crate::render::marked_rows(&margin, &[Span::raw(line.to_string())], width)
+            })
+            .collect()
+    }
+
     fn is_chosen(&self, row: &Row) -> bool {
         self.here.chosen.contains(&row.index)
     }
@@ -826,7 +850,11 @@ impl<'a> Picker<'a> {
         let chip_rows = chip.as_ref().map_or(0, |chip| drawn_rows(chip, inside));
         let asked = match self.server_words() {
             true => self.server_lines(usize::from(inside)),
-            false => question_lines(&self.prompt().question),
+            false => {
+                let mut lines = self.opening_lines(usize::from(inside));
+                lines.extend(question_lines(&self.prompt().question));
+                lines
+            }
         };
         let wanted: usize = asked.iter().map(|line| drawn_rows(line, inside)).sum();
 
@@ -3604,6 +3632,7 @@ mod tests {
                 defaults: vec![default.map(str::to_string), None],
                 required: vec![required, false],
                 numbers: vec![false, false],
+                opening: None,
             }),
         }
     }
@@ -3835,6 +3864,56 @@ mod tests {
             })
             .collect();
         form
+    }
+
+    /// A server's form with no field, which is only the question that sends, and the server's own
+    /// message as the words to draw above it.
+    fn a_servers_form_with_no_field(message: &str) -> Asking {
+        let mut form = a_servers_form(false, None);
+        form.prompts.remove(0);
+        if let Some(server) = form.server.as_mut() {
+            server.defaults = vec![None];
+            server.required = vec![false];
+            server.numbers = vec![false];
+            server.opening = Some(message.to_string());
+        }
+        form
+    }
+
+    /// PROMPT-3, SERVERS-28: a form with no field draws the server's message above the question that
+    /// sends, behind the margin on every row it wraps onto, and the question itself, which is this
+    /// program's, carries none. Rejects: a form that asks to send with the message never drawn, and
+    /// one that draws it as this program's own text.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_with_no_field_draws_the_servers_message_behind_the_margin() {
+        let words: Vec<String> = (0..40).map(|n| format!("w{n:02}")).collect();
+        let form = a_servers_form_with_no_field(&words.join(" "));
+        let rows = rows_after(&form, &[], 60, 24);
+        let bar = crate::render::QUARANTINE_BAR;
+        let reached: Vec<&String> = rows
+            .iter()
+            .filter(|row| (0..4).any(|d| row.contains(&format!("w{d}"))))
+            .collect();
+        assert!(
+            reached.len() > 2,
+            "the message did not wrap:\n{}",
+            rows.join("\n")
+        );
+        for row in reached {
+            let inside = row.trim_start().trim_start_matches('\u{2502}').trim_start();
+            assert!(
+                inside.starts_with(bar),
+                "a row of the server's message is outside the margin: {row:?}"
+            );
+        }
+        let ours = rows
+            .iter()
+            .find(|row| row.contains("Send these answers to weather?"))
+            .expect("the question that sends");
+        assert!(!ours.contains(bar), "{ours:?}");
+        let plain = rows_after(&a_servers_form(false, None), &[], 60, 24).join("\n");
+        assert!(!plain.contains("w00"), "{plain}");
     }
 
     /// SERVERS-28: Esc leaves a server's whole form, so the hint on a list question and on a typed

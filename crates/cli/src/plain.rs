@@ -2463,8 +2463,14 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                 false => t!(mcp_elicit_send_header, alias = form.alias.as_str()).to_string(),
             }];
             match last {
-                // This program's own sentence, which the server did not write.
-                true => lines.push(shown(&prompt.question)),
+                // This program's own sentence, which the server did not write. A form with no field
+                // has the server's message here, behind the margin, since no field carries it.
+                true => {
+                    if let Some(opening) = form.opening() {
+                        lines.extend(bravebot_approval::quarantined(opening));
+                    }
+                    lines.push(shown(&prompt.question));
+                }
                 false => {
                     lines.extend(bravebot_approval::quarantined(&prompt.header));
                     lines.extend(bravebot_approval::quarantined(&prompt.question));
@@ -6721,8 +6727,39 @@ mod tests {
                 defaults: vec![Some("alice".into()), None, None],
                 required: vec![true, false, false],
                 numbers: vec![false, false, false],
+                opening: None,
             }),
         }
+    }
+
+    /// SERVERS-28: a form with no field draws the server's message before it asks to send, behind
+    /// the margin and apart from the question that sends, which is this program's own. Rejects: a form
+    /// that asks to send with the message never shown, and one that puts the message outside the
+    /// margin.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_with_no_field_shows_the_servers_message_behind_the_margin_before_the_send_question() {
+        let mut form = a_servers_form();
+        form.prompts.remove(0);
+        form.prompts.remove(0);
+        if let Some(server) = form.server.as_mut() {
+            server.defaults = vec![None];
+            server.required = vec![false];
+            server.numbers = vec![false];
+            server.opening = Some("Confirm the deploy".into());
+        }
+        let mut asking = Prompting::new("1\n".as_bytes(), Vec::new());
+        assert_eq!(asking.ask_user(&form), vec![Answer::Chosen(vec![0])]);
+        let said = String::from_utf8(asking.output).expect("text");
+        assert!(
+            behind_the_margin(&said).contains(&"Confirm the deploy"),
+            "the server's message is not behind the margin:\n{said}"
+        );
+        assert!(
+            said.lines()
+                .any(|row| row.trim() == "Send these answers to weather?"),
+            "the program's own sentence is behind the margin or missing:\n{said}"
+        );
     }
 
     /// SERVERS-28, E30: the end of the input at any question of a server's form cancels the whole
@@ -6829,6 +6866,7 @@ mod tests {
                 defaults: vec![default.map(str::to_string), None],
                 required: vec![true, false],
                 numbers: vec![true, false],
+                opening: None,
             }),
         };
         // Spaces take the default, and a number typed with spaces around it is sent as typed.

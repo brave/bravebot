@@ -161,6 +161,11 @@ pub struct ServerForm {
     /// field's type and never from its words. The protocol takes a number typed as only spaces as
     /// no answer, so an interface reads it as empty. Text is kept as it was entered.
     pub numbers: Vec<bool>,
+    /// The server's message where the form has no field to carry it, drawn behind the margin above
+    /// the question that sends. `None` where the form has fields, which each show the message
+    /// themselves. Released for the screen by the driver; nothing reads it but the interface that
+    /// draws it.
+    pub opening: Option<String>,
 }
 
 impl Asking {
@@ -202,6 +207,12 @@ impl ServerForm {
     /// The server's default for the question at `at` as display text, where it gave one.
     pub fn default_for(&self, at: usize) -> Option<&str> {
         self.defaults.get(at)?.as_deref()
+    }
+
+    /// The server's message to draw behind the margin above the question that sends, for a form
+    /// that has no field of its own to show it with.
+    pub fn opening(&self) -> Option<&str> {
+        self.opening.as_deref()
     }
 
     /// Whether the text typed for the question at `at` is no answer: nothing at all for a text
@@ -753,6 +764,7 @@ mod tests {
             alias: "weather".into(),
             closes_after: std::time::Duration::from_secs(300),
             numbers: vec![false; required.len()],
+            opening: None,
             defaults,
             required,
         }
