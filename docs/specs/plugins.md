@@ -469,6 +469,9 @@ the script changed.
 `verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
 `verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
 `verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
 `verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
 `verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`

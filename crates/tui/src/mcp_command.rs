@@ -62,7 +62,7 @@ pub fn run<A: Asker + ?Sized>(
 }
 
 /// As [`run`], reading the declarations and approvals `machine` holds.
-fn run_on<A: Asker + ?Sized>(
+pub(crate) fn run_on<A: Asker + ?Sized>(
     session: &mut Session,
     settings: &Settings,
     root: &Path,
