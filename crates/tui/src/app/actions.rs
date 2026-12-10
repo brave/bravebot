@@ -306,9 +306,10 @@ impl Held<'_> {
             // The project's saved model and level are read again for the new directory, by the rules
             // the session's start applied to the first one. A model that changes with them brings
             // its own window and level support, so the roster is asked about it.
-            let model_before = self.session.model().map(str::to_string);
+            let model_before =
+                super::models::model_in_force(self.session.model(), config).to_string();
             self.session.reload_project_overrides(self.settings, config);
-            if self.session.model().map(str::to_string) != model_before {
+            if super::models::model_in_force(self.session.model(), config) != model_before {
                 super::models::ask_again_about_the_model_in_force(self.session, config);
             }
             with_standing(

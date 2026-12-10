@@ -3758,6 +3758,11 @@ fn project_model_precedence_clear_and_conflict_refusals() {
     );
     assert_eq!(session_a.model(), Some("proj-model"));
     assert!(last_note(&session_a).contains("/model project clear"));
+    assert_eq!(
+        bravebot_session::store::load_model().as_deref(),
+        Some("global-model"),
+        "the refused global pick was recorded"
+    );
 
     // `/model session` is allowed over project model and is never saved to disk.
     assert_eq!(
@@ -4122,6 +4127,76 @@ fn clearing_a_project_pick_under_a_session_pick_keeps_what_is_known_about_the_mo
         bravebot_session::store::load_project_model(&project),
         None,
         "the record stayed on disk"
+    );
+}
+
+/// BACKEND-22: clearing a session pick that names the configured default leaves the model that
+/// answers a request as it was, so what is known about it stays known.
+///
+/// Rejects: a comparison of the optional picks, which reads `Some(default)` becoming `None` as a
+/// change of model and puts the level flag back to true for a model known to read none.
+#[test]
+fn clearing_a_session_pick_that_names_the_default_keeps_what_is_known_about_the_model() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-clear-default-named");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let mut default = listed(&config.default_model.clone(), None);
+    default.reads_effort = false;
+    model_picked(&mut session, &mut config, default, Scope::ThisSession);
+    assert!(!session.model_reads_effort(), "the fixture reads a level");
+
+    clear_model(&mut session, &mut config, Scope::ThisSession);
+    assert_eq!(session.model(), None);
+    assert!(
+        !session.model_reads_effort(),
+        "the clear forgot that the default model reads no level"
+    );
+}
+
+/// BACKEND-27: a switch of the model in force, as `/cd` makes it, refreshes whether the new model
+/// refuses the cache breakpoints at once, from the configuration, so a roster that cannot be fetched
+/// does not leave the replaced model's warning on the panel and in `/status`.
+///
+/// Rejects: a refresh that leaves the flag of the model it replaced until a listing is adopted.
+#[test]
+fn a_switch_of_the_model_in_force_refreshes_the_cache_breakpoint_flag_before_any_listing() {
+    use crate::model_prompt::Scope;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-switch-breakpoints");
+    bravebot_session::store::clear_project_model(&project);
+    let mut config = a_config_with_a_named_roster();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    let _held = crate::app::models::scripted_breakpoints::refuse(&["gave-up-breakpoints"]);
+    model_picked(
+        &mut session,
+        &mut config,
+        listed("gave-up-breakpoints", None),
+        Scope::ThisSession,
+    );
+    note_breakpoints_given_up(&mut session, &config);
+    assert!(
+        session.breakpoints_given_up(),
+        "the fixture did not give up"
+    );
+
+    // The session layer goes without the flags being touched, as a directory change leaves them,
+    // and the refresh then runs with no listing adopted.
+    assert!(session.clear_model_for_this_session());
+    ask_again_about_the_model_in_force(&mut session, &mut config);
+    assert!(
+        !session.breakpoints_given_up(),
+        "the replaced model's breakpoint warning stayed"
     );
 }
 

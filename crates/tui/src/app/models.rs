@@ -589,12 +589,20 @@ pub(super) const BUDGET_WAIT: std::time::Duration = bravebot_aichat::models::LIS
 /// the roster again, for a change of the model in force that no roster row came with: clearing a
 /// project or session pick, and a directory change that reads another project's pick.
 ///
-/// The level flag is true until a listing says otherwise, so the model restored does not inherit
-/// the flag learned from the one it replaces. The window goes back to the configured default, which
-/// a budget set by hand survives, so a listing that cannot be fetched does not leave the replaced
-/// model's window in force over a smaller one. The listing taken from the loop's next pass settles
-/// both.
+/// What the configuration alone answers is settled at once, so a roster that cannot be fetched
+/// leaves nothing of the replaced model: which service answers it, and whether it refuses the cache
+/// breakpoints. The level flag is true until a listing says otherwise, so the model restored does
+/// not inherit the flag learned from the one it replaces. The window goes back to the configured
+/// default, which a budget set by hand survives, so a listing that cannot be fetched does not leave
+/// the replaced model's window in force over a smaller one. The listing taken from the loop's next
+/// pass settles the level flag and the window.
+///
+/// A caller asks only where the model that answers a request changed, which is a comparison of
+/// [`model_in_force`] before and after, since a pick that names the configured default and the
+/// absence of a pick are the same model.
 pub(super) fn ask_again_about_the_model_in_force(session: &mut Session, config: &mut Config) {
+    note_whether_the_model_in_force_is_the_accounts(session, config);
+    note_breakpoints_given_up(session, config);
     session.note_model_reads_effort(true);
     config.adopt_window(None);
     session.update_budget(config.context_budget, config.budget_is_guessed());
@@ -1222,7 +1230,7 @@ pub(super) fn clear_model(
     config: &mut Config,
     scope: crate::model_prompt::Scope,
 ) {
-    let model_before = session.model().map(str::to_string);
+    let model_before = model_in_force(session.model(), config).to_string();
     let cleared = match scope {
         crate::model_prompt::Scope::ThisSession => {
             if session.clear_model_for_this_session() {
@@ -1245,9 +1253,10 @@ pub(super) fn clear_model(
     let active = session.model().unwrap_or(&config.default_model).to_string();
     session.note_model_is_account(config.chatgpt_model(&active).is_some());
     session.note_breakpoints_given_up(breakpoints_given_up_for(config, &active));
-    // Only a change of the model in force is a transition: clearing a pick beneath a session pick
-    // leaves the model, and what is known about it, as it was.
-    if session.model().map(str::to_string) != model_before {
+    // Only a change of the model that answers a request is a transition: clearing a pick beneath a
+    // session pick, or a pick that names the configured default, leaves the model, and what is
+    // known about it, as it was.
+    if model_in_force(session.model(), config) != model_before {
         ask_again_about_the_model_in_force(session, config);
     }
     let shown = session
