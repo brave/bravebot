@@ -1681,6 +1681,39 @@ fn overlapping_the_write_of_a_yes<T: Send + 'static>(
     result
 }
 
+/// PLUGIN-7, SERVERS-27: a yes held for a server that did start is not written when the records
+/// lock cannot be taken, and the caller is told it was not kept, so the next start asks again.
+///
+/// The lock file is a directory, so opening it fails after the server started and the yes is
+/// eligible. Rejects a start that writes the yes without the lock, and one that drops the failure
+/// without a note: the failed-start test above has no started server and returns before the lock.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken()
+{
+    let root = root("plugin-server-started-lock-unavailable");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    // The name of the records lock file of `crate::plugins::lock_records`.
+    std::fs::create_dir(home.join("plugins.lock")).expect("a directory where the lock file goes");
+    let mut notes = Vec::new();
+
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut notes);
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a yes was written without the records lock"
+    );
+    let marker = t!(servers_not_kept, alias = "demo_weather", reason = "").to_string();
+    let marker = marker.trim_end().trim_end_matches(':');
+    assert!(
+        notes.len() == 1 && notes[0].starts_with(marker),
+        "the caller was not told the yes was not kept: {notes:?}"
+    );
+}
+
 /// PLUGIN-9, SERVERS-27: a removal that starts after the plugin's record was checked and before the
 /// yes is written takes the yes with it, so no approval line for the removed install remains.
 ///

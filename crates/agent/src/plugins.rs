@@ -4132,4 +4132,60 @@ mod tests {
             }]
         );
     }
+
+    /// PLUGIN-9, PATH-003: the test registry that tells a test a removal or an update reached the
+    /// records lock keeps two state directories apart when their names differ only where a text
+    /// rendering would make them equal (`/tmp/reach-\xff` and `/tmp/reach-\u{FFFD}`). A signal for
+    /// one wakes only its watcher, and dropping one watcher leaves the other registered. The paths
+    /// are built in memory, so no volume has to hold the first.
+    ///
+    /// Rejects a registry that compares or removes by a lossy rendering of the path: a signal for
+    /// either directory wakes both watchers, and dropping one guard removes the other's registration.
+    #[cfg(unix)]
+    #[test]
+    fn the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes()
+     {
+        use std::os::unix::ffi::OsStringExt;
+        use std::time::Duration;
+        let invalid = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/reach-\xff".to_vec()));
+        let lookalike = PathBuf::from("/tmp/reach-\u{FFFD}");
+        assert_ne!(invalid, lookalike, "control: two paths");
+        assert_eq!(
+            invalid.to_string_lossy(),
+            lookalike.to_string_lossy(),
+            "control: a text rendering makes them equal"
+        );
+        let quiet = Duration::from_millis(100);
+        let wakes = Duration::from_secs(10);
+
+        let (heard_invalid, guard_invalid) = reaching::watch(&invalid);
+        let (heard_lookalike, guard_lookalike) = reaching::watch(&lookalike);
+
+        reaching::signal(&invalid);
+        assert!(
+            heard_invalid.recv_timeout(wakes).is_ok(),
+            "control: the signal did not reach its own watcher"
+        );
+        assert!(
+            heard_lookalike.recv_timeout(quiet).is_err(),
+            "a signal for the name that is not text woke the watcher of its lookalike"
+        );
+        reaching::signal(&lookalike);
+        assert!(
+            heard_lookalike.recv_timeout(wakes).is_ok(),
+            "control: the signal did not reach its own watcher"
+        );
+        assert!(
+            heard_invalid.recv_timeout(quiet).is_err(),
+            "a signal for the lookalike woke the watcher of the name that is not text"
+        );
+
+        drop(guard_invalid);
+        reaching::signal(&lookalike);
+        assert!(
+            heard_lookalike.recv_timeout(wakes).is_ok(),
+            "dropping one guard removed the registration of the other path"
+        );
+        drop(guard_lookalike);
+    }
 }

@@ -520,6 +520,8 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
 `verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
 `verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::plugins::the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes`
 `verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
 `verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
 `verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
@@ -620,6 +622,8 @@ nobody saw.
 `verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
 `verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
 `verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::plugins::the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes`
 `verified-by: bravebot_tui::plugin_command::update_is_dispatched_and_says_what_it_did_in_words`
 `verified-by: bravebot_agent::plugins::an_update_of_an_unchanged_local_source_changes_nothing_and_asks_nothing`
 `verified-by: bravebot_agent::plugins::an_update_of_a_changed_local_source_asks_once_and_a_no_changes_nothing`
