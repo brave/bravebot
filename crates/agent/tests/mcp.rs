@@ -10156,6 +10156,42 @@ fn an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing()
             .filter(|body| !body.contains(A_CHECK_ASKING))
             .collect();
         assert_eq!(rounds.len(), 2, "{name}: a round was made for the event");
+        // The classifier requests a turn makes are the same with the event and without it, so a
+        // check started for the event, which this filter would otherwise leave out of the count,
+        // fails here. The control is the same turn on a server that writes no event.
+        let checks =
+            |bodies: &[String]| bodies.iter().filter(|b| b.contains(A_CHECK_ASKING)).count();
+        let quiet_scratch = Scratch::new(&format!("{name}-quiet"));
+        let quiet_source: String = EVENT_SERVER
+            .lines()
+            .filter(|line| !line.contains("notifications/event"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let Some(quiet_reached) =
+            reach_script_listing(&quiet_scratch, &quiet_source, &[], &["alice-the-sender"])
+        else {
+            eprintln!("SKIPPED (no confinement here)");
+            return;
+        };
+        let quiet = Session::new(
+            vec![quiet_reached],
+            quiet_scratch.project(),
+            Some(quiet_scratch.state()),
+            writable,
+            Managed::default(),
+        );
+        let (_, _, quiet_sent, _) = a_turn_that_pings(&quiet_scratch, &quiet, mode);
+        assert_eq!(
+            quiet.events_waiting(),
+            Vec::<(String, usize)>::new(),
+            "{name}: the control server left an event"
+        );
+        assert_eq!(
+            checks(&sent),
+            checks(&quiet_sent),
+            "{name}: the event started a check the same turn without it does not make"
+        );
         let state: String = std::fs::read_dir(scratch.state())
             .map(|entries| {
                 entries

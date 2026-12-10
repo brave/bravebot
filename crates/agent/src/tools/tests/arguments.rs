@@ -115,6 +115,19 @@ fn with_tools_offered<R>(
     offered: Option<&[Tool]>,
     body: impl FnOnce(&mut Tools<'_>) -> R,
 ) -> R {
+    with_tools_over(workspace, typed, skills, offered, None, body)
+}
+
+/// [`with_tools_offered`] for a turn that holds `mcp`, which is borrowed for as long as the tools
+/// are and is dropped with them, so a server it holds is stopped when the call returns.
+pub(super) fn with_tools_over<R>(
+    workspace: &Workspace,
+    typed: &[String],
+    skills: &crate::skills::Catalogue,
+    offered: Option<&[Tool]>,
+    mcp: Option<&crate::mcp::Offer>,
+    body: impl FnOnce(&mut Tools<'_>) -> R,
+) -> R {
     let config = config();
     let egress = bravebot_net::Egress::new();
     let mut slots = SlotStore::new();
@@ -149,7 +162,7 @@ fn with_tools_offered<R>(
         delegate: None,
         offered,
         servers: None,
-        mcp: None,
+        mcp,
         deferred: None,
         jobs: &mut jobs,
         permission_mode: crate::LiveMode::default(),

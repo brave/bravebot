@@ -1,4 +1,4 @@
-use super::arguments::{Scratch, told, with_tools};
+use super::arguments::{Scratch, told, with_tools, with_tools_over};
 use super::*;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::delegate::{Kind, NEVER_DELEGATED};
@@ -459,10 +459,8 @@ fn asking_server_called_as(
     let session = reached
         .session()
         .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
-    let offer: &'static crate::mcp::Offer = Box::leak(Box::new(crate::mcp::offer_over_for_test(
-        &session,
-        &[("mcp__weather__ask", "weather", "ask")],
-    )));
+    let offer =
+        crate::mcp::offer_over_for_test(&session, &[("mcp__weather__ask", "weather", "ask")]);
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let call: ToolCall = serde_json::from_value(serde_json::json!({
@@ -484,19 +482,25 @@ fn asking_server_called_as(
     .expect("policy");
     let mut confirmer = crate::mcp::tests::can();
     let mut reporter = crate::report::RecordingReporter::default();
-    let output = with_tools(&workspace, |tools| {
-        tools.delegated = delegated;
-        tools.permission_mode = crate::LiveMode::new(mode);
-        tools.mcp = Some(offer);
-        dispatch_with(
-            &mut policy,
-            tools,
-            &mut confirmer,
-            &mut reporter,
-            &call,
-            None,
-        )
-    });
+    let output = with_tools_over(
+        &workspace,
+        &[],
+        &crate::skills::Catalogue::default(),
+        None,
+        Some(&offer),
+        |tools| {
+            tools.delegated = delegated;
+            tools.permission_mode = crate::LiveMode::new(mode);
+            dispatch_with(
+                &mut policy,
+                tools,
+                &mut confirmer,
+                &mut reporter,
+                &call,
+                None,
+            )
+        },
+    );
     let said = told(&mut policy, &output.text);
     Some((said, confirmer.forms, reporter.notices))
 }
