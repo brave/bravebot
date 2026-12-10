@@ -536,42 +536,54 @@ mod tests {
     /// root under the drive path it names, before the settings load, so a `--settings` file inside
     /// it is compared with a root that holds it (#2599). Selected by the `names-windows` CI job.
     ///
-    /// The fixture is the first scratch directory that canonicalizes to a drive path: a checkout on a
-    /// share has no drive letter to build the share spelling from, and the test stops with that said
-    /// when no candidate has one.
+    /// The fixture is a directory this run creates under the first parent whose canonical name has a
+    /// drive letter: a checkout on a share has none to build the share spelling from, so the temp
+    /// directory is the fallback, and the test stops with that said when neither has one. The name
+    /// carries the process id and is made with `create_dir`, which fails on a name that exists, so a
+    /// directory this run did not create is never reused or removed, and only the one it made is
+    /// removed.
     ///
     /// The failure this rejects is the count skipping every network path, which leaves the own
     /// share to be opened without having been recorded.
     #[cfg(windows)]
     #[test]
     fn an_own_share_name_is_counted_as_the_drive_path_it_names() {
-        let candidates = [
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/test-scratch/workspace-own-share"),
-            std::env::temp_dir().join("bravebot-workspace-own-share"),
+        let name = format!("bravebot-workspace-own-share-{}", std::process::id());
+        let parents = [
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch"),
+            std::env::temp_dir(),
         ];
-        let on_a_drive = candidates.iter().find_map(|candidate| {
-            let _ = std::fs::remove_dir_all(candidate);
-            std::fs::create_dir_all(candidate).ok()?;
-            let base = candidate.canonicalize().ok()?;
-            let text = base.display().to_string();
-            // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells `\\localhost\C$\a\b`.
-            let share = own_share_spelling(text.strip_prefix(r"\\?\").unwrap_or(&text))?;
-            Some((base, share))
-        });
-        let Some((base, share)) = on_a_drive else {
-            for candidate in &candidates {
-                let _ = std::fs::remove_dir_all(candidate);
+        let mut created = None;
+        for parent in &parents {
+            let fixture = parent.join(&name);
+            if std::fs::create_dir_all(parent).is_err() || std::fs::create_dir(&fixture).is_err() {
+                continue;
             }
-            panic!("no scratch directory is on a drive: {candidates:?}");
+            let on_a_drive = fixture.canonicalize().ok().and_then(|base| {
+                let text = base.display().to_string();
+                // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells
+                // `\\localhost\C$\a\b`.
+                let share = own_share_spelling(text.strip_prefix(r"\\?\").unwrap_or(&text))?;
+                Some((base, share))
+            });
+            match on_a_drive {
+                Some(found) => {
+                    created = Some((fixture, found));
+                    break;
+                }
+                None => {
+                    let _ = std::fs::remove_dir(&fixture);
+                }
+            }
+        }
+        let Some((fixture, (base, share))) = created else {
+            panic!("no scratch directory is on a drive: {parents:?}");
         };
 
         count_added_directories(&[share]);
         let counted = bravebot_config::added_writable_directories();
         bravebot_config::close_writable_directory(&base);
-        for candidate in &candidates {
-            let _ = std::fs::remove_dir_all(candidate);
-        }
+        let _ = std::fs::remove_dir(&fixture);
 
         assert!(counted.contains(&base), "{counted:?}");
     }
