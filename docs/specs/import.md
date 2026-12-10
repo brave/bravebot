@@ -70,8 +70,9 @@ import without leaving the program. After each way runs, the start reads the con
 - a service that is configured and names no model asks which of its models to use, as
   [BACKEND-39](backends.md#BACKEND-39) describes, and opens the session on a pick that is put in
   force. Where no model is put in force, a Bedrock account with no tier model ends the start with
-  the refusal of BACKEND-39 that names the tier variables, and any other such service ends the
-  start with the configuration ending of [CLI-6](cli.md#CLI-6) that names the `model` key;
+  the refusal that names the tier variables, which [BACKEND-39](backends.md#BACKEND-39) describes,
+  and any other such service ends the start with the configuration ending of
+  [CLI-6](cli.md#CLI-6) that names the `model` key;
 - a pick the model store does not read back as the one just recorded ends the start with the same
   ending, and the session does not open on whatever the store holds;
 - where no service is configured, including after a sign-in or the gateway list was cancelled, the
