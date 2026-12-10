@@ -739,6 +739,78 @@ mod tests {
         (got, taken.load(Ordering::SeqCst))
     }
 
+    /// A server on a real confined process, `cat`, whose reply queue is filled by the test with the
+    /// lines given, so that what is queued when a request is made does not depend on how quickly a
+    /// reader thread runs. `None` where no confinement backend exists.
+    fn serving_from_a_queue(queued: &[&str]) -> Option<StdioServer> {
+        let sandbox = bravebot_sandbox::for_current_platform().ok()?;
+        let policy = [
+            "/usr",
+            "/bin",
+            "/lib",
+            "/lib64",
+            "/private/var/folders",
+            "/tmp",
+            "/var",
+        ]
+        .into_iter()
+        .filter(|path| std::path::Path::new(path).exists())
+        .fold(
+            SandboxPolicy::strict()
+                .allow_network_egress()
+                .allow_subprocesses(),
+            SandboxPolicy::allow_read,
+        );
+        let mut server = StdioServer::launch(
+            "fake",
+            "/bin/cat",
+            &[],
+            Variables::new(),
+            sandbox.as_ref(),
+            &policy,
+            Stream::Null,
+        )
+        .ok()?;
+        let (sender, lines) = mpsc::sync_channel(LINES_AHEAD);
+        for line in queued {
+            sender.send(Ok((*line).to_string())).ok()?;
+        }
+        server.lines = lines;
+        Some(server)
+    }
+
+    const A_QUEUED_REPLY: &str = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+
+    /// SERVERS-28, E24: the deadline of a request is looked at before each line the server wrote is
+    /// taken, so a reply already queued is not returned once the bound has passed.
+    ///
+    /// The reply is in the queue before the request is made. With time left it is the result, and
+    /// with a bound of zero it is not.
+    /// Rejects: a transport that takes a queued line however late it is, which returns the result
+    /// where the timeout is expected.
+    #[test]
+    fn a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed() {
+        let (Some(mut early), Some(mut late)) = (
+            serving_from_a_queue(&[A_QUEUED_REPLY]),
+            serving_from_a_queue(&[A_QUEUED_REPLY]),
+        ) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        early.set_bound(Duration::from_secs(10));
+        assert!(
+            early.send_request("ping", None).is_ok(),
+            "the queued reply is not the result with time left, so this proves nothing"
+        );
+
+        late.set_bound(Duration::ZERO);
+        let result = late.send_request("ping", None);
+        assert!(
+            matches!(result, Err(McpError::TimedOut { .. })),
+            "a queued reply was taken after the deadline: {result:?}"
+        );
+    }
+
     fn texts(got: Vec<std::io::Result<String>>) -> Vec<String> {
         got.into_iter()
             .map(|line| line.expect("a line within the limit"))

@@ -3257,7 +3257,7 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
 `verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
 `verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
-`verified-by: bravebot_mcp::stdio::a_queued_line_is_not_taken_once_the_calls_deadline_has_passed`
+`verified-by: bravebot_mcp::stdio::tests::a_queued_reply_is_not_taken_once_the_requests_deadline_has_passed`
 `verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`
 `verified-by: bravebot_ui_bridge::answering_tests::a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody`
