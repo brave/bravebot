@@ -166,13 +166,24 @@ pub(crate) fn place(
     home: Option<&Path>,
     listed: impl FnOnce(&Path) -> bool,
 ) -> Placement {
+    place_with(asked, home, listed, Path::is_dir)
+}
+
+/// [`place`] with the directory probe supplied, so a test can count the calls that reach the file
+/// system. `is_dir` is the only file-system call `place` makes of its own.
+fn place_with(
+    asked: Option<&Path>,
+    home: Option<&Path>,
+    listed: impl FnOnce(&Path) -> bool,
+    is_dir: impl FnOnce(&Path) -> bool,
+) -> Placement {
     let Some(asked) = asked else {
         return Placement {
             start_in: home.map(Path::to_path_buf),
             note: None,
         };
     };
-    if !is_network_path(&asked.to_string_lossy()) && listed(asked) && asked.is_dir() {
+    if !is_network_path(&asked.to_string_lossy()) && listed(asked) && is_dir(asked) {
         return Placement {
             start_in: Some(asked.to_path_buf()),
             note: None,
@@ -345,40 +356,55 @@ mod tests {
     }
 
     /// LINK-3: `place` asks neither `listed` nor the file system about a network path, so it cannot
-    /// make a Windows host connect to the machine the path names. The share is unroutable, and it is
-    /// asked about in a thread with a bound, since a connection attempt would block. On a Windows
-    /// host a call that reached it fails this test by the bound.
+    /// make a Windows host connect to the machine the path names. The calls are counted through the
+    /// probes `place_with` takes, so a refusal that still reached either one fails here whether or not
+    /// the call would have stalled or failed promptly. An ordinary directory is the control: both
+    /// probes are called for it, so a `place` that never called them would not pass.
+    ///
+    /// The failure this rejects is the text check moved after, or removed from, the `listed` call or
+    /// the directory probe.
     #[test]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_network_path_is_not_looked_at_or_listed_by_place() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, mpsc};
-        use std::time::Duration;
+        use std::cell::Cell;
 
         let home = Path::new("/home/person");
-        let asked = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&asked);
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let placed = place(
-                Some(Path::new(r"\\192.0.2.55\share\x")),
-                Some(Path::new("/home/person")),
+        let probed = |asked: &Path| {
+            let listed = Cell::new(0);
+            let looked_at = Cell::new(0);
+            let placed = place_with(
+                Some(asked),
+                Some(home),
                 |_| {
-                    seen.store(true, Ordering::SeqCst);
+                    listed.set(listed.get() + 1);
+                    true
+                },
+                |_| {
+                    looked_at.set(looked_at.get() + 1);
                     true
                 },
             );
-            sender.send(placed).ok();
-        });
-        let placed = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("place did not return: it asked the file system about a share");
-        assert!(
-            !asked.load(Ordering::SeqCst),
-            "`listed` was asked about a share"
-        );
-        assert_eq!(placed.start_in.as_deref(), Some(home));
-        assert!(placed.note.is_some());
+            (placed, listed.get(), looked_at.get())
+        };
+
+        let (control, listed, looked_at) = probed(Path::new("/srv/app"));
+        assert_eq!(control.start_in.as_deref(), Some(Path::new("/srv/app")));
+        assert_eq!((listed, looked_at), (1, 1), "the control was not probed");
+
+        for share in [
+            r"\\192.0.2.55\share\x",
+            r"\\.\pipe\x",
+            r"\\?\UNC\host\share",
+            r"\??\UNC\host\share",
+        ] {
+            let (placed, listed, looked_at) = probed(Path::new(share));
+            assert_eq!(
+                (listed, looked_at),
+                (0, 0),
+                "{share}: `listed` or the file system was asked about a share"
+            );
+            assert_eq!(placed.start_in.as_deref(), Some(home), "{share}");
+            assert!(placed.note.is_some(), "{share}");
+        }
     }
 
     /// LINK-3: `//` before a real directory is an ordinary directory to a host that separates with
