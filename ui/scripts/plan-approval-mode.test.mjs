@@ -51,8 +51,8 @@ test('a turn.started without a mode keeps the mode the window had', () => {
 
 const app = readFileSync('src/renderer/App.tsx', 'utf8')
 
-test('the mode shortcut asks the bridge for the next mode and works out none of its own', () => {
-  assert.match(app, /cycleMode: \(\) => \{ void chooseMode\('next'\) \},/)
+test('the mode shortcut asks the bridge for the next mode, by askNextMode', () => {
+  assert.match(app, /cycleMode: \(\) => \{ void askMode\(askNextMode\) \},/)
 })
 
 test('a session that holds only mode notices has nothing said in it, and the window asks that in each place', () => {
@@ -101,4 +101,42 @@ test('a session.mode answer sets the mode and bypassReachable, and its notice is
 test('a session.mode answer without bypassReachable, as from an older bridge, puts bypass out of reach', () => {
   const { live } = session('auto', true)
   assert.equal(modeAnswered(live, { permissionMode: 'ask' }).bypassReachable, false)
+})
+
+// One bundle, so the shortcut's `instanceof RequestFailed` sees the class the tests throw.
+const { askNextMode, RequestFailed } = (() => {
+  const contents = "export * from './src/renderer/mode-shortcut.ts'\nexport { RequestFailed } from './src/renderer/rewind.ts'"
+  const source = buildSync({ stdin: { contents, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  return module.exports
+})()
+
+// The shortcut against a current bridge asks for `next` once and draws what it answered.
+test('the mode shortcut asks the bridge for next', async () => {
+  const asked = []
+  const answer = await askNextMode(async (mode) => { asked.push(mode); return { permissionMode: 'bypass', bypassReachable: true } }, 'auto')
+  assert.deepEqual(asked, ['next'])
+  assert.equal(answer.permissionMode, 'bypass')
+})
+
+// An older bridge refuses `next` as a bad request; the shortcut then walks the four modes it accepts.
+test('against a bridge that refuses next, the mode shortcut asks for the mode after the current one', async () => {
+  for (const [current, expected] of [['ask', 'acceptEdits'], ['acceptEdits', 'plan'], ['plan', 'auto'], ['auto', 'ask']]) {
+    const asked = []
+    const answer = await askNextMode(async (mode) => {
+      asked.push(mode)
+      if (mode === 'next') throw new RequestFailed('bad_request', 'unknown mode')
+      return { permissionMode: mode }
+    }, current)
+    assert.deepEqual(asked, ['next', expected])
+    assert.equal(answer.permissionMode, expected)
+  }
+})
+
+// Any other failure is not read as an older bridge, so it is said and nothing else is asked.
+test('a failure other than a bad request is not retried by the mode shortcut', async () => {
+  const asked = []
+  await assert.rejects(askNextMode(async (mode) => { asked.push(mode); throw new RequestFailed('no_such_session', 'gone') }, 'ask'), /no_such_session/)
+  assert.deepEqual(asked, ['next'])
 })
