@@ -1438,7 +1438,11 @@ project under `~/.bravebot/project-model/<key>`. `/model session` opens the same
 that records nothing: Enter puts the row in force for this session only and writes nothing to disk,
 so the next session opens on the model it would have had without this one. `/model project clear`
 and `/model session clear` clear the corresponding override, falling back to the next precedence
-level (`session > project > global`), or report that none is set. Attempting to set a lower scope
+level (`session > project > global`), or report that none is set. A session that moves to another
+directory with `/cd` reads the project pick of the new directory by the rules the start applied to
+the first one: a model `--model` named is not replaced by it, a checkout's settings that outrank a
+pick are not overridden by it, and a model this machine may not request is set aside as it is at
+the start ([BACKEND-11](backends.md#BACKEND-11)). Attempting to set a lower scope
 while a higher-precedence override is active (global `/model` while a project or session model is
 set, or `/model project` while a session model is set) is refused with an error naming the clear
 command to run first. The bare word opens the picker in the scope
@@ -1520,6 +1524,7 @@ read from a file.
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_every_session_scope_is_recorded`
 `verified-by: bravebot_tui::app::tests::commands_other::model_scope_lines_under_a_definition_naming_a_model_are_refused_as_model_is`
+`verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_tui::app::tests::commands_other::an_incognito_session_takes_a_session_only_pick_and_writes_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope`
 `verified-by: bravebot_tui::app::tests::backends_models::a_resume_after_a_session_only_pick_opens_on_the_recorded_pick`
@@ -2356,7 +2361,9 @@ in force for this session and leaves the recorded level in the file. Taken in th
 same row records the word `none` for the project: the project then asks for no level while a global
 level is recorded, a session opened in it starts on none, another project is not affected, and
 `/effort project clear` removes the record and brings the global level back
-([BACKEND-43](backends.md#BACKEND-43)). Typed while a turn runs,
+([BACKEND-43](backends.md#BACKEND-43)). A session that moves to another directory with `/cd` reads
+the new project's record by the rules the start applied to the first one: a level `--effort` named
+and a checkout's settings that outrank a pick are not replaced by it. Typed while a turn runs,
 `/effort session <level>` is carried out as it is typed, said under the turn, and `/effort session`
 opens its picker as a mode of the session ([CMD-8](#CMD-8)). A line that waited in the queue is
 read by the parse a line typed at rest is read by. A turn is sent with the level in force when it

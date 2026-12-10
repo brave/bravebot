@@ -377,6 +377,7 @@ impl Session {
         self.base_model = Some(model);
         self.project_model = None;
         self.session_model = None;
+        self.model_named = true;
         self.sync_model();
     }
 
@@ -704,6 +705,7 @@ impl Session {
         self.base_effort = Some(effort);
         self.project_effort = None;
         self.session_effort = None;
+        self.effort_named = true;
         self.sync_effort();
     }
 
@@ -750,13 +752,6 @@ impl Session {
         settings: &bravebot_config::Settings,
         config: &bravebot_config::Config,
     ) {
-        let project_recorded = self
-            .persist
-            .then(|| {
-                self.project_dir()
-                    .and_then(bravebot_session::store::load_project_model)
-            })
-            .flatten();
         let global_recorded = self
             .persist
             .then(bravebot_session::store::load_model)
@@ -765,34 +760,74 @@ impl Session {
             config,
             bravebot_session::store::model(global_recorded, settings),
         );
-        let note_pick = |session: &mut Self, pick: &bravebot_agent::backend::Pick| match pick {
+        self.model_named = false;
+        let project_consulted = self.settle_project_model(settings, config);
+        if !project_consulted {
+            self.note_pick(&global_pick);
+        }
+        self.base_model = global_pick.into_model();
+        self.session_model = None;
+        self.sync_model();
+    }
+
+    /// Say what became of a recorded pick that [`bravebot_agent::backend::pick`] set aside or
+    /// refused (BACKEND-47).
+    fn note_pick(&mut self, pick: &bravebot_agent::backend::Pick) {
+        match pick {
             bravebot_agent::backend::Pick::SetAside(model) => {
-                session.note(t!(session_model_pick_set_aside, model = model.as_str()));
+                self.note(t!(session_model_pick_set_aside, model = model.as_str()));
             }
             bravebot_agent::backend::Pick::Refused { recorded, reason } => {
-                session.note(t!(
+                self.note(t!(
                     session_model_pick_refused,
                     model = recorded.as_str(),
                     reason = reason.as_str()
                 ));
             }
             bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => {}
-        };
-        if project_recorded.is_some() && !settings.model_outranks_a_pick() {
-            let project_pick = bravebot_agent::backend::pick(
-                config,
-                bravebot_session::store::model(project_recorded, settings),
-            );
-            note_pick(self, &project_pick);
-            self.project_model = project_pick.into_model();
-            self.base_model = global_pick.into_model();
-        } else {
-            note_pick(self, &global_pick);
-            self.project_model = None;
-            self.base_model = global_pick.into_model();
         }
-        self.session_model = None;
-        self.sync_model();
+    }
+
+    /// Settle the project layer of the model from the project's saved pick, by the rules the global
+    /// pick follows: not read for a session that does not persist, nor where the command line named
+    /// a model, nor where the settings in force outrank a pick, and run through
+    /// [`bravebot_agent::backend::pick`] so a model this machine may not request is set aside
+    /// (BACKEND-11, BACKEND-47). Says whether a project pick was consulted.
+    fn settle_project_model(
+        &mut self,
+        settings: &bravebot_config::Settings,
+        config: &bravebot_config::Config,
+    ) -> bool {
+        self.project_model = None;
+        let recorded = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_model)
+            })
+            .flatten()
+            .filter(|_| !self.model_named);
+        let Some(recorded) = bravebot_session::store::model(recorded, settings) else {
+            return false;
+        };
+        let pick = bravebot_agent::backend::pick(config, Some(recorded));
+        self.note_pick(&pick);
+        self.project_model = pick.into_model();
+        true
+    }
+
+    /// Settle the project layer of the level from the project's saved choice, by the rules the
+    /// global pick follows: not read for a session that does not persist, nor where the command line
+    /// named a level, nor where the settings in force outrank a pick (BACKEND-43).
+    fn settle_project_effort(&mut self, settings: &bravebot_config::Settings) {
+        self.project_effort = self
+            .persist
+            .then(|| {
+                self.project_dir()
+                    .and_then(bravebot_session::store::load_project_effort)
+            })
+            .flatten()
+            .filter(|_| !self.effort_named && !settings.effort_outranks_a_pick());
     }
 
     /// Settle how hard this session asks the model to think, given the settings in force.
@@ -811,45 +846,27 @@ impl Session {
     /// [`Session::adopt_editing`] follows: a test must not be handed the developer's own choice, or
     /// what it asks for would depend on the machine it ran on.
     pub fn adopt_effort(&mut self, settings: &bravebot_config::Settings) {
-        let project_recorded = self
-            .persist
-            .then(|| {
-                self.project_dir()
-                    .and_then(bravebot_session::store::load_project_effort)
-            })
-            .flatten();
         let global_recorded = self
             .persist
             .then(bravebot_session::store::load_effort)
             .flatten();
-        if settings.effort_outranks_a_pick() {
-            self.project_effort = None;
-            self.base_effort = bravebot_session::store::effort(None, settings);
-        } else {
-            self.project_effort = project_recorded;
-            self.base_effort = bravebot_session::store::effort(global_recorded, settings);
-        }
+        self.effort_named = false;
+        self.settle_project_effort(settings);
+        self.base_effort = bravebot_session::store::effort(global_recorded, settings);
         self.session_effort = None;
         self.sync_effort();
     }
 
-    /// Refresh project-scoped model and effort overrides for the current workspace directory,
-    /// leaving global and session overrides untouched.
-    pub(crate) fn reload_project_overrides(&mut self) {
-        self.project_model = self
-            .persist
-            .then(|| {
-                self.project_dir()
-                    .and_then(bravebot_session::store::load_project_model)
-            })
-            .flatten();
-        self.project_effort = self
-            .persist
-            .then(|| {
-                self.project_dir()
-                    .and_then(bravebot_session::store::load_project_effort)
-            })
-            .flatten();
+    /// Settle the project layer of the model and the level again for the directory the session is
+    /// in now, by the rules [`Session::adopt_model`] and [`Session::adopt_effort`] apply to it at
+    /// the start, leaving the global and session layers as they are (`/cd`).
+    pub(crate) fn reload_project_overrides(
+        &mut self,
+        settings: &bravebot_config::Settings,
+        config: &bravebot_config::Config,
+    ) {
+        let _ = self.settle_project_model(settings, config);
+        self.settle_project_effort(settings);
         self.sync_model();
         self.sync_effort();
     }

@@ -1234,6 +1234,11 @@ pub struct Session {
     /// The project-level effort choice (`/effort project`), if made (`Some(None)` means the project
     /// explicitly sends no level).
     project_effort: Option<Option<Effort>>,
+    /// Whether the command line named the model (`--model`), which holds saved picks off for the
+    /// run (CLI-31). A directory change reads no project pick then.
+    model_named: bool,
+    /// Whether the command line named the level (`--effort`), on the same footing.
+    effort_named: bool,
     /// The session-only effort override (`/effort session`), if set (`Some(None)` means explicitly
     /// no level for this session). Recorded nowhere.
     session_effort: Option<Option<Effort>>,
@@ -1624,6 +1629,8 @@ impl Session {
             effort: None,
             base_effort: None,
             project_effort: None,
+            model_named: false,
+            effort_named: false,
             session_effort: None,
             model_reads_effort: true,
             breakpoints_given_up: false,
@@ -1689,7 +1696,6 @@ impl Session {
         // A path of the list `/open` printed names a file of the directory it was listed in, and a
         // number typed here would show the file of that name in this one.
         self.links_listed = None;
-        self.reload_project_overrides();
     }
 
     /// How long the turn in flight has been running, or zero when idle.

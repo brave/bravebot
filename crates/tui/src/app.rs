@@ -3277,7 +3277,7 @@ fn event_loop(
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),
             Action::Note(text) => note_session(held.session, held.stored, &text),
             Action::ChangeDirectory(directory) => {
-                if let Some(ended) = held.change_directory_command(terminal, &directory) {
+                if let Some(ended) = held.change_directory_command(terminal, config, &directory) {
                     return Ok(ended);
                 }
             }

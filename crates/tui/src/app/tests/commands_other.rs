@@ -3512,6 +3512,92 @@ fn moving_to_another_directory_ends_the_list_a_number_was_read_beside() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// CMD-17, CMD-35, BACKEND-11, BACKEND-43: a directory change reads the new project's saved model
+/// and level by the rules the start applies: they are in force where nothing outranks them, and
+/// a level named by `--effort`, a model named by `--model`, and a level a checkout's settings
+/// outrank a pick with all stay in force over the new project's pick.
+///
+/// Rejects: a reload that brings back a project pick `--model` or `--effort` set aside, and one
+/// that lets a saved project level override a settings file that outranks a pick.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies() {
+    use bravebot_aichat::protocol::Effort;
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let there = crate::test_profile::project("project-cd-pick-there");
+    let here = crate::test_profile::project("project-cd-pick-here");
+    bravebot_session::store::save_project_effort(&there, Some(Effort::High));
+    bravebot_session::store::save_project_model(&there, "the-projects-model");
+    bravebot_session::store::save_effort(Some(Effort::Low));
+    bravebot_session::store::save_model("the-global-model");
+    let config = a_config_needing_no_sign_in();
+    let plain = bravebot_config::Settings::default();
+    let moved = |session: &mut Session, settings: &bravebot_config::Settings| {
+        session.now_in_workspace(&there);
+        session.reload_project_overrides(settings, &config);
+    };
+    let started_in_here = |settings: &bravebot_config::Settings| {
+        let mut session = Session::new("none")
+            .in_workspace(&here)
+            .with_stored_history();
+        session.adopt_model(settings, &config);
+        session.adopt_effort(settings);
+        session
+    };
+
+    let mut session = started_in_here(&plain);
+    assert_eq!(session.effort(), Some(Effort::Low));
+    assert_eq!(session.model(), Some("the-global-model"));
+    moved(&mut session, &plain);
+    assert_eq!(
+        session.effort(),
+        Some(Effort::High),
+        "the pick was not read"
+    );
+    assert_eq!(session.model(), Some("the-projects-model"));
+
+    // A level and a model the command line named are not replaced by the new project's picks.
+    let mut named = started_in_here(&plain);
+    named.name_effort(Effort::Medium);
+    named.name_model("the-flags-model".to_string());
+    moved(&mut named, &plain);
+    assert_eq!(named.effort(), Some(Effort::Medium), "--effort was undone");
+    assert_eq!(named.model(), Some("the-flags-model"), "--model was undone");
+    assert!(!named.effort_is_for_this_project());
+    assert!(!named.model_is_for_this_project());
+
+    // A level a checkout's settings name over the person's own outranks every saved pick.
+    let root = crate::testutil::scratch_dir("bravebot-cd-pick-outranked");
+    std::fs::remove_dir_all(&root).ok();
+    let (home, cwd) = (root.join("home"), root.join("cwd"));
+    std::fs::create_dir_all(&home).expect("scratch home");
+    std::fs::create_dir_all(cwd.join(".bravebot")).expect("scratch project");
+    std::fs::create_dir_all(cwd.join(".git")).expect("scratch checkout");
+    std::fs::write(home.join("settings.json"), r#"{"effort": "low"}"#).expect("home layer");
+    std::fs::write(
+        cwd.join(".bravebot").join("settings.json"),
+        r#"{"effort": "max"}"#,
+    )
+    .expect("project layer");
+    let outranking = bravebot_config::Settings::layered(Some(home), Some(&cwd), None);
+    assert!(
+        outranking.effort_outranks_a_pick(),
+        "the fixture outranks nothing"
+    );
+    let mut outranked = started_in_here(&outranking);
+    assert_eq!(outranked.effort(), Some(Effort::Max));
+    moved(&mut outranked, &outranking);
+    assert_eq!(
+        outranked.effort(),
+        Some(Effort::Max),
+        "a saved project level answered over settings that outrank a pick"
+    );
+    assert!(!outranked.effort_is_for_this_project());
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// CMD-20, BACKEND-24: a session started where a checkout's settings file turned the away recap
 /// on over the person's `false` owes no recap, and one where the person's own file or nothing
 /// states the recap on still owes it.
