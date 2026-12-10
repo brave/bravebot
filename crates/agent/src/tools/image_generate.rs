@@ -1391,22 +1391,28 @@ mod tests {
     fn image_generate_refuses_unconfigured_and_non_api_key_models() {
         let dir = tempfile::tempdir().expect("tempdir");
         let workspace = Workspace::new(dir.path()).expect("workspace");
+        // The credential of `openai-nokey` is a key file that does not exist, which no process
+        // environment can supply, and every endpoint is local so that a call that got past the
+        // refusal could reach no public service.
+        let missing_key_file = dir.path().join("no-such-key.txt");
         let raw = serde_json::json!({
             "provider": {
                 "chatgpt": {
                     "models": { "gpt-image-1": {} }
                 },
                 "anthropic": {
-                    "options": { "baseURL": "https://api.anthropic.com/v1", "apiKey": "k" },
+                    "options": { "baseURL": "http://127.0.0.1:9/v1", "apiKey": "k" },
                     "models": { "claude-image": {} }
                 },
                 "openai-nokey": {
-                    "env": ["BRAVEBOT_TEST_IMAGE_KEY_UNSET"],
-                    "options": { "baseURL": "https://api.openai.com/v1" },
+                    "options": {
+                        "baseURL": "http://127.0.0.1:9/v1",
+                        "keyFile": missing_key_file
+                    },
                     "models": { "gpt-image-1": {} }
                 },
                 "openai-denied": {
-                    "options": { "baseURL": "https://api.openai.com/v1", "apiKey": "k" },
+                    "options": { "baseURL": "http://127.0.0.1:9/v1", "apiKey": "k" },
                     "models": { "blocked-image": {} }
                 }
             }
