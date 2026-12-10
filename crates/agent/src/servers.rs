@@ -231,6 +231,198 @@ pub struct Machine {
     pub managed: Managed,
 }
 
+/// The aliases among `aliases` that the installed, enabled plugins carry now, which a front end
+/// reaches again after [`Session::without_replaced_plugin_servers`] dropped the ones a plugin change
+/// replaced (PLUGIN-9). An alias whose plugin was removed or turned off is not among them.
+pub fn carried_now(aliases: &[String]) -> Vec<String> {
+    carried_now_on(&Machine::current(), aliases)
+}
+
+/// As [`carried_now`], on the state directory `machine` names.
+pub fn carried_now_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    plugin_requests(&machine.home, aliases)
+        .into_iter()
+        .map(|(_, alias)| alias)
+        .collect()
+}
+
+/// The aliases among `aliases` that begin with the name of an installed plugin that is turned off on
+/// `machine`. Such a plugin is not read (PLUGIN-11), so whether it still carries the alias is not
+/// known until it is turned on again: a front end keeps the alias to be reached then, and does not
+/// reach it meanwhile. An alias whose plugin was removed is not among them. The comparison is
+/// between a name the installed record holds and the alias, and reads nothing out of a plugin.
+pub fn dormant_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    let Some(directory) = machine.home.directory.as_deref() else {
+        return Vec::new();
+    };
+    let read = PluginServers::read(directory);
+    aliases
+        .iter()
+        .filter(|alias| {
+            read.disabled().iter().any(|name| {
+                alias
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.starts_with(plugin_servers::SEPARATOR))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// What a session holds after a plugin change replaced some of its servers, and what each front end
+/// says and does about the ones dropped (PLUGIN-7, PLUGIN-9). Made by [`after_a_plugin_change`].
+pub struct AfterAPluginChange {
+    /// The session that is left: the one given where nothing was replaced, `None` where nothing is
+    /// left.
+    pub session: Option<Session>,
+    /// The aliases dropped that the installed, enabled plugins still carry, and those of a plugin
+    /// that is turned off, whose declarations cannot be read until it is turned on again. A front end
+    /// settles them again (the desktop at once, leaving the dormant ones pending, the terminal at
+    /// `/mcp reconnect`).
+    pub again: Vec<String>,
+    /// The aliases among `again` whose plugin is turned off. `/mcp reconnect` cannot start one until
+    /// the plugin is turned on, and it starts it then only if the plugin still carries it.
+    pub dormant: Vec<String>,
+    /// The note saying the aliases of `again` that the enabled plugins carry were stopped and how to
+    /// start them, where there is one.
+    pub stopped: Option<String>,
+    /// The note saying the aliases among `dormant` were stopped, that the plugin is to be turned on
+    /// first, and that reconnecting is for the servers it still carries, where there is one.
+    pub stopped_off: Option<String>,
+    /// The same note for the desktop, which has neither `/plugin enable` nor `/mcp reconnect`: the
+    /// plugin is turned on in the Plugins settings, and the next turn asks about the server if the
+    /// plugin still carries it.
+    pub stopped_off_desktop: Option<String>,
+    /// The note saying the aliases dropped that no plugin carries now were stopped, where there are
+    /// any.
+    pub gone: Option<String>,
+}
+
+impl AfterAPluginChange {
+    /// Whether any server was dropped.
+    pub fn dropped_any(&self) -> bool {
+        !self.again.is_empty() || self.gone.is_some()
+    }
+}
+
+/// Drop from `held` each server of a plugin that is no longer the one it was reached over
+/// ([`Session::without_replaced_plugin_servers`]), split the aliases dropped into those the
+/// installed, enabled plugins carry on `machine` and those they do not, and word the note for each
+/// group.
+///
+/// The one place the terminal and the desktop do this, so the two say the same words. An alias is
+/// a name a plugin's file chose, so each is drawn with [`shown`] in the notes. Nothing is asked or
+/// started here: the front end decides whether to reach `again` now or leave it to the person.
+pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginChange {
+    let remaining = held.without_replaced_plugin_servers();
+    if remaining.replaced.is_empty() {
+        return AfterAPluginChange {
+            session: remaining.session,
+            again: Vec::new(),
+            dormant: Vec::new(),
+            stopped: None,
+            stopped_off: None,
+            stopped_off_desktop: None,
+            gone: None,
+        };
+    }
+    let carried = carried_now_on(machine, &remaining.replaced);
+    // An alias of a plugin that is turned off is not read, so whether the plugin still carries it is
+    // not known until it is turned on again. It is kept with the ones to settle again, and a front
+    // end that reaches them leaves it dormant until then (PLUGIN-11).
+    let dormant = dormant_on(machine, &remaining.replaced);
+    let (again, gone): (Vec<String>, Vec<String>) = remaining
+        .replaced
+        .into_iter()
+        .partition(|alias| carried.contains(alias) || dormant.contains(alias));
+    // `/mcp reconnect` starts what an enabled plugin carries, so the note that points to it is for
+    // those, and an alias of a plugin that is turned off is told to turn the plugin on first.
+    let (dormant, carried_again): (Vec<String>, Vec<String>) = again
+        .iter()
+        .cloned()
+        .partition(|alias| dormant.contains(alias));
+    let drawn = |aliases: &[String]| {
+        aliases
+            .iter()
+            .map(|alias| shown(alias))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    AfterAPluginChange {
+        session: remaining.session,
+        stopped: (!carried_again.is_empty())
+            .then(|| t!(plugin_servers_stopped, aliases = drawn(&carried_again)).to_string()),
+        stopped_off: (!dormant.is_empty())
+            .then(|| t!(plugin_servers_stopped_off, aliases = drawn(&dormant)).to_string()),
+        stopped_off_desktop: (!dormant.is_empty()).then(|| {
+            t!(
+                plugin_servers_stopped_off_desktop,
+                aliases = drawn(&dormant)
+            )
+            .to_string()
+        }),
+        gone: (!gone.is_empty())
+            .then(|| t!(plugin_servers_gone, aliases = drawn(&gone)).to_string()),
+        again,
+        dormant,
+    }
+}
+
+/// Reach the servers called `aliases` among those the installed, enabled plugins carry, by the road
+/// a session takes as it opens (SERVERS-4): each is resolved against what the plugin declares now,
+/// and the question is put where no answer covers the declaration of the plugin's tree as it is
+/// (PLUGIN-7, PLUGIN-9). What is reached is a session of its own for
+/// [`Session::joined_by`]. The same road as `/mcp reconnect` takes, for a plugin's server alone, so a
+/// front end that dropped a replaced server settles it again with the question the person is owed.
+pub fn reach_plugin_servers<A: Asker + ?Sized>(
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    reach_plugin_servers_on(
+        &Machine::current(),
+        root,
+        aliases,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// As [`reach_plugin_servers`], on the state directory and managed settings `machine` names.
+pub fn reach_plugin_servers_on<A: Asker + ?Sized>(
+    machine: &Machine,
+    root: &Path,
+    aliases: &[String],
+    asking: Asking,
+    asker: &mut A,
+    diagnostics: Stream,
+) -> Reached {
+    let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    reach(
+        &plugin_requests(&machine.home, aliases),
+        &project,
+        &machine.home,
+        &machine.managed,
+        asking,
+        asker,
+        diagnostics,
+    )
+}
+
+/// The requests for the servers called `aliases` that the installed, enabled plugins carry. None in a
+/// safe session, which reads no declaration, and where there is no state directory.
+fn plugin_requests(home: &Home, aliases: &[String]) -> Vec<(PathBuf, String)> {
+    match home.directory.as_deref() {
+        Some(directory) if !bravebot_core::safe::engaged() => {
+            only_named(PluginServers::requests(directory, &[]), aliases)
+        }
+        _ => Vec::new(),
+    }
+}
+
 impl Machine {
     /// The person's own state directory and this machine's managed settings.
     pub fn current() -> Self {
@@ -363,6 +555,9 @@ pub fn reach<A: Asker + ?Sized>(
         .map(PluginServers::read)
         .unwrap_or_default();
     let mut from_plugins = Vec::new();
+    // The yeses given during this start to servers a plugin carries, which are written to
+    // `mcp-approved` only for a server that then started.
+    let mut unsaved = Vec::new();
     let plans = settle_with(
         requested,
         project,
@@ -372,7 +567,7 @@ pub fn reach<A: Asker + ?Sized>(
         asker,
         &|name| std::env::var_os(name),
         Prelude::current(),
-        (&carried, &mut from_plugins),
+        (&carried, &mut from_plugins, &mut unsaved),
         &mut notes,
     );
     let mut hops = Vec::new();
@@ -429,7 +624,8 @@ pub fn reach<A: Asker + ?Sized>(
     }
     // Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's
     // directory again before it offers the server and before a call reaches it (PLUGIN-7).
-    let started = held_as_their_plugins(started, &from_plugins);
+    let started = held_as_their_plugins(started, &from_plugins, &carried, &mut notes);
+    keep_approvals_of_started(&unsaved, &started, answering, &mut notes);
     let session = (!started.is_empty()).then(|| {
         Session::new(
             started,
@@ -440,6 +636,112 @@ pub fn reach<A: Asker + ?Sized>(
         )
     });
     Reached { session, notes }
+}
+
+/// A yes given during this start to a server a plugin carries, held until that server has started.
+///
+/// Settling a server puts the question and keeps the answer here, and the file is written by
+/// [`keep_approvals`] for the servers that completed their handshake, so a start that does not
+/// reach a server leaves nothing of its yes in `mcp-approved` to take back (PLUGIN-7, SERVERS-27).
+#[derive(Debug)]
+struct Unsaved {
+    /// The joined alias the server is reached by.
+    alias: String,
+    /// The plugin that carries it.
+    plugin: String,
+    /// The alias the plugin's own file gave it.
+    named: String,
+    /// The digest the yes was given for.
+    digest: Digest,
+    /// What the install the yes was given for is bound to ([`plugin_servers::Server::binding`]). The
+    /// yes is written only while the plugin's record still holds it, so a handshake that completes
+    /// after the plugin was removed, or removed and installed again, writes nothing (KEPT-001).
+    binding: String,
+}
+
+/// Write the yes of each of `unsaved` whose server is among `started` to `mcp-approved`, so the
+/// next session does not ask about it, and no other (PLUGIN-7, SERVERS-27): a replacement whose
+/// handshake failed or ran out of time, or whose plugin changed while the question waited, was not
+/// reached on that yes, and the next start asks about it again.
+///
+/// The file is read again here and the approvals are added to what it holds now, so an approval
+/// another session saved meanwhile stays, and nothing is removed from it. A yes is written only for
+/// a server whose plugin's record still holds the binding the yes was given for: removing the
+/// plugin withdrew its approvals, and what completes afterwards does not write one back. Nothing is
+/// read out of the plugin: the comparison is between aliases this start settled and aliases that
+/// started, and between two bindings the driver made at an install.
+fn keep_approvals_of_started(
+    unsaved: &[Unsaved],
+    started: &[crate::mcp::Reached],
+    home: &Home,
+    notes: &mut Vec<String>,
+) {
+    let aliases: Vec<&str> = started.iter().map(crate::mcp::Reached::alias).collect();
+    keep_approvals(unsaved, &aliases, home, notes);
+}
+
+/// [`keep_approvals_of_started`] for the aliases `started`.
+fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mut Vec<String>) {
+    keep_approvals_between(unsaved, started, home, notes, &mut || {});
+}
+
+/// [`keep_approvals`], calling `between` after the plugins' records were checked and before the file
+/// is read, so a test can run a removal there (SERVERS-27, PLUGIN-7).
+///
+/// The check of each record, the read of the file, the merge and the write are one step under the
+/// lock that removal and an update hold from their withdrawal to the change of the record
+/// ([`crate::plugins::lock_records`]). A removal is therefore either finished before the check, and
+/// the check refuses the yes, or starts after the write, and its withdrawal takes the line written.
+fn keep_approvals_between(
+    unsaved: &[Unsaved],
+    started: &[&str],
+    home: &Home,
+    notes: &mut Vec<String>,
+    between: &mut dyn FnMut(),
+) {
+    let Some(directory) = home.directory.as_deref() else {
+        return;
+    };
+    let path = mcp::approvals_file(directory);
+    let held: Vec<&Unsaved> = unsaved
+        .iter()
+        .filter(|held| started.contains(&held.alias.as_str()))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let not_kept = |held: Vec<&Unsaved>, error: &std::io::Error, notes: &mut Vec<String>| {
+        for held in held {
+            notes.push(t!(
+                servers_not_kept,
+                alias = held.alias.as_str(),
+                reason = t!(
+                    mcp_not_written,
+                    path = crate::confirm::shown_path(&path),
+                    error = error.to_string()
+                )
+            ));
+        }
+    };
+    let _ordered = match crate::plugins::lock_records(directory) {
+        Ok(lock) => lock,
+        Err(error) => return not_kept(held, &error, notes),
+    };
+    let kept: Vec<&Unsaved> = held
+        .into_iter()
+        .filter(|held| !plugin_servers::replaced_since(directory, &held.plugin, &held.binding))
+        .collect();
+    between();
+    if kept.is_empty() {
+        return;
+    }
+    let mut approvals = Approvals::read(directory);
+    for held in &kept {
+        approvals.approve_plugin(&held.plugin, &held.named, held.digest);
+    }
+    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
+        not_kept(kept, &error, notes);
+    }
 }
 
 /// The planned servers a plugin carries are kept only while the plugin is enabled and its directory,
@@ -470,20 +772,40 @@ fn still_matching_their_plugin(
 }
 
 /// Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's directory
-/// again before it offers the server and before a call reaches it (PLUGIN-7).
+/// again before it offers the server and before a call reaches it (PLUGIN-7), and bound to the tree
+/// digest `carried` read it at, which the approval was over (PLUGIN-9): a record that holds another
+/// digest later, as after an accepted update, stops the server in this session.
+///
+/// A server of a plugin with no tree digest among those `carried` read is dropped with the note for a
+/// plugin that no longer matches its record, since there is no digest to hold it to. `from_plugins`
+/// is built from `carried`, so this is not reached today; it keeps a later change from leaving such
+/// a server reachable with no digest bound to it.
 fn held_as_their_plugins(
     started: Vec<crate::mcp::Reached>,
     from_plugins: &[(String, String)],
+    carried: &PluginServers,
+    notes: &mut Vec<String>,
 ) -> Vec<crate::mcp::Reached> {
     started
         .into_iter()
-        .map(|server| {
-            match from_plugins
+        .filter_map(|server| {
+            let Some((_, plugin)) = from_plugins
                 .iter()
                 .find(|(alias, _)| alias == server.alias())
-            {
-                Some((_, plugin)) => server.of_plugin(plugin),
-                None => server,
+            else {
+                return Some(server);
+            };
+            let tree = carried
+                .servers()
+                .iter()
+                .find(|read| read.alias == server.alias())
+                .map(plugin_servers::Server::binding);
+            match tree {
+                Some(tree) => Some(server.of_plugin(plugin, tree)),
+                None => {
+                    notes.push(stopped_note(Stop::Changed, server.alias(), plugin));
+                    None
+                }
             }
         })
         .collect()
@@ -729,7 +1051,7 @@ fn settle<A: Asker + ?Sized>(
         asker,
         environment,
         prelude,
-        (&PluginServers::default(), &mut Vec::new()),
+        (&PluginServers::default(), &mut Vec::new(), &mut Vec::new()),
         notes,
     )
 }
@@ -753,7 +1075,11 @@ fn settle_with<A: Asker + ?Sized>(
     asker: &mut A,
     environment: &dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
-    plugins: (&PluginServers, &mut Vec<(String, String)>),
+    plugins: (
+        &PluginServers,
+        &mut Vec<(String, String)>,
+        &mut Vec<Unsaved>,
+    ),
     notes: &mut Vec<String>,
 ) -> Vec<(String, Plan)> {
     if requested.is_empty() {
@@ -785,7 +1111,7 @@ fn settle_with<A: Asker + ?Sized>(
     };
     let mut approvals = Approvals::read(directory);
     let mut projects = Projects::read(directory);
-    let (carried, taken) = plugins;
+    let (carried, taken, unsaved) = plugins;
 
     let mut plans = Vec::new();
     for (file, alias) in requested {
@@ -798,6 +1124,7 @@ fn settle_with<A: Asker + ?Sized>(
             asking,
             environment,
             prelude,
+            unsaved: &mut *unsaved,
         };
         match declarations.get(alias) {
             None => {
@@ -994,6 +1321,8 @@ struct PluginWays<'a> {
     asking: Asking,
     environment: &'a dyn Fn(&str) -> Option<OsString>,
     prelude: Option<Prelude>,
+    /// Where a yes to a plugin's server waits until the server has started.
+    unsaved: &'a mut Vec<Unsaved>,
 }
 
 /// The note for a plugin's server that is not started because its plugin is turned off or no longer
@@ -1011,6 +1340,12 @@ pub fn stopped_note(stop: Stop, alias: &str, plugin: &str) -> String {
         .to_string(),
         Stop::Changed => t!(
             servers_plugin_changed,
+            alias = shown(alias),
+            plugin = plugin
+        )
+        .to_string(),
+        Stop::Updated => t!(
+            servers_plugin_updated,
             alias = shown(alias),
             plugin = plugin
         )
@@ -1306,19 +1641,16 @@ fn settle_plugin<A: Asker + ?Sized>(
         notes.push(t!(servers_for_this_session_only, alias = alias));
         return Some(plan);
     }
+    // Held in this start's own view of the approvals, and written to the file only once the server
+    // has started (`keep_approvals_of_started`).
     approvals.approve_plugin(plugin, &server.named, digest);
-    let path = mcp::approvals_file(ways.directory);
-    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
-        notes.push(t!(
-            servers_not_kept,
-            alias = alias,
-            reason = t!(
-                mcp_not_written,
-                path = crate::confirm::shown_path(&path),
-                error = error.to_string()
-            )
-        ));
-    }
+    ways.unsaved.push(Unsaved {
+        alias: alias.to_string(),
+        plugin: plugin.to_string(),
+        named: server.named.clone(),
+        digest,
+        binding: server.binding().to_string(),
+    });
     if answer == Answer::Project {
         let recorded = projects.add(ways.project)
             && crate::home::replace(&mcp::projects_file(ways.directory), projects.to_text())

@@ -24,6 +24,7 @@ const PLUGINS: &str = "plugins";
 /// The suffix of the file recorded beside an installed plugin's directory. A plugin name holds no
 /// dot, so `<name>.record` is never another plugin's directory.
 const RECORD_SUFFIX: &str = ".record";
+const RECORDS_LOCK: &str = "plugins.lock";
 
 /// Why an install did not happen. Nothing is installed when one is returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -558,6 +559,13 @@ pub enum Mismatch {
 /// [`stage`] computed over the copy, so a tree nobody touched matches.
 pub fn tree_matches_record(home: &Path, name: &str) -> Result<(), Mismatch> {
     let recorded = read_record(home, name).ok_or(Mismatch::NoRecord)?;
+    tree_matches(home, name, &recorded)
+}
+
+/// [`tree_matches_record`] against a record the caller already read, so a caller that matched
+/// something else on that record (the binding a server was reached over) holds the tree to the
+/// digest of the same record and not of one read after it. Reads no record.
+pub fn tree_matches(home: &Path, name: &str, recorded: &Installed) -> Result<(), Mismatch> {
     let now = digest_tree(&installed_dir(home, name)).map_err(|_| Mismatch::Unreadable)?;
     if now == recorded.digest {
         Ok(())
@@ -576,7 +584,13 @@ fn record_path(home: &Path, name: &str) -> PathBuf {
 /// before git sources still reads. The source, the ref and the version hold no control character or
 /// whitespace (the classifier and the manifest reader refuse one), so a value is one line and is
 /// written as it is.
-fn record_text(source: &Source, version: &str, enabled: bool, digest: &str) -> String {
+fn record_text(
+    source: &Source,
+    version: &str,
+    enabled: bool,
+    digest: &str,
+    install: &str,
+) -> String {
     let git = match source {
         Source::Local(_) => String::new(),
         Source::Git {
@@ -590,7 +604,21 @@ fn record_text(source: &Source, version: &str, enabled: bool, digest: &str) -> S
             format!("{asked}commit = {commit}\n")
         }
     };
-    format!("source = {source}\n{git}version = {version}\nenabled = {enabled}\ndigest = {digest}\n")
+    let made = match install.is_empty() {
+        true => String::new(),
+        false => format!("install = {install}\n"),
+    };
+    format!(
+        "source = {source}\n{git}version = {version}\nenabled = {enabled}\ndigest = {digest}\n{made}"
+    )
+}
+
+/// A token for one install of a plugin: new at each install and each update that replaces the
+/// plugin, and kept by enable and disable. A server a session reached is bound to it as well as to
+/// the tree digest, so removing a plugin and installing the same files again, which gives the same
+/// digest, is still a different install (PLUGIN-9).
+fn new_install_token() -> String {
+    format!("{:032x}", crate::home::unpredictable())
 }
 
 /// Reads the record beside an installed plugin. `None` when there is no record or it does not say
@@ -601,7 +629,8 @@ pub fn read_record(home: &Path, name: &str) -> Option<Installed> {
 
 fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
     let text = std::fs::read_to_string(plugins.join(format!("{name}{RECORD_SUFFIX}"))).ok()?;
-    let (mut source, mut version, mut enabled, mut digest) = (None, None, None, None);
+    let (mut source, mut version, mut enabled, mut digest, mut install) =
+        (None, None, None, None, None);
     let (mut requested_ref, mut commit) = (None, None);
     for line in text.lines() {
         let (key, value) = line.split_once(" = ")?;
@@ -618,6 +647,9 @@ fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
                 }
             }
             "digest" => digest = Some(value.to_string()),
+            "install" if !value.is_empty() && value.chars().all(|c| c.is_ascii_hexdigit()) => {
+                install = Some(value.to_string())
+            }
             _ => return None,
         }
     }
@@ -637,6 +669,7 @@ fn read_record_in(plugins: &Path, name: &str) -> Option<Installed> {
         version: version?,
         enabled: enabled?,
         digest: digest?,
+        install: install.unwrap_or_default(),
     })
 }
 
@@ -701,6 +734,7 @@ pub fn commit_install(staged: Staged, home: &Path) -> Result<(), Refusal> {
             &staged.manifest.version,
             true,
             &staged.digest,
+            &new_install_token(),
         ),
     )
     .map_err(|error| {
@@ -1193,6 +1227,9 @@ fn commit_update(staged: &Staged, installed: &Installed, home: &Path) -> Result<
     std::fs::remove_dir_all(&partial).ok();
     std::fs::remove_dir_all(&previous).ok();
     move_staged_tree(&staged.tree, &partial)?;
+    #[cfg(test)]
+    reaching::signal(home);
+    let _ordered = lock_records(home).map_err(io_refusal)?;
     let withdrawn = bravebot_config::hooks_approved::withdraw(home, name)
         .and_then(|()| bravebot_config::mcp::withdraw_plugin(home, name));
     if let Err(error) = withdrawn {
@@ -1214,6 +1251,7 @@ fn commit_update(staged: &Staged, installed: &Installed, home: &Path) -> Result<
         version: staged.manifest.version.clone(),
         enabled: installed.enabled,
         digest: staged.digest.clone(),
+        install: new_install_token(),
     };
     if let Err(ManageRefusal::Io(kind)) = write_record(home, &replacement) {
         std::fs::remove_dir_all(&target).ok();
@@ -1246,6 +1284,21 @@ pub struct Installed {
     pub version: String,
     pub enabled: bool,
     pub digest: String,
+    /// The token of this install, empty in a record written before there was one. Enable and disable
+    /// keep it; an install and an update that replaces the plugin make a new one.
+    pub install: String,
+}
+
+impl Installed {
+    /// What a server reached over this install is bound to: the tree digest, and the install token
+    /// where the record has one. A session holds a server to this and not to the digest alone, so
+    /// the same files installed again are another install.
+    pub fn binding(&self) -> String {
+        match self.install.is_empty() {
+            true => self.digest.clone(),
+            false => format!("{}@{}", self.digest, self.install),
+        }
+    }
 }
 
 /// Why list, remove or enable and disable did not happen.
@@ -1297,6 +1350,50 @@ mod refused {
     }
 }
 
+/// Test-only: tells a test that a removal or an update is about to take the records lock, so the
+/// test waits for that event and not for a fixed time. The watchers are kept by state directory,
+/// since tests run in parallel and the removal runs on a thread of its own.
+#[cfg(test)]
+pub(crate) mod reaching {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::{Mutex, PoisonError};
+
+    static WATCHERS: Mutex<Vec<(PathBuf, Sender<()>)>> = Mutex::new(Vec::new());
+
+    /// Called just before `lock_records` by `remove` and by an update that was accepted.
+    pub(super) fn signal(home: &Path) {
+        let watchers = WATCHERS.lock().unwrap_or_else(PoisonError::into_inner);
+        for (watched, sender) in watchers.iter() {
+            if watched == home {
+                sender.send(()).ok();
+            }
+        }
+    }
+
+    /// A message arrives on the receiver each time a removal or an update of the state directory
+    /// `home` is about to take the records lock, until the guard is dropped.
+    pub(crate) fn watch(home: &Path) -> (Receiver<()>, Guard) {
+        let (sender, receiver) = channel();
+        WATCHERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((home.to_path_buf(), sender));
+        (receiver, Guard(home.to_path_buf()))
+    }
+
+    pub(crate) struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            WATCHERS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(watched, _)| *watched != self.0);
+        }
+    }
+}
+
 /// Writes the record beside an installed plugin through a temporary file and a rename, so a
 /// reader sees the old record or the new one and never half of one.
 ///
@@ -1314,6 +1411,7 @@ fn write_record(home: &Path, installed: &Installed) -> Result<(), ManageRefusal>
         &installed.version,
         installed.enabled,
         &installed.digest,
+        &installed.install,
     );
     crate::home::replace_through(&stem, &record_path(home, &installed.name), text.as_bytes())
         .map_err(|error| ManageRefusal::Io(error.kind()))
@@ -1344,6 +1442,27 @@ fn list_in(plugins: &Path) -> Vec<Installed> {
     found
 }
 
+/// Takes the lock that orders a plugin's record and the approvals recorded for it: removal and an
+/// update hold it from the withdrawal until the record is deleted or rewritten, and a handshake
+/// that completes holds it from the check of the record to the write of its yes
+/// (`keep_approvals`). A yes is therefore written wholly before a withdrawal or wholly after the
+/// record changed, and never between the two. The lock is a `flock` on a file of its own in the
+/// state directory (a listing of the plugins directory then holds only plugins) and is released
+/// when the returned file is dropped, including when the process ends.
+pub(crate) fn lock_records(home: &Path) -> io::Result<std::fs::File> {
+    crate::home::create_directory(home)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(home.join(RECORDS_LOCK))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Deletes the plugin's directory and its record (PLUGIN-9), after withdrawing the answers
 /// recorded for its hooks in `hooks-approved`, so a later install of the same name asks again. The
 /// withdrawal comes first: a failure after it leaves a plugin that asks again, and one before it
@@ -1356,6 +1475,9 @@ pub fn remove(home: &Path, name: &str) -> Result<(), ManageRefusal> {
     if !is_present(&directory) && !is_present(&record) {
         return Err(ManageRefusal::NotInstalled(name.to_string()));
     }
+    #[cfg(test)]
+    reaching::signal(home);
+    let _ordered = lock_records(home).map_err(|error| ManageRefusal::Io(error.kind()))?;
     bravebot_config::hooks_approved::withdraw(home, name)
         .map_err(|error| ManageRefusal::Io(error.kind()))?;
     bravebot_config::mcp::withdraw_plugin(home, name)
@@ -1923,8 +2045,10 @@ mod tests {
                 version: "1.0.0".to_string(),
                 enabled: true,
                 digest: digest.clone(),
+                install: read_record(&home, "demo").unwrap().install,
             })
         );
+        assert!(!read_record(&home, "demo").unwrap().install.is_empty());
         // The digest recorded is the digest of the tree that is there now.
         assert_eq!(digest_tree(&installed).unwrap(), digest);
         // Nothing but the plugins directory was made under the state directory.
@@ -2047,6 +2171,8 @@ mod tests {
             "source = /a\nenabled = true\ndigest = d\n",
             "source = /a\nversion = 1\nenabled = yes\ndigest = d\n",
             "source = /a\nversion = 1\nenabled = true\ndigest = d\nextra = 1\n",
+            "source = /a\nversion = 1\nenabled = true\ndigest = d\ninstall = \n",
+            "source = /a\nversion = 1\nenabled = true\ndigest = d\ninstall = zz\n",
         ] {
             std::fs::write(record_path(home, "demo"), text).unwrap();
             assert_eq!(read_record(home, "demo"), None, "{text}");
@@ -2167,6 +2293,54 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// PLUGIN-9, PLUGIN-11: each install has a token of its own that enable and disable keep and
+    /// that a remove and a new install of the same files replaces, so the record of the same tree
+    /// binds a server of the earlier install to nothing the new one holds.
+    ///
+    /// Rejects: a record whose binding is the tree digest alone, which a removal and an identical
+    /// install leaves as it was, and an enable or a disable that makes a new token.
+    #[test]
+    fn the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let source = offering(scratch.path(), "demo", "a", None);
+        install(&source, &home).unwrap();
+        let first = read_record(&home, "demo").unwrap();
+
+        set_enabled(&home, "demo", false).unwrap();
+        set_enabled(&home, "demo", true).unwrap();
+        assert_eq!(
+            read_record(&home, "demo").unwrap().binding(),
+            first.binding()
+        );
+
+        remove(&home, "demo").unwrap();
+        install(&source, &home).unwrap();
+        let again = read_record(&home, "demo").unwrap();
+        assert_eq!(again.digest, first.digest, "control: the same files");
+        assert_ne!(again.binding(), first.binding());
+    }
+
+    /// A record written before installs had a token still reads, and its binding is its digest.
+    ///
+    /// Rejects: a record reader that refuses a record with no `install` line, which would make every
+    /// plugin installed earlier read as not installed.
+    #[test]
+    fn a_record_with_no_install_token_reads_and_binds_to_its_digest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        install(&offering(scratch.path(), "demo", "a", None), &home).unwrap();
+        let record = read_record(&home, "demo").unwrap();
+        let older = record_text(&record.source, &record.version, true, &record.digest, "");
+        assert!(!older.contains("install ="), "{older}");
+        std::fs::write(record_path(&home, "demo"), older).unwrap();
+
+        let read = read_record(&home, "demo").unwrap();
+
+        assert!(read.install.is_empty());
+        assert_eq!(read.binding(), record.digest);
     }
 
     #[test]
@@ -2389,11 +2563,12 @@ mod tests {
         let digest = staged.digest.clone();
         commit_install(staged, &home).unwrap();
         let text = std::fs::read_to_string(record_path(&home, "demo")).unwrap();
+        let install_token = read_record(&home, "demo").unwrap().install;
         assert_eq!(
             text,
             format!(
                 "source = https://example.com/demo.git\nrequested-ref = release-2\ncommit = {commit}\n\
-                 version = 1.0.0\nenabled = true\ndigest = {digest}\n"
+                 version = 1.0.0\nenabled = true\ndigest = {digest}\ninstall = {install_token}\n"
             )
         );
         let read = read_record(&home, "demo").unwrap();
@@ -3956,5 +4131,61 @@ mod tests {
                 change: Change::Changed
             }]
         );
+    }
+
+    /// PLUGIN-9, PATH-003: the test registry that tells a test a removal or an update reached the
+    /// records lock keeps two state directories apart when their names differ only where a text
+    /// rendering would make them equal (`/tmp/reach-\xff` and `/tmp/reach-\u{FFFD}`). A signal for
+    /// one wakes only its watcher, and dropping one watcher leaves the other registered. The paths
+    /// are built in memory, so no volume has to hold the first.
+    ///
+    /// Rejects a registry that compares or removes by a lossy rendering of the path: a signal for
+    /// either directory wakes both watchers, and dropping one guard removes the other's registration.
+    #[cfg(unix)]
+    #[test]
+    fn the_test_watchers_keep_two_state_directories_apart_when_their_names_differ_only_in_invalid_bytes()
+     {
+        use std::os::unix::ffi::OsStringExt;
+        use std::time::Duration;
+        let invalid = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/reach-\xff".to_vec()));
+        let lookalike = PathBuf::from("/tmp/reach-\u{FFFD}");
+        assert_ne!(invalid, lookalike, "control: two paths");
+        assert_eq!(
+            invalid.to_string_lossy(),
+            lookalike.to_string_lossy(),
+            "control: a text rendering makes them equal"
+        );
+        let quiet = Duration::from_millis(100);
+        let wakes = Duration::from_secs(10);
+
+        let (heard_invalid, guard_invalid) = reaching::watch(&invalid);
+        let (heard_lookalike, guard_lookalike) = reaching::watch(&lookalike);
+
+        reaching::signal(&invalid);
+        assert!(
+            heard_invalid.recv_timeout(wakes).is_ok(),
+            "control: the signal did not reach its own watcher"
+        );
+        assert!(
+            heard_lookalike.recv_timeout(quiet).is_err(),
+            "a signal for the name that is not text woke the watcher of its lookalike"
+        );
+        reaching::signal(&lookalike);
+        assert!(
+            heard_lookalike.recv_timeout(wakes).is_ok(),
+            "control: the signal did not reach its own watcher"
+        );
+        assert!(
+            heard_invalid.recv_timeout(quiet).is_err(),
+            "a signal for the lookalike woke the watcher of the name that is not text"
+        );
+
+        drop(guard_invalid);
+        reaching::signal(&lookalike);
+        assert!(
+            heard_lookalike.recv_timeout(wakes).is_ok(),
+            "dropping one guard removed the registration of the other path"
+        );
+        drop(guard_lookalike);
     }
 }

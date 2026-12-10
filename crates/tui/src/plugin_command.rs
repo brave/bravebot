@@ -815,6 +815,7 @@ mod tests {
             version: "1.0.0".into(),
             enabled: true,
             digest: "d1".into(),
+            install: String::new(),
         };
         let git = row(&plugin);
         for part in ["https://example.com/demo.git", commit, "d1", "enabled"] {

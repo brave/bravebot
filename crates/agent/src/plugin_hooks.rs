@@ -43,6 +43,9 @@ pub struct Answers {
     /// The plugins whose directory was found not to match its record when a server was started,
     /// offered or called.
     servers: Told,
+    /// The plugins whose server was refused because the plugin was updated after the session reached
+    /// the server.
+    updated: Told,
 }
 
 /// Plugins found not to match their record: each is queued the first time only, until it is taken.
@@ -111,6 +114,19 @@ impl Answers {
     /// called. Each plugin comes out once in the life of the session.
     pub fn take_stopped_servers(&self) -> Vec<String> {
         self.servers.take()
+    }
+
+    /// [`Answers::stop_server`] for a plugin whose server was reached over a tree the plugin has
+    /// been updated away from, queued for [`Answers::take_updated_servers`]. Named once per plugin
+    /// per session, since the sentence differs from the one for a changed tree.
+    pub(crate) fn stop_server_updated(&self, plugin: &str) {
+        self.updated.note(plugin);
+    }
+
+    /// The plugins whose servers were refused for having been updated since the session reached them,
+    /// since this was last called. Each plugin comes out once in the life of the session.
+    pub fn take_updated_servers(&self) -> Vec<String> {
+        self.updated.take()
     }
 
     fn said(&self, digest: &Digest) -> Option<bool> {

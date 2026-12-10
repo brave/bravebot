@@ -154,6 +154,11 @@ pub struct State {
     /// The MCP servers this session started, once its first turn or first plan run has started them
     /// (SERVERS-9, MANIFEST-15).
     pub mcp: Mcp,
+    /// The plugin servers a turn or plan run dropped because their plugin was replaced, and has not
+    /// yet reached again, with the notes to give the window once it has (PLUGIN-9). Held apart from
+    /// `mcp` so that a turn stopped while the question waits leaves them for the next one, which
+    /// asks again. Not saved.
+    pub mcp_settling: Settling,
     /// The directory of its own outside the project, made as the session opened (TRUST-14).
     ///
     /// Held here so it lasts as long as the session's state does: the directory is removed when
@@ -232,6 +237,24 @@ impl Scratch {
                 "unavailable": problem,
             }),
         }
+    }
+}
+
+/// The servers of a replaced plugin a session still has to reach again, and what to tell the window
+/// about the plugin servers it dropped.
+#[derive(Default)]
+pub struct Settling {
+    /// The aliases the installed, enabled plugins still carry, to be reached again by the road a
+    /// start takes.
+    pub again: Vec<String>,
+    /// The notes for servers that are gone, given with the next `mcp.started`.
+    pub notes: Vec<String>,
+}
+
+impl Settling {
+    /// Whether nothing is left to reach or to say.
+    pub fn is_empty(&self) -> bool {
+        self.again.is_empty() && self.notes.is_empty()
     }
 }
 
@@ -345,6 +368,7 @@ impl State {
             first_prompt: None,
             runs: 0,
             mcp: Mcp::Unstarted,
+            mcp_settling: Settling::default(),
             scratch: Scratch::open(),
             question_ids: Arc::new(AtomicU64::new(0)),
             question_answers: Arc::default(),

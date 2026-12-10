@@ -128,8 +128,20 @@ pub struct Reached {
     /// The sandbox itself, where it runs in one bravebot made for it, held so the
     /// sandbox is removed once the server has stopped and not before.
     sandbox: Option<Box<dyn std::any::Any + Send + Sync>>,
-    /// The installed plugin that carries the server, where one does (PLUGIN-7).
-    plugin: Option<String>,
+    /// The installed plugin that carries the server, where one does, and the tree digest the server
+    /// was reached over (PLUGIN-7, PLUGIN-9).
+    plugin: Option<Carrier>,
+}
+
+/// The plugin that carries a server, with the digest of its tree the approval was over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Carrier {
+    name: String,
+    /// The binding the plugin's record held when the server was settled: the tree digest and the
+    /// token of the install. A record that holds another one later belongs to a plugin updated, or
+    /// removed and added again, since, and the server is not used
+    /// ([`crate::plugin_servers::may_continue`]).
+    tree: String,
 }
 
 impl Reached {
@@ -225,11 +237,15 @@ impl Reached {
         &self.headers
     }
 
-    /// The same server, held as one the installed plugin called `plugin` carries (PLUGIN-7): a
-    /// turn hashes that plugin's directory again before it offers the server, and a call is refused
-    /// where the directory no longer matches the install's record.
-    pub(crate) fn of_plugin(mut self, plugin: &str) -> Self {
-        self.plugin = Some(plugin.to_string());
+    /// The same server, held as one the installed plugin called `plugin` carries, reached over the
+    /// tree whose digest is `tree` (PLUGIN-7, PLUGIN-9): a turn hashes that plugin's directory again
+    /// before it offers the server, and a call is refused where the directory no longer matches the
+    /// install's record or where the record no longer holds `tree`, as after an accepted update.
+    pub(crate) fn of_plugin(mut self, plugin: &str, tree: &str) -> Self {
+        self.plugin = Some(Carrier {
+            name: plugin.to_string(),
+            tree: tree.to_string(),
+        });
         self
     }
 
@@ -414,8 +430,9 @@ struct Server {
     sandboxed: Option<Sandboxed>,
     /// After `connection` for the same reason: the sandbox is removed once the server has stopped.
     _sandbox: Option<Box<dyn std::any::Any + Send + Sync>>,
-    /// The installed plugin that carries the server, where one does (PLUGIN-7).
-    plugin: Option<String>,
+    /// The installed plugin that carries the server, where one does, with the tree it was reached
+    /// over (PLUGIN-7, PLUGIN-9).
+    plugin: Option<Carrier>,
 }
 
 struct Shared {
@@ -437,6 +454,15 @@ struct Shared {
 /// The servers a session reached. Cloned into every turn of it, and every clone is the one set.
 #[derive(Clone)]
 pub struct Session(Arc<Shared>);
+
+/// How a stale server was dropped from a session by [`Session::without_replaced_plugin_servers`].
+#[derive(Debug, Clone)]
+pub struct Remaining {
+    /// The session that is left: this one where nothing was replaced, `None` where nothing is left.
+    pub session: Option<Session>,
+    /// The aliases of the servers dropped, in the order the session held them.
+    pub replaced: Vec<String>,
+}
 
 /// Names the servers and nothing any of them said.
 impl std::fmt::Debug for Session {
@@ -620,6 +646,43 @@ impl Session {
         (!servers.is_empty()).then(|| self.with_servers(servers))
     }
 
+    /// This session without each server of an installed plugin that is no longer the one it was
+    /// reached over: the plugin's record is gone or holds another tree digest, as after a removal, an
+    /// accepted update, or a removal and a new install (PLUGIN-7, PLUGIN-9). Called by each front end
+    /// after a `/plugin` command and at the start of a turn, so the server is settled again by the
+    /// road a session reaches servers by ([`crate::servers::reach_plugin_servers`]) and not kept as a
+    /// connection nobody approved the declaration of.
+    ///
+    /// A plugin turned off or on again keeps its record and its digest, so its server is kept: the
+    /// check at each call refuses a turned-off plugin's server, and the approval keyed on the digest
+    /// is what decides a turned-on one (PLUGIN-11). Nothing is asked and no server is contacted; the
+    /// digests compared were computed by the driver. The servers kept are the ones this session
+    /// holds, as [`Session::without`] keeps them.
+    pub fn without_replaced_plugin_servers(&self) -> Remaining {
+        let Some(directory) = self.0.directory.as_deref() else {
+            return Remaining {
+                session: Some(self.clone()),
+                replaced: Vec::new(),
+            };
+        };
+        let (kept, replaced): (Vec<Arc<Server>>, Vec<Arc<Server>>) =
+            self.0.servers.iter().cloned().partition(|server| {
+                server.plugin.as_ref().is_none_or(|carrier| {
+                    !crate::plugin_servers::replaced_since(directory, &carrier.name, &carrier.tree)
+                })
+            });
+        if replaced.is_empty() {
+            return Remaining {
+                session: Some(self.clone()),
+                replaced: Vec::new(),
+            };
+        }
+        Remaining {
+            session: (!kept.is_empty()).then(|| self.with_servers(kept)),
+            replaced: replaced.iter().map(|server| server.alias.clone()).collect(),
+        }
+    }
+
     fn with_servers(&self, servers: Vec<Arc<Server>>) -> Session {
         Self(Arc::new(Shared {
             servers,
@@ -633,6 +696,13 @@ impl Session {
     /// Read and record answer 2 against `root` from now on, the session having moved there.
     pub fn now_in_workspace(&self, root: &Path) {
         *held(&self.0.project) = root.to_path_buf();
+    }
+
+    /// How many handles of this session exist. A test reads it to see that the session a front end
+    /// replaced was let go, which is what stops its server processes (PLUGIN-9).
+    #[doc(hidden)]
+    pub fn handles(&self) -> usize {
+        Arc::strong_count(&self.0)
     }
 
     /// The aliases of the servers reached, in order.
@@ -670,10 +740,14 @@ impl Session {
         for server in &self.0.servers {
             if let Some(stop) = self.plugin_stop(server) {
                 held.revoke_mcp_call(&ServerAlias::new(server.alias.as_str()));
-                if stop == crate::plugin_servers::Stop::Changed
-                    && let Some(plugin) = &server.plugin
-                {
-                    answers.stop_server(plugin);
+                if let Some(carrier) = &server.plugin {
+                    match stop {
+                        crate::plugin_servers::Stop::Changed => answers.stop_server(&carrier.name),
+                        crate::plugin_servers::Stop::Updated => {
+                            answers.stop_server_updated(&carrier.name)
+                        }
+                        crate::plugin_servers::Stop::Disabled => {}
+                    }
                 }
             }
         }
@@ -681,14 +755,30 @@ impl Session {
     }
 
     /// Why the server may not be used now, where it is a plugin's that may not: the plugin is turned
-    /// off, or its directory does not hash to the install's record. A session with no state
-    /// directory cannot hold a plugin's server to either, so it refuses one.
+    /// off, its directory does not hash to the install's record, or its record holds another tree
+    /// digest than the one the server was reached over, as after an accepted update. A session with
+    /// no state directory cannot hold a plugin's server to any of them, so it refuses one.
+    ///
+    /// Both digests were computed by the driver, so the comparison only refuses and reads nothing
+    /// out of the plugin.
     fn plugin_stop(&self, server: &Server) -> Option<crate::plugin_servers::Stop> {
-        let plugin = server.plugin.as_deref()?;
+        let carrier = server.plugin.as_ref()?;
         match self.0.directory.as_deref() {
-            Some(directory) => crate::plugin_servers::may_start(directory, plugin).err(),
+            Some(directory) => {
+                crate::plugin_servers::may_continue(directory, &carrier.name, &carrier.tree).err()
+            }
             None => Some(crate::plugin_servers::Stop::Changed),
         }
+    }
+
+    /// Whether the server is a plugin's whose record no longer holds the tree digest it was reached
+    /// over. Reads the record only: no directory is hashed, so it is cheap enough for the lists that
+    /// are read at every round.
+    fn plugin_updated_since(&self, server: &Server) -> bool {
+        let (Some(carrier), Some(directory)) = (&server.plugin, self.0.directory.as_deref()) else {
+            return false;
+        };
+        crate::plugin_servers::updated_since(directory, &carrier.name, &carrier.tree)
     }
 
     /// One grant for each server reached, naming it and no other (SERVERS-9).
@@ -1136,6 +1226,11 @@ impl Session {
     pub fn offer(&self) -> Offer {
         let mut tools: Vec<Offered> = Vec::new();
         for server in &self.0.servers {
+            // The list answer of a plugin's server was given for the tree the plugin held then, and
+            // an update since has replaced it: none of its tools is offered.
+            if self.plugin_updated_since(server) {
+                continue;
+            }
             if let State::Offered(drawn) = &*held(&server.state) {
                 tools.extend(drawn.iter().map(|drawn| Offered {
                     wire: wire_name(&server.alias, &drawn.name),
@@ -1240,7 +1335,7 @@ impl Session {
         let server = self.reached(alias)?;
         if self.plugin_stop(server).is_some() {
             return Err(McpError::Transport(format!(
-                "{alias} may not run now: its plugin is off or no longer matches its record"
+                "{alias} may not run now: its plugin is off, no longer matches its record or was updated since this session reached it"
             )));
         }
         match &mut *held(&server.connection) {
@@ -3026,6 +3121,581 @@ mod tests {
             }
             other => panic!("a turn's prompt reached a manifest-only server: {other:?}"),
         }
+    }
+
+    /// Answers the one question an update puts with a yes and no other.
+    struct UpdateYes;
+
+    impl crate::plugins::Asker for UpdateYes {
+        fn anybody_there(&self) -> bool {
+            true
+        }
+
+        fn confirm_fetch_host(&mut self, _: &crate::confirm::FetchRequest) -> bool {
+            false
+        }
+
+        fn confirm_install(&mut self, _: &crate::plugins::Staged) -> bool {
+            false
+        }
+
+        fn confirm_update(
+            &mut self,
+            _: &crate::plugins::Staged,
+            _: &crate::plugins::Installed,
+            _: &crate::plugins::Before,
+        ) -> bool {
+            true
+        }
+    }
+
+    const PLUGINS_SERVERS: &str =
+        r#"{"servers":{"weather":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#;
+
+    /// A scratch root of this name, emptied first.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn scratch_root_named(name: &str) -> std::path::PathBuf {
+        let root = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("scratch");
+        root
+    }
+
+    /// The server `alias` at `url`, listing no tools, held as the plugin `carried` over the tree
+    /// digest it names where it names one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn server_at(alias: &str, url: &str, carried: Option<(&str, &str)>) -> Reached {
+        let listing = bravebot_mcp::protocol::listed_or_none(
+            alias,
+            Err(McpError::Server {
+                code: -32601,
+                method: "tools/list".to_string(),
+            }),
+        )
+        .expect("an empty listing");
+        let reached = Reached::new(
+            Connection::Http(bravebot_mcp::HttpServer::new(alias, url)),
+            listing,
+            Digest::parse(&"d".repeat(64)).expect("a digest"),
+        );
+        match carried {
+            Some((plugin, tree)) => reached.of_plugin(plugin, tree),
+            None => reached,
+        }
+    }
+
+    /// A server standing at a loopback address that notes each connection made to it and says
+    /// nothing, so a request that reached it is seen and the reply is a failure.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn listening() -> (String, std::sync::mpsc::Receiver<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}/mcp", listener.local_addr().expect("addr"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok((stream, _)) = listener.accept() {
+                sender.send(()).ok();
+                drop(stream);
+            }
+        });
+        (url, receiver)
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn policy_for<'a>(sink: &'a mut RecordingSink, alias: &str) -> Policy<'a, RecordingSink> {
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "use a tool");
+        Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([
+                Capability::WebFetch,
+                Capability::McpCall(ServerAlias::new(alias)),
+            ]),
+            sink,
+        )
+        .expect("policy")
+    }
+
+    /// Installs the plugin `demo` into a state directory under `root` and returns the directory with
+    /// the tree digest its record holds.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn demo_installed(root: &std::path::Path) -> (std::path::PathBuf, String) {
+        let home = crate::plugin_servers::tests::install(root, "home", "demo", PLUGINS_SERVERS);
+        let tree = crate::plugins::read_record(&home, "demo")
+            .expect("a record")
+            .binding();
+        (home, tree)
+    }
+
+    /// Changes the source the plugin `demo` was installed from and accepts the update.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn update_demo(root: &std::path::Path, home: &std::path::Path) {
+        std::fs::write(
+            root.join("src-demo").join("server.sh"),
+            "#!/bin/sh\necho two\n",
+        )
+        .expect("edit the source");
+        assert_eq!(
+            crate::plugins::update_typed("demo", home, &mut UpdateYes),
+            Ok(crate::plugins::Updated::Replaced)
+        );
+        assert_eq!(crate::plugins::tree_matches_record(home, "demo"), Ok(()));
+    }
+
+    /// PLUGIN-7, PLUGIN-9, SERVERS-27: a call and a prompt of a plugin's server made on the session
+    /// itself, with no turn before them to revoke a grant or leave the tools out, are refused once
+    /// the plugin was updated, and nothing is sent to the server. The update leaves the directory
+    /// matching its record, so only the digest the server was reached over tells the server is the
+    /// earlier tree's. Before the update the same call is sent (the control).
+    ///
+    /// Rejects: a check at the call that compares the directory with the record alone, which the
+    /// update has just rewritten.
+    #[test]
+    fn a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update() {
+        let root = scratch_root_named("session-call-after-update");
+        let (home, tree) = demo_installed(&root);
+        let (url, connections) = listening();
+        let session = Session::new(
+            vec![server_at("demo_weather", &url, Some(("demo", &tree)))],
+            root.join("project"),
+            Some(home.clone()),
+            false,
+            Managed::default(),
+        );
+        let refusal = "demo_weather may not run now: its plugin is off, no longer matches its record or was updated since this session reached it";
+        let prompt_refusal =
+            "demo_weather is called by manifest runs alone, or its plugin may not run now";
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "demo_weather");
+        let call = |policy: &mut Policy<'_, RecordingSink>| {
+            session.call(policy, &egress, "demo_weather", "forecast", json!({}))
+        };
+        let prompt = |policy: &mut Policy<'_, RecordingSink>| {
+            session.prompt(policy, &egress, "demo_weather", "summarise", &[])
+        };
+
+        let before = call(&mut policy);
+        assert!(
+            !matches!(&before, Err(McpError::Transport(said)) if said == refusal),
+            "control: refused before the update: {before:?}"
+        );
+        assert!(
+            connections
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "control: nothing reached the server: {before:?}"
+        );
+
+        update_demo(&root, &home);
+
+        let called = call(&mut policy);
+        assert!(
+            matches!(&called, Err(McpError::Transport(said)) if said == refusal),
+            "a call after the update was not refused: {called:?}"
+        );
+        let asked = prompt(&mut policy);
+        assert!(
+            matches!(&asked, Err(McpError::Transport(said)) if said == prompt_refusal),
+            "a prompt after the update was not refused: {asked:?}"
+        );
+        assert!(
+            connections.try_recv().is_err(),
+            "a request reached the earlier server after the update"
+        );
+    }
+
+    /// A session of the plugin `demo`'s server `demo_weather` and a server of the person's own
+    /// called `own`, both reached at `url`, with the tree digest the plugin's record holds.
+    fn demo_and_own(root: &std::path::Path, home: &std::path::Path, tree: &str) -> Session {
+        Session::new(
+            vec![
+                server_at(
+                    "demo_weather",
+                    "http://127.0.0.1:9/mcp",
+                    Some(("demo", tree)),
+                ),
+                server_at("own", "http://127.0.0.1:9/own", None),
+            ],
+            root.join("project"),
+            Some(home.to_path_buf()),
+            false,
+            Managed::default(),
+        )
+    }
+
+    fn aliases_of(remaining: &Remaining) -> Vec<String> {
+        remaining
+            .session
+            .as_ref()
+            .map(Session::aliases)
+            .unwrap_or_default()
+    }
+
+    /// PLUGIN-7, PLUGIN-9: nothing is dropped from a session while its plugin still holds the tree
+    /// the server was reached over, and an accepted update drops that plugin's server and no other,
+    /// naming it.
+    ///
+    /// Rejects: a drop that never happens, so the session keeps a server nobody approved the new
+    /// tree of, and one that drops the person's own servers with it.
+    #[test]
+    fn an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others() {
+        let root = scratch_root_named("session-without-replaced-update");
+        let (home, tree) = demo_installed(&root);
+        let session = demo_and_own(&root, &home, &tree);
+
+        let control = session.without_replaced_plugin_servers();
+        assert!(
+            control.replaced.is_empty(),
+            "control: {:?}",
+            control.replaced
+        );
+        assert_eq!(aliases_of(&control), ["demo_weather", "own"], "control");
+
+        update_demo(&root, &home);
+
+        let after = session.without_replaced_plugin_servers();
+        assert_eq!(after.replaced, ["demo_weather"]);
+        assert_eq!(aliases_of(&after), ["own"]);
+    }
+
+    /// PLUGIN-9: a removed plugin's server is dropped from a session, and where nothing else is left
+    /// there is no session.
+    ///
+    /// Rejects: a plugin with no record counted as unchanged.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_removal_drops_the_plugins_server_from_a_session() {
+        let root = scratch_root_named("session-without-replaced-removal");
+        let (home, tree) = demo_installed(&root);
+        let alone = Session::new(
+            vec![server_at(
+                "demo_weather",
+                "http://127.0.0.1:9/mcp",
+                Some(("demo", &tree)),
+            )],
+            root.join("project"),
+            Some(home.clone()),
+            false,
+            Managed::default(),
+        );
+        let with_own = demo_and_own(&root, &home, &tree);
+
+        crate::plugins::remove(&home, "demo").expect("remove");
+
+        let none = alone.without_replaced_plugin_servers();
+        assert_eq!(none.replaced, ["demo_weather"]);
+        assert!(none.session.is_none(), "nothing is left to hold");
+        let kept = with_own.without_replaced_plugin_servers();
+        assert_eq!(kept.replaced, ["demo_weather"]);
+        assert_eq!(aliases_of(&kept), ["own"]);
+    }
+
+    /// PLUGIN-11: turning a plugin off and on again keeps its record and its digest, so its server
+    /// stays in the session in both states. Whether it may run is decided at each call, and the
+    /// approval keyed on the digest decides a server settled again, so nothing is dropped and nobody
+    /// is asked.
+    ///
+    /// Rejects: a replacement keyed on the kind of change and not on the digest, which drops a
+    /// server of a plugin turned off and makes a turned-on one ask again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session() {
+        let root = scratch_root_named("session-without-replaced-disable");
+        let (home, tree) = demo_installed(&root);
+        let session = demo_and_own(&root, &home, &tree);
+
+        crate::plugins::set_enabled(&home, "demo", false).expect("disable");
+        let off = session.without_replaced_plugin_servers();
+        assert!(off.replaced.is_empty(), "off: {:?}", off.replaced);
+        assert_eq!(aliases_of(&off), ["demo_weather", "own"], "off");
+
+        crate::plugins::set_enabled(&home, "demo", true).expect("enable");
+        let on = session.without_replaced_plugin_servers();
+        assert!(on.replaced.is_empty(), "on: {:?}", on.replaced);
+        assert_eq!(aliases_of(&on), ["demo_weather", "own"], "on");
+    }
+
+    /// PLUGIN-9, SERVERS-27: a plugin removed and installed again with the same files has the same
+    /// tree digest and is another install, so a session that reached its server before the removal
+    /// drops it, and a call on the session is refused as for an update. Turning the plugin off and on
+    /// again is not another install and keeps the server (PLUGIN-11).
+    ///
+    /// Rejects: a check that compares the tree digest alone, which the second install matches again
+    /// and so keeps the connection the person approved the first install for.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again() {
+        let root = scratch_root_named("session-same-files-again");
+        let (home, session) = demo_with_two_servers(&root);
+        crate::plugins::set_enabled(&home, "demo", false).expect("disable");
+        crate::plugins::set_enabled(&home, "demo", true).expect("enable");
+        let kept = session.without_replaced_plugin_servers();
+        assert!(kept.replaced.is_empty(), "control: {:?}", kept.replaced);
+        let digest = crate::plugins::read_record(&home, "demo")
+            .expect("a record")
+            .digest;
+        crate::plugins::remove(&home, "demo").expect("remove");
+        crate::plugins::install(&root.join("src-demo"), &home).expect("install the same files");
+        let installed = crate::plugins::read_record(&home, "demo").expect("a record");
+        assert_eq!(installed.digest, digest, "control: the same files");
+
+        let after = session.without_replaced_plugin_servers();
+
+        assert_eq!(
+            after.replaced,
+            ["demo_weather", the_odd_alias().as_str()],
+            "the servers of the earlier install were kept"
+        );
+        assert_eq!(aliases_of(&after), ["own"]);
+    }
+
+    /// A session with no state directory holds no plugin's server to a record, so it keeps what it has
+    /// and says nothing was replaced; its calls refuse a plugin's server as before.
+    #[test]
+    fn a_session_with_no_state_directory_drops_nothing() {
+        let session = Session::new(
+            vec![server_at(
+                "demo_weather",
+                "http://127.0.0.1:9/mcp",
+                Some(("demo", "tree")),
+            )],
+            std::path::PathBuf::new(),
+            None,
+            false,
+            Managed::default(),
+        );
+        let remaining = session.without_replaced_plugin_servers();
+        assert!(remaining.replaced.is_empty());
+        assert_eq!(aliases_of(&remaining), ["demo_weather"]);
+    }
+
+    /// A server of the plugin `demo` carries the alias `weather`, and another carries an alias with an
+    /// escape sequence and a line break, which a plugin's file may choose.
+    const TWO_SERVERS: &str = r#"{"servers":{"weather":{"transport":"http","url":"http://127.0.0.1:1/mcp"},"x\u001b[2J\nsecond":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#;
+
+    /// The servers file of `demo` after an update that drops `weather` and keeps the other server.
+    const ONLY_THE_ODD_ONE: &str =
+        r#"{"servers":{"x\u001b[2J\nsecond":{"transport":"http","url":"http://127.0.0.1:1/mcp"}}}"#;
+
+    /// The alias the second server of [`TWO_SERVERS`] is reached under.
+    fn the_odd_alias() -> String {
+        crate::plugin_servers::alias_of("demo", "x\u{1b}[2J\nsecond")
+    }
+
+    /// A session holding the two servers of [`TWO_SERVERS`] over the tree digest the record holds,
+    /// and the person's own server `own`, with the state directory they were installed in.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn demo_with_two_servers(root: &std::path::Path) -> (std::path::PathBuf, Session) {
+        let home = crate::plugin_servers::tests::install(root, "home", "demo", TWO_SERVERS);
+        let tree = crate::plugins::read_record(&home, "demo")
+            .expect("a record")
+            .binding();
+        let session = Session::new(
+            vec![
+                server_at(
+                    "demo_weather",
+                    "http://127.0.0.1:9/mcp",
+                    Some(("demo", &tree)),
+                ),
+                server_at(
+                    &the_odd_alias(),
+                    "http://127.0.0.1:9/mcp",
+                    Some(("demo", &tree)),
+                ),
+                server_at("own", "http://127.0.0.1:9/own", None),
+            ],
+            root.join("project"),
+            Some(home.clone()),
+            false,
+            Managed::default(),
+        );
+        (home, session)
+    }
+
+    fn machine_on(home: &std::path::Path) -> crate::servers::Machine {
+        crate::servers::Machine {
+            home: crate::servers::Home {
+                directory: Some(home.to_path_buf()),
+                writable: false,
+            },
+            managed: Managed::default(),
+        }
+    }
+
+    /// PLUGIN-7, PLUGIN-9: nothing replaced gives back the session with nothing to say and nothing to
+    /// reach again, so a client that calls this after every plugin command adds no note to a command
+    /// that changed nothing.
+    ///
+    /// Rejects: a note or an alias to reach again where no server was replaced.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again() {
+        let root = scratch_root_named("servers-after-change-nothing");
+        let (home, session) = demo_with_two_servers(&root);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert!(!after.dropped_any());
+        assert!(after.again.is_empty() && after.stopped.is_none() && after.gone.is_none());
+        assert_eq!(
+            after.session.expect("the session is kept").aliases(),
+            ["demo_weather", the_odd_alias().as_str(), "own"]
+        );
+    }
+
+    /// PLUGIN-9: after an update that replaced the plugin and dropped one of its two servers, the
+    /// server it still carries is to be reached again and is named in the note that says how to start
+    /// it, the one it no longer carries is named in the note that says it is gone, and neither is
+    /// named in the other's. The person's own server stays.
+    ///
+    /// Rejects: a split that sends every dropped alias to be reached again, or every one to the gone
+    /// note.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them() {
+        let root = scratch_root_named("servers-after-change-split");
+        let (home, session) = demo_with_two_servers(&root);
+        std::fs::write(root.join("src-demo").join("servers.json"), ONLY_THE_ODD_ONE)
+            .expect("the plugin drops a server");
+        update_demo(&root, &home);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert_eq!(after.again, [the_odd_alias()]);
+        assert_eq!(
+            after.stopped.as_deref(),
+            Some(
+                bravebot_i18n::t!(plugin_servers_stopped, aliases = shown(&the_odd_alias()))
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            after.gone.as_deref(),
+            Some(
+                bravebot_i18n::t!(plugin_servers_gone, aliases = "demo_weather")
+                    .to_string()
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            after
+                .session
+                .expect("the person's server is kept")
+                .aliases(),
+            ["own"]
+        );
+    }
+
+    /// PLUGIN-9, PLUGIN-11: a plugin turned off and then updated has the servers it replaced kept to be
+    /// reached again, since a plugin that is turned off is not read and whether it still carries them
+    /// is not known until it is turned on again. The same plugin removed instead has them gone.
+    ///
+    /// Rejects: a split that tells the aliases of a plugin that is turned off to be gone because only
+    /// the enabled plugins are read, which drops the replacement for good.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again() {
+        let root = scratch_root_named("servers-after-change-dormant");
+        let (home, session) = demo_with_two_servers(&root);
+        crate::plugins::set_enabled(&home, "demo", false).expect("disable");
+        update_demo(&root, &home);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert_eq!(after.again, ["demo_weather", the_odd_alias().as_str()]);
+        assert_eq!(after.dormant, after.again, "each is dormant");
+        assert!(after.gone.is_none(), "{:?}", after.gone);
+        assert!(
+            after.stopped.is_none(),
+            "reconnect cannot start a server of a plugin that is turned off: {:?}",
+            after.stopped
+        );
+        assert_eq!(
+            after.stopped_off.as_deref(),
+            Some(
+                bravebot_i18n::t!(
+                    plugin_servers_stopped_off,
+                    aliases = format!("demo_weather, {}", shown(&the_odd_alias()))
+                )
+                .to_string()
+                .as_str()
+            ),
+            "the note says to turn the plugin on first"
+        );
+        assert_eq!(
+            after.stopped_off_desktop.as_deref(),
+            Some(
+                bravebot_i18n::t!(
+                    plugin_servers_stopped_off_desktop,
+                    aliases = format!("demo_weather, {}", shown(&the_odd_alias()))
+                )
+                .to_string()
+                .as_str()
+            ),
+            "the desktop's note names no terminal command and draws the same aliases"
+        );
+        let desktop = after.stopped_off_desktop.as_deref().unwrap_or_default();
+        assert!(
+            !desktop.contains("/plugin enable") && !desktop.contains("/mcp reconnect"),
+            "{desktop}"
+        );
+        assert_eq!(
+            crate::servers::dormant_on(&machine_on(&home), &after.again),
+            after.again,
+            "each is dormant until the plugin is turned on"
+        );
+        assert_eq!(
+            after
+                .session
+                .expect("the person's server is kept")
+                .aliases(),
+            ["own"]
+        );
+
+        crate::plugins::remove(&home, "demo").expect("remove");
+        let removed = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+        assert!(removed.again.is_empty(), "{:?}", removed.again);
+        assert!(removed.gone.is_some());
+    }
+
+    /// PLUGIN-9, LAYER-3: after a removal every server the plugin carried is gone, none is to be
+    /// reached again, and the alias a plugin's file chose is drawn with its escape sequence and line
+    /// break written out, in the note for a server still carried and in the note for one that is gone.
+    ///
+    /// Rejects: a note made from the raw alias, which carries the plugin's escape to the person's
+    /// terminal, and a note that draws it in one of the two.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose() {
+        let root = scratch_root_named("servers-after-change-drawn");
+        let (home, session) = demo_with_two_servers(&root);
+        let odd = the_odd_alias();
+        assert!(odd.contains('\u{1b}') && odd.contains('\n'), "control");
+        std::fs::write(root.join("src-demo").join("servers.json"), ONLY_THE_ODD_ONE)
+            .expect("the plugin drops a server");
+        update_demo(&root, &home);
+        let still_carried = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+        crate::plugins::remove(&home, "demo").expect("remove");
+        let removed = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        let stopped = still_carried
+            .stopped
+            .expect("the odd server is still carried");
+        let gone = removed.gone.expect("a removal drops every server");
+        assert!(removed.again.is_empty() && removed.stopped.is_none());
+        for (which, note) in [("stopped", &stopped), ("gone", &gone)] {
+            assert!(
+                !note.chars().any(char::is_control),
+                "{which}: a control character reached a note: {note:?}"
+            );
+        }
+        assert!(stopped.contains("demo_x\\u{1b}[2J\\nsecond"), "{stopped}");
+        assert!(
+            gone.contains("demo_weather, \"demo_x\\u{1b}[2J\\nsecond\""),
+            "{gone}"
+        );
     }
 
     /// MCP-15: a reply the server did not report as failed says so, in the driver's own words, and
