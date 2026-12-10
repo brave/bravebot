@@ -6392,6 +6392,7 @@ mod tests {
 
     /// A git directory at `directory` with a `HEAD` on `branch` and an `origin` of `url`.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn git_directory_on(directory: &Path, branch: &str, url: &str) {
         std::fs::create_dir_all(directory).expect("git directory");
         std::fs::write(
@@ -6416,6 +6417,7 @@ mod tests {
     /// be read.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_gitdir_that_is_a_network_path_is_not_followed() {
         let root = crate::testutil::scratch_dir("bravebot-sessions-gitdir-network");
         std::fs::remove_dir_all(&root).ok();
@@ -6459,6 +6461,7 @@ mod tests {
     /// another repository's.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_refused_gitdir_does_not_leave_the_checkout_above_to_answer() {
         let root = fake_checkout("gitdir-network-above", "ref: refs/heads/main\n");
         std::fs::write(
@@ -6482,6 +6485,7 @@ mod tests {
     /// worktree's own `HEAD` is still read, and an absolute local `commondir` is followed.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_commondir_that_is_a_network_path_is_not_followed() {
         let root = crate::testutil::scratch_dir("bravebot-sessions-commondir-network");
         std::fs::remove_dir_all(&root).ok();

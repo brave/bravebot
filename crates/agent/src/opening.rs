@@ -602,6 +602,7 @@ mod tests {
     /// refused, which is what a refusal after resolution does, is told from one refused first. This
     /// machine's own share is refused too, since a checkout supplied the name.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_network_path_a_settings_file_names_is_reported_without_being_resolved() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static RESOLVED: AtomicUsize = AtomicUsize::new(0);

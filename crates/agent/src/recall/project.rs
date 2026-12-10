@@ -438,6 +438,8 @@ mod tests {
     }
 
     /// A `git` directory holding a `config` that names `origin` as `url`, at `directory`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn git_directory_naming(directory: &Path, url: &str) {
         std::fs::create_dir_all(directory).expect("git directory");
         std::fs::write(
@@ -470,6 +472,7 @@ mod tests {
     /// read.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_gitdir_that_is_a_network_path_is_not_followed() {
         let scratch = Scratch::new("recall-project-gitdir-network");
         let root = scratch.0.join("repo");
@@ -505,6 +508,7 @@ mod tests {
     /// that was itself reached by a local path. An absolute local `commondir` is followed.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_commondir_that_is_a_network_path_is_not_followed() {
         let scratch = Scratch::new("recall-project-commondir-network");
         let root = scratch.0.join("repo");
