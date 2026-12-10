@@ -81,6 +81,7 @@ import { BackgroundConfirm } from './components/BackgroundConfirm'
 import { continueInBackground, stopBackground as askStopBackground } from './backgrounding'
 import { CaffeinateConfirm, KEPT_OFF, keepAwakeAgreed, keepAwakeChosen, type KeepAwake } from './components/CaffeinateConfirm'
 import { apply, modeAnswered } from './apply'
+import { askNextMode } from './mode-shortcut'
 import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
@@ -540,14 +541,18 @@ export function App(): React.JSX.Element {
   }, [readBots])
 
   // Allowed while a turn runs: the running turn follows the mode chosen last (MODE-8). What the bridge answered is what is drawn.
-  const chooseMode = useCallback(async (mode: PermissionMode | 'next') => {
+  const askMode = useCallback(async (
+    choose: (ask: (mode: PermissionMode | 'next') => Promise<SessionModeAnswer>, current: PermissionMode) => Promise<SessionModeAnswer>,
+  ) => {
     const handle = handleRef.current
-    if (!handle) return
+    const current = liveRef.current
+    if (!handle || !current) return
     try {
-      const answer = await call<SessionModeAnswer>('session.mode', { session: handle, mode })
+      const answer = await choose((mode) => call<SessionModeAnswer>('session.mode', { session: handle, mode }), current.permissionMode)
       updateSession(handle, (old) => (old ? modeAnswered(old, answer) : old))
     } catch (error) { setProblem(String(error)) }
   }, [updateSession])
+  const chooseMode = useCallback((mode: PermissionMode) => askMode((ask) => ask(mode)), [askMode])
 
   // Allowed while a turn runs: a turn holds the mode it began with, and the next one takes this. What the bridge answered is what is drawn.
   const chooseSandbox = useCallback(async (mode: SandboxMode) => {
@@ -1134,7 +1139,7 @@ export function App(): React.JSX.Element {
       document.dispatchEvent(new Event(FOCUS_COMPOSER_EVENT))
     },
     cancel: () => void cancel(),
-    cycleMode: () => { void chooseMode('next') },
+    cycleMode: () => { void askMode(askNextMode) },
     toggle,
     resetColumns,
     find: () => document.dispatchEvent(new Event(FIND_EVENT)),
