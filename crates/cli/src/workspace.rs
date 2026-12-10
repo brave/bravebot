@@ -488,31 +488,90 @@ mod tests {
         );
     }
 
+    /// CLI-11, TRUST-18: the spelling of a drive path on this machine's own administrative share,
+    /// and none for a path that has no drive letter, such as one on another share. A checkout on a
+    /// share canonicalizes to such a path, so the Windows registration test below has to choose its
+    /// fixture by this answer and not slice a drive letter from whatever the path is.
+    ///
+    /// The failure this rejects: a drive letter sliced from a path that has none, which builds a name
+    /// the recognizer does not accept and leaves the registration test checking nothing.
+    #[test]
+    fn the_own_share_spelling_of_a_path_needs_a_drive_letter() {
+        assert_eq!(
+            own_share_spelling(r"C:\a\b").as_deref(),
+            Some(r"\\localhost\C$\a\b")
+        );
+        assert_eq!(
+            own_share_spelling(r"d:\").as_deref(),
+            Some(r"\\localhost\d$\")
+        );
+        for not_a_drive in [
+            r"\\server\share\x",
+            r"UNC\server\share",
+            r"1:\a",
+            r"C:a",
+            r"C",
+            "",
+            "relative",
+        ] {
+            assert_eq!(own_share_spelling(not_a_drive), None, "{not_a_drive}");
+        }
+    }
+
+    /// `drive_path` (`C:\a\b`) on this machine's own administrative share (`\\localhost\C$\a\b`), or
+    /// `None` where it does not start with a drive letter, a colon and a separator.
+    fn own_share_spelling(drive_path: &str) -> Option<String> {
+        let letter = drive_path
+            .chars()
+            .next()
+            .filter(char::is_ascii_alphabetic)?;
+        let rest = drive_path
+            .get(1..)?
+            .strip_prefix(':')
+            .filter(|rest| rest.starts_with('\\'))?;
+        Some(format!(r"\\localhost\{letter}${rest}"))
+    }
+
     /// CLI-11, TRUST-18: on Windows a name on this machine's own share is recorded as a written
     /// root under the drive path it names, before the settings load, so a `--settings` file inside
     /// it is compared with a root that holds it (#2599). Selected by the `names-windows` CI job.
+    ///
+    /// The fixture is the first scratch directory that canonicalizes to a drive path: a checkout on a
+    /// share has no drive letter to build the share spelling from, and the test stops with that said
+    /// when no candidate has one.
     ///
     /// The failure this rejects is the count skipping every network path, which leaves the own
     /// share to be opened without having been recorded.
     #[cfg(windows)]
     #[test]
     fn an_own_share_name_is_counted_as_the_drive_path_it_names() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/test-scratch/workspace-own-share");
-        let _ = std::fs::remove_dir_all(&base);
-        assert!(std::fs::create_dir_all(&base).is_ok());
-        let Ok(base) = base.canonicalize() else {
-            panic!("the scratch directory has no canonical name");
+        let candidates = [
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-scratch/workspace-own-share"),
+            std::env::temp_dir().join("bravebot-workspace-own-share"),
+        ];
+        let on_a_drive = candidates.iter().find_map(|candidate| {
+            let _ = std::fs::remove_dir_all(candidate);
+            std::fs::create_dir_all(candidate).ok()?;
+            let base = candidate.canonicalize().ok()?;
+            let text = base.display().to_string();
+            // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells `\\localhost\C$\a\b`.
+            let share = own_share_spelling(text.strip_prefix(r"\\?\").unwrap_or(&text))?;
+            Some((base, share))
+        });
+        let Some((base, share)) = on_a_drive else {
+            for candidate in &candidates {
+                let _ = std::fs::remove_dir_all(candidate);
+            }
+            panic!("no scratch directory is on a drive: {candidates:?}");
         };
-        // `\\?\C:\a\b` is `C:\a\b`, which this machine's own share spells `\\localhost\C$\a\b`.
-        let drive = base.display().to_string();
-        let drive = drive.strip_prefix(r"\\?\").unwrap_or(&drive);
-        let share = format!(r"\\localhost\{}${}", &drive[..1], &drive[2..]);
 
         count_added_directories(&[share]);
         let counted = bravebot_config::added_writable_directories();
         bravebot_config::close_writable_directory(&base);
-        let _ = std::fs::remove_dir_all(&base);
+        for candidate in &candidates {
+            let _ = std::fs::remove_dir_all(candidate);
+        }
 
         assert!(counted.contains(&base), "{counted:?}");
     }
