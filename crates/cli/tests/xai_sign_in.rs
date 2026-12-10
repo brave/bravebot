@@ -669,14 +669,26 @@ fn in_a_terminal_cancelling_the_list(
     (ran.shown, ran.code)
 }
 
+/// The command of a shell that prints a marker and ends while a process it started holds the
+/// terminal's output open for longer than any bound the tests below put on reading it.
+fn a_run_that_leaves_its_output_open() -> Terminal {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "sleep 12 & echo shown-before-the-end"]);
+    Terminal::start(command)
+}
+
 /// A run that ended while a process it started still holds the terminal's output open is reported
-/// with what it showed once the bound on reading the output passes, and does not wait for the end of
-/// the output: a helper that joined the reader would wait for the background process to exit.
+/// with what it showed once the bound on reading the output passes, marked incomplete, and does not
+/// wait for the end of the output: a helper that joined the reader would wait for the background
+/// process to exit.
 #[test]
 fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_bound_passes() {
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", "sleep 8 & echo shown-before-the-end"]);
-    let terminal = Terminal::start(command);
+    let terminal = a_run_that_leaves_its_output_open();
+    assert!(
+        terminal.shows("shown-before-the-end", Duration::from_secs(30)),
+        "the marker was not shown:\n{}",
+        terminal.shown.text()
+    );
     let began = Instant::now();
 
     let ran = terminal.finish_draining(Duration::from_secs(30), Duration::from_millis(300));
@@ -687,7 +699,24 @@ fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_
         began.elapsed()
     );
     assert_eq!(ran.code, Some(0), "{}", ran.shown);
+    assert!(!ran.complete, "the open output was reported as complete");
     assert!(ran.shown.contains("shown-before-the-end"), "{}", ran.shown);
+}
+
+/// A caller that needs everything a run showed, as the tests that assert something was not shown do,
+/// fails with the part that was read where the output is still open after the drain time, since an
+/// absence in a part of the output proves nothing about the rest.
+#[test]
+#[should_panic(expected = "the output was still open after")]
+fn a_run_whose_output_stays_open_fails_a_caller_that_needs_all_of_it() {
+    let terminal = a_run_that_leaves_its_output_open();
+    assert!(
+        terminal.shows("shown-before-the-end", Duration::from_secs(30)),
+        "the marker was not shown:\n{}",
+        terminal.shown.text()
+    );
+
+    let _ = terminal.finish(Duration::from_secs(30));
 }
 
 /// XAI-10 and XAI-7: what cannot be done is refused before the code is asked for, each with the ending
