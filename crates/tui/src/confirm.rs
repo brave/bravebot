@@ -2521,4 +2521,20 @@ mod tests {
     }
 
     mod mouse_tests;
+
+    /// SERVERS-28: the terminal puts a server's form only where stdin and stdout are both a
+    /// terminal, and says nobody is there for any other pair.
+    /// Rejects: `||` in place of `&&`, which puts a form where output is piped or input is.
+    #[test]
+    fn a_servers_form_is_put_only_where_both_streams_are_a_terminal() {
+        use bravebot_core::policy::NobodyToAsk;
+        assert_eq!(a_terminal_is_there(true, true), Ok(()));
+        for (stdin, stdout) in [(false, true), (true, false), (false, false)] {
+            assert_eq!(
+                a_terminal_is_there(stdin, stdout),
+                Err(NobodyToAsk::Headless),
+                "{stdin} {stdout}"
+            );
+        }
+    }
 }
