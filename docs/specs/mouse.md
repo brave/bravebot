@@ -339,7 +339,7 @@ stays the way to do it without a mouse, and the click acts only on rows the pers
 put there ([PANEL-11](info-panel.md#PANEL-11)).
 
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_panels_model_or_effort_row_opens_that_picker`
-`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_in_force`
+`verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_panels_effort_row_opens_the_every_session_picker_unless_a_session_level_is_set`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_off_the_models_rows_asks_for_no_picker`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_the_panels_sandbox_row_opens_the_sandbox_picker_at_rest_and_mid_turn`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_drag_over_the_model_row_opens_no_picker_and_a_double_click_opens_it_once`

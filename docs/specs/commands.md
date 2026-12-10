@@ -2414,7 +2414,7 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_with_effort_session_is_in_force_and_recorded_nowhere`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_word_after_effort_session_that_is_no_level_changes_nothing_and_says_so`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_this_program_does_not_know_changes_nothing_and_says_so`
-`verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_without_session_is_recorded_and_ends_a_session_only_mark`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_without_session_is_refused_under_a_session_only_one_and_recorded_once_it_is_cleared`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_in_the_every_session_scope_is_recorded`
 `verified-by: bravebot_tui::app::tests::view::the_effort_picker_opened_at_rest_records_by_the_scope_tab_left_it_in`
@@ -2428,7 +2428,7 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::effort_session_with_a_level_waits_behind_what_could_change_the_choice_and_not_behind_the_rest`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_level_set_mid_turn_is_the_next_turns_and_the_running_turn_keeps_its_own`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_chosen_for_this_session_is_held_and_recorded_nowhere`
-`verified-by: bravebot_tui::app::tests::commands_effort::a_recorded_level_replaces_a_session_only_one_and_ends_the_mark`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_recorded_level_is_refused_under_a_session_only_one_and_applies_once_it_is_cleared`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_the_command_line_named_or_the_files_settled_is_not_marked_as_this_sessions`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
 `verified-by: bravebot_tui::app::tests::commands_effort::project_effort_precedence_clear_and_conflict_refusals`
