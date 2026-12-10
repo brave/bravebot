@@ -139,6 +139,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// An empty title or body would draw a blank tip on the opening screen.
     #[test]
     fn every_tip_has_non_empty_localized_title_and_body() {
         for id in ids() {
@@ -148,6 +149,7 @@ mod tests {
         }
     }
 
+    /// A duplicate identifier or title would pair a tip with another tip's copy.
     #[test]
     fn identifiers_are_unique_and_each_finds_its_own_text() {
         let found: Vec<&str> = ids().collect();
@@ -156,6 +158,8 @@ mod tests {
         assert_eq!(titles.len(), found.len(), "two tips share a title");
     }
 
+    /// An unknown identifier must find no text, so the caller falls back instead of drawing the
+    /// wrong copy.
     #[test]
     fn an_identifier_no_tip_has_finds_no_text() {
         assert_eq!(text("no-such-tip"), None);
