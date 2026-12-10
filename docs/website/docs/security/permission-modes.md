@@ -323,7 +323,8 @@ are still put to you:
 - installing or updating a plugin in Settings
 
 Bypassing does not approve a plugin's server: one you have not already approved does not start, and
-you are not asked. A plugin's hooks never run in the desktop application. A `deny` rule still refuses.
+you are not asked. A call to a server declared to ask on every call is still refused, with a notice
+and no card, as it is in every mode of the desktop application; the terminal can ask about it. A plugin's hooks never run in the desktop application. A `deny` rule still refuses.
 
 **Where bypassing is hidden.** With `permissions.bypassUnreachable` set in a settings file or the
 managed file, or with locked mode on, bypassing is not in the menu and the shortcut goes from auto to
