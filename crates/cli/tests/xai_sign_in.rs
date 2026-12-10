@@ -640,6 +640,34 @@ fn in_a_terminal_adjusted(
     (shown, status.code())
 }
 
+/// Run `bravebot auth login`, which draws a list of ways and waits for a key, in a terminal: wait
+/// until the list is drawn, cancel it with `q`, and return what the terminal showed and the status.
+/// `xai` is a row label in every language, so the wait does not depend on the locale. A command that
+/// has not drawn the list, or has not ended after it was cancelled, fails with what the terminal
+/// showed.
+fn in_a_terminal_cancelling_the_list(
+    home: &Home,
+    stand_in: &impl Serves,
+    locale: &str,
+    arguments: &[&str],
+) -> (String, Option<i32>) {
+    let mut command = in_a_sized_terminal(arguments);
+    environment(&mut command, home, stand_in, locale);
+    let mut terminal = Terminal::start(command);
+    if !terminal.shows("xai", Duration::from_secs(30)) {
+        let ran = terminal.finish(Duration::ZERO);
+        panic!("the list was not drawn:\n{}", ran.shown);
+    }
+    terminal.press("q");
+    let ran = terminal.finish(Duration::from_secs(30));
+    assert!(
+        ran.code.is_some(),
+        "the command did not end after the list was cancelled:\n{}",
+        ran.shown
+    );
+    (ran.shown, ran.code)
+}
+
 /// XAI-10 and XAI-7: what cannot be done is refused before the code is asked for, each with the ending
 /// its reason belongs to, and writes nothing and sends nothing. The stand-in records every request, so
 /// a refusal made after the first request is seen.
@@ -1086,7 +1114,8 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
     };
 
     let nothing = Home::new("cli-xai-list-none");
-    let (terminal, status) = in_a_terminal(&nothing, &stand_in, "en-US", &["auth", "login"]);
+    let (terminal, status) =
+        in_a_terminal_cancelling_the_list(&nothing, &stand_in, "en-US", &["auth", "login"]);
     assert_eq!(status, Some(0), "{terminal}");
     let line = xai_entry(&terminal);
     assert!(
@@ -1100,7 +1129,8 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
     // token is sent to, and not "signed in" alone.
     let held = Home::new("cli-xai-list-held");
     held.store(1_792_703_127);
-    let (terminal, _) = in_a_terminal(&held, &stand_in, "en-US", &["auth", "login"]);
+    let (terminal, _) =
+        in_a_terminal_cancelling_the_list(&held, &stand_in, "en-US", &["auth", "login"]);
     let line = xai_entry(&terminal);
     let status = bravebot(&held, &stand_in, &["auth", "status", "xai"]);
     let status_line = String::from_utf8_lossy(&status.stdout).into_owned();
@@ -1120,13 +1150,15 @@ fn the_list_of_ways_names_xai_and_says_signed_in_only_where_a_sign_in_is_stored(
 
     let garbled = Home::new("cli-xai-list-garbled");
     std::fs::write(garbled.account(), "not json").expect("a garbled file");
-    let (terminal, _) = in_a_terminal(&garbled, &stand_in, "en-US", &["auth", "login"]);
+    let (terminal, _) =
+        in_a_terminal_cancelling_the_list(&garbled, &stand_in, "en-US", &["auth", "login"]);
     assert!(
         xai_entry(&terminal).ends_with("(a stored sign-in cannot be read)"),
         "{terminal}"
     );
 
-    let (terminal, _) = in_a_terminal(&nothing, &stand_in, "fr", &["auth", "login"]);
+    let (terminal, _) =
+        in_a_terminal_cancelling_the_list(&nothing, &stand_in, "fr", &["auth", "login"]);
     assert!(
         xai_entry(&terminal).contains("Un abonnement SuperGrok de xAI"),
         "{terminal}"
