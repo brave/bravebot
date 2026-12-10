@@ -4051,6 +4051,17 @@ mod tests {
         serde_json::Value::String(text.to_string()).to_string()
     }
 
+    /// SERVERS-28: a confirmer written without servers in mind has nobody to put a server's form
+    /// to, so the default answers that nobody is there. `Unattended` does not override it.
+    /// Rejects: a default of `Ok(())`, which would let a form be put where nobody can answer it.
+    #[test]
+    fn a_confirmer_that_says_nothing_about_servers_forms_has_nobody_to_ask() {
+        assert!(matches!(
+            Unattended.can_put_a_server_question(),
+            Err(bravebot_core::policy::NobodyToAsk::Headless)
+        ));
+    }
+
     /// SERVERS-7, PROMPT-13: a string argument that holds a line feed is drawn one numbered row to
     /// a line, so the code of a call to `run_script` is read as the lines it is and not as one
     /// escaped string. Every line is a row, the empty ones and the one after a closing line feed
