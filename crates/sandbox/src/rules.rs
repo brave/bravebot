@@ -510,11 +510,10 @@ pub fn judged_request(
     if confines_nothing(&path, Some(&home)) {
         return Err(RequestRefusal::Rule(Reason::ConfinesNothing));
     }
-    if meets_a_credential_location(&path, &home, moved, write) {
-        return Err(RequestRefusal::CredentialLocation);
-    }
-    if write && meets_a_persistence_location(&path, &home) {
-        return Err(RequestRefusal::PersistenceLocation);
+    match meets_a_refused_location(&path, &home, moved, write) {
+        Some(Place::Credential) => return Err(RequestRefusal::CredentialLocation),
+        Some(Place::Persistence) => return Err(RequestRefusal::PersistenceLocation),
+        None => {}
     }
     if !path.exists() {
         return Err(RequestRefusal::Missing);
@@ -532,26 +531,34 @@ fn meets(path: &Path, location: &Path) -> bool {
     under(path, location) || under(location, path)
 }
 
-/// Whether the resolved `path` meets a credential location, in the spelling it has under `home` and
-/// where its links lead: a credential directory that is a link into a dotfiles repository resolves
-/// there, and so does `path`.
-fn meets_a_credential_location(
+/// The kind of refused place a request meets.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    Credential,
+    Persistence,
+}
+
+/// The refused place the resolved `path` meets, in the spelling it has under `home` and where its
+/// links lead: a credential directory that is a link into a dotfiles repository resolves there, and
+/// so does `path`. A credential location is refused for a read and a write. A persistence location
+/// is refused for a write only.
+fn meets_a_refused_location(
     path: &Path,
     home: &Path,
     moved: Option<&Path>,
     write: bool,
-) -> bool {
-    credential_spellings_for(home, moved, reads_readable_state(path, home, moved, write))
+) -> Option<Place> {
+    if credential_spellings_for(home, moved, reads_readable_state(path, home, moved, write))
         .iter()
         .any(|location| meets(path, location))
-}
-
-/// Whether the resolved `path` meets a persistence location, in the spelling it has under `home`
-/// and where its links lead.
-fn meets_a_persistence_location(path: &Path, home: &Path) -> bool {
-    persistence_spellings(home)
-        .iter()
-        .any(|location| meets(path, location))
+    {
+        return Some(Place::Credential);
+    }
+    (write
+        && persistence_spellings(home)
+            .iter()
+            .any(|location| meets(path, location)))
+    .then_some(Place::Persistence)
 }
 
 /// Whether a name of `path` holds `*` or `?`. Only a name counts (`Component::Normal`): the root and
@@ -3817,12 +3824,12 @@ mod tests {
         ] {
             let path = long_home.join(place).join(&long).join("x");
             assert_eq!(
-                meets_a_credential_location(&path, &home, None, false),
+                meets_a_refused_location(&path, &home, None, false) == Some(Place::Credential),
                 credential,
                 "credential: {place}"
             );
             assert_eq!(
-                meets_a_persistence_location(&path, &home),
+                meets_a_refused_location(&path, &home, None, true) == Some(Place::Persistence),
                 persistence,
                 "persistence: {place}"
             );
