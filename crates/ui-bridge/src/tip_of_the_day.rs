@@ -61,24 +61,20 @@ pub fn set_in(request: &Request, state: &Path) -> Result<Value, Failure> {
 fn report(enabled: bool) -> Value {
     let index = tip_of_the_day::today_index();
     let today = tip_of_the_day::at(index);
-    let tips: Vec<Value> = tip_of_the_day::all()
-        .iter()
-        .enumerate()
-        .map(|(i, tip)| tip_json(i, tip))
-        .collect();
+    let tips: Vec<Value> = tip_of_the_day::all().iter().map(tip_json).collect();
     json!({
         "enabled": enabled,
         "changeable": true,
         "reason": Value::Null,
         "index": index,
         "count": tips.len(),
-        "tip": tip_json(index, today),
+        "tip": tip_json(today),
         "tips": tips,
     })
 }
 
-fn tip_json(index: usize, tip: &Tip) -> Value {
-    let (title, body) = bravebot_i18n::tips::text(index);
+fn tip_json(tip: &Tip) -> Value {
+    let (title, body) = bravebot_i18n::tips::text(tip.id).unwrap_or((tip.id, ""));
     json!({
         "id": tip.id,
         "title": title,
@@ -100,12 +96,34 @@ mod tests {
     }
 
     #[test]
-    fn config_catalog_and_i18n_catalog_stay_in_lockstep() {
-        let tips = tip_of_the_day::all();
-        assert_eq!(tips.len(), bravebot_i18n::tips::COUNT);
-        for (i, tip) in tips.iter().enumerate() {
-            assert_eq!(tip.id, bravebot_i18n::tips::id(i), "mismatch at index {i}");
+    fn every_configured_tip_has_localized_text_and_every_localized_tip_is_configured() {
+        let configured: Vec<&str> = tip_of_the_day::all().iter().map(|tip| tip.id).collect();
+        for id in &configured {
+            assert!(
+                bravebot_i18n::tips::text(id).is_some(),
+                "no localized text for {id}"
+            );
         }
+        for id in bravebot_i18n::tips::ids() {
+            assert!(
+                configured.contains(&id),
+                "{id} has text and no catalog entry"
+            );
+        }
+    }
+
+    /// A tip is reported with the copy of its own identifier, whichever position it holds in the
+    /// rotation, so adding or moving a tip cannot pair it with another's text.
+    #[test]
+    fn each_reported_tip_carries_the_text_of_its_own_id() {
+        let reported = get_in(tempfile::tempdir().unwrap().path());
+        for tip in reported["tips"].as_array().unwrap() {
+            let (title, body) = bravebot_i18n::tips::text(tip["id"].as_str().unwrap()).unwrap();
+            assert_eq!(tip["title"], json!(title));
+            assert_eq!(tip["body"], json!(body));
+        }
+        let index = usize::try_from(reported["index"].as_u64().unwrap()).unwrap();
+        assert_eq!(reported["tip"], reported["tips"][index]);
     }
 
     #[test]

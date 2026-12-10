@@ -3,7 +3,7 @@
 //! Shared between the terminal interface (`bravebot-tui`) and the desktop bridge
 //! (`bravebot-ui-bridge`) so both front ends rotate on the same UTC day schedule and obey the same
 //! `tipOfTheDay` setting (default on). Localized titles and bodies live in `bravebot-i18n::tips`
-//! (LOCALE-1).
+//! and are found by [`Tip::id`] (LOCALE-1).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,7 @@ const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Metadata for one curated tip shown on startup when `tipOfTheDay` is enabled.
 ///
-/// The localized title and body for each entry live in `bravebot_i18n::tips` at the matching index.
+/// The localized title and body for each entry live in `bravebot_i18n::tips`, found by `id`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tip {
     /// Stable identifier for this tip.
