@@ -429,10 +429,11 @@ mod tests {
     /// names without the text check.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_network_path_named_by_add_dir_is_not_resolved_by_the_startup_count() {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-scratch/workspace-added-network");
-        let _ = std::fs::remove_dir_all(&base);
+        std::fs::remove_dir_all(&base).ok();
         std::fs::create_dir_all(base.join("real")).expect("create the scratch directory");
         let base = base.canonicalize().expect("canonical directory");
         let real = base.join("real");
@@ -447,7 +448,7 @@ mod tests {
         count_added_directories(&[real.display().to_string()]);
         let after_the_plain_name = bravebot_config::added_writable_directories();
         bravebot_config::close_writable_directory(&real);
-        let _ = std::fs::remove_dir_all(&base);
+        std::fs::remove_dir_all(&base).ok();
 
         assert!(
             !after_the_network_name.contains(&real),
