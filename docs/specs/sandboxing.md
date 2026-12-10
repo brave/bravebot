@@ -4919,9 +4919,12 @@ file. A new spawn that looks a name up through
   write lies inside that root, judged as the start judges the root a kept variable names (as
   written and as resolved, and the rows held where the account can write count as well). The
   started program's own `PATH` drops the entry for the same reason. A pyenv shim in such a root is
-  not found, so the program that is found is the next one on `PATH`. The cost is that a person
+  not found, so the program that is found is the next one on `PATH`. A `PATH` entry holding a
+  `..` is not searched at all, since a `..` after a part that does not exist is not resolved and
+  a stage that may write there can make the entry lead into such a root. The cost is that a person
   whose session directory is inside their pyenv root has no pyenv shim found, and runs the
-  program an entry later on `PATH` names. An asdf root is not left out of the lookup, because an
+  program an entry later on `PATH` names, and that an entry written with a `..` is not searched.
+  An asdf root is not left out of the lookup, because an
   asdf shim reads `ASDF_DATA_DIR`, which the start removes.
 
   A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
@@ -8040,6 +8043,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
 `verified-by: bravebot_sandbox::programs::a_pyenv_shim_in_a_root_that_holds_a_row_is_not_found`
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_the_root_pyenv_root_names`
+`verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`

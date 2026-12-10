@@ -1722,6 +1722,11 @@ fn kept_out(writable: &[PathBuf]) -> Vec<PathBuf> {
 /// The `shims` directory of a pyenv root that holds a row is not searched either
 /// ([`pyenv_shims_over_a_row`]). The root is the directory the process's `PYENV_ROOT` names, or one
 /// named `.pyenv`.
+///
+/// An entry holding a `..` is not searched. A `..` after a part that does not exist yet is not
+/// resolved, so the entry is read by the names written in it, and a stage that may write where the
+/// part would be can make the entry lead into a directory the checks above did not recognise
+/// ([CMP-001](../../../docs/best-practices/comparisons.md#CMP-001)).
 fn is_searched(entry: &Path, out: &Rows, where_the_account_can: &Rows) -> bool {
     is_searched_with(
         entry,
@@ -1739,6 +1744,7 @@ fn is_searched_with(
     pyenv_root: Option<&OsStr>,
 ) -> bool {
     entry.is_absolute()
+        && !entry.components().any(|part| part == Component::ParentDir)
         && !within_any(entry, out)
         && !planted(entry, where_the_account_can)
         && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_root)
@@ -2950,6 +2956,49 @@ mod tests {
                 "{name:?}: a root that holds no row"
             );
         }
+    }
+
+    /// SANDBOX-30, CMP-001. The regression it rejects: classifying a `PATH` entry that holds a `..`
+    /// by the names written in it. `<root>/missing/../shims` leads to the `shims` directory of the
+    /// root once a stage that may write below the root creates `missing`, but now its parent is
+    /// `<root>/missing/..`, which has no name, so it is not recognised as a pyenv root's and stays
+    /// searched. The controls are the same directory written without the `..`, which is left out as
+    /// a root that holds a row, and an entry with no `..` in a directory that is not pyenv's, which
+    /// stays searched.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_entry_holding_a_parent_component_is_not_searched() {
+        let base = scratch_dir("programs-pyenv-parent-component");
+        let root = base.join("moved");
+        let row = root.join("versions").join("3.14").join("bin");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::create_dir_all(root.join("shims")).unwrap();
+        let plain = base.join("plain").join("bin");
+        std::fs::create_dir_all(&plain).unwrap();
+        let out = Rows::new(kept_out(std::slice::from_ref(&row)));
+        let held = Rows::new(Vec::new());
+        let searched = |entry: &Path| is_searched_with(entry, &out, &held, Some(root.as_os_str()));
+
+        assert!(
+            !searched(&root.join("shims")),
+            "the root holds a row, so its shims directory is left out"
+        );
+        assert!(
+            !searched(&root.join("missing").join("..").join("shims")),
+            "a `..` after a part that does not exist"
+        );
+        assert!(
+            !searched(&root.join("versions").join("..").join("shims")),
+            "a `..` after a part that exists"
+        );
+        assert!(
+            searched(&plain),
+            "a directory that is not pyenv's and has no `..`"
+        );
+        assert!(
+            !searched(&plain.join("..").join("bin")),
+            "an entry holding a `..` is not searched whatever it leads to"
+        );
     }
 
     /// SANDBOX-30: a caller searching a `PATH` of its own gets the rows a stage given the whole
