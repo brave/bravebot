@@ -327,7 +327,8 @@ try {
   const scroll = await list.evaluate((element) => ({ scrolls: element.scrollHeight > element.clientHeight }))
   assert.ok(scroll.scrolls, 'the list scrolls')
   for (const [what, locator] of [
-    ['the title', page.getByText('Choose a model', { exact: true })],
+    // The offer beside the model picker says the same words, so the title is looked for in the dialog.
+    ['the title', dialogBox.locator('.modal-title', { hasText: /^Choose a model$/ })],
     ['Use', page.locator('[data-test="pick-account-model-use"]')],
     ['Not now', page.locator('[data-test="pick-account-model-not-now"]')],
   ]) {
