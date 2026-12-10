@@ -6798,7 +6798,7 @@ fn settle_replaced_plugin_servers(
             // The desktop reaches the servers the enabled plugins still carry at once, so only
             // the notes for the ones that are gone and for those of a plugin that is turned off
             // (which stay pending until it is turned on) are kept.
-            state.mcp_settling.notes.extend(after.stopped_off);
+            state.mcp_settling.notes.extend(after.stopped_off_desktop);
             state.mcp_settling.notes.extend(after.gone);
         }
     }

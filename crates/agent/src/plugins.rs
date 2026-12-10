@@ -2099,6 +2099,8 @@ mod tests {
             "source = /a\nenabled = true\ndigest = d\n",
             "source = /a\nversion = 1\nenabled = yes\ndigest = d\n",
             "source = /a\nversion = 1\nenabled = true\ndigest = d\nextra = 1\n",
+            "source = /a\nversion = 1\nenabled = true\ndigest = d\ninstall = \n",
+            "source = /a\nversion = 1\nenabled = true\ndigest = d\ninstall = zz\n",
         ] {
             std::fs::write(record_path(home, "demo"), text).unwrap();
             assert_eq!(read_record(home, "demo"), None, "{text}");

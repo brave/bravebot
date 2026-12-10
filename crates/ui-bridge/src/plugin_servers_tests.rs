@@ -657,9 +657,15 @@ fn a_turned_off_plugin_that_is_updated_is_asked_about_once_it_is_on_again(disabl
         assert!(during.is_none(), "{disabled_first}: a server is held");
         assert!(
             format!("{events:?}").contains(
-                &bravebot_i18n::t!(plugin_servers_stopped_off, aliases = SERVER).to_string()
+                &bravebot_i18n::t!(plugin_servers_stopped_off_desktop, aliases = SERVER)
+                    .to_string()
             ),
-            "{disabled_first}: the note for a turned off plugin was not sent: {events:?}"
+            "{disabled_first}: the desktop's note for a turned off plugin was not sent: {events:?}"
+        );
+        assert!(
+            !format!("{events:?}").contains("/plugin enable")
+                && !format!("{events:?}").contains("/mcp reconnect"),
+            "{disabled_first}: the desktop was told a terminal command: {events:?}"
         );
         assert_eq!(
             asked, 0,

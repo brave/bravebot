@@ -289,6 +289,10 @@ pub struct AfterAPluginChange {
     /// The note saying the aliases among `dormant` were stopped, that the plugin is to be turned on
     /// first, and that reconnecting is for the servers it still carries, where there is one.
     pub stopped_off: Option<String>,
+    /// The same note for the desktop, which has neither `/plugin enable` nor `/mcp reconnect`: the
+    /// plugin is turned on in the Plugins settings, and the next turn asks about the server if the
+    /// plugin still carries it.
+    pub stopped_off_desktop: Option<String>,
     /// The note saying the aliases dropped that no plugin carries now were stopped, where there are
     /// any.
     pub gone: Option<String>,
@@ -318,6 +322,7 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
             dormant: Vec::new(),
             stopped: None,
             stopped_off: None,
+            stopped_off_desktop: None,
             gone: None,
         };
     }
@@ -349,6 +354,13 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
             .then(|| t!(plugin_servers_stopped, aliases = drawn(&carried_again)).to_string()),
         stopped_off: (!dormant.is_empty())
             .then(|| t!(plugin_servers_stopped_off, aliases = drawn(&dormant)).to_string()),
+        stopped_off_desktop: (!dormant.is_empty()).then(|| {
+            t!(
+                plugin_servers_stopped_off_desktop,
+                aliases = drawn(&dormant)
+            )
+            .to_string()
+        }),
         gone: (!gone.is_empty())
             .then(|| t!(plugin_servers_gone, aliases = drawn(&gone)).to_string()),
         again,

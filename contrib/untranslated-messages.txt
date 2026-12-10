@@ -312,6 +312,7 @@ fr:plugin-removed
 fr:plugin-servers-gone
 fr:plugin-servers-stopped
 fr:plugin-servers-stopped-off
+fr:plugin-servers-stopped-off-desktop
 fr:plugin-update-added
 fr:plugin-update-changed
 fr:plugin-update-commit-installed

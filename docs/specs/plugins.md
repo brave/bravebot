@@ -329,6 +329,7 @@ authors them.
 `verified-by: bravebot_tui::plugin_command::adding_an_installed_source_points_at_update_and_does_not_say_it_is_not_built`
 `verified-by: bravebot_agent::plugins::a_git_record_holds_the_url_ref_and_commit_and_the_same_url_and_ref_is_an_update`
 `verified-by: bravebot_agent::plugins::an_old_record_still_reads_and_a_damaged_git_record_does_not`
+`verified-by: bravebot_agent::plugins::a_record_that_does_not_say_all_four_things_reads_as_no_record`
 `verified-by: bravebot_agent::plugin_source::the_same_url_and_ref_is_one_source_whatever_commit_it_resolved_to`
 `verified-by: bravebot_agent::plugins::a_name_that_could_leave_the_plugins_directory_is_refused_before_a_path_is_made`
 `verified-by: bravebot_agent::plugins::an_install_leaves_the_rules_the_trust_map_and_the_state_beside_it_untouched`

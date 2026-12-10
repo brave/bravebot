@@ -3625,6 +3625,23 @@ mod tests {
             "the note says to turn the plugin on first"
         );
         assert_eq!(
+            after.stopped_off_desktop.as_deref(),
+            Some(
+                bravebot_i18n::t!(
+                    plugin_servers_stopped_off_desktop,
+                    aliases = format!("demo_weather, {}", shown(&the_odd_alias()))
+                )
+                .to_string()
+                .as_str()
+            ),
+            "the desktop's note names no terminal command and draws the same aliases"
+        );
+        let desktop = after.stopped_off_desktop.as_deref().unwrap_or_default();
+        assert!(
+            !desktop.contains("/plugin enable") && !desktop.contains("/mcp reconnect"),
+            "{desktop}"
+        );
+        assert_eq!(
             crate::servers::dormant_on(&machine_on(&home), &after.again),
             after.again,
             "each is dormant until the plugin is turned on"
