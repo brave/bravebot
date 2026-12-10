@@ -9603,7 +9603,11 @@ while {answering}"#
             "the move was not put to the person: {screen}"
         );
         assert_eq!(reached.aliases(), vec!["weather"], "{:?}", reached.notes);
-        assert_eq!(asker.decisions.get(), 2, "the mode was not read at the move");
+        assert_eq!(
+            asker.decisions.get(),
+            2,
+            "the mode was not read at the move"
+        );
     }
 
     /// SERVERS-13: bypassing every check refuses the move unasked, as a one-shot run and a session
