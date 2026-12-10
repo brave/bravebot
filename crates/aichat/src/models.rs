@@ -129,18 +129,6 @@ pub struct Model {
     pub advertised: Advertised,
 }
 
-impl Model {
-    /// Whether `image_generate` can use this model: its slug is in a family the request gets a
-    /// base64 image from ([`crate::images::returns_base64_image`]).
-    ///
-    /// What the service advertises as output modalities does not offer a model by itself. The
-    /// request asks for base64 only from those families, and a host that replies with a URL by
-    /// default would bill the call and leave an unusable response.
-    pub fn supports_image_generation(&self) -> bool {
-        crate::images::returns_base64_image(&self.key)
-    }
-}
-
 /// One entry as the server reports it.
 ///
 /// Only the fields that matter to a choice, and the limit a budget is worked out from. The endpoint
@@ -2718,92 +2706,6 @@ mod tests {
         assert!(LISTING_TIMEOUTS.reply < Timeouts::default().reply);
     }
 
-    /// A model is offered only for a family the request gets base64 from, whatever modalities it
-    /// advertises. A host that replies with a URL bills the call and leaves a response that
-    /// `image_generate` cannot save.
-    #[test]
-    fn a_model_is_offered_only_for_a_family_the_request_gets_base64_from_whatever_it_advertises() {
-        let model_with = |key: &str, inputs: &[&str], outputs: &[&str]| Model {
-            key: key.to_string(),
-            display_name: key.to_string(),
-            premium: false,
-            provider: Some("openai".to_string()),
-            conversation_tokens: None,
-            reads_effort: false,
-            advertised: Advertised {
-                input_modalities: inputs.iter().map(|s| (*s).to_string()).collect(),
-                output_modalities: outputs.iter().map(|s| (*s).to_string()).collect(),
-                ..Advertised::default()
-            },
-        };
-
-        // Advertised image output does not offer a model whose request is not asked for base64: the
-        // host may reply with a URL, which `image_generate` cannot save, after billing the call.
-        assert!(
-            !model_with("gateway/custom-artist", &["text"], &["text", "image"])
-                .supports_image_generation()
-        );
-        assert!(
-            !model_with("gateway/custom-artist", &["text"], &["IMAGE"]).supports_image_generation()
-        );
-
-        // Vision input modality alone does not mean image generation.
-        assert!(
-            !model_with("openai/gpt-4o", &["text", "image"], &["text"]).supports_image_generation()
-        );
-        assert!(
-            !model_with("anthropic/claude-sonnet-4-5", &["text", "image"], &["text"])
-                .supports_image_generation()
-        );
-        assert!(!model_with("bravebot", &[], &[]).supports_image_generation());
-        assert!(!model_with("xai/grok-3", &[], &[]).supports_image_generation());
-        assert!(!model_with("xai/grok-imagine-video", &[], &[]).supports_image_generation());
-        assert!(!model_with("xai/grok-imagine-video-pro", &[], &[]).supports_image_generation());
-
-        // Known image-generation model IDs match even when output_modalities is absent.
-        for key in [
-            "openai/gpt-image-1",
-            "openai/gpt-image-1.5",
-            "openai/chatgpt-image-latest",
-            "openai/dall-e-3",
-            "xai/grok-2-image-1212",
-            "xai/grok-imagine-image",
-        ] {
-            assert!(
-                model_with(key, &[], &[]).supports_image_generation(),
-                "expected {key} to be recognized as an image model"
-            );
-        }
-
-        // These families reply with a URL on hosts that return one unless asked for base64, and
-        // `image_generate` cannot save a URL, so a slug alone does not offer them.
-        for key in [
-            "together/black-forest-labs/FLUX.2-dev",
-            "openrouter/black-forest-labs/flux-1.1-pro",
-            "openrouter/google/imagen-3",
-            "recraft/recraft-v3",
-            "ideogram/ideogram-v2",
-            "stability/stable-diffusion-3",
-            "stability/sdxl-turbo",
-            "stability/sd3-medium",
-        ] {
-            assert!(
-                !model_with(key, &[], &[]).supports_image_generation(),
-                "{key} must not be offered on its slug alone"
-            );
-        }
-        // A host that advertises image output for one of them does not offer it either: the request
-        // `image_generate` builds for it carries no `response_format`.
-        assert!(
-            !model_with(
-                "together/black-forest-labs/FLUX.2-dev",
-                &["text"],
-                &["image"]
-            )
-            .supports_image_generation()
-        );
-    }
-
     /// The picker offers exactly the models the request builder gets base64 from: every slug the
     /// picker offers either always replies with base64 or is one the request asks base64 of, so no
     /// offered model ends in a billed, unusable reply.
@@ -2819,7 +2721,32 @@ mod tests {
             assert!(!needs_b64_json_response_format(key), "{key}");
             assert!(returns_base64_image(key), "{key}");
         }
-        for key in ["black-forest-labs/FLUX.2-dev", "gateway/custom-artist"] {
+        for key in [
+            "openai/gpt-image-1.5",
+            "xai/grok-imagine-image",
+            "gpt-image-1",
+        ] {
+            assert!(returns_base64_image(key), "{key}");
+        }
+        // These families reply with a URL on hosts that return one unless asked for base64, and
+        // `image_generate` cannot save a URL, so a slug alone does not offer them. Neither does a
+        // chat model or a video model.
+        for key in [
+            "black-forest-labs/FLUX.2-dev",
+            "gateway/custom-artist",
+            "together/black-forest-labs/FLUX.2-dev",
+            "openrouter/google/imagen-3",
+            "recraft/recraft-v3",
+            "ideogram/ideogram-v2",
+            "stability/stable-diffusion-3",
+            "stability/sdxl-turbo",
+            "gpt-4o",
+            "claude-sonnet-4-5",
+            "bravebot",
+            "grok-3",
+            "grok-imagine-video",
+            "grok-imagine-video-pro",
+        ] {
             assert!(!returns_base64_image(key), "{key}");
         }
     }

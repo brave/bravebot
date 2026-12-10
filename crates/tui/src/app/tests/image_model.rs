@@ -14,7 +14,9 @@ fn test_config() -> Config {
                 "models": {
                     "gpt-image-1": {},
                     "gpt-4o": {},
-                    "custom-artist": {}
+                    "custom-artist": {},
+                    "artist": { "modelID": "gpt-image-1" },
+                    "gpt-image-lookalike": { "modelID": "gpt-4o" }
                 }
             },
             "chatgpt": {
@@ -83,12 +85,21 @@ fn image_model_picker_filters_to_image_capable_api_key_models() {
             &["image"],
         ),
         candidate("bravebot", None, &[], &[]),
+        // An alias for an image model is offered under the alias, and an alias spelled like an image
+        // model for a chat model is not: the family is the one of the id the request names.
+        candidate("openai/artist", Some("openai"), &[], &[]),
+        candidate(
+            "openai/gpt-image-lookalike",
+            Some("openai"),
+            &[],
+            &["image"],
+        ),
     ];
 
     let filtered = filter_image_models(&config, roster);
     let keys: Vec<&str> = filtered.iter().map(|m| m.key.as_str()).collect();
     // `custom-artist` advertises image output but is in no family the request gets base64 from.
-    assert_eq!(keys, vec!["openai/gpt-image-1"]);
+    assert_eq!(keys, vec!["openai/gpt-image-1", "openai/artist"]);
 
     // Verify slash-command dispatch for `/image-model` and `/image-model session`.
     let mut session = Session::new("test");
@@ -647,8 +658,18 @@ fn image_model_picker_opened_for_real_lists_only_eligible_rows() {
     let expected = match session.picking() {
         Some(crate::picking::Picking::ImageModel(picker)) => {
             let keys: Vec<&str> = picker.matching().iter().map(|m| m.key.as_str()).collect();
-            assert_eq!(keys, vec!["openai/gpt-image-1"], "{keys:?}");
-            Some(picker.matching()[0].clone())
+            // The alias `artist` sends `gpt-image-1`, so it is offered under its alias; the alias
+            // `gpt-image-lookalike` sends a chat model and is not.
+            assert_eq!(
+                keys,
+                vec!["openai/artist", "openai/gpt-image-1"],
+                "{keys:?}"
+            );
+            picker
+                .matching()
+                .iter()
+                .find(|m| m.key == "openai/gpt-image-1")
+                .map(|m| (*m).clone())
         }
         _ => None,
     }

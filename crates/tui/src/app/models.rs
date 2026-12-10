@@ -950,9 +950,14 @@ pub(super) fn model_picked(
 }
 
 /// Filter a picker roster to models that can serve OpenAI-style `/images/generations` requests:
-/// in a family the request gets a base64 image from, not refused by machine settings, and served by
-/// a configured OpenAI-style API-key provider (excluding ChatGPT sign-in, xAI sign-in, Bedrock, and
-/// Anthropic-only routes).
+/// not refused by machine settings, served by a configured OpenAI-style API-key provider (excluding
+/// ChatGPT sign-in, xAI sign-in, Bedrock, and Anthropic-only routes), and whose wire model, the id
+/// the request names, is in a family the request gets a base64 image from.
+///
+/// The family is read from the wire model `image_provider_for` resolves, which is what
+/// `image_generate` classifies when it builds the request. The row's key is the name a person
+/// selects by and may be an alias, so a gateway entry `artist` that sends `gpt-image-1` is offered
+/// and an alias for a chat model that is spelled like an image model is not.
 pub(super) fn filter_image_models(
     config: &Config,
     models: Vec<bravebot_aichat::models::Model>,
@@ -960,7 +965,9 @@ pub(super) fn filter_image_models(
     models
         .into_iter()
         .filter(|model| {
-            model.supports_image_generation() && config.image_provider_for(&model.key).is_ok()
+            config
+                .image_provider_for(&model.key)
+                .is_ok_and(|(_, wire)| bravebot_aichat::images::returns_base64_image(&wire))
         })
         .collect()
 }

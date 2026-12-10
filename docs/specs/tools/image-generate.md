@@ -165,10 +165,12 @@ turn's total usage.
 <a id="IMAGEGEN-10"></a>
 ### IMAGEGEN-10: `/image-model` slash command and image-filtered model picker
 
-In the TUI, `/image-model` opens a model picker filtered to models whose ID matches an
+In the TUI, `/image-model` opens a model picker filtered to models whose wire model ID, the one the
+request names (a gateway entry's `modelID`, which its alias may differ from), matches an
 image-generation family that `image_generate` gets a base64 image from (`gpt-image`,
 `chatgpt-image`, `dall-e` and the `grok` image models), served by an allowed OpenAI-style API-key
-provider, excluding sign-in and Bedrock routes. A listing that advertises image output does not
+provider, excluding sign-in and Bedrock routes. The row keeps the alias as the name a person selects
+by. A listing that advertises image output does not
 offer a model outside those families, because the request asks for base64 only from them and a host
 that replies with a URL would bill the call and leave an unusable response.
 Selecting a model in `Scope::EverySession` (the default) persists `"imageModel"` to
@@ -181,7 +183,6 @@ a pick applies to the session only and changes no inherited default
 ([INCOG-2](../incognito.md#INCOG-2)). `/image-model <model>` selects a supported model directly, and
 `/image-model off` disables `image_generate` for the current session.
 
-`verified-by: bravebot_aichat::models::a_model_is_offered_only_for_a_family_the_request_gets_base64_from_whatever_it_advertises`
 `verified-by: bravebot_aichat::models::every_offered_image_family_is_one_the_request_gets_base64_from`
 `verified-by: bravebot_config::settings::the_named_layers_image_model_is_what_the_loader_admitted_of_it`
 `verified-by: bravebot_config::settings::a_named_file_that_states_no_usable_image_model_leaves_the_home_choice_in_force`
