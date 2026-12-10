@@ -440,9 +440,11 @@ mod tests {
 
         // The stop is pressed from the hook `generate` runs after `fetch_streaming` has returned
         // with the headers and before the body is waited on. The body never arrives, so only the
-        // cancel-aware read can end the call. The call runs on a thread of its own, and the
-        // deadline for it to end starts when the hook fires and not when the setup began, so a
-        // slow start cannot fail the assertion and a call that never ends fails at the deadline.
+        // cancel-aware read can end the call. The call runs on a thread of its own. The hook
+        // records the instant it presses stop and `generate` is followed by the instant it
+        // returns, both on that thread and both sent to the test, so the interval asserted on is
+        // the one between the two and does not depend on when the test thread is scheduled. The
+        // receive that waits for the result is bounded, so a call that never ends fails there.
         let (hook_fired, fired) = std::sync::mpsc::channel();
         let (finished, result) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -450,8 +452,9 @@ mod tests {
             let cancel_while_stalled = cancel.clone();
             BEFORE_BODY_HOOK.with(|cell| {
                 *cell.borrow_mut() = Some(Box::new(move || {
-                    hook_fired.send(()).ok();
+                    let pressed = std::time::Instant::now();
                     cancel_while_stalled.cancel();
+                    hook_fired.send(pressed).ok();
                 }));
             });
             let egress = Egress::new();
@@ -464,21 +467,21 @@ mod tests {
             .refusing_redirects()
             .stream_within(Duration::from_secs(30));
             let outcome = generate(&mut policy, &egress, req, 1024, Some(&cancel));
-            drop(finished.send(outcome.err()));
+            let returned = std::time::Instant::now();
+            drop(finished.send((outcome.err(), returned)));
         });
 
-        fired
+        let pressed = fired
             .recv_timeout(Duration::from_secs(20))
             .expect("the body hook never fired");
-        let started = std::time::Instant::now();
-        let outcome = result.recv_timeout(Duration::from_secs(3));
-        let elapsed = started.elapsed();
+        let outcome = result.recv_timeout(Duration::from_secs(10));
 
         stop.store(true, Ordering::SeqCst);
         drop(server.join());
-        let err = outcome
-            .expect("cancellation did not end the call within three seconds of the stop")
-            .expect("stalled body should cancel");
+        let (err, returned) =
+            outcome.expect("cancellation did not end the call within ten seconds");
+        let err = err.expect("stalled body should cancel");
+        let elapsed = returned.saturating_duration_since(pressed);
         drop(worker.join());
 
         assert!(
