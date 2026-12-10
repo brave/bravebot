@@ -344,9 +344,6 @@ fn converse<B: Backend>(
     let mut ignored = false;
 
     loop {
-        let left = idle
-            .map(|idle| idle.saturating_sub(events.now().saturating_duration_since(quiet_since)));
-
         // A terminal that cannot show the question cannot collect a considered answer, so
         // decline rather than take a keypress against something nobody saw. Not again for a report
         // of the mouse, which answers nothing and changes nothing drawn (MOUSE-44).
@@ -354,6 +351,11 @@ fn converse<B: Backend>(
             return Vec::new();
         }
         ignored = false;
+
+        // Read after drawing, so a draw that took the rest of the time leaves none, and the
+        // deadline below is decided on the clock as it is when an event would be taken.
+        let left = idle
+            .map(|idle| idle.saturating_sub(events.now().saturating_duration_since(quiet_since)));
 
         // A server's form is closed at its absolute deadline before another event is taken, however
         // much input is still queued, since the server was told when the form ends and a key does not
@@ -3961,6 +3963,127 @@ mod tests {
             Duration::from_secs(100),
         );
         assert_eq!(given, vec![Answer::Chosen(vec![0])]);
+    }
+
+    /// A backend that takes `per_draw` of a shared clock to draw a frame, as a slow terminal does.
+    struct SlowBackend {
+        inner: TestBackend,
+        clock: std::rc::Rc<std::cell::Cell<Duration>>,
+        per_draw: Duration,
+    }
+
+    impl Backend for SlowBackend {
+        type Error = <TestBackend as Backend>::Error;
+
+        fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+        where
+            I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        {
+            self.clock.set(self.clock.get() + self.per_draw);
+            self.inner.draw(content)
+        }
+
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            self.inner.hide_cursor()
+        }
+
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            self.inner.show_cursor()
+        }
+
+        fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+            self.inner.get_cursor_position()
+        }
+
+        fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+            &mut self,
+            position: P,
+        ) -> Result<(), Self::Error> {
+            self.inner.set_cursor_position(position)
+        }
+
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            Backend::clear(&mut self.inner)
+        }
+
+        fn clear_region(
+            &mut self,
+            clear_type: ratatui::backend::ClearType,
+        ) -> Result<(), Self::Error> {
+            self.inner.clear_region(clear_type)
+        }
+
+        fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+            self.inner.size()
+        }
+
+        fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+            self.inner.window_size()
+        }
+
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            Backend::flush(&mut self.inner)
+        }
+    }
+
+    /// Events on the clock a [`SlowBackend`] advances: what arrives, and at what second.
+    struct SharedClock {
+        started: Instant,
+        clock: std::rc::Rc<std::cell::Cell<Duration>>,
+        arriving: std::collections::VecDeque<(u64, Event)>,
+    }
+
+    impl Events for SharedClock {
+        fn now(&mut self) -> Instant {
+            self.started + self.clock.get()
+        }
+
+        fn next(&mut self, within: Option<Duration>) -> io::Result<Option<Event>> {
+            let now = self.clock.get();
+            let limit = within.map(|within| now + within);
+            let due = self
+                .arriving
+                .front()
+                .map(|(at, _)| Duration::from_secs(*at));
+            match (due, limit) {
+                (Some(at), limit) if limit.is_none_or(|limit| at <= limit) => {
+                    self.clock.set(now.max(at));
+                    Ok(self.arriving.pop_front().map(|(_, event)| event))
+                }
+                (_, Some(limit)) => {
+                    self.clock.set(limit);
+                    Ok(None)
+                }
+                (_, None) => Err(io::Error::other("waiting with nothing left to arrive")),
+            }
+        }
+    }
+
+    /// SERVERS-28: a server's form whose drawing takes the rest of its time is closed before an
+    /// event is taken, since the time left is read after the draw. Here the first draw takes 400
+    /// seconds of the 300 the server was told, and an Esc is queued for the 350th second.
+    /// Rejects: a time left read before the draw, which is still 300 seconds and takes the Esc as the
+    /// person's cancel after the deadline, where the server must be answered as timed out.
+    #[test]
+    fn a_servers_form_whose_drawing_crosses_its_deadline_closes_before_a_queued_key_is_taken() {
+        let clock = std::rc::Rc::new(std::cell::Cell::new(Duration::ZERO));
+        let mut terminal = Terminal::new(SlowBackend {
+            inner: TestBackend::new(80, 24),
+            clock: clock.clone(),
+            per_draw: Duration::from_secs(400),
+        })
+        .expect("terminal");
+        let form = a_servers_form(false, None);
+        let mut picker = Picker::new(&form);
+        let mut events = SharedClock {
+            started: Instant::now(),
+            clock,
+            arriving: vec![(350, pressed(KeyCode::Esc))].into(),
+        };
+
+        let given = converse(&mut terminal, &mut picker, None, &mut events);
+
+        assert_eq!(given, vec![Answer::TimedOut, Answer::TimedOut]);
     }
 
     /// SERVERS-28, E16, E38: a server's form closes on the clock the server was told, with no
