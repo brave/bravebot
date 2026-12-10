@@ -4421,6 +4421,9 @@ where
                 }
             })
         };
+        // The request ends here, before a delegate waiting on it is released or a notice is said,
+        // so the gap a request after it reports starts from the backend's return.
+        let request_ended_at = Instant::now();
         // Whatever came of it, the first delegate's first request is over, so the ones after it
         // may send theirs (DELEGATE-35).
         if let Some(first) = &task.first_request {
@@ -4488,7 +4491,10 @@ where
             delegates,
             waits,
             &request,
-            interval,
+            crate::timing::Interval {
+                start: asked_at,
+                end: request_ended_at,
+            },
             &mut completion,
         )? {
             round_steps::AfterReply::Continue => continue,
