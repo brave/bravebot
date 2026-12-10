@@ -62,7 +62,7 @@ fn drawn_rows(line: &Line<'_>, inside: u16) -> usize {
 ///
 /// One place, so what the budget measures is what the box draws. They were two, and the budget's
 /// copy was the constant 2 whatever had been typed.
-fn typed_line(text: &str) -> Vec<Span<'_>> {
+fn typed_line(text: &str) -> Vec<Span<'static>> {
     vec![
         Span::styled(
             "  > ",
@@ -70,9 +70,27 @@ fn typed_line(text: &str) -> Vec<Span<'_>> {
                 .fg(theme::brand_primary())
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw(text),
+        Span::raw(text.to_string()),
         Span::styled("▏", Style::default().fg(theme::brand_primary())),
     ]
+}
+
+/// A server's default the person has not touched, as the field draws it: every word of it behind the
+/// margin that marks what the planner was not allowed to read (PROMPT-3), on every row it wraps
+/// onto, and the caret, which is this program's, after the last of them.
+fn prefilled_rows(text: &str, width: usize) -> Vec<Line<'static>> {
+    let margin = Span::styled(
+        format!("  {} ", crate::render::QUARANTINE_BAR),
+        Style::default().fg(theme::running()),
+    );
+    let mut rows = crate::render::marked_rows(&margin, &[Span::raw(text.to_string())], width);
+    if let Some(last) = rows.last_mut() {
+        last.spans.push(Span::styled(
+            "▏",
+            Style::default().fg(theme::brand_primary()),
+        ));
+    }
+    rows
 }
 
 /// A row of the list as it will be drawn: the marker's four columns, then the text.
@@ -391,6 +409,13 @@ struct State {
     chosen: Vec<usize>,
     /// The free-text field, once opened.
     typed: Option<String>,
+    /// Whether the field holds a server's default the person has not touched. Its words are the
+    /// server's, so while this is true the field is drawn behind the margin (PROMPT-3); the first
+    /// key that changes it makes the text the person's own.
+    prefilled: bool,
+    /// The most the field takes. [`MAX_TYPED`], or the length of the server's default where that is
+    /// longer, so a default is never cut to fit and an untouched field sends what the server offered.
+    limit: usize,
     /// First option drawn, so a long list scrolls rather than hiding the cursor.
     offset: usize,
     /// First row of the question drawn, so a question taller than its room scrolls rather than
@@ -400,17 +425,19 @@ struct State {
 
 impl State {
     fn starting(prompt: &Prompt, prefill: Option<String>) -> Self {
+        let field = prompt.rows.is_empty();
+        let limit = prefill
+            .as_ref()
+            .map_or(MAX_TYPED, |text| MAX_TYPED.max(text.chars().count()));
         Self {
             cursor: 0,
             chosen: Vec::new(),
+            prefilled: field && prefill.as_ref().is_some_and(|text| !text.is_empty()),
+            limit,
             // A question with no options can only be answered in the user's own words, so the
             // field opens itself rather than presenting an empty list to navigate. A server's
-            // default starts it filled, cut to what the field takes (SERVERS-28).
-            typed: prompt.rows.is_empty().then(|| {
-                prefill
-                    .map(|text| text.chars().take(MAX_TYPED).collect())
-                    .unwrap_or_default()
-            }),
+            // default starts it filled, whole (SERVERS-28).
+            typed: field.then(|| prefill.unwrap_or_default()),
             offset: 0,
             scrolled: 0,
         }
@@ -543,6 +570,7 @@ impl<'a> Picker<'a> {
             Some(Answer::Typed(text)) => {
                 self.here.cursor = self.own_words();
                 self.here.typed = Some(text.clone());
+                self.here.prefilled = false;
             }
             _ => {}
         }
@@ -681,16 +709,19 @@ impl<'a> Picker<'a> {
 
     /// A key pressed while the field for the person's own words is open.
     fn press_in_field(&mut self, key: KeyCode) -> Step {
+        let limit = self.here.limit;
         let Some(text) = &mut self.here.typed else {
             return Step::Waiting;
         };
         match key {
-            KeyCode::Char(c) if text.chars().count() < MAX_TYPED => {
+            KeyCode::Char(c) if text.chars().count() < limit => {
                 text.push(c);
+                self.here.prefilled = false;
                 Step::Waiting
             }
             KeyCode::Backspace => {
                 text.pop();
+                self.here.prefilled = false;
                 Step::Waiting
             }
             KeyCode::Enter => {
@@ -825,6 +856,15 @@ impl<'a> Picker<'a> {
             .collect()
     }
 
+    /// The rows the free-text field is drawn in: behind the margin while it holds a server's default
+    /// the person has not touched, and as the person's own line once they have typed.
+    fn field_rows(&self, text: &str, width: usize) -> Vec<Line<'static>> {
+        match self.here.prefilled {
+            true => prefilled_rows(text, width),
+            false => vec![Line::from(typed_line(text))],
+        }
+    }
+
     fn is_chosen(&self, row: &Row) -> bool {
         self.here.chosen.contains(&row.index)
     }
@@ -877,7 +917,10 @@ impl<'a> Picker<'a> {
             // The field is one line and, past a sentence or so, several rows. Counted as one, a
             // person typing pushes their own way out of the field off the bottom of the box.
             Some(text) => {
-                drawn_rows(&Line::from(typed_line(text)), inside)
+                self.field_rows(text, usize::from(inside))
+                    .iter()
+                    .map(|row| drawn_rows(row, inside))
+                    .sum::<usize>()
                     + drawn_rows(&Line::from(self.field_keys(scrolls)), inside)
             }
             None => drawn_rows(&Line::from(self.keys(scrolls)), inside) + 1 + gap,
@@ -1110,7 +1153,7 @@ impl<'a> Picker<'a> {
         lines.push(Line::raw(""));
         match &self.here.typed {
             Some(text) => {
-                lines.push(Line::from(typed_line(text)));
+                lines.extend(self.field_rows(text, usize::from(inside)));
                 // The field needs its own keys. Drawing none, as this did, leaves a person who
                 // opened it with no way out that they can see, and the way out is the hint they
                 // most need.
@@ -3637,6 +3680,75 @@ mod tests {
         }
     }
 
+    /// A server's form whose one field starts with `default`, as the agent puts it.
+    fn a_servers_field_starting_with(default: &str) -> Asking {
+        a_servers_form(false, Some(default))
+    }
+
+    /// PROMPT-3, SERVERS-28: a server's default fills the field behind the margin on every row it
+    /// wraps onto while the person has not touched it, and the first key typed makes the line the
+    /// person's own, drawn as any typed line is. Rejects: the default drawn on the ordinary typed line
+    /// with no margin, a margin on the first row of a wrapped default only, and a line the person
+    /// typed still drawn as the server's.
+    #[test]
+    fn an_untouched_default_is_drawn_behind_the_margin_on_every_row_and_a_typed_line_is_not() {
+        let words: Vec<String> = (0..30).map(|n| format!("w{n:02}")).collect();
+        let form = a_servers_field_starting_with(&words.join(" "));
+        let bar = crate::render::QUARANTINE_BAR;
+        let rows = rows_after(&form, &[], 50, 30);
+        let reached: Vec<&String> = rows
+            .iter()
+            .filter(|row| (0..30).any(|n| row.contains(&format!("w{n:02}"))))
+            .filter(|row| !row.contains("Default"))
+            .collect();
+        assert!(
+            reached.len() > 2,
+            "the default did not wrap:\n{}",
+            rows.join("\n")
+        );
+        let drawn_twice = reached.iter().filter(|row| row.contains(bar)).count();
+        assert!(drawn_twice >= 2, "{}", rows.join("\n"));
+        for row in rows.iter().filter(|row| {
+            (0..30).any(|n| row.contains(&format!("w{n:02}"))) && !row.contains("Which")
+        }) {
+            assert!(
+                row.contains(bar),
+                "a row of the server's default is outside the margin: {row:?}"
+            );
+        }
+        assert!(
+            !rows.iter().any(|row| row.contains("> w00")),
+            "the default was drawn on the ordinary typed line:\n{}",
+            rows.join("\n")
+        );
+
+        let typed = rows_after(&form, &[KeyCode::Char('x')], 80, 30).join("\n");
+        assert!(typed.contains("> w00"), "{typed}");
+    }
+
+    /// SERVERS-28: a default longer than the field takes for the person's own words is kept whole,
+    /// so accepting an untouched field sends the value the server offered and not a shortened one.
+    /// The person can still edit it, and what they type is held to the cap or to the default's length,
+    /// whichever is longer. Rejects: a default cut to `MAX_TYPED` characters.
+    #[test]
+    fn a_default_longer_than_the_typing_cap_is_sent_whole_when_it_is_not_touched() {
+        let long = "d".repeat(MAX_TYPED + 100);
+        let form = a_servers_field_starting_with(&long);
+        assert_eq!(
+            answers(&form, &[KeyCode::Enter, KeyCode::Enter]),
+            Some(vec![Answer::Typed(long.clone()), Answer::Chosen(vec![0])])
+        );
+        let mut typed = vec![KeyCode::Backspace];
+        typed.extend([KeyCode::Char('z'), KeyCode::Enter, KeyCode::Enter]);
+        let mut shortened = long.clone();
+        shortened.pop();
+        shortened.push('z');
+        assert_eq!(
+            answers(&form, &typed),
+            Some(vec![Answer::Typed(shortened), Answer::Chosen(vec![0])])
+        );
+    }
+
     /// SERVERS-28, E30: Esc and Ctrl-C leave a server's form whole with no answers, which is how the
     /// server is told `cancel`, whatever was typed, and at the question that sends as well. Declining
     /// is its own row. Rejects: Esc at a typed field skipping the question and going on to the send
@@ -3759,10 +3871,16 @@ mod tests {
             "The one to bill",
             t!(mcp_elicit_required),
             "Default: alice",
-            "> alice",
         ] {
             assert!(drawn.contains(shown), "{shown} is not drawn:\n{drawn}");
         }
+        // The field starts with the default, drawn behind the margin while it is untouched.
+        assert!(
+            drawn
+                .lines()
+                .any(|row| row.contains(&format!("{} alice", crate::render::QUARANTINE_BAR))),
+            "the prefilled field is not drawn behind the margin:\n{drawn}"
+        );
         let sent = rows_after(&required, &[KeyCode::Enter], 80, 24).join("\n");
         assert!(
             sent.contains("Send them") && !sent.contains(t!(mcp_elicit_required)),

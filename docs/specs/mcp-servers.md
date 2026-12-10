@@ -3168,8 +3168,9 @@ descriptions, defaults and the labels of its options are the server's words. The
 person's screen only, behind the margin ([PROMPT-3](prompting.md#PROMPT-3)), with the alias the
 person gave the server beside them, and they never reach the planner. A required field is marked from
 the `required` list. A default fills a text or number field before the person types, and a
-description is shown with its field. A form with no field has no question to carry the message, so
-the message is drawn behind the margin above the question that sends.
+description is shown with its field. The full-screen client draws a default whole, behind the margin,
+until the person types. A form with no field has no question to carry the message, so the message is
+drawn behind the margin above the question that sends.
 
 **What the answers become.** Each answer is typed by the kind of its field: a number is a JSON number,
 a boolean is a boolean, and a choice is the option's own value and not its label. A text is sent as it
@@ -3283,6 +3284,8 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_agent::mcp::what_a_server_asked_and_was_not_answered_is_told_in_the_catalogs_words_with_its_reason`
 `verified-by: bravebot_agent::mcp::a_form_with_no_field_carries_the_servers_message_to_be_drawn_above_the_send_question`
 `verified-by: bravebot_tui::ask::a_form_with_no_field_draws_the_servers_message_behind_the_margin`
+`verified-by: bravebot_tui::ask::an_untouched_default_is_drawn_behind_the_margin_on_every_row_and_a_typed_line_is_not`
+`verified-by: bravebot_tui::ask::a_default_longer_than_the_typing_cap_is_sent_whole_when_it_is_not_touched`
 `verified-by: bravebot_cli::plain::a_form_with_no_field_shows_the_servers_message_behind_the_margin_before_the_send_question`
 `verified-by: bravebot_agent::mcp::a_request_that_is_not_a_form_is_told_to_the_person_with_its_reason`
 `verified-by: bravebot_mcp::stdio::a_request_that_is_not_a_form_tells_the_handler_why_nobody_was_asked`
