@@ -322,11 +322,10 @@ a mouse. At the plain prompt the click is [MOUSE-23](#MOUSE-23).
 
 In the info panel, a left click that sweeps nothing on the row that names the model asks for the
 model picker, as `/model` does, and one on the row that names the effort asks for the effort picker,
-as `/effort` does, in the scope that records the pick for every session. A click on the row of the
+as `/effort` does, in the scope that records the pick for every session. Where a higher-scope pick is set, the click is refused as the bare `/effort` and `/model` are: a level chosen with `/effort session` refuses the effort-row click, and a model chosen with `/model session` or `/model project` refuses the model-row click, each with the note that names the command that clears it, and no picker opens. A click on the row of the
 Sandbox section ([PANEL-9](info-panel.md#PANEL-9)) opens the list of sandbox modes, as a bare
 `/sandbox` does ([SANDBOX-22](sandboxing.md#SANDBOX-22)), on the mode in force, at rest and while a
-turn runs, and says nothing. That holds whether the level
-in force was recorded or was chosen with `/effort session`, and a second press on a row of the
+turn runs, and says nothing. Once opened, a second press on a row of the
 opened picker takes the row in the scope the picker is then in ([MOUSE-15](#MOUSE-15)). The row under
 the effort that says `this session only` ([PANEL-9](info-panel.md#PANEL-9)) is not a target. The commands are typed at the plain prompt, so a click over the scroller or a history search asks for nothing, and [MOUSE-29](#MOUSE-29) says what the click does while something is running. Where a definition in force names the model the click is refused as the command
 is ([CLI-17](cli.md#CLI-17)), with the same note. The press and the release are on one cell and the
