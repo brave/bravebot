@@ -1325,8 +1325,10 @@ arrives at all.
   of a structure the server wrote, and none is of a word it wrote in prose: the `mode` with `form`,
   the schema's `type` with `object`, the number of properties with 16 and of options with 16, each
   name in `required` with each property name (a property name is the server's text, compared whole
-  with the names the same request lists as required, and it decides only whether the field is
-  marked required), whether `enum` is present, the length of `enumNames` with the length of `enum`
+  with the names the same request lists as required, and it decides whether the field is marked
+  required and whether the request is a form at all: a `required` list that names a property the
+  schema does not declare makes the request not a form, which is answered `cancel`), whether `enum`
+  is present, the length of `enumNames` with the length of `enum`
   (a list of another length is not used, and the option's own value stands for its label), the JSON
   type of a `const`, a `default`, a `title` and a `description` (a value of another JSON type is
   left out and is not a reason to refuse the form). In `bravebot-agent` the driver matches on the

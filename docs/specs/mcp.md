@@ -152,6 +152,8 @@ carry no content.
 `verified-by: bravebot_mcp::elicitation::an_answer_that_does_not_fit_its_field_cannot_be_accepted`
 `verified-by: bravebot_mcp::elicitation::a_whole_number_above_the_signed_range_is_sent_exactly`
 `verified-by: bravebot_mcp::elicitation::a_whole_number_written_with_a_point_or_an_exponent_is_sent_exactly`
+`verified-by: bravebot_mcp::elicitation::a_zero_or_a_cancelling_mantissa_is_sent_exactly_at_a_large_exponent`
+`verified-by: bravebot_mcp::elicitation::an_exponent_at_the_end_of_the_signed_range_is_refused_and_does_not_panic`
 `verified-by: bravebot_mcp::elicitation::a_decline_and_a_cancel_carry_no_content`
 
 <a id="MCP-5"></a>
@@ -166,7 +168,9 @@ holds. A tool-level error, a JSON-RPC error and a reply this client cannot use a
 cannot be used when it does not parse, holds neither a result nor an error, comes with an HTTP
 status that is not a success or a redirect this client cannot follow, or is a line past the bound
 ([MCP-13](#MCP-13)). A server that could not be started or written to, a connection closed before
-any reply, and a request not answered within its bound are not replies. A plan run goes on after a
+any reply, and a request not answered within its bound are not replies. A call to a stdio server that
+is waiting for its reply ends at once with a transport error when a write to the server has failed,
+whether the server is silent or keeps writing other lines, and not at its bound. A plan run goes on after a
 reply and ends at a call that got none ([MANIFEST-15](manifest.md#MANIFEST-15)).
 
 **Why.** An error read as "no results" would have the planner conclude a thing does not exist when
@@ -174,6 +178,8 @@ the truth is that nobody asked successfully.
 
 `verified-by: bravebot_mcp::stdio::a_server_error_is_reported`
 `verified-by: bravebot_mcp::stdio::a_server_that_exits_early_is_an_error`
+`verified-by: bravebot_mcp::stdio::a_failed_write_ends_a_request_while_the_server_keeps_writing_other_lines`
+`verified-by: bravebot_mcp::stdio::a_call_to_a_server_that_closed_its_input_fails_when_the_write_fails_and_not_at_its_bound`
 `verified-by: bravebot_mcp::stdio::a_tool_level_error_is_reported_as_a_failure`
 `verified-by: bravebot_mcp::http::a_tool_level_error_is_reported_as_a_failure`
 `verified-by: bravebot_mcp::protocol::a_tool_level_error_is_visible`
@@ -481,6 +487,7 @@ at the cap ([MCP-6](#MCP-6)) is a little over 11 MB of base64.
 `verified-by: bravebot_mcp::stdio::a_line_up_to_the_limit_is_read_whole`
 `verified-by: bravebot_mcp::stdio::a_line_past_the_limit_is_a_failure_and_the_reader_stops_there`
 `verified-by: bravebot_mcp::stdio::a_reply_line_past_the_bound_is_a_failure_and_is_not_held`
+`verified-by: bravebot_mcp::stdio::a_line_that_could_not_be_used_is_remembered_by_a_look_made_between_requests`
 
 <a id="MCP-14"></a>
 ### MCP-14: an argument a person declared as taking a choice is filled from a choice by one gate, after the person answers the call
@@ -664,8 +671,7 @@ and a count of what was dropped tells the person that something was refused with
 reason [MCP-12](#MCP-12) gives for notices. An event is seen only when the pipe is read: while a
 call to that server waits, at the start of a turn's reading of its servers, and where the terminal
 client looks between turns ([SERVERS-29](mcp-servers.md#SERVERS-29)). The reader holds 16 lines
-ahead of this process, so a server that writes faster than that waits on its own pipe, as it did
-before.
+ahead of this process, so a server that writes faster than that waits on its own pipe.
 
 `verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls`
 `verified-by: bravebot_mcp::stdio::a_server_whose_declaration_lists_no_sender_has_no_event_held_or_counted`
