@@ -3942,6 +3942,7 @@ mod tests {
     /// which one stalled.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn what_the_modelled_shim_printed(label: &str, mut command: Command) -> String {
         use std::io::Read;
         use std::process::Stdio;
@@ -3954,7 +3955,9 @@ mod tests {
         let mut stdout = child.stdout.take().expect("stdout is piped");
         let reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = stdout.read_to_end(&mut bytes);
+            stdout
+                .read_to_end(&mut bytes)
+                .expect("the output of the shim is read");
             bytes
         });
         let deadline = std::time::Instant::now() + MODEL_MAY_TAKE;
@@ -3963,8 +3966,8 @@ mod tests {
                 break;
             }
             if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill().expect("the stalled shim is killed");
+                child.wait().expect("the stalled shim is reaped");
                 panic!("the model of a shim did not end within {MODEL_MAY_TAKE:?}: {label}");
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
