@@ -3198,7 +3198,7 @@ reasons are:
 | a delegate | Its task came from the planner and not from the person ([DELEGATE-12](delegation.md#DELEGATE-12)). |
 | a plan run | A manifest run has no moment to put a question at ([MANIFEST-15](manifest.md#MANIFEST-15)). |
 | a run with no terminal | A one-shot run, a session in lines or in JSON, and a run with nobody at the keyboard. Only the full-screen terminal client and the plain line client, which need a terminal on both standard input and standard output, put the form. The plain line client draws it on standard error, so it needs a terminal there too. |
-| the desktop window and an editor over ACP | No card draws the form yet, so the request is answered `cancel` unasked and the notice says so. See the known costs. |
+| the desktop window and an editor over ACP | No card draws the form, so a server started there is not told it may ask ([`Asker::can_put_a_form`](prompting.md) is false) and gets no notice. A request it sends anyway is answered `cancel` unasked by the transport. See the known costs. |
 | a grant withdrawn during the call | The run no longer holds a grant naming the server ([SERVERS-9](#SERVERS-9)), so nothing is put on its behalf. |
 | a request that is not a form | See above. |
 
@@ -3237,8 +3237,9 @@ also puts a question no mode answers and is refused where nobody can ask.
   manifest runs only ([SERVERS-24](#SERVERS-24)), which put no form. A server that needs input over
   either transport fails the call or does without it.
 - **The desktop window and the editor cannot ask yet.** No card in `ui/` draws a form, so a server
-  there is answered `cancel` unasked, as [SERVERS-21](#SERVERS-21) is refused there with no card. A
-  person who wants the call to work uses the terminal. The follow-up is a card that draws the form.
+  there is not told it may ask, and a request it sends anyway is answered `cancel` unasked with no
+  notice, as [SERVERS-21](#SERVERS-21) is refused there with no card. A person who wants the call to
+  work uses the terminal. The follow-up is a card that draws the form.
 - **The line client puts a form only where it can stop waiting for a line.** It waits on standard
   input with a limit, so that the five minutes are kept, and only on Unix does it have that wait. On
   another platform a form is answered `cancel` unasked with the reason of a run with no terminal, and

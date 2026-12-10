@@ -149,9 +149,10 @@ time, and it is not in the transcript.
 
 The server is answered cancel without asking you, and a notice says why, when
 `--dangerously-skip-permissions` is on, when a delegate or a plan-first run called the server, when
-there is no terminal (a one-shot run, `--input-format lines` or JSON), in the desktop application and
-an editor over ACP for now, and when the request is not a plain form of text, number, yes or no, and
-choice fields (at most 16 fields). Only a local program server can ask. A server reached with
+there is no terminal (a one-shot run, `--input-format lines` or JSON), and when the request is not a
+plain form of text, number, yes or no, and choice fields (at most 16 fields). In the desktop
+application and an editor over ACP, for now, a server is not told it may ask, and a request it sends
+anyway is answered cancel with no notice. Only a local program server can ask. A server reached with
 `--http` and one in an OpenShell sandbox cannot.
 
 ## When a server leaves events
