@@ -572,13 +572,12 @@ impl WorkspaceError {
     ///
     /// [`fmt::Display`] and [`WorkspaceError::describe`] stay in fixed words, since the planner and an
     /// editor read them and a locale must not change a tool's answer (LOCALE-1). A failure whose
-    /// wording the catalog holds is worded from it here; every other failure is as `Display` says.
+    /// wording the catalog holds is worded from it here, and is the reason alone: the terminal
+    /// message that carries it names the directory and says what was attempted, in the same
+    /// catalog. Every other failure is as `Display` says.
     pub fn for_a_person(&self) -> String {
         match self {
-            Self::NetworkPath { path } => format!(
-                "'{path}' is not usable: {}",
-                t!(session_directory_network_path)
-            ),
+            Self::NetworkPath { .. } => t!(session_directory_network_path).to_string(),
             other => other.to_string(),
         }
     }
