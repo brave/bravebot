@@ -477,6 +477,107 @@ fn a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn() {
     );
 }
 
+/// What `held` has pending to be reached again.
+fn pending(held: &Held) -> Vec<String> {
+    held.bridge.open[&held.handle]
+        .state
+        .lock()
+        .expect("the state")
+        .mcp_settling
+        .again
+        .clone()
+}
+
+/// `held` after the Plugins page replaced the plugin with one whose server does not answer, and a
+/// turn tried it: the alias is left pending. Returns the switch that makes the server answer.
+fn a_replacement_that_failed(held: &mut Held) -> Arc<std::sync::atomic::AtomicBool> {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (url, _) = serve_while(Arc::clone(&up));
+    let source = held.scratch.path().join("source");
+    std::fs::write(
+        source.join("servers.json"),
+        format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}}}}}}"#),
+    )
+    .expect("the replacement's address");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+    let (failed, events, asked) = the_next_turn_starts(held);
+    assert_eq!(
+        asked, 1,
+        "control: the replacement was asked about: {events:?}"
+    );
+    assert!(failed.is_none(), "control: a server is held: {failed:?}");
+    assert_eq!(pending(held), [SERVER], "control: the alias is pending");
+    up
+}
+
+/// PLUGIN-9, PLUGIN-11: a plugin turned off after its replacement failed to start keeps the alias
+/// pending without the turn reaching or asking about it, and when the plugin is turned on again,
+/// its declaration unchanged, the next turn reaches the alias and leaves nothing pending.
+///
+/// Rejects: a `session_servers` that forgets the alias because the plugin it belongs to is turned off
+/// and so is not among the servers the plugins carry, which leaves the plugin without its server
+/// after it is turned on again.
+#[test]
+fn a_pending_replacement_stays_pending_while_its_plugin_is_turned_off() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let up = a_replacement_that_failed(&mut held);
+
+    dispatch(&mut held.bridge, "plugins.disable", json!({"name": "demo"}));
+    let (during, events, asked) = the_next_turn_starts(&held);
+
+    assert!(during.is_none(), "a server is held while turned off");
+    assert_eq!(asked, 0, "a turned off plugin was asked about: {events:?}");
+    assert_eq!(
+        pending(&held),
+        [SERVER],
+        "the alias of a turned off plugin was forgotten: {events:?}"
+    );
+
+    dispatch(&mut held.bridge, "plugins.enable", json!({"name": "demo"}));
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (after, _, _) = the_next_turn_starts(&held);
+
+    let after = after.expect("the next turn reaches the alias once the plugin is on again");
+    assert_eq!(after.aliases(), [SERVER]);
+    assert!(
+        pending(&held).is_empty(),
+        "a reached alias is still pending"
+    );
+}
+
+/// PLUGIN-9: a plugin removed after its replacement failed to start no longer carries the alias, so
+/// the next turn asks nothing about it and leaves nothing pending.
+///
+/// Rejects: a `session_servers` that keeps an alias no installed plugin carries, which asks about it
+/// or leaves it queued at every turn for the rest of the session.
+#[test]
+fn a_pending_replacement_is_forgotten_when_its_plugin_is_removed() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    a_replacement_that_failed(&mut held);
+
+    dispatch(&mut held.bridge, "plugins.remove", json!({"name": "demo"}));
+    let (after, events, asked) = the_next_turn_starts(&held);
+
+    assert_eq!(asked, 0, "a removed plugin was asked about: {events:?}");
+    assert!(after.is_none(), "a server is held: {after:?}");
+    assert!(
+        pending(&held).is_empty(),
+        "an alias no plugin carries is still pending"
+    );
+}
+
 /// PLUGIN-9: a no to the question about the replacement leaves the session with no server of the
 /// plugin. The server approved for the earlier tree is not used in its place, and the replacement is
 /// not reached. The alias is not left pending, so the next turn does not ask again.

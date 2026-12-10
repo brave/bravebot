@@ -6812,11 +6812,19 @@ fn settle_replaced_plugin_servers(
     let mut confined = false;
     let mut reached_names = Vec::new();
     let mut declined = Vec::new();
-    if !again.is_empty() {
+    // An alias of a plugin that is turned off is not reached and nothing is asked about it: it
+    // stays pending until the plugin is turned on again or removed.
+    let dormant = bravebot_agent::servers::dormant_on(&machine, &again);
+    let to_reach: Vec<String> = again
+        .iter()
+        .filter(|alias| !dormant.contains(alias))
+        .cloned()
+        .collect();
+    if !to_reach.is_empty() {
         emitter.send(Event::new(
             "mcp.starting",
             session,
-            json!({ "servers": again }),
+            json!({ "servers": to_reach }),
         ));
         let mut asking = NotingNo {
             asker: confirmer,
@@ -6825,7 +6833,7 @@ fn settle_replaced_plugin_servers(
         let reached = bravebot_agent::servers::reach_plugin_servers_on(
             &machine,
             project,
-            &again,
+            &to_reach,
             bravebot_agent::servers::Asking::Person,
             &mut asking,
             bravebot_sandbox::Stream::Null,
@@ -6845,14 +6853,18 @@ fn settle_replaced_plugin_servers(
         }
     }
     state.mcp = Mcp::Started(now);
-    // What stays to be reached is each alias asked for that the plugins still carry, that the
-    // person did not answer no to and that was not reached: the earlier connection is already
-    // gone, so one whose handshake failed or ran out of time is tried again by the next turn.
-    let carried = bravebot_agent::servers::carried_now_on(&machine, &again);
+    // What stays to be reached is each alias of a plugin that is turned off, and each alias asked
+    // for that the plugins still carry, that the person did not answer no to and that was not
+    // reached: the earlier connection is already gone, so one whose handshake failed or ran out of
+    // time is tried again by the next turn.
+    let carried = bravebot_agent::servers::carried_now_on(&machine, &to_reach);
     state.mcp_settling.again = again
         .into_iter()
         .filter(|alias| {
-            carried.contains(alias) && !declined.contains(alias) && !reached_names.contains(alias)
+            dormant.contains(alias)
+                || (carried.contains(alias)
+                    && !declined.contains(alias)
+                    && !reached_names.contains(alias))
         })
         .collect();
     let mut notes = std::mem::take(&mut state.mcp_settling.notes);

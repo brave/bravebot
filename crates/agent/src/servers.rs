@@ -246,6 +246,29 @@ pub fn carried_now_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The aliases among `aliases` that begin with the name of an installed plugin that is turned off on
+/// `machine`. Such a plugin is not read (PLUGIN-11), so whether it still carries the alias is not
+/// known until it is turned on again: a front end keeps the alias to be reached then, and does not
+/// reach it meanwhile. An alias whose plugin was removed is not among them. The comparison is
+/// between a name the installed record holds and the alias, and reads nothing out of a plugin.
+pub fn dormant_on(machine: &Machine, aliases: &[String]) -> Vec<String> {
+    let Some(directory) = machine.home.directory.as_deref() else {
+        return Vec::new();
+    };
+    let read = PluginServers::read(directory);
+    aliases
+        .iter()
+        .filter(|alias| {
+            read.disabled().iter().any(|name| {
+                alias
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.starts_with(plugin_servers::SEPARATOR))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// What a session holds after a plugin change replaced some of its servers, and what each front end
 /// says and does about the ones dropped (PLUGIN-7, PLUGIN-9). Made by [`after_a_plugin_change`].
 pub struct AfterAPluginChange {
