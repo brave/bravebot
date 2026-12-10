@@ -113,6 +113,7 @@ mod touched;
 mod tree_mark;
 mod volume;
 
+pub(crate) use error::NETWORK_PATH_REASON;
 use error::{ENDS_CHECKOUTS, io_detail, read_failure};
 pub use error::{Remedy, WorkspaceError};
 use named_settings::{
@@ -7608,8 +7609,7 @@ mod tests {
 
         let refused_for_its_kind = |error: &WorkspaceError, name: &str| {
             assert!(
-                matches!(error, WorkspaceError::Invalid { path, reason }
-                    if path == name && reason.starts_with("is a network or device path")),
+                matches!(error, WorkspaceError::NetworkPath { path } if path == name),
                 "{name}: {error:?}"
             );
         };
@@ -7661,8 +7661,7 @@ mod tests {
         ] {
             let error = reach::existing_directory(own);
             assert!(
-                !matches!(&error, Err(WorkspaceError::Invalid { reason, .. })
-                    if reason.starts_with("is a network or device path")),
+                !matches!(&error, Err(WorkspaceError::NetworkPath { .. })),
                 "{own} was refused as a network path: {error:?}"
             );
         }
@@ -7672,8 +7671,10 @@ mod tests {
             r"\\.\C:\work",
         ] {
             assert!(
-                matches!(reach::existing_directory(other), Err(WorkspaceError::Invalid { reason, .. })
-                    if reason.starts_with("is a network or device path")),
+                matches!(
+                    reach::existing_directory(other),
+                    Err(WorkspaceError::NetworkPath { .. })
+                ),
                 "{other} was not refused as a network path"
             );
         }
@@ -7693,8 +7694,8 @@ mod tests {
             r"\\.\pipe\x",
         ] {
             assert!(
-                matches!(refuse_network_path_from_settings(name), Err(WorkspaceError::Invalid { path, reason })
-                    if path == name && reason.starts_with("is a network or device path")),
+                matches!(refuse_network_path_from_settings(name), Err(WorkspaceError::NetworkPath { path })
+                    if path == name),
                 "{name} was not refused"
             );
         }

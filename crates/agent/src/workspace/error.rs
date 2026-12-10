@@ -4,6 +4,7 @@
 
 use super::named_home;
 use bravebot_core::policy::Denial;
+use bravebot_i18n::t;
 use std::fmt;
 use std::path::Path;
 
@@ -72,6 +73,12 @@ pub enum WorkspaceError {
     Protected { path: String },
     /// The path was not usable as a relative workspace path.
     Invalid { path: String, reason: &'static str },
+    /// A directory name was refused as a network or device path, from its text, before the file
+    /// system was asked about it (TRUST-18). The reason is not stored: the planner and an editor read
+    /// [`NETWORK_PATH_REASON`], fixed words, from [`WorkspaceError::describe`], and a person reads
+    /// the catalog's wording from [`WorkspaceError::for_a_person`], so a locale changes what a
+    /// person is told and never what a tool answers.
+    NetworkPath { path: String },
     /// The operation failed on disk.
     Io { path: String, detail: String },
     /// A file that is there and is a regular file could not be read: permission was refused or the
@@ -281,6 +288,9 @@ impl WorkspaceError {
                  file on the window to have it read with their next message"
             ),
             Self::Invalid { reason, .. } => format!("'{named}' is not usable: {reason}"),
+            Self::NetworkPath { .. } => {
+                format!("'{named}' is not usable: {NETWORK_PATH_REASON}")
+            }
             Self::Io { detail, .. } | Self::Unreadable { detail, .. } => {
                 format!("'{named}': {detail}")
             }
@@ -381,6 +391,7 @@ impl WorkspaceError {
             Self::Denied(_) | Self::Pattern { .. } | Self::KeepsCheckouts { .. } => "",
             Self::Escapes { path, .. }
             | Self::Invalid { path, .. }
+            | Self::NetworkPath { path }
             | Self::Io { path, .. }
             | Self::Unreadable { path, .. }
             | Self::Stale { path }
@@ -555,6 +566,27 @@ impl Remedy {
         }
     }
 }
+
+impl WorkspaceError {
+    /// This failure as a person reads it on the terminal, in the language of the catalog.
+    ///
+    /// [`fmt::Display`] and [`WorkspaceError::describe`] stay in fixed words, since the planner and an
+    /// editor read them and a locale must not change a tool's answer (LOCALE-1). A failure whose
+    /// wording the catalog holds is worded from it here; every other failure is as `Display` says.
+    pub fn for_a_person(&self) -> String {
+        match self {
+            Self::NetworkPath { path } => format!(
+                "'{path}' is not usable: {}",
+                t!(session_directory_network_path)
+            ),
+            other => other.to_string(),
+        }
+    }
+}
+
+/// Why a network or device path is not opened, in the words a tool or an editor is told. The
+/// catalog's `session-directory-network-path` says the same to a person.
+pub(crate) const NETWORK_PATH_REASON: &str = "is a network or device path, which is not opened";
 
 impl fmt::Display for WorkspaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
