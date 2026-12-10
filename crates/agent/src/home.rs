@@ -673,7 +673,7 @@ fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
 /// calls in one process differ. `vet::random_name` and `plugin_git::Scratch::under` each hash into
 /// a 64-bit name of 16 hexadecimal digits; a name here is 128 bits, 32 digits, so it is made from
 /// two hashes.
-fn unpredictable() -> u128 {
+pub(crate) fn unpredictable() -> u128 {
     use std::hash::{BuildHasher as _, Hasher as _};
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

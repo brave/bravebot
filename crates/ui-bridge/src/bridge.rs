@@ -6738,6 +6738,12 @@ fn end_the_session(state: &Mutex<State>) {
 /// The one place the desktop starts them, so a turn and a plan run start them the same way and the
 /// second of the two finds them started. A start stopped part way leaves the session unstarted, and
 /// the next turn or run asks again. Returns `None` where no server is held.
+///
+/// A session that already started them first settles each server of a plugin that the Plugins page
+/// replaced since (PLUGIN-7, PLUGIN-9): see [`settle_replaced_plugin_servers`]. It is done here and
+/// not when the page changes the plugin, because a turn holds the session's state for as long as it
+/// runs and the page must not wait for it, and because here the turn can put the question the new
+/// tree is owed.
 pub(crate) fn session_servers(
     state: &mut State,
     emitter: &Emitter,
@@ -6747,14 +6753,184 @@ pub(crate) fn session_servers(
     confirmer: &mut BridgeConfirmer,
     cancel: &Cancel,
 ) -> Option<bravebot_agent::mcp::Session> {
-    if matches!(state.mcp, Mcp::Unstarted)
-        && let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel)
-    {
-        state.mcp = Mcp::Started(started);
+    if matches!(state.mcp, Mcp::Unstarted) {
+        if let Some(started) = start_mcp(emitter, session, project, requested, confirmer, cancel) {
+            state.mcp = Mcp::Started(started);
+        }
+    } else {
+        settle_replaced_plugin_servers(state, emitter, session, project, confirmer, cancel);
     }
     match &state.mcp {
         Mcp::Started(started) => started.clone(),
         Mcp::Unstarted => None,
+    }
+}
+
+/// Drop from the session's started servers each one of a plugin that the Plugins page replaced
+/// since the server was reached, and reach again the ones the plugin still carries (PLUGIN-7,
+/// PLUGIN-9), so the question about the plugin's tree as it is now is put to the window before the
+/// turn or run calls anything.
+///
+/// Called at the start of each turn and plan run rather than when the page changes a plugin. A
+/// running turn holds the session's state for its whole length, so the page cannot take it without
+/// waiting for the turn, and a try-lock would skip exactly the sessions that are running. Until the
+/// next turn starts the stale server is refused by [`bravebot_agent::mcp::Session`] itself, which
+/// holds each server to the digest it was reached over, so nothing reaches it in between. Nothing
+/// is asked or contacted by the drop: it compares the plugin's record with the digest each server
+/// carries. A plugin only turned off or on keeps its record and digest, so its servers stay
+/// (PLUGIN-11).
+///
+/// The replaced servers are dropped from the session before their replacements start, so a
+/// process of the earlier tree has stopped when the new one starts and cannot hold a resource the
+/// new one needs. The aliases still to be reached are kept in `State::mcp_settling` until they have
+/// been reached or answered, so a turn or run stopped while the question waits leaves them for the
+/// next one, which asks again, as an unfinished first start does. The earlier server is not used
+/// in between.
+fn settle_replaced_plugin_servers(
+    state: &mut State,
+    emitter: &Emitter,
+    session: &str,
+    project: &Path,
+    confirmer: &mut BridgeConfirmer,
+    cancel: &Cancel,
+) {
+    let Mcp::Started(held) = &state.mcp else {
+        return;
+    };
+    let machine = bravebot_agent::servers::Machine::current();
+    if let Some(started) = held {
+        let after = bravebot_agent::servers::after_a_plugin_change(started, &machine);
+        if after.dropped_any() {
+            // The earlier connections are released here, before anything is started.
+            state.mcp = Mcp::Started(after.session);
+            for alias in after.again {
+                if !state.mcp_settling.again.contains(&alias) {
+                    state.mcp_settling.again.push(alias);
+                }
+            }
+            // The desktop reaches the servers the enabled plugins still carry at once, so only
+            // the notes for the ones that are gone and for those of a plugin that is turned off
+            // (which stay pending until it is turned on) are kept.
+            state.mcp_settling.notes.extend(after.stopped_off_desktop);
+            state.mcp_settling.notes.extend(after.gone);
+        }
+    }
+    if state.mcp_settling.is_empty() {
+        return;
+    }
+    let again = state.mcp_settling.again.clone();
+    let mut now = match &state.mcp {
+        Mcp::Started(kept) => kept.clone(),
+        Mcp::Unstarted => None,
+    };
+    let mut reached_notes = Vec::new();
+    let mut confined = false;
+    let mut reached_names = Vec::new();
+    let mut declined = Vec::new();
+    // An alias of a plugin that is turned off is not reached and nothing is asked about it: it
+    // stays pending until the plugin is turned on again or removed.
+    let dormant = bravebot_agent::servers::dormant_on(&machine, &again);
+    let to_reach: Vec<String> = again
+        .iter()
+        .filter(|alias| !dormant.contains(alias))
+        .cloned()
+        .collect();
+    if !to_reach.is_empty() {
+        emitter.send(Event::new(
+            "mcp.starting",
+            session,
+            json!({ "servers": to_reach }),
+        ));
+        let mut asking = NotingNo {
+            asker: confirmer,
+            declined: Vec::new(),
+        };
+        let reached = bravebot_agent::servers::reach_plugin_servers_on(
+            &machine,
+            project,
+            &to_reach,
+            bravebot_agent::servers::Asking::Person,
+            &mut asking,
+            bravebot_sandbox::Stream::Null,
+        );
+        declined = asking.declined;
+        if cancel.is_cancelled() {
+            // A no given before the stop stays answered; the aliases not answered stay pending.
+            state
+                .mcp_settling
+                .again
+                .retain(|alias| !declined.contains(alias));
+            return;
+        }
+        confined = reached.confined();
+        reached_names = reached.aliases();
+        reached_notes.extend(reached.notes.iter().cloned());
+        if let Some(reached) = reached.session() {
+            now = Some(match now {
+                Some(kept) => kept.joined_by(&reached),
+                None => reached,
+            });
+        }
+    }
+    state.mcp = Mcp::Started(now);
+    // What stays to be reached is each alias of a plugin that is turned off, and each alias asked
+    // for that the plugins still carry, that the person did not answer no to and that was not
+    // reached: the earlier connection is already gone, so one whose handshake failed or ran out of
+    // time is tried again by the next turn.
+    let carried = bravebot_agent::servers::carried_now_on(&machine, &to_reach);
+    state.mcp_settling.again = again
+        .into_iter()
+        .filter(|alias| {
+            dormant.contains(alias)
+                || (carried.contains(alias)
+                    && !declined.contains(alias)
+                    && !reached_names.contains(alias))
+        })
+        .collect();
+    let mut notes = std::mem::take(&mut state.mcp_settling.notes);
+    notes.extend(reached_notes);
+    emitter.send(Event::new(
+        "mcp.started",
+        session,
+        json!({ "servers": reached_names, "confined": confined, "notes": notes }),
+    ));
+}
+
+/// Puts each question to `asker` and records the alias of each one it answers no to, so a caller
+/// can tell a server the person declined from one that failed to start, without reading a note.
+struct NotingNo<'a> {
+    asker: &'a mut BridgeConfirmer,
+    declined: Vec<String>,
+}
+
+impl bravebot_agent::servers::Asker for NotingNo<'_> {
+    fn anybody_there(&self) -> bool {
+        self.asker.anybody_there()
+    }
+
+    fn ask_to_start(
+        &mut self,
+        question: &bravebot_agent::servers::Question<'_>,
+    ) -> bravebot_agent::servers::Answer {
+        // A question whose wait was interrupted is answered no as a fallback, which is not a
+        // decision; an accepted no is recorded even if the turn is stopped right after.
+        match self.asker.answer_to_start(question) {
+            Some(answer) => {
+                if answer == bravebot_agent::servers::Answer::No {
+                    self.declined.push(question.alias.to_string());
+                }
+                answer
+            }
+            None => bravebot_agent::servers::Answer::No,
+        }
+    }
+
+    fn ask_to_move(&mut self, request: &bravebot_agent::confirm::MoveRequest) -> bool {
+        self.asker.ask_to_move(request)
+    }
+
+    fn records(&self) -> bool {
+        self.asker.records()
     }
 }
 
@@ -9503,3 +9679,8 @@ mod project_questions_tests;
 #[cfg(test)]
 #[path = "memory_list_tests.rs"]
 mod memory_list_tests;
+
+// What a session does with a plugin's server once the Plugins page has changed the plugin.
+#[cfg(test)]
+#[path = "plugin_servers_tests.rs"]
+mod plugin_servers_tests;
