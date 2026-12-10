@@ -41,6 +41,7 @@ is ignored and reported by `bravebot doctor` and the UI bridge settings report.
 `verified-by: bravebot_config::settings::the_home_and_the_named_file_may_name_an_image_model`
 `verified-by: bravebot_config::settings::each_home_only_key_is_refused_to_the_layers_its_rule_names`
 `verified-by: bravebot_ui_bridge::settings::a_project_files_image_model_is_reported_as_ignored`
+`verified-by: bravebot_cli::running::doctor_says_a_checkouts_image_model_is_not_obeyed`
 
 <a id="IMAGEGEN-2"></a>
 ### IMAGEGEN-2: offered outside `CORE` only when configured, and never to a delegate
