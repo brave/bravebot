@@ -3573,3 +3573,5 @@ the change applies only to the current session and the desktop bridge reports `s
 `verified-by: bravebot_ui_bridge::tip_of_the_day::defaults_to_enabled_with_catalog_and_persists_toggle`
 `verified-by: bravebot_ui_bridge::tip_of_the_day::pre_upgrade_settings_default_to_enabled_and_preserve_existing_keys`
 `verified-by: bravebot_ui_bridge::tip_of_the_day::unwritable_settings_file_reports_unsaved`
+`verified-by: bravebot_ui_bridge::host_process::the_tip_of_the_day_methods_are_refused_to_a_client_of_the_host`
+`verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/tip-of-the-day.test.mjs asserts that Turn off tips on the welcome card hides it once the bridge kept the choice, restores it with the save error on saved: false or a rejected request, and sends one save per press; that General Settings off and on hide and restore the card without a relaunch; and that the main process allows both methods)`
