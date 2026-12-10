@@ -321,17 +321,23 @@ pub enum Forgotten {
     /// The record is there and removing it failed for a reason other than its absence.
     Failed,
     /// The state directory may not be written, as in an incognito session or with no home, so
-    /// nothing was removed and a record may still be there.
+    /// nothing was removed and a record may still be there. A directory that policy allows but
+    /// that could not be prepared is [`Forgotten::Failed`].
     Unwritable,
 }
 
 /// Remove the record for `project` under `subdir` in the global state directory, and say what
 /// came of it.
 fn forget_for_project(subdir: &str, project: &Path) -> Forgotten {
-    let Some(dir) = ready() else {
+    let Some(state) = writable() else {
         return Forgotten::Unwritable;
     };
-    let path = dir.join(subdir).join(project_key(project));
+    // Preparing the directory can fail for a reason that has nothing to do with policy: the record
+    // may still be there, so that is a failure to remove it and not a directory that may not be written.
+    if bravebot_agent::home::create_directory(&state).is_err() {
+        return Forgotten::Failed;
+    }
+    let path = state.join(subdir).join(project_key(project));
     match std::fs::remove_file(path) {
         Ok(()) => Forgotten::Removed,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Forgotten::Absent,
@@ -2162,34 +2168,66 @@ and this?
         }
     }
 
-    /// A directory named by each of the awkward names, and each pair of them, has records of its
-    /// own: the readable name of two of them can be one, and what a volume holds apart has two
-    /// records (PATH-007).
+    /// A directory named by each of the awkward names has a record of its own: the readable name
+    /// of two of them can be one, and what a volume holds apart has two records (PATH-007).
     ///
-    /// Rejects: a key that reduces names to a lossy readable name alone, which files two of these
-    /// directories under one record.
+    /// Each name is made as a directory first and asked of the volume: a name the volume opens as an
+    /// earlier one is the same directory and shares its record, and every other name is a directory
+    /// of its own, so its key and record are asked to differ from every other one's.
+    ///
+    /// Rejects: a key that reduces names to a lossy readable name alone, and a resolving step that
+    /// joins two directories the volume holds apart, either of which files two of them under one
+    /// record.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn every_awkward_directory_name_has_a_record_of_its_own() {
         if !crate::test_profile::in_isolated_profile() {
             return;
         }
-        let root = Path::new("/tmp/bravebot-awkward");
-        let names = aliases::held_names();
-        for (index, (name, _)) in names.iter().enumerate() {
-            save_project_model(&root.join(name), &format!("model-{index}"));
+        let root = crate::testutil::scratch_dir("bravebot-store-awkward");
+        std::fs::create_dir_all(&root).expect("the scratch directory");
+        let mut made: Vec<(&str, PathBuf, PathBuf)> = Vec::new();
+        for (name, _) in aliases::held_names() {
+            let directory = root.join(name);
+            if std::fs::create_dir_all(&directory).is_err() {
+                continue;
+            }
+            let Ok(resolved) = directory.canonicalize() else {
+                continue;
+            };
+            if made.iter().any(|(_, _, held)| *held == resolved) {
+                continue;
+            }
+            made.push((name, directory, resolved));
         }
-        for (index, (name, _)) in names.iter().enumerate() {
+        assert!(
+            made.len() > 1,
+            "the volume held fewer than two of the names"
+        );
+        for (index, (name, directory, _)) in made.iter().enumerate() {
+            for (other, other_directory, _) in &made[index + 1..] {
+                assert_ne!(
+                    project_key(directory),
+                    project_key(other_directory),
+                    "{name:?} and {other:?} are two directories and have one key"
+                );
+            }
+        }
+        for (index, (_, directory, _)) in made.iter().enumerate() {
+            save_project_model(directory, &format!("model-{index}"));
+        }
+        for (index, (name, directory, _)) in made.iter().enumerate() {
             assert_eq!(
-                load_project_model(&root.join(name)).as_deref(),
+                load_project_model(directory).as_deref(),
                 Some(format!("model-{index}").as_str()),
                 "{name:?} read another directory's record"
             );
         }
-        let (cleared, _) = names[0];
-        assert_eq!(clear_project_model(&root.join(cleared)), Forgotten::Removed);
-        for (index, (name, _)) in names.iter().enumerate().skip(1) {
+        let (cleared, first, _) = &made[0];
+        assert_eq!(clear_project_model(first), Forgotten::Removed);
+        for (index, (name, directory, _)) in made.iter().enumerate().skip(1) {
             assert_eq!(
-                load_project_model(&root.join(name)).as_deref(),
+                load_project_model(directory).as_deref(),
                 Some(format!("model-{index}").as_str()),
                 "clearing {cleared:?} removed the record of {name:?}"
             );
