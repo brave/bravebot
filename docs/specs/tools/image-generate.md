@@ -137,6 +137,7 @@ and leave no staging file behind.
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_posts_writes_atomically_and_quarantines_written_file`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_failures_leave_destination_untouched_and_hide_server_prose`
+`verified-by: bravebot_aichat::images::generate_reports_a_body_that_reaches_its_deadline_as_an_egress_timeout`
 
 <a id="IMAGEGEN-8"></a>
 ### IMAGEGEN-8: written file is untrusted, never read back, and failures hide upstream prose

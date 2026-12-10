@@ -157,7 +157,10 @@ pub fn generate<S: Sink>(
                 raw.extend_from_slice(&bytes);
             }
             Arrived::Ended { cut } => break cut,
-            Arrived::StoppedPartWay(_) | Arrived::Failed(_) => return Err(ImageError::Failed),
+            // A body that reaches its deadline keeps its own category, so the caller words it as a
+            // timeout. A connection that ends part way has no category of its own.
+            Arrived::Failed(error) => return Err(ImageError::Egress(error)),
+            Arrived::StoppedPartWay(_) => return Err(ImageError::Failed),
             Arrived::Cancelled => return Err(ImageError::Cancelled { usage: None }),
         }
     };
@@ -485,6 +488,54 @@ mod tests {
         assert!(
             elapsed < Duration::from_secs(3),
             "cancellation waited too long: {elapsed:?}"
+        );
+    }
+
+    /// A reply whose headers arrive and whose body does not finish within the request's bound is
+    /// an egress timeout, which the tool words as a timeout. Rejects: reporting it as the
+    /// part-way failure a connection that ends mid-body gets.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn generate_reports_a_body_that_reaches_its_deadline_as_an_egress_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+
+        let server = std::thread::spawn(move || {
+            let Some(mut stream) = accept_with_stop(&listener, &stop_bg) else {
+                return;
+            };
+            let mut req = [0u8; 1024];
+            drop(stream.read(&mut req));
+            drop(stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1024\r\n\r\n",
+            ));
+            drop(stream.flush());
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !stop_bg.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let req = Request::post(
+            format!("http://{addr}/v1/images/generations"),
+            b"{}".to_vec(),
+        )
+        .refusing_redirects()
+        .stream_within(Duration::from_millis(400));
+        let outcome = generate(&mut policy, &egress, req, 1024, None);
+        stop.store(true, Ordering::SeqCst);
+        drop(server.join());
+
+        let err = outcome.expect_err("a body that never finishes is a failure");
+        assert!(
+            matches!(err, ImageError::Egress(EgressError::OutOfTime { .. })),
+            "expected an egress timeout, got {err:?}"
         );
     }
 
