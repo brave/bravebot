@@ -205,7 +205,15 @@ describe('the real bravebot command line through the library', () => {
   test('a prompt sent behind a running turn takes that turn once the real command line has refused the library\'s own probe, and the probe is in no event', async () => {
     const made = await rig({ 'plan:slow': [{ say: 'late', hold: 'slow' }], 'plan:next': [{ say: 'next answer' }] })
     const events: BravebotEvent[] = []
-    const session = begin({ ...made.options, trustInputLines: true, onEvent: (event) => events.push(event) })
+    const probes = probe()
+    const session = begin({
+      ...made.options,
+      trustInputLines: true,
+      onEvent: (event) => {
+        events.push(event)
+        probes.onEvent(event)
+      },
+    })
     session.send('plan:slow')
     await made.stub.reached('slow')
     const behind = session.prompt('plan:next')
@@ -213,10 +221,16 @@ describe('the real bravebot command line through the library', () => {
     const first = await within(behind, 'the prompt behind the running turn')
     assert.equal(first.result.reply, 'late', 'the first turn that ended after the line was sent')
     const second = await within(session.nextTurn(), 'the turn of the prompt')
-    await within(session.close(), 'the process to end')
     assert.ok(second)
     assert.equal(second.result.reply, 'next answer')
-    assert.deepEqual(events.filter((event) => isEvent(event, 'input_refused')), [], 'the real command line refused the probe and the library kept it from the caller')
+    assert.deepEqual(events.filter((event) => isEvent(event, 'input_refused')), [], 'the library kept the refusal of its probe from the caller')
+    // Lines sent so far: the first prompt (1), the prompt behind it (2) and the library's probe (3). The
+    // numbered refusal of a probe the caller sends is the only way to see that the library's line
+    // reached the command line, since the line it refused is in no event.
+    await probes.sync(session)
+    await within(session.close(), 'the process to end')
+    const refusals = events.flatMap((event) => (isEvent(event, 'input_refused') ? [event.line] : []))
+    assert.deepEqual(refusals, [4], 'the caller probe is the fourth line, so the library sent its own as the third')
     assert.deepEqual([...first.events, ...second.events].filter((event) => isEvent(event, 'input_refused')), [])
   })
 
