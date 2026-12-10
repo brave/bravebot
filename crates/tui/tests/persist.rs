@@ -866,7 +866,9 @@ fn a_pick_the_managed_layer_refuses_is_set_aside_and_names_the_file() {
 /// they are, and the transcript names the pick set aside.
 ///
 /// Rejects: a session that falls through to the global pick when the project's is set aside, which
-/// the one-shot run does not do.
+/// the one-shot run does not do, and a clear that drops the mark where the record could not be
+/// removed, which lets the global pick answer for the rest of a session that reads the record again
+/// at its next start.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_global_pick() {
@@ -933,6 +935,40 @@ fn a_project_pick_nothing_serves_is_set_aside_for_the_configured_model_not_the_g
         assert_eq!(
             opened_in(&project).model(),
             Some("openrouter/served-project-pick")
+        );
+
+        // A record that cannot be removed is read again at the next start, so the session keeps
+        // the mark and the global pick stays hidden. A non-empty directory stands where the record
+        // is, after the open, since a directory at that path is not read at start.
+        let stuck = std::env::temp_dir().join("bravebot-persist-project-set-aside-unremovable");
+        let Ok(()) = std::fs::create_dir_all(&stuck) else {
+            panic!("a project directory");
+        };
+        store::save_project_model(&stuck, "a-project-pick-nothing-offers");
+        let mut kept = opened_in(&stuck);
+        assert_eq!(kept.model(), None);
+        let Some(state) = store::directory() else {
+            panic!("a state directory");
+        };
+        let record = state
+            .join("project-model")
+            .join(bravebot_agent::home::exact_key_for(
+                &stuck.canonicalize().unwrap_or(stuck.clone()),
+            ));
+        let Ok(()) = std::fs::remove_file(&record) else {
+            panic!("the record to replace");
+        };
+        let Ok(()) = std::fs::create_dir_all(record.join("inside")) else {
+            panic!("a directory at the record");
+        };
+        assert_eq!(
+            kept.clear_model_for_this_project(),
+            bravebot_tui::state::ProjectClear::SavedRecordKept
+        );
+        assert_eq!(
+            kept.model(),
+            None,
+            "the global pick answered while the record that sets the project's aside is still saved"
         );
     });
 }
