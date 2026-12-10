@@ -237,6 +237,9 @@ code.connector-summary { font: var(--type-code); overflow: hidden; text-overflow
 .connector-declaration dt { color: var(--ink-secondary); }
 .connector-declaration dd { margin: 0; min-width: 0; }
 .connector-declaration code { font: var(--type-code); overflow-wrap: anywhere; }
+/* A sender is matched byte for byte, so each is one row with its spaces kept and a sunken box that
+   shows where the name starts and ends, or two names that differ in a space would read the same. */
+.connector-declaration .connector-sender { display: inline-block; padding-inline: var(--leo-spacing-s); border-radius: var(--radius-chip); background: var(--surface-sunken); white-space: pre-wrap; }
 .connector-form { display: flex; flex-direction: column; gap: var(--leo-spacing-l); }
 .connector-field { display: flex; flex-direction: column; gap: var(--leo-spacing-xs); }
 .connector-field small, .connector-variables small { font: var(--type-caption); color: var(--ink-tertiary); }
