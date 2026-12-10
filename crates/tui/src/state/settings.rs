@@ -885,14 +885,17 @@ impl Session {
     /// global pick follows: not read for a session that does not persist, nor where the command line
     /// named a level, nor where the settings in force outrank a pick (BACKEND-43).
     fn settle_project_effort(&mut self, settings: &bravebot_config::Settings) {
-        self.project_effort = self
+        let recorded = self
             .persist
             .then(|| {
                 self.project_dir()
                     .and_then(bravebot_session::store::load_project_effort)
             })
-            .flatten()
-            .filter(|_| !self.effort_named && !settings.effort_outranks_a_pick());
+            .flatten();
+        self.project_effort = recorded.filter(|_| {
+            !self.effort_named
+                && bravebot_session::store::project_effort_decides(recorded, settings)
+        });
     }
 
     /// Settle how hard this session asks the model to think, given the settings in force.
