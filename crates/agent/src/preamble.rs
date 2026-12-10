@@ -1606,7 +1606,10 @@ pub(crate) fn read_instructions_as<S: Sink>(
 ///
 /// The path is returned, not read. `workspace.read` is what decides whether it may be opened,
 /// so a pointer naming `../../../etc/passwd` is refused there by the same confinement that
-/// governs every other path. This does not need to be the place that knows.
+/// governs every other path. This does not need to be the place that knows, with one exception:
+/// the caller asks the file system whether the target is a file before `workspace.read` runs,
+/// and on Windows that question connects to the host of a network path, so a token spelling one
+/// is not a target (INSTR-8).
 fn pointer_target(text: &str, from: &str) -> Option<String> {
     if text.len() > POINTER_BYTES {
         return None;
@@ -1630,8 +1633,47 @@ fn pointer_target(text: &str, from: &str) -> Option<String> {
                 // pointer. Following one would read the same file twice and report the second
                 // read as the source.
                 && token.trim_start_matches("./") != from
+                && !names_a_network_path(token)
         })
         .map(str::to_string)
+}
+
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
+/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or
+/// a device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path and is not one.
+///
+/// Windows connects to the host of a network path when its type is asked for, so a name that is
+/// one is refused before `is_file` is called on it. It is judged from the text alone, on every
+/// host, so that a pointer is read alike wherever the repository is opened: a host that
+/// separates with `/` only reads `//x` as `/x`.
+fn names_a_network_path(named: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    named
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 #[cfg(test)]
@@ -2051,6 +2093,50 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&temp));
+    }
+
+    /// INSTR-8: a token spelling a network path is not a pointer target, because the caller asks
+    /// the file system about the target and Windows connects to the host of a network path to
+    /// answer. Rejects a filter that tests only the backslash spelling or only the `//` one, one
+    /// that misses the verbatim, device and native forms, and one that refuses a verbatim drive
+    /// path or an absolute path on this machine, which name no host.
+    #[test]
+    fn a_token_spelling_a_network_path_is_not_a_pointer_target() {
+        for named in [
+            r"\\host\share\x.md",
+            "//host/share/x.md",
+            r"\/host/share/x.md",
+            r"/\host/share/x.md",
+            r"\\?\UNC\host\share\x.md",
+            r"\\.\UNC\host\share\x.md",
+            r"\\.\pipe\x.md",
+            r"\??\UNC\host\share\x.md",
+            "//?/UNC/host/share/x.md",
+            r"\\localhost\C$\work\x.md",
+        ] {
+            for text in [
+                format!("See {named} for the conventions."),
+                format!("See `{named}`."),
+                named.to_string(),
+            ] {
+                assert_eq!(pointer_target(&text, "AGENTS.md"), None, "{text}");
+            }
+        }
+        for named in [
+            "/home/me/x.md",
+            r"C:\work\x.md",
+            "C:/work/x.md",
+            r"\\?\C:\work\x.md",
+            r"\??\C:\work\x.md",
+            "docs/x.md",
+            ".claude/CLAUDE.md",
+        ] {
+            assert_eq!(
+                pointer_target(&format!("See {named}."), "AGENTS.md").as_deref(),
+                Some(named),
+                "{named}"
+            );
+        }
     }
 
     #[test]
