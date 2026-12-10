@@ -194,6 +194,7 @@ try {
   await inMode('bypass')
   assert.equal((await mode.innerText()).trim(), 'Bypass')
   assert.equal(await page.locator('.narration').count(), 0, 'entering bypass with auto-vetting off says nothing in the transcript')
+  assert.equal(await page.locator('[data-test="mode-notice"]').count(), 0, 'entering bypass with auto-vetting off shows the bypass notice')
   const cardsBefore = await page.locator('.confirm').count()
   await ask('Write bypassed.md')
   assert.equal(readFileSync(join(project, 'bypassed.md'), 'utf8'), '# Notes\n', 'the write in bypass landed')
