@@ -117,7 +117,8 @@ try {
     for (;;) {
       const seen = await read()
       if (good(seen) || Date.now() > deadline) return seen
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+      // A host-side pause, so the deadline is reached even where the page draws no further frame.
+      await new Promise((resolve) => setTimeout(resolve, 16))
     }
   }
   const popupBox = () => page.evaluate(() => {
