@@ -4933,7 +4933,10 @@ file. A new spawn that looks a name up through
   is that a person whose session directory is inside their pyenv root has no pyenv shim found,
   and runs the program an entry later on `PATH` names, and that an entry written with a `..` is
   not searched. An asdf root is not left out of the lookup, because an asdf shim reads
-  `ASDF_DATA_DIR`, which the start removes.
+  `ASDF_DATA_DIR`, which the start removes. The names `shims` and `.pyenv` are compared without
+  regard to case, as the shim check under `HOME` compares them. On a volume that keeps case apart
+  that joins `Shims` and `.PYENV` to the lower-case directories, which are other directories
+  there. This is on purpose, since it can only leave more entries out of the lookup.
 
   A checked start of such a shim also runs it in the root of the filesystem (`/`, or the root of the
   drive the program is on, on Windows; for a program path with no root, the root of the current
@@ -8055,6 +8058,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::a_shims_directory_is_left_out_for_a_default_pyenv_root_that_is_a_link_to_its_root`
 `verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_not_searched`
 `verified-by: bravebot_sandbox::programs::a_path_entry_holding_a_parent_component_is_refused_by_each_caller_of_the_lookup`
+`verified-by: bravebot_sandbox::programs::a_pyenv_root_and_shims_directory_are_recognised_without_regard_to_case`
 `verified-by: bravebot_sandbox::programs::a_pyenv_root_is_left_out_for_a_machine_row_only_where_the_account_can_write_inside_the_root`
 `verified-by: bravebot_sandbox::programs::an_absolute_value_in_a_pyenv_shims_directory_is_judged_by_where_it_lies_and_not_by_the_root`
 `verified-by: bravebot_sandbox::programs::the_lookup_and_the_inherited_path_read_the_pyenv_root_from_the_environment`

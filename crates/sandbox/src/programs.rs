@@ -1837,10 +1837,15 @@ fn a_root_holds_what_a_stage_may_write(
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
-/// `shims` that is one of `pyenv_roots`, or is called `.pyenv`. Names are compared without regard
-/// to case, as [`is_version_manager_shim`] compares them. A named root is the root when it is the
-/// same name, resolves to the same name, or reaches the same directory, so a `PYENV_ROOT`, or a
-/// `~/.pyenv`, that is a link to the root a `PATH` entry names is the root too.
+/// `shims` that is one of `pyenv_roots`, or is called `.pyenv`.
+///
+/// The names `shims` and `.pyenv` are compared without regard to case, as [`is_version_manager_shim`]
+/// compares them. On a volume that keeps case apart this joins `Shims` and `SHIMS` to `shims`, and
+/// `.PYENV` to `.pyenv`, which are other directories there. The fold is on purpose: it can only
+/// make more entries count as a pyenv root's, which leaves more entries out of the lookup and never
+/// fewer. A named root is the root when it is the same name, resolves to the same name, or reaches
+/// the same directory, so a `PYENV_ROOT`, or a `~/.pyenv`, that is a link to the root a `PATH`
+/// entry names is the root too.
 fn pyenv_root_of_shims<'a>(directory: &'a Path, pyenv_roots: &[PathBuf]) -> Option<&'a Path> {
     let root = directory.parent()?;
     if !directory.file_name()?.eq_ignore_ascii_case("shims") {
@@ -3002,6 +3007,19 @@ mod tests {
             let parent = base.join(format!("case-{case}"));
             let root = parent.join(name);
             let row = root.join("versions").join("3.14").join("bin");
+            // A volume that holds only text names refuses the second name. Only that refusal skips
+            // the case, so another error still fails the test.
+            #[cfg(target_os = "linux")]
+            if let Err(refused) = std::fs::create_dir_all(&row) {
+                assert!(
+                    name.to_str().is_none()
+                        && matches!(refused.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)),
+                    "{name:?}: {refused}"
+                );
+                eprintln!("{name:?}: the volume refuses a name that is not text, skipped");
+                continue;
+            }
+            #[cfg(not(target_os = "linux"))]
             std::fs::create_dir_all(&row).unwrap();
             let shims = root.join("shims");
             std::fs::create_dir_all(&shims).unwrap();
@@ -3113,6 +3131,41 @@ mod tests {
         assert!(
             searched(&shims, Some(Path::new("home"))),
             "a HOME that is not absolute"
+        );
+    }
+
+    /// SANDBOX-30, PATH-007. The names `.pyenv` and `shims` are compared without regard to case, so
+    /// on a volume that keeps case apart `.PYENV/shims` is a pyenv root's `shims` directory and is left
+    /// out when a row lies in that root, while `.pyenv/shims` beside it, with no row, is a different
+    /// directory that stays searched. The regression it rejects: a comparison by exact case, which
+    /// leaves `.PYENV/shims` searched, or one that joins the two roots, which leaves the plain one out.
+    /// A volume that folds case holds one directory under both names and the test is skipped there.
+    #[cfg(unix)]
+    #[test]
+    fn a_pyenv_root_and_shims_directory_are_recognised_without_regard_to_case() {
+        let base = scratch_dir("programs-pyenv-case");
+        let upper = base.join(".PYENV");
+        let lower = base.join(".pyenv");
+        std::fs::create_dir_all(upper.join("versions").join("3.14")).unwrap();
+        std::fs::create_dir_all(&lower).unwrap();
+        if upper.join("versions").exists() == lower.join("versions").exists() {
+            eprintln!("the volume folds case, skipped");
+            return;
+        }
+        std::fs::create_dir_all(upper.join("Shims")).unwrap();
+        std::fs::create_dir_all(lower.join("shims")).unwrap();
+        let out = Rows::new(kept_out(&[upper.join("versions").join("3.14")]));
+        let held = Rows::new(Vec::new());
+        let searched =
+            |entry: &Path| is_searched_with(entry, &out, &held, &[], the_account_owns_or_can_write);
+
+        assert!(
+            !searched(&upper.join("Shims")),
+            "`.PYENV/Shims` is a pyenv root's shims directory with a row below it"
+        );
+        assert!(
+            searched(&lower.join("shims")),
+            "`.pyenv/shims` holds no row and is another directory"
         );
     }
 
