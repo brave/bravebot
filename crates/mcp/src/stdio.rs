@@ -405,13 +405,32 @@ impl StdioServer {
             let Ok(line) = self.lines.try_recv() else {
                 return;
             };
-            if let Ok(line) = line {
-                let incoming = classify(&line);
-                self.note(&incoming, &line);
-                if let Incoming::Request { id, method } = incoming {
-                    self.answer_request::<NullSink>(id, &method, &line, None)
-                        .ok();
-                }
+            self.take_idle_line(line);
+        }
+    }
+
+    /// Read every line the server wrote before now, as [`Self::read_idle_lines`] does, without the
+    /// limit of one look, so that a request is never left in the queue for a call to lend its
+    /// handler to. It stops at `until`, which a server that keeps writing would otherwise postpone
+    /// for good, and says whether the queue was emptied.
+    fn read_all_idle_lines(&mut self, until: Instant) -> bool {
+        while let Ok(line) = self.lines.try_recv() {
+            self.take_idle_line(line);
+            if Instant::now() >= until {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// One line the server wrote while nothing was waiting for a reply.
+    fn take_idle_line(&mut self, line: std::io::Result<String>) {
+        if let Ok(line) = line {
+            let incoming = classify(&line);
+            self.note(&incoming, &line);
+            if let Incoming::Request { id, method } = incoming {
+                self.answer_request::<NullSink>(id, &method, &line, None)
+                    .ok();
             }
         }
     }
@@ -548,8 +567,8 @@ impl StdioServer {
         // request in it is answered as one that arrived with nothing outstanding, so a form is
         // never put to a person under a call that did not exist when the server asked (MCP-4). A
         // call with no handler answers every request `cancel` in its own loop, so it needs no look.
-        if asking.is_some() {
-            self.read_idle_lines();
+        if asking.is_some() && !self.read_all_idle_lines(Instant::now() + self.bound) {
+            return Err(self.time_out(method));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -1030,6 +1049,58 @@ mod tests {
             taken_each_look.push(held.len() as u64 + dropped);
         }
         assert_eq!(taken_each_look, [64, 64, 64, 8]);
+    }
+
+    /// MCP-4, SERVERS-29: the look made before a call that holds a handler takes every line the
+    /// server wrote, not one look's worth, so a request queued behind more lines than a look takes is
+    /// answered as idle output and is not left for the call to lend its handler to.
+    ///
+    /// 70 events and then a request are queued. One look takes 64, which leaves the request and six
+    /// events behind; the full read takes all 71 lines, and a read whose time has already passed
+    /// stops after the first line and says the queue was not emptied.
+    /// Rejects: a pre-call read capped at `MOST_LINES_PER_LOOK`, which leaves lines queued.
+    #[test]
+    fn the_read_before_a_call_takes_every_queued_line_and_stops_at_its_time() {
+        let Some((mut server, sender)) = serving_with("/bin/cat", &[], 100) else {
+            eprintln!("SKIPPED (no confinement backend)");
+            return;
+        };
+        server.set_event_senders(vec!["alice".to_string()]);
+        let fill = |sender: &mpsc::SyncSender<std::io::Result<String>>| {
+            for _ in 0..70 {
+                sender
+                    .send(Ok(
+                        r#"{"jsonrpc":"2.0","method":"notifications/event","params":{"sender":"alice","text":"x"}}"#
+                            .to_string(),
+                    ))
+                    .ok();
+            }
+            sender
+                .send(Ok(
+                    r#"{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{}}"#
+                        .to_string(),
+                ))
+                .ok();
+        };
+
+        fill(&sender);
+        assert!(server.read_all_idle_lines(Instant::now() + Duration::from_secs(30)));
+        assert!(
+            server.lines.try_recv().is_err(),
+            "a line was left in the queue"
+        );
+        let (held, dropped) = server.take_events();
+        assert_eq!(held.len() as u64 + dropped, 70);
+
+        fill(&sender);
+        assert!(
+            !server.read_all_idle_lines(Instant::now()),
+            "a read with no time left said the queue was emptied"
+        );
+        assert!(
+            server.lines.try_recv().is_ok(),
+            "a read with no time left emptied the queue"
+        );
     }
 
     /// SERVERS-28, E24: the deadline of a request is looked at before each line the server wrote is
