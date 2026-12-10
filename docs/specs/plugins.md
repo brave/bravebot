@@ -490,6 +490,9 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
 `verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_updated_while_its_hook_is_being_asked_about_does_not_fire_on_the_yes`
+`verified-by: bravebot_agent::plugin_hooks::a_turn_does_not_fire_a_hook_whose_plugin_was_updated_while_it_was_asked_about`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_does_not_run_an_entry_whose_plugin_was_updated_while_it_was_asked_about`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
