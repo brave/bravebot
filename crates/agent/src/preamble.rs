@@ -902,10 +902,15 @@ fn missing_dependency_guidance(scratch: bool, beside: crate::tools::Beside) -> &
 /// directory, so both spellings count: a planner told "no" in a worktree would avoid git in a
 /// checkout that has one.
 fn is_git_repository(directory: &Path) -> bool {
-    directory.ancestors().any(|candidate| {
-        let git = candidate.join(".git");
-        !leads_to_a_network_path(&git) && git.exists()
-    })
+    directory.ancestors().any(holds_a_git_marker)
+}
+
+/// Whether `directory` itself holds a `.git`, file or directory, that is not reached through a link
+/// whose target is a network path (TRUST-18). Asked of one directory, so a test can tell the
+/// refusal from a marker in an ancestor of wherever it runs.
+fn holds_a_git_marker(directory: &Path) -> bool {
+    let git = directory.join(".git");
+    !leads_to_a_network_path(&git) && git.exists()
 }
 
 /// The kernel's release string, which is what a person means by the OS version.
@@ -1697,9 +1702,11 @@ mod tests {
         std::os::unix::fs::symlink(doubled_of(&real), nested.join(".claude")).unwrap();
         assert!(!holds_file_spelled(&nested, ".claude/CLAUDE.md"));
 
-        // The repository marker is the link.
+        // The repository marker is the link. Asked of the one directory, since a temporary
+        // directory inside a checkout would make the ancestors' answer true.
+        assert!(holds_a_git_marker(&plain));
+        assert!(!holds_a_git_marker(&doubled));
         assert!(is_git_repository(&plain));
-        assert!(!is_git_repository(&doubled));
     }
 
     /// INSTR-1: a listing that holds `agents.md` is not one that holds `AGENTS.md`. Decided on
