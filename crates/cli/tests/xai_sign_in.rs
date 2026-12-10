@@ -668,6 +668,27 @@ fn in_a_terminal_cancelling_the_list(
     (ran.shown, ran.code)
 }
 
+/// A run that ended while a process it started still holds the terminal's output open is reported
+/// with what it showed once the bound on reading the output passes, and does not wait for the end of
+/// the output: a helper that joined the reader would wait for the background process to exit.
+#[test]
+fn a_run_whose_output_stays_open_is_reported_with_what_it_showed_when_the_drain_bound_passes() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "sleep 8 & echo shown-before-the-end"]);
+    let terminal = Terminal::start(command);
+    let began = Instant::now();
+
+    let ran = terminal.finish_draining(Duration::from_secs(30), Duration::from_millis(300));
+
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "the output was waited for to its end: {:?}",
+        began.elapsed()
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.shown);
+    assert!(ran.shown.contains("shown-before-the-end"), "{}", ran.shown);
+}
+
 /// XAI-10 and XAI-7: what cannot be done is refused before the code is asked for, each with the ending
 /// its reason belongs to, and writes nothing and sends nothing. The stand-in records every request, so
 /// a refusal made after the first request is seen.

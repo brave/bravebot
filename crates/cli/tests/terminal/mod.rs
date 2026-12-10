@@ -51,7 +51,24 @@ impl Shown {
         reading.join().expect("the terminal was read");
         String::from_utf8_lossy(&bytes.lock().expect("what was shown")).into_owned()
     }
+
+    /// Everything shown once the terminal has closed, or what had been shown when `bound` passed
+    /// where it has not: a pipe that a process outliving the run keeps open never ends, and waiting
+    /// for its end would hang the test instead of reporting what it showed.
+    pub fn finished_within(self, bound: Duration) -> String {
+        let stop = Instant::now() + bound;
+        while !self.reading.is_finished() && Instant::now() < stop {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.reading.is_finished() {
+            return self.finished();
+        }
+        self.text()
+    }
 }
+
+/// How long a run's output is read for after the run has ended or been stopped.
+const DRAIN: Duration = Duration::from_secs(5);
 
 /// The command that runs the built binary with `arguments` in a terminal of a size, which the
 /// interface that draws measures once at its start. `script` is the terminal, and the shell it runs
@@ -137,7 +154,12 @@ impl Terminal {
     }
 
     /// What the run showed once it ended, or when `bound` passed and it was stopped.
-    pub fn finish(mut self, bound: Duration) -> Ran {
+    pub fn finish(self, bound: Duration) -> Ran {
+        self.finish_draining(bound, DRAIN)
+    }
+
+    /// [`Terminal::finish`] with the time the output is read for after the run ended set by `drain`.
+    pub fn finish_draining(mut self, bound: Duration, drain: Duration) -> Ran {
         let stop = Instant::now() + bound;
         let code = loop {
             if let Some(status) = self.child.try_wait().expect("the terminal") {
@@ -151,7 +173,7 @@ impl Terminal {
         let _ = self.child.kill();
         let _ = self.child.wait();
         Ran {
-            shown: self.shown.finished(),
+            shown: self.shown.finished_within(drain),
             code,
         }
     }
