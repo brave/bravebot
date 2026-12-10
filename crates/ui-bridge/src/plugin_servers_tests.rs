@@ -238,6 +238,22 @@ fn the_next_turn_with(
     usize,
     Option<usize>,
 ) {
+    the_next_turn_in(held, replies, watching, stop, PermissionMode::default())
+}
+
+/// As [`the_next_turn_with`], in a session whose mode is `mode`.
+fn the_next_turn_in(
+    held: &Held,
+    replies: &[bravebot_agent::servers::Answer],
+    watching: Option<bravebot_agent::mcp::Session>,
+    stop: StopAt,
+    mode: PermissionMode,
+) -> (
+    Option<bravebot_agent::mcp::Session>,
+    Vec<Event>,
+    usize,
+    Option<usize>,
+) {
     let handles_at_the_question = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&handles_at_the_question);
     let (sender, said) = mpsc::channel();
@@ -308,7 +324,7 @@ fn the_next_turn_with(
             "s1",
             &project,
             &[],
-            &LiveMode::default(),
+            &LiveMode::new(mode),
             &mut confirmer,
             &worker_cancel,
         );
@@ -398,6 +414,42 @@ fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
         held_session(&held),
         after,
         "the session holds what the turn uses"
+    );
+}
+
+/// SERVERS-13, PLUGIN-9: in a session that is bypassing, the next turn after a replacing update
+/// puts no question to the window about the plugin's server, as the first start in that mode does
+/// not, and still drops the connection the earlier tree was reached over.
+///
+/// Rejects: a settlement that asks as a person whatever the session's mode is.
+#[test]
+fn bypassing_the_next_turn_after_a_replacing_update_asks_nothing() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    let before = held_session(&held);
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked, _) =
+        the_next_turn_in(&held, &[], None, StopAt::Question, PermissionMode::Bypass);
+
+    assert_eq!(asked, 0, "the window is asked in bypass: {events:?}");
+    assert!(
+        after.as_ref() != Some(&before),
+        "the connection the earlier tree was approved for is kept"
+    );
+    assert!(
+        events.iter().any(|event| event.name == "mcp.started"),
+        "the window is not told: {events:?}"
     );
 }
 
