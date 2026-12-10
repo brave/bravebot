@@ -28,12 +28,18 @@ export async function turnOffTip(
  * The catalog and today's index come from `tip_of_the_day.get` in `bravebot-ui-bridge`, so the
  * desktop window and the terminal share the same tips and rotation schedule.
  */
-export function TipOfTheDay({ report, onTurnOff, initialOffset = 0 }: {
+export function TipOfTheDay({ report, onTurnOff, initialOffset = 0, onOffset }: {
   report: TipOfTheDayReport
   onTurnOff: () => void
   initialOffset?: number
+  /** Told the new offset after each Previous or Next, so an owner that unmounts the card can restore it. */
+  onOffset?: (offset: number) => void
 }): React.JSX.Element | null {
   const [offset, setOffset] = useState(initialOffset)
+  const browse = (step: number): void => {
+    setOffset(offset + step)
+    onOffset?.(offset + step)
+  }
   const tips = report.tips.length > 0 ? report.tips : [report.tip]
   if (tips.length === 0) return null
 
@@ -56,14 +62,14 @@ export function TipOfTheDay({ report, onTurnOff, initialOffset = 0 }: {
               label={t.uiTipOfTheDayPrevious()}
               size="tiny"
               data-test="tip-prev"
-              onClick={() => setOffset((n) => n - 1)}
+              onClick={() => browse(-1)}
             />
             <IconButton
               icon="carat-right"
               label={t.uiTipOfTheDayNext()}
               size="tiny"
               data-test="tip-next"
-              onClick={() => setOffset((n) => n + 1)}
+              onClick={() => browse(1)}
             />
           </div>
         )}
