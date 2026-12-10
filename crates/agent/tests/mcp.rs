@@ -11911,6 +11911,7 @@ fn a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated() {
 /// matches, so the earlier connection is still called with no question, and an enable or a disable
 /// that makes the plugin another install.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed()
  {
     let scratch = Scratch::new("plugin-server-same-files-again");
