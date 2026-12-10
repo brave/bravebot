@@ -436,8 +436,25 @@ try {
       await page.screenshot({ path: join(output, `mode-bypass-notice-${colorScheme}.png`) })
     }
     await page.emulateMedia({ colorScheme: 'light' })
+    // Find counts the notice drawn over the composer, which carries its entry's id so Find can jump to it, and
+    // counts nothing once bypass is left and the notice is no longer drawn.
+    const find = page.getByRole('searchbox', { name: 'Find in conversation' })
+    const findCount = async (query) => {
+      if (!(await find.isVisible())) {
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F')
+        await find.waitFor()
+      }
+      await find.fill(query)
+      await page.waitForTimeout(300)
+      return ((await page.locator('.find-count').textContent()) ?? '').trim()
+    }
+    assert.match(await findCount('auto-vetting'), /^1 of 1$/, 'Find counts the notice over the composer')
+    assert.equal(await page.locator('[data-test="mode-notice"]').getAttribute('data-entry-id') !== null, true, 'the notice is a target Find can jump to')
+    await find.press('Escape')
     await cycleTo('ask')
     assert.equal(await notices.count(), 0, 'a fresh session out of bypass does not say that it is on')
+    assert.doesNotMatch(await findCount('auto-vetting'), /of [1-9]/, 'Find counts a notice nothing draws')
+    await find.press('Escape')
     // From the first message on the notice is a line of the transcript, on the notes' left edge.
     for (const wanted of ['acceptEdits', 'plan', 'auto', 'bypass']) await cycleTo(wanted)
     await page.locator(COMPOSER_INPUT).fill('Say hello')
