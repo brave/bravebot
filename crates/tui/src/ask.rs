@@ -587,6 +587,12 @@ impl<'a> Picker<'a> {
                     && prefill(self.asking, at).as_deref() == Some(text.as_str());
                 self.here.typed = Some(text.clone());
             }
+            // A field the person left empty was declined on purpose, so it reopens empty and not
+            // with the server's default, which confirming would send in place of the omission.
+            Some(Answer::Declined) if self.here.typed.is_some() => {
+                self.here.typed = Some(String::new());
+                self.here.prefilled = false;
+            }
             _ => {}
         }
     }
@@ -3858,6 +3864,34 @@ mod tests {
         assert!(
             back.contains("> alicex") && !back.contains(&format!("{bar} alicex")),
             "an edited answer is drawn as the server's:\n{back}"
+        );
+    }
+
+    /// SERVERS-28: an optional field the person cleared and left empty reopens empty when they go
+    /// back to it, and confirming it again keeps the omission. Rejects: a reopen that seeds the
+    /// server's default and does not restore the decline, which shows the default again and sends it
+    /// in place of the omission.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_field_left_empty_reopens_empty_and_not_with_the_servers_default() {
+        let form = a_servers_form(false, Some("alice"));
+        let mut cleared = vec![KeyCode::Backspace; 5];
+        cleared.extend([KeyCode::Enter, KeyCode::Left]);
+        let back = rows_after(&form, &cleared, 80, 24).join("\n");
+        let field_row = back
+            .lines()
+            .find(|row| row.contains("> "))
+            .expect("the field's row");
+        assert!(
+            !field_row.contains("alice"),
+            "the default came back in the field:\n{back}"
+        );
+        let mut sent = cleared.clone();
+        sent.extend([KeyCode::Enter, KeyCode::Enter]);
+        assert_eq!(
+            answers(&form, &sent),
+            Some(vec![Answer::Declined, Answer::Chosen(vec![0])]),
+            "the omission was replaced by the default"
         );
     }
 
