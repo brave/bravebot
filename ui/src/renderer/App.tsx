@@ -87,7 +87,7 @@ import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
 
-import { type Renaming, openFor, renameParams, renamedLive } from './renaming'
+import { type Renaming, rename } from './renaming'
 
 export function App(): React.JSX.Element {
   /** Settings take the place of the chat view while open; which page was last open is kept. */
@@ -651,12 +651,13 @@ export function App(): React.JSX.Element {
    * renamed by directory and id, which the bridge refuses while another process holds the record.
    */
   const renameConversation = useCallback(async (summary: Renaming, name: string) => {
-    const open = openFor(summary, openedLives.current.values(), (handle) => openedLives.current.get(handle))
     try {
-      const params = renameParams(summary, open, name)
-      if (!params) throw new Error('That chat is no longer open.')
-      const answer = await call<RenamedSession>('session.rename', params)
-      if (open) updateSession(open.handle, (old) => (old ? renamedLive(old, answer) : old))
+      await rename(summary, name, {
+        opened: () => openedLives.current.values(),
+        byHandle: (handle) => openedLives.current.get(handle),
+        call: (params) => call<RenamedSession>('session.rename', params),
+        updateSession,
+      })
       await refresh()
       return true
     } catch (error) {

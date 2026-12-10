@@ -157,20 +157,46 @@ test('a row names an open chat by its handle when the dialog opens', () => {
   const app = readFileSync('src/renderer/App.tsx', 'utf8')
   assert.match(app, /onRename=\{askRename\}/)
   assert.match(app, /const askRename = useCallback\(\(summary: SessionSummary\) => \{\s*const open = [^\n]*\(item\.summary\.id \?\? item\.draftId\) === summary\.id[^\n]*\n\s*setRenaming\(open \? \{ handle: open\.handle,/)
-  assert.match(app, /const open = openFor\(summary, openedLives\.current\.values\(\), \(handle\) => openedLives\.current\.get\(handle\)\)/)
-  assert.match(app, /const params = renameParams\(summary, open, name\)/)
+  // The dialog's Rename goes through `rename`, which the tests below drive, with the window's own chats and state.
+  assert.match(app, /await rename\(summary, name, \{\s*opened: \(\) => openedLives\.current\.values\(\),\s*byHandle: \(handle\) => openedLives\.current\.get\(handle\),\s*call: \(params\) => call<RenamedSession>\('session\.rename', params\),\s*updateSession,\s*\}\)/)
+})
+
+/** `rename` against a window holding `chats`, answering every request with `answer`. */
+async function renameIn(chats, renaming, name, answer) {
+  const { rename } = load('src/renderer/renaming.ts')
+  const sent = []
+  await rename(renaming, name, {
+    opened: () => chats.values(),
+    byHandle: (handle) => chats.get(handle),
+    call: async (params) => { sent.push(params); return answer },
+    updateSession: (handle, update) => { chats.set(handle, update(chats.get(handle) ?? null)) },
+  })
+  return sent
+}
+
+test('a rename of an open chat sends its handle and gives the chat the name with no Undo points', async () => {
+  const point = { turn: 1, prompt: 'a question' }
+  const chats = new Map([['h-1', live({ summary: { ...live().summary, id: 'saved-1', title: 'Old' }, rewind: [point] })]])
+  const sent = await renameIn(chats, { id: 'saved-1', directory: '/p', title: 'Old' }, 'Parser work', { renamed: 'now', title: 'Parser work' })
+  assert.deepEqual(sent, [{ session: 'h-1', name: 'Parser work' }])
+  assert.equal(chats.get('h-1').summary.title, 'Parser work')
+  assert.deepEqual(chats.get('h-1').rewind, [], 'Undo is still offered after the rename gave up its points')
+  assert.equal(chats.get('h-1').named, true)
 })
 
 /** An open chat as the window holds it, with only what renaming reads. */
 const live = (over = {}) => ({ handle: 'h-1', draftId: 'draft:1', summary: { id: null, directory: '/p', title: 'New Chat', project: 'p', branch: null }, entries: [], running: false, rewind: [], ...over })
 
-test('a draft whose first turn gave it an id while the dialog was up is renamed through the handle taken when it opened', () => {
+test('a draft whose first turn gave it an id while the dialog was up is renamed through the handle taken when it opened', async () => {
   const { openFor, renameParams } = load('src/renderer/renaming.ts')
   // The row was the draft's: its id was the draft id, and the dialog took the handle.
   const asked = { handle: 'h-1', id: null, directory: '/p', title: 'New Chat' }
   // Since then the first turn ended and the chat has a saved id.
   const promoted = live({ summary: { ...live().summary, id: 'saved-1' } })
   const opened = new Map([['h-1', promoted]])
+  assert.deepEqual(await renameIn(opened, asked, 'Parser work', { renamed: 'now', title: 'Parser work' }), [{ session: 'h-1', name: 'Parser work' }])
+  assert.equal(opened.get('h-1').summary.title, 'Parser work')
+  opened.set('h-1', promoted)
   const open = openFor(asked, opened.values(), (handle) => opened.get(handle))
   assert.equal(open, promoted)
   assert.deepEqual(renameParams(asked, open, 'Parser work'), { session: 'h-1', name: 'Parser work' })
@@ -198,27 +224,54 @@ test('a rename drops the Undo points, and the end of a turn it was answered in o
   assert.equal(idle.summary.title, 'Parser work')
   assert.notEqual(idle.renamedInTurn, true, 'a rename between turns holds back the next turn\'s points')
 
-  for (const event of ['turn.done', 'turn.error']) {
-    let state = renamedLive(live({ running: true, rewind: [point], entries: [], turns: {}, todos: [], agents: [] }), { renamed: 'afterTurn', title: 'Parser work' })
-    assert.equal(state.renamedInTurn, true)
-    // The turn listed its points before the name was written, and its end reaches the window after the answer.
-    const data = { turn: 1, reply: 'done', rewind: [point], prompt: null, archived: 0, contextTokens: 0, kind: 'failed', message: 'x' }
-    apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
-    assert.deepEqual(state.rewind, [], `${event} brought back a point the rename gave up`)
-    assert.equal(state.renamedInTurn, false)
-    // The next turn's points are its own.
-    state = { ...state, running: true }
-    apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
-    assert.deepEqual(state.rewind, [point], `${event} after the next turn lost its points`)
+  // `now` too: a turn lets go of the chat before its end, already listed, reaches the window.
+  for (const renamed of ['afterTurn', 'now']) {
+    for (const event of ['turn.done', 'turn.error']) {
+      let state = renamedLive(live({ running: true, rewind: [point], entries: [], turns: {}, todos: [], agents: [] }), { renamed, title: 'Parser work' })
+      assert.equal(state.renamedInTurn, true)
+      // The turn listed its points before the name was written, and its end reaches the window after the answer.
+      const data = { turn: 1, reply: 'done', rewind: [point], prompt: null, archived: 0, contextTokens: 0, kind: 'failed', message: 'x' }
+      apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
+      assert.deepEqual(state.rewind, [], `${event} after a rename answered ${renamed} brought back a point it gave up`)
+      assert.equal(state.renamedInTurn, false)
+      // The next turn's points are its own.
+      state = { ...state, running: true }
+      apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
+      assert.deepEqual(state.rewind, [point], `${event} after the next turn lost its points`)
+    }
   }
 })
 
-test('a chat the person named "New Chat" keeps the name when its first prompt is sent', () => {
+test('a rename during a plan run, a compaction or before a turn began leaves the next turn its Undo points', () => {
+  const { renamedLive } = load('src/renderer/renaming.ts')
+  const { apply } = load('src/renderer/apply.ts')
+  const { compactionEnded } = load('src/renderer/compacting.ts')
+  const point = { turn: 2, prompt: 'next question' }
+  const send = (state, event, data) => { apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {}); return state }
+  const running = () => renamedLive(live({ running: true, entries: [], turns: {}, todos: [], agents: [] }), { renamed: 'afterTurn', title: 'Parser work' })
+  const ended = {
+    'manifest.done': (state) => send(state, 'manifest.done', { reply: 'done', record: null }),
+    'manifest.error': (state) => send(state, 'manifest.error', { kind: 'failed', message: 'x' }),
+    compaction: (state) => compactionEnded(state),
+    'turn.started': (state) => state,
+  }
+  for (const [what, end] of Object.entries(ended)) {
+    let state = end(running())
+    state = send(state, 'turn.started', { turn: 2 })
+    state = send(state, 'turn.done', { turn: 2, reply: 'done', rewind: [point], prompt: null, archived: 0, contextTokens: 0 })
+    assert.deepEqual(state.rewind, [point], `the turn after a rename during ${what} lost its points`)
+  }
+})
+
+test('a chat the person named "New Chat" keeps the name when its first prompt is sent, reopened too', () => {
   const { titledBy } = load('src/renderer/live.ts')
   const { renamedLive } = load('src/renderer/renaming.ts')
   assert.equal(titledBy(live(), 'fix the parser').title, 'fix the parser', 'an unnamed chat takes its first prompt')
   const named = renamedLive(live(), { renamed: 'now', title: 'New Chat' })
   assert.equal(titledBy(named, 'fix the parser').title, 'New Chat')
+  // Reopened, or renamed while closed and then opened: the window has the record's title and no flag.
+  const reopened = live({ summary: { ...live().summary, id: 'saved-1', title: 'New Chat' } })
+  assert.equal(titledBy(reopened, 'fix the parser').title, 'New Chat', 'a saved chat lost its name to the prompt')
   const use = readFileSync('src/renderer/use-turn.ts', 'utf8')
   assert.match(use, /summary: titledBy\(old, task\)/)
 })

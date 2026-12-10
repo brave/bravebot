@@ -52,6 +52,8 @@ export function apply(
       case 'turn.started':
         return { ...old, running: true, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
           sandboxMode: message.data.sandbox ?? old.sandboxMode,
+          // A rename answered before this turn began left no point of it listed (SESSION-19).
+          renamedInTurn: false,
           // Each turn says the mode it begins in, so a window that missed a change is corrected here.
           permissionMode: message.data.mode ?? old.permissionMode,
           // Nothing reports the word again until the session is opened or rewound, so the one
@@ -153,11 +155,11 @@ export function apply(
           sandboxMode: message.data.sandbox ?? old.sandboxMode }
       case 'manifest.done':
         refresh()
-        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', planDropped: undefined,
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', planDropped: undefined, renamedInTurn: false,
           entries: [...old.entries, t.planReplied(message.data.reply, message.data.record)] }
       case 'manifest.error':
         refresh()
-        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, planDropped: undefined,
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, planDropped: undefined, renamedInTurn: false,
           entries: [...t.interruptPending(old.entries), t.planEnded(message.data)] }
       case 'vouch.request':
         return { ...old, entries: [...old.entries, t.askedVouch(message.data)] }

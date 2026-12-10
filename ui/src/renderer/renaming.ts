@@ -27,16 +27,38 @@ export function renameParams(renaming: Renaming, open: Live | undefined, name: s
 
 /**
  * An open chat once the bridge has renamed it. The bridge gives up the rewind points with the old
- * name (SESSION-19), so Undo is not offered, and a turn still running when the rename was
- * answered lists points at its end that the name has since given up. The name is the person's,
- * so the first prompt does not replace it.
+ * name (SESSION-19), so Undo is not offered. A turn the window still draws as running may have
+ * listed its points before the name was written, whether the answer was `afterTurn` or `now`,
+ * since a turn lets go of the chat before its end reaches the window, so that turn's end offers
+ * none either. The name is the person's, so the first prompt does not replace it.
  */
 export function renamedLive(old: Live, answer: RenamedSession): Live {
   return {
     ...old,
     rewind: [],
     named: true,
-    renamedInTurn: old.running && answer.renamed === 'afterTurn' ? true : old.renamedInTurn,
+    renamedInTurn: old.running ? true : old.renamedInTurn,
     summary: { ...old.summary, title: answer.title },
   }
+}
+
+/** What renaming reaches in the window: its open chats, the bridge and the chats' state. */
+export interface Renamer {
+  opened: () => Iterable<Live>
+  byHandle: (handle: string) => Live | undefined
+  call: (params: Record<string, string>) => Promise<RenamedSession>
+  updateSession: (handle: string, update: (old: Live | null) => Live | null) => void
+}
+
+/**
+ * Rename a conversation, and the open chat with it. Throws the bridge's refusal, or that the chat
+ * the dialog was opened on is no longer open and has no id to be renamed by.
+ */
+export async function rename(renaming: Renaming, name: string, through: Renamer): Promise<RenamedSession> {
+  const open = openFor(renaming, through.opened(), through.byHandle)
+  const params = renameParams(renaming, open, name)
+  if (!params) throw new Error('That chat is no longer open.')
+  const answer = await through.call(params)
+  if (open) through.updateSession(open.handle, (old) => (old ? renamedLive(old, answer) : old))
+  return answer
 }

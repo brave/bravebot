@@ -247,9 +247,10 @@ export interface Live {
    */
   named?: boolean
   /**
-   * A rename was answered while a turn ran. The bridge gives up every rewind point when it writes
-   * the name (SESSION-19), which can be after the turn listed its points, so the turn's end
-   * offers none.
+   * A rename was answered while the chat was drawn as running. The bridge gives up every rewind
+   * point when it writes the name (SESSION-19), which can be after a turn listed its points, so
+   * that turn's end offers none. Cleared by whatever ends or begins next, so a plan run or a
+   * compaction leaves nothing for a later turn.
    */
   renamedInTurn?: boolean
   /**
@@ -343,11 +344,12 @@ export function thinking(live: Live): boolean {
 export const NEW_CHAT = 'New Chat'
 
 /**
- * The summary once `task` is sent: a chat nobody has named yet is called by its first prompt. One
- * the person named keeps the name, "New Chat" included.
+ * The summary once `task` is sent: a chat with no record that nobody has named yet is called by
+ * its first prompt. One the person named keeps the name, "New Chat" included, and so does one with
+ * a record, whose title is the record's.
  */
 export function titledBy(live: Live, task: string): Live['summary'] {
-  return live.summary.title === NEW_CHAT && !live.named ? { ...live.summary, title: task.slice(0, 70) } : live.summary
+  return live.summary.title === NEW_CHAT && live.summary.id === null && !live.named ? { ...live.summary, title: task.slice(0, 70) } : live.summary
 }
 
 /** The fields every new `Live` starts with, whichever answer it is built from. */
