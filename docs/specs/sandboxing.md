@@ -4929,13 +4929,10 @@ file. A new spawn that looks a name up through
   value is read against it. The root is not judged against the directories a stage may write, since
   the system temporary directory is one and every root holds it. A start that is not a shim, and a
   kept start, sets no working directory and keeps the one the process has. The token, login and
-  revoke starts of `gcloud` go through the same start, so they all have it. The two costs of this
-  are the Known costs below.
-
-  **Known cost: a shim that needs the caller's directory gets the root.** `git` found as a shim and
-  asked for `remote.origin.url` by `doctor --push-identity` (`origin_command` in
-  `crates/cli/src/push_identity.rs`) reads the repository of the root and not the person's, and a
-  relative file argument is read against the root.
+  revoke starts of `gcloud` go through the same start, so they all have it. The `git` start of
+  `doctor --push-identity` names the repository directory itself with `-C`, so a `git` found as a
+  shim reads the repository the command was run in and not the root's
+  ([SANDBOX-16](#SANDBOX-16)). The Known cost below remains.
 
   **Known cost: a caller that sets its own working directory is not covered.** A working directory
   set on the command after the start replaces the root, so a shim started that way reads a
@@ -8034,6 +8031,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
 `verified-by: bravebot_sandbox::programs::a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory`
 `verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
+`verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
 `verified-by: bravebot_sandbox::programs::a_directory_that_holds_a_directory_a_stage_may_write_is_not_kept`
 `verified-by: bravebot_sandbox::programs::an_account_directory_that_holds_the_session_directory_is_kept`
 `verified-by: bravebot_sandbox::programs::every_generic_directory_name_is_removed_when_its_directory_holds_a_row`

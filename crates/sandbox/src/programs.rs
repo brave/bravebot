@@ -3907,14 +3907,21 @@ mod tests {
     }
 
     /// The text of the shim the next test runs. It models asdf's lookup, which real asdf is not
-    /// needed for: it walks from its working directory to the root for a `.tool-versions`, resolves
-    /// a `path:` value against the working directory, and runs the program that names. It prints its
-    /// working directory first, then what it ran.
+    /// needed for: it walks from its working directory towards the root for a `.tool-versions`,
+    /// resolves a `path:` value against the working directory, and runs the program that names. It
+    /// prints its working directory first, then what it ran. It reads a file only in a directory at
+    /// or below the one `BRAVEBOT_MODEL_BOUNDARY` names, so the host's own configuration above the
+    /// test's directories never changes what it does. The variable must be set.
     #[cfg(unix)]
     const MODEL_OF_AN_ASDF_SHIM: &str = "#!/bin/sh\n\
+        : \"${BRAVEBOT_MODEL_BOUNDARY:?}\"\n\
         pwd -P\n\
         dir=$(pwd -P)\n\
         while :; do\n\
+          case \"$dir\" in\n\
+            \"$BRAVEBOT_MODEL_BOUNDARY\"|\"$BRAVEBOT_MODEL_BOUNDARY\"/?*) ;;\n\
+            *) break ;;\n\
+          esac\n\
           if [ -f \"$dir/.tool-versions\" ]; then\n\
             spec=$(sed -n 's|^gcloud path:||p' \"$dir/.tool-versions\")\n\
             [ \"${spec#/}\" = \"$spec\" ] && spec=$(pwd -P)/$spec\n\
@@ -3925,12 +3932,45 @@ mod tests {
         done\n\
         echo genuine\n";
 
-    /// What the model of a shim prints when started as `command`.
+    /// How long the model of a shim may run. It runs a few commands, so a run that reaches this
+    /// is stuck.
+    #[cfg(unix)]
+    const MODEL_MAY_TAKE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// What the model of a shim prints when started as `command`. `label` names the invocation, so
+    /// a run that does not end within [`MODEL_MAY_TAKE`] is killed and reaped, and the failure says
+    /// which one stalled.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn what_the_modelled_shim_printed(mut command: Command) -> String {
-        let output = command.output().expect("the shim starts");
-        String::from_utf8_lossy(&output.stdout).into_owned()
+    fn what_the_modelled_shim_printed(label: &str, mut command: Command) -> String {
+        use std::io::Read;
+        use std::process::Stdio;
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the shim starts");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let deadline = std::time::Instant::now() + MODEL_MAY_TAKE;
+        loop {
+            if child.try_wait().expect("the shim can be polled").is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the model of a shim did not end within {MODEL_MAY_TAKE:?}: {label}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let bytes = reader.join().expect("the reader ends with the shim");
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     /// SANDBOX-30. The regression it rejects: a checked start of a shim that leaves the working
@@ -3971,23 +4011,35 @@ mod tests {
         };
         let work = session.join("work");
         std::fs::create_dir_all(&work).unwrap();
+        // The model reads a `.tool-versions` only at or below this directory, which the test owns. The
+        // name is the resolved one, as the model's own `pwd -P` spells its directory.
+        let boundary = session.canonicalize().unwrap();
+        let printed_by_the_model = |label: &str, mut command: Command| {
+            command.env("BRAVEBOT_MODEL_BOUNDARY", &boundary);
+            what_the_modelled_shim_printed(label, command)
+        };
+        // A `.tool-versions` line holding the bytes of the path, whatever they are.
+        let naming = |path: &Path| {
+            use std::os::unix::ffi::OsStrExt;
+            let mut line = b"gcloud path:".to_vec();
+            line.extend_from_slice(path.as_os_str().as_bytes());
+            line.push(b'\n');
+            line
+        };
 
-        let control = what_the_modelled_shim_printed(start(&safe));
+        let control = printed_by_the_model("the control with no file", start(&safe));
         assert_eq!(control, "/\ngenuine\n", "the control ran something else");
 
         let absolute = program("absolute");
         std::fs::write(
             work.join(".tool-versions"),
-            format!(
-                "gcloud path:{}\n",
-                absolute.parent().unwrap().parent().unwrap().display()
-            ),
+            naming(absolute.parent().unwrap().parent().unwrap()),
         )
         .unwrap();
         let mut in_cwd = start(&safe);
         in_cwd.current_dir(&work);
         assert!(
-            what_the_modelled_shim_printed(in_cwd).ends_with("planted-absolute\n"),
+            printed_by_the_model("a file in its directory", in_cwd).ends_with("planted-absolute\n"),
             "the model does not read a file in its directory"
         );
 
@@ -3998,25 +4050,26 @@ mod tests {
         let mut relative_start = start(&safe);
         relative_start.current_dir(&work);
         assert!(
-            what_the_modelled_shim_printed(relative_start).ends_with("planted-absolute\n"),
+            printed_by_the_model("a relative path:", relative_start)
+                .ends_with("planted-absolute\n"),
             "the model does not resolve a relative path against its directory"
         );
 
         std::fs::remove_file(work.join(".tool-versions")).unwrap();
         std::fs::write(
             session.join(".tool-versions"),
-            format!("gcloud path:{}\n", session.join("absolute").display()),
+            naming(&session.join("absolute")),
         )
         .unwrap();
         let mut in_parent = start(&safe);
         in_parent.current_dir(&work);
         assert!(
-            what_the_modelled_shim_printed(in_parent).ends_with("planted-absolute\n"),
+            printed_by_the_model("a file in a parent", in_parent).ends_with("planted-absolute\n"),
             "the model does not read a file in a parent of its directory"
         );
 
         std::fs::write(work.join(".tool-versions"), "gcloud path:relative\n").unwrap();
-        let printed = what_the_modelled_shim_printed(start(&safe));
+        let printed = printed_by_the_model("the start with all three files", start(&safe));
         assert_eq!(printed, "/\ngenuine\n", "the shim read a planted file");
     }
 

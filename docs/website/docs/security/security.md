@@ -554,8 +554,9 @@ last case the variable itself is removed as well. The program the shim stands fo
 root sets its own `PYENV_ROOT`, so removing the variable does not stop it. This is left unfixed and
 tracked in [#5028](https://github.com/brave/bravebot/issues/5028). A checked start of such a shim
 also runs in the root of the filesystem, so a `.tool-versions` that a stage wrote in the directory
-Brave Bot runs in or above it does not choose what the shim runs. A shim that needs the directory
-of its caller, such as `git` reading a repository's remote, gets the root instead.
+Brave Bot runs in or above it does not choose what the shim runs. The `git` that `bravebot doctor
+--push-identity` runs for the remote of your repository is given the repository directory with
+`-C`, so it reads your repository when it is a shim.
 
 The AWS CLI that Brave Bot starts for a Bedrock sign-in has `AWS_CONFIG_FILE`,
 `AWS_SHARED_CREDENTIALS_FILE`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_ENGINES`,
