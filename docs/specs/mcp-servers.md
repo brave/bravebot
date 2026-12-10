@@ -3193,7 +3193,7 @@ reasons are:
 | bypassing | No mode answers a request for information ([MODE-7](permission-modes.md#MODE-7)), so the server is not asked on the person's behalf. |
 | a delegate | Its task came from the planner and not from the person ([DELEGATE-12](delegation.md#DELEGATE-12)). |
 | a plan run | A manifest run has no moment to put a question at ([MANIFEST-15](manifest.md#MANIFEST-15)). |
-| a run with no terminal | A one-shot run, a session in lines or in JSON, and a run with nobody at the keyboard. Only the full-screen terminal client and the plain line client, which need a terminal on both standard input and standard output, put the form. |
+| a run with no terminal | A one-shot run, a session in lines or in JSON, and a run with nobody at the keyboard. Only the full-screen terminal client and the plain line client, which need a terminal on both standard input and standard output, put the form. The plain line client draws it on standard error, so it needs a terminal there too. |
 | the desktop window and an editor over ACP | No card draws the form yet, so the request is answered `cancel` unasked and the notice says so. See the known costs. |
 | a grant withdrawn during the call | The run no longer holds a grant naming the server ([SERVERS-9](#SERVERS-9)), so nothing is put on its behalf. |
 | a request that is not a form | See above. |

@@ -2377,14 +2377,16 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
         settled.finish(&mut self.answers, fresh)
     }
 
-    /// A line session has somebody at it where stdin and stdout are both a terminal. Anywhere else
-    /// (a pipe, a hosted background session, a redirect) a server's request for input is answered
-    /// `cancel` unasked (SERVERS-28). So it is where stdin cannot be waited on with a limit, since
-    /// the form's time could not then be kept.
+    /// A line session has somebody at it where stdin, stdout and standard error are all a terminal.
+    /// The form is drawn on standard error, so a redirect of that stream would leave the input
+    /// waiting with no question shown. Anywhere else (a pipe, a hosted background session, a
+    /// redirect) a server's request for input is answered `cancel` unasked (SERVERS-28). So it is
+    /// where stdin cannot be waited on with a limit, since the form's time could not then be kept.
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
         terminal_on_both(
             std::io::stdin().is_terminal(),
             std::io::stdout().is_terminal(),
+            std::io::stderr().is_terminal(),
             cfg!(unix),
         )
     }
@@ -2397,15 +2399,16 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     }
 }
 
-/// Whether a form can be put: a terminal on both streams, and an input a read can wait on with a
-/// limit, since the form closes after five minutes and a read that cannot be stopped would hold it
-/// open past them (SERVERS-28).
+/// Whether a form can be put: a terminal on input, on output and on the stream the form is drawn
+/// on, and an input a read can wait on with a limit, since the form closes after five minutes and a
+/// read that cannot be stopped would hold it open past them (SERVERS-28).
 fn terminal_on_both(
     stdin: bool,
     stdout: bool,
+    drawn_on: bool,
     can_wait_on_input: bool,
 ) -> Result<(), bravebot_core::policy::NobodyToAsk> {
-    match stdin && stdout && can_wait_on_input {
+    match stdin && stdout && drawn_on && can_wait_on_input {
         true => Ok(()),
         false => Err(bravebot_core::policy::NobodyToAsk::Headless),
     }
@@ -6963,21 +6966,24 @@ mod tests {
         assert_eq!(asking.ask_user(&open).len(), 3);
     }
 
-    /// SERVERS-28, E31: lines put a form only where stdin and stdout are both a terminal and the
-    /// input can be waited on with a limit, which it cannot where the platform has no such wait. A
-    /// form put there would wait on a line without end past its five minutes.
+    /// SERVERS-28, E31: lines put a form only where stdin, stdout and the stream the form is drawn
+    /// on (standard error) are all a terminal and the input can be waited on with a limit, which it
+    /// cannot where the platform has no such wait. A form put there would wait on a line without end
+    /// past its five minutes. Rejects: a gate that ignores the drawing stream, which waits for an
+    /// answer to a question redirected away from the person.
     #[test]
     fn a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on() {
-        assert_eq!(terminal_on_both(true, true, true), Ok(()));
-        for (stdin, stdout, can_wait) in [
-            (false, true, true),
-            (true, false, true),
-            (false, false, true),
-            (true, true, false),
+        assert_eq!(terminal_on_both(true, true, true, true), Ok(()));
+        for (stdin, stdout, drawn_on, can_wait) in [
+            (false, true, true, true),
+            (true, false, true, true),
+            (true, true, false, true),
+            (false, false, false, true),
+            (true, true, true, false),
         ] {
             assert!(
-                terminal_on_both(stdin, stdout, can_wait).is_err(),
-                "{stdin} {stdout} {can_wait}"
+                terminal_on_both(stdin, stdout, drawn_on, can_wait).is_err(),
+                "{stdin} {stdout} {drawn_on} {can_wait}"
             );
         }
     }
