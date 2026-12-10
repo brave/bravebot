@@ -3157,6 +3157,8 @@ fn a_delegate_that_names_request_path_is_told_no_such_tool_and_nobody_is_asked()
 /// the directory the doubled name resolves to.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
     use crate::confirm::{
         CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HostRequest,
