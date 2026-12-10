@@ -11254,6 +11254,12 @@ fn request_path<S: Sink, C: Confirmer>(
                 "error: 'path' names one path and takes no pattern; nothing was asked.",
             );
         }
+        Err(RequestRefusal::NetworkPath) => {
+            return Produced::problem(
+                "refused: 'path' names a share on another machine or a device, which cannot be \
+                 lent to a program; nothing was asked. Name a path on this machine.",
+            );
+        }
         Err(refusal) => {
             // Said, because a refusal that names nothing leaves the planner asking for the
             // directory above, then the file, then trying another tool. Only what is true of the

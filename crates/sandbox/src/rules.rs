@@ -456,6 +456,10 @@ pub enum RequestRefusal {
     NotAbsolute,
     /// The path holds a wildcard. A request names one path.
     Wildcard,
+    /// The path names a share on another machine or a device ([`names_a_network_path`]). Windows
+    /// connects to the host when the file system is asked about such a path, so it is refused from
+    /// its text before anything is.
+    NetworkPath,
     /// Nothing is at the path, so a grant would read as a grant of whatever is made there later.
     Missing,
     /// The path is at or inside a credential location the base refuses.
@@ -469,6 +473,44 @@ pub enum RequestRefusal {
     Denied,
 }
 
+/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which is a
+/// share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is a directory on this machine and is not one.
+///
+/// Windows connects to the host a network path names when the path is canonicalized, opened or
+/// asked about, so a path that is one is refused before any of those is done to it. It is judged
+/// from the text alone, on every host, so a name is refused alike wherever it is read: a host that
+/// separates with `/` only reads `//x` as `/x`.
+pub fn names_a_network_path(named: &Path) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    let text = named.to_string_lossy();
+    if let Some(rest) = text
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    text.strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
+}
+
 /// The path a request names as the sandbox will be told it, or why it cannot be granted.
 ///
 /// The refusals of an `allowWrite` entry apply to a request for reading as well as for writing: no
@@ -476,8 +518,9 @@ pub enum RequestRefusal {
 /// climbing, and a link is judged where it leads. A request is also refused at or inside any
 /// credential location the base refuses, which a row would otherwise lift, for writing at, inside
 /// or above a persistence location, and where the person's own deny lists cover it. The path must
-/// exist and must not hold a wildcard. `moved` is the state directory in force where it is not
-/// under `home`, and it is refused as `~/.bravebot` is.
+/// exist and must not hold a wildcard. A network path is refused from its text, before the file
+/// system is asked about it. `moved` is the state directory in force where it is not under `home`,
+/// and it is refused as `~/.bravebot` is.
 pub fn judged_request(
     named: &Path,
     write: bool,
@@ -485,6 +528,9 @@ pub fn judged_request(
     moved: Option<&Path>,
     person: &Rules,
 ) -> Result<PathBuf, RequestRefusal> {
+    if names_a_network_path(named) {
+        return Err(RequestRefusal::NetworkPath);
+    }
     let home = resolved(home.ok_or(RequestRefusal::NoHome)?);
     if names_a_wildcard(named) {
         return Err(RequestRefusal::Wildcard);
@@ -2991,6 +3037,48 @@ mod tests {
             judged_request(Path::new("~/x"), true, None, None, &rules),
             Err(RequestRefusal::NoHome)
         );
+    }
+
+    /// A request naming a share or a device is refused from its text, so Windows is never asked to
+    /// connect to the host. Rejects a check made after `resolved` and `exists`, which on this host
+    /// answers `Missing` or `NotAbsolute` for these names and on Windows has already connected, and
+    /// a check that refuses the verbatim form of a drive, which is a directory on this machine.
+    #[test]
+    fn a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked() {
+        let home = fresh("request-network-home");
+        let rules = Rules::none();
+        for write in [false, true] {
+            for named in [
+                "//host/share/x",
+                r"\\host\share\x",
+                r"\/host/share",
+                r"/\host/share",
+                r"\\?\UNC\host\share\x",
+                r"\\.\UNC\host\share",
+                r"\\.\pipe\x",
+                r"\??\UNC\host\share",
+                "//",
+            ] {
+                assert_eq!(
+                    judged_request(Path::new(named), write, Some(&home), None, &rules),
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write})"
+                );
+            }
+            for named in [
+                r"\\?\C:\work\x",
+                r"\??\C:\work\x",
+                "/home//me/x",
+                r"C:\work\x",
+                r"\work\x",
+            ] {
+                assert_ne!(
+                    judged_request(Path::new(named), write, Some(&home), None, &rules),
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write}) is a path on this machine"
+                );
+            }
+        }
     }
 
     /// A state directory `BRAVEBOT_HOME` puts outside the home directory is refused to a request

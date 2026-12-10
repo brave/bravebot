@@ -112077,6 +112077,8 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
         "relative/dir".to_string(),
         format!("{}/nothing-here", places.beside.display()),
         format!("{home}/.config"),
+        "//host/share/x".to_string(),
+        r"\\host\share\x".to_string(),
     ];
     #[cfg(unix)]
     let refused = {
@@ -112110,6 +112112,12 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
                 paths.lock().unwrap().is_empty(),
                 "{named}: the person was asked"
             );
+            if named.starts_with("//") || named.starts_with(r"\\") {
+                assert!(
+                    said.contains("another machine"),
+                    "{named} (write {write}) was not refused as a network path: {said}"
+                );
+            }
             assert!(
                 turn.workspace.path_reach().is_empty(),
                 "{named}: reach was held"
