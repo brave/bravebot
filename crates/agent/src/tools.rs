@@ -795,6 +795,18 @@ impl<'a> Tools<'a> {
         }
     }
 
+    /// The person's four filesystem lists ([SANDBOX-25]), or the ones a unit test set for this
+    /// thread. Read by the confinement a stage starts under and by the judgement of a `<` source,
+    /// so the two cannot differ in what they hold back.
+    ///
+    /// [SANDBOX-25]: bravebot_sandbox::rules::Lists
+    fn filesystem_lists() -> bravebot_sandbox::rules::Lists {
+        let lists = bravebot_config::sandbox_filesystem();
+        #[cfg(all(test, unix))]
+        let lists = scripted_filesystem::held().unwrap_or(lists);
+        lists
+    }
+
     /// Whether this call's programs are held to a profile at all: the turn confines them and the
     /// sandbox mode is not `off`.
     fn confines_programs(&self) -> bool {
@@ -824,9 +836,7 @@ impl<'a> Tools<'a> {
         let scripted = scripted_hosts::held();
         #[cfg(all(test, unix))]
         let hosts = scripted.as_ref().or(hosts);
-        let lists = bravebot_config::sandbox_filesystem();
-        #[cfg(all(test, unix))]
-        let lists = scripted_filesystem::held().unwrap_or(lists);
+        let lists = Self::filesystem_lists();
         let confinement =
             crate::confine::Confinement::here(roots, self.workspace.scratch_made(), self.profile)?
                 .with_session_directories(&recorded)
@@ -11735,9 +11745,17 @@ fn check_the_plan_before_asking<S: Sink>(
             // The rules are asked under the landing-based name, and the refusal says the name
             // under the directory as typed (LABEL-3, TOOL-4).
             let shown = told(path);
-            if let Err(refusal) =
+            // A `<` source is first held to the places no stage of this line is let read and the
+            // file tools refuse (SANDBOX-12, SANDBOX-25, PATHREQ-7). The run opens it itself,
+            // outside any profile.
+            let held_out = match purpose {
+                Purpose::Read => refused_source(tools, path)
+                    .map_or(Ok(()), |reason| Err(refusal_of_source(&shown, reason))),
+                Purpose::Effect => Ok(()),
+            };
+            if let Err(refusal) = held_out.and_then(|()| {
                 refuse_redirection_target_by_rules(policy, tools.workspace, purpose, path, &shown)
-            {
+            }) {
                 return Err(Box::new(Produced::problem(refusal)));
             }
         }
@@ -11791,6 +11809,121 @@ struct Checked {
     /// Each redirection destination with where it lands and whether it is protected, for the
     /// question put to the person.
     destinations: Vec<crate::confirm::RunDestination>,
+}
+
+/// What is said after a refused `<` source, so the planner does not look for another way to it.
+const REFUSED_SOURCE_ADVICE: &str = "Do not retry, and do not look for another way to the same \
+     file: work without it, or say in your reply what you needed it for";
+
+/// Why a `<` source is refused because of where it lands, or `None` where it may be opened.
+///
+/// The run opens the source itself, so the profile that holds a stage out of the credential table
+/// and the person's `denyRead` never sees it (SANDBOX-12, SANDBOX-25). It is judged as a read by
+/// the judgement a granted request and the file tools' reach outside the workspace use
+/// ([`bravebot_sandbox::rules::judged_request`], PATHREQ-3, PATHREQ-7), where the file lands now,
+/// and by `permissions.readsStayInWorkspace`. A path outside the workspace is not refused for
+/// leaving it, since a stage reads one ([SANDBOX-12]); the line names the source wherever a prompt
+/// shows the line, and where none does the refusals here are what holds. A path nothing is at is
+/// judged by its own name: a refusal of the place it names (a credential location, a `denyRead`
+/// entry, a wildcard) applies to it, and a refusal of a directory alone (the home directory, a
+/// directory above it) does not, since the file made there later is not that directory.
+///
+/// A source that cannot be followed to where it lands (a link that loops, a directory that cannot
+/// be searched) is refused, as `Workspace::confines` refuses a destination it cannot place. So is
+/// every answer `judged_request` gives that this function does not name as one that lets the
+/// source through. A name that holds `*` or `?` and the person's `denyRead` entries are judged
+/// before the home directory is looked at, so they refuse in a session with no home as well. A
+/// session with no home directory has no table to judge a path against, so the table is not
+/// applied. Only the path, the file system and the person's settings decide; no byte of a file is
+/// read.
+///
+/// The caller words the refusal around the name it holds: at the plan it names the source, and at
+/// the open the error already does (LABEL-3, TOOL-4).
+fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static str> {
+    use bravebot_sandbox::rules::{
+        Reason, RequestRefusal, denies, judged_request, names_a_wildcard,
+    };
+    const OUTSIDE: &str =
+        "is outside the workspace, and permissions.readsStayInWorkspace keeps reads inside it";
+    const DENIED: &str =
+        "is covered by the user's own sandbox deny list, which no command line reads";
+    const CREDENTIALS: &str =
+        "is at or inside a place that holds credentials, which no command line reads";
+    const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
+         or a directory above it, or a path holding a wildcard";
+    const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
+         directory that cannot be searched), so no command line reads it";
+    let Some(resolved) = crate::workspace::destination(path) else {
+        return Some(UNPLACED);
+    };
+    if tools.workspace.reads_stay_inside() && !tools.workspace.lands_in_reach(&resolved) {
+        return Some(OUTSIDE);
+    }
+    let person = bravebot_sandbox::rules::resolve(
+        &Tools::filesystem_lists(),
+        tools.profile,
+        tools.workspace.state_directory(),
+        tools.workspace.root(),
+    );
+    // A name holding `*` or `?` is refused as a request's path is, with no home directory to judge
+    // the rest against. The whole landing is looked at, and not a directory it is judged by below,
+    // which has lost any name a wildcard was in.
+    if names_a_wildcard(&resolved) {
+        return Some(BROAD);
+    }
+    // The person's `denyRead` against the whole landing, where an entry that names a path not on
+    // disk keeps its spelling beneath the part that is, so it covers a source made later.
+    if denies(
+        &person,
+        &bravebot_sandbox::rules::resolved(&resolved),
+        false,
+    ) {
+        return Some(DENIED);
+    }
+    match judged_request(
+        &resolved,
+        false,
+        tools.profile,
+        tools.workspace.state_directory(),
+        &person,
+    ) {
+        // Nothing is at the path yet, and no refusal of its name applies. Judged again when it is
+        // opened, by then as the file it is.
+        Ok(_) | Err(RequestRefusal::Missing) => None,
+        // No home directory: the table and the rows that are paths under the home cannot be
+        // applied. The wildcard and the person's absolute entries were judged above.
+        Err(RequestRefusal::NoHome) => None,
+        Err(RequestRefusal::Denied) => Some(DENIED),
+        Err(
+            RequestRefusal::CredentialLocation
+            | RequestRefusal::Rule(Reason::PrivateKey | Reason::StateDirectory),
+        ) => Some(CREDENTIALS),
+        Err(RequestRefusal::Wildcard | RequestRefusal::Rule(Reason::ConfinesNothing)) => {
+            Some(BROAD)
+        }
+        // A plan's path is absolute, and the landing is: not reached, and a path that is not as it
+        // was a moment ago is not one to open.
+        Err(RequestRefusal::NotAbsolute) => Some(UNPLACED),
+        // Refusals of a request to write, and of a list's entry, which a read of a path does not
+        // meet. Named so that a new one is a compile error here, and refused until it is read.
+        Err(
+            RequestRefusal::PersistenceLocation
+            | RequestRefusal::Rule(
+                Reason::NoHome
+                | Reason::Climbs
+                | Reason::GlobOnAWrite
+                | Reason::HoldsCredentials
+                | Reason::TooBroad
+                | Reason::NamesAVariable
+                | Reason::Overridden,
+            ),
+        ) => Some(BROAD),
+    }
+}
+
+/// The refusal of a `<` source at the plan, which names the source as the planner typed it.
+fn refusal_of_source(shown: &str, reason: &str) -> String {
+    format!("refused: {shown} {reason}. {REFUSED_SOURCE_ADVICE}")
 }
 
 /// Ask the rules written in advance about a redirection's file, as the plan names it and under the
@@ -13683,6 +13816,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                         detail: "refused: kept facts, rules and session records are not read by \
                                  a command line"
                             .to_string(),
+                    });
+                }
+                // And the places no stage is let read, for the reason the stores are read again
+                // here: the link an earlier part of the line left leads where the check before the
+                // line could not see (SANDBOX-12, SANDBOX-25, PATHREQ-7).
+                if let Some(reason) = refused_source(tools, path) {
+                    return Err(crate::exec::ExecError::Redirection {
+                        path: target,
+                        detail: format!("refused: it {reason}. {REFUSED_SOURCE_ADVICE}"),
                     });
                 }
                 // And the rules written in advance, asked about the file the source lands on now,
