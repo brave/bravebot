@@ -363,8 +363,9 @@ fn additional_directories_refuses_a_network_path_including_this_machines_own_sha
         assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
         let message = response["error"]["message"].as_str().unwrap_or_default();
         assert!(
-            message.contains("network or device path"),
-            "{name} was refused for another reason: {response}"
+            message.contains("an entry of `additionalDirectories` was refused")
+                && message.contains("network or device path"),
+            "{name} was refused for another reason, or by the bridge and not the ACP gate: {response}"
         );
     }
 }

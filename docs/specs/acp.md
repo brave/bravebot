@@ -216,9 +216,15 @@ a session starts, as a link `session/new` cannot carry is refused ([ACP-2](#ACP-
 opening a session with some of the list silently missing. The list comes only from what the
 editor sent; nothing in the checkout is read to make it or to add to it. An entry that is a network
 path is refused the same way, from its text, before the file system is asked about it
-([TRUST-18](trust-map.md#TRUST-18)), and this machine's own share (`\\localhost\C$\work`) is refused
-with the rest: the exception a typed name has for it is a person's, and an editor's list is not typed
-here.
+([TRUST-18](trust-map.md#TRUST-18)), by the check a settings file's names are held to, so this
+machine's own share (`\\localhost\C$\work`) is refused with the rest: the exception a typed name has for
+it is a person's, and an editor's list is not typed here. The adapter words that refusal as invalid
+parameters and decides nothing of its own.
+
+That refusal is outside the Verus setup, as the rest of `bravebot-ui-bridge` is. The property it
+holds is that no entry classified as a network or device name, this machine's own share included,
+reaches session creation or directory resolution; the classifier's contract
+(`spelling::is_network_path`) does not verify that ordering, and the test below pins it.
 
 `verified-by: bravebot_ui_bridge::acp::the_agent_advertises_what_it_carries_and_nothing_more`
 `verified-by: bravebot_ui_bridge::acp::additional_directories_are_opened_like_add_dir`
