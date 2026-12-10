@@ -1559,8 +1559,6 @@ fn gateway(
     })
 }
 
-/// One model entry, holding only what bravebot reads of one: `limit` for either kind, `name` for an
-/// AWS entry, and `options` for a gateway's, where they are merged into the request.
 fn model_entry(stated: &Value, aws: bool) -> Map<String, Value> {
     let mut kept = Map::new();
     let Some(stated) = stated.as_object() else {
@@ -1568,6 +1566,13 @@ fn model_entry(stated: &Value, aws: bool) -> Map<String, Value> {
     };
     if aws && let Some(name) = string(stated.get("name")) {
         kept.insert("name".to_string(), Value::String(name));
+    }
+    if !aws {
+        for field in ["modelID", "id", "name"] {
+            if let Some(value) = string(stated.get(field)) {
+                kept.insert(field.to_string(), Value::String(value));
+            }
+        }
     }
     // Kept where bravebot's own reading takes either half from it: both halves stated, and one of
     // them above zero.
@@ -2990,16 +2995,22 @@ mod tests {
                     "whitelist": ["m"],
                     "blacklist": ["old", 7, " "],
                     "options": {"baseURL": "https://gw.invalid/v1", "headers": {"X-Sent": "yes"}, "timeout": 5},
-                    "models": {"m": {
-                        "name": "Model",
-                        "cost": {"input": 1},
-                        "limit": {"context": 1000, "output": 100},
-                        "options": {"reasoning": {"effort": "high"}}
-                    }}
+                    "models": {
+                        "m": {
+                            "name": "Model",
+                            "modelID": "gpt-4o",
+                            "id": "other",
+                            "variants": {"fast": {"temperature": 0}},
+                            "cost": {"input": 1},
+                            "limit": {"context": 1000, "output": 100},
+                            "options": {"reasoning": {"effort": "high"}}
+                        },
+                        "blank": {"modelID": " ", "id": "", "name": " "}
+                    }
                 },
                 "amazon-bedrock": {
                     "options": {"region": "us-west-2", "profile": "work", "endpoint": "https://vpc.invalid"},
-                    "models": {"arn:m": {"name": "Named", "options": {"x": 1}, "limit": {"context": 5}}}
+                    "models": {"arn:m": {"name": "Named", "modelID": "other-arn", "id": "also", "options": {"x": 1}, "limit": {"context": 5}}}
                 }
             }}"#,
         );
@@ -3014,10 +3025,16 @@ mod tests {
                 "whitelist": ["m"],
                 "blacklist": ["old"],
                 "options": {"baseURL": "https://gw.invalid/v1"},
-                "models": {"m": {
-                    "limit": {"context": 1000, "output": 100},
-                    "options": {"reasoning": {"effort": "high"}}
-                }}
+                "models": {
+                    "blank": {},
+                    "m": {
+                        "id": "other",
+                        "modelID": "gpt-4o",
+                        "name": "Model",
+                        "limit": {"context": 1000, "output": 100},
+                        "options": {"reasoning": {"effort": "high"}}
+                    }
+                }
             })
         );
         assert_eq!(

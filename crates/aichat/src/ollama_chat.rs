@@ -42,6 +42,8 @@ pub struct OllamaChatClient<'a> {
     provider: &'a Provider,
     /// What the server calls the model, without the provider's id in front.
     model: String,
+    /// The key the block lists the model under. The ceiling and the options are read from it.
+    key: String,
     token: Option<Secret>,
     /// The headers the block's `options.headers` asked for, resolved by the caller (BACKEND-60).
     headers: Vec<(String, Secret)>,
@@ -100,15 +102,23 @@ impl<'a> OllamaChatClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         Self {
             call: CallState::new(BACKOFF),
             egress,
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             headers: Vec::new(),
             window: None,
         }
+    }
+
+    /// Read the ceiling and the options from `key`, the key the block lists the model under.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
     }
 
     /// Ask the server to allocate `window` tokens for each request (BACKEND-72).
@@ -166,7 +176,7 @@ impl<'a> OllamaChatClient<'a> {
 
     /// The ceiling somebody stated for this model, exported or in its block.
     fn stated_ceiling(&self) -> Option<u64> {
-        self.provider.stated_output_limit(&self.model)
+        self.provider.stated_output_limit(&self.key)
     }
 
     /// The body one request carries, before it is encoded.
@@ -199,7 +209,7 @@ impl<'a> OllamaChatClient<'a> {
             .map_err(|error| ChatError::Encode(error.to_string()))?;
         if let Some(options) = self
             .provider
-            .model(&self.model)
+            .model(&self.key)
             .and_then(|model| model.request_options(request.variant.as_deref()))
         {
             crate::merge_options_one_level_down(&mut body, &options, &protocol::TOOL_KEYS);
@@ -496,5 +506,55 @@ impl Reply {
             Some(usage) => usage.completion_tokens,
             None => self.tally + self.calls.len() as u64,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{ChatRequest, Message};
+    use serde_json::Value;
+
+    /// BACKEND-76: an Ollama request names the sent id and takes its options from the map key.
+    ///
+    /// Two keys share one sent id and carry different `top_k`. Looking the options up by the sent
+    /// id would give both the first entry's value. Leaving the key equal to the sent id would find
+    /// no entry, and the body would carry neither.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_ollama_request_sends_the_sent_id_and_the_keys_options() {
+        let egress = Egress::new();
+        let provider = aliased(
+            r#"{
+                "coding-default": {"modelID": "qwen3", "options": {"top_k": 3}},
+                "review-default": {"id": "qwen3", "options": {"top_k": 9}}
+            }"#,
+        );
+        let request = ChatRequest::new("local/coding-default", vec![Message::user("hello")]);
+        let sent = |key: &str| {
+            let http = OllamaChatClient::new(&egress, &provider, "qwen3", None)
+                .with_model_key(key)
+                .build(&request, false)
+                .expect("built");
+            serde_json::from_slice::<Value>(http.body.as_ref().expect("a body")).expect("json")
+        };
+        let coding = sent("coding-default");
+        let review = sent("review-default");
+        assert_eq!(coding["model"], "qwen3");
+        assert_eq!(review["model"], "qwen3");
+        assert_eq!(coding["top_k"], 3);
+        assert_eq!(review["top_k"], 9);
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn aliased(models: &str) -> Provider {
+        let text = format!(
+            r#"{{"provider": {{"local": {{"npm": "ollama-ai-provider-v2", "options": {{"baseURL": "http://127.0.0.1:11434"}}, "models": {models}}}}}}}"#
+        );
+        let serde_json::Value::Object(root) = serde_json::from_str(&text).expect("json") else {
+            panic!("not an object");
+        };
+        Provider::all(&root).pop().expect("one provider")
     }
 }

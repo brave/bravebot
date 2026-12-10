@@ -473,8 +473,14 @@ pub fn ollama_window_for(budget: u64) -> u64 {
 /// One model a gateway offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
-    /// What the gateway calls it, which is what a request names.
+    /// The key the block lists this model under. A person writes it after the gateway id
+    /// ([BACKEND-18](../../../docs/specs/backends.md#BACKEND-18)).
+    pub key: String,
+    /// The id a request names: `modelID`, else `id`, else [`Model::key`]
+    /// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
     pub id: String,
+    /// The picker label: `name`, else [`Model::key`].
+    pub name: String,
     /// The context window, where the file stated one.
     ///
     /// `None` reads as the provider's [`Provider::assumed_window`]. Kept distinct from a stated
@@ -1204,7 +1210,7 @@ impl Provider {
             key_file,
             stored_key: None,
             endpoint_compiled_in,
-            models: models(entry.get("models")),
+            models: models(entry.get("models"), true),
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
             written_in_entry: true,
@@ -1288,7 +1294,7 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
-        let models = models(entry.get("models"));
+        let models = models(entry.get("models"), false);
         let entries = bedrock_entries(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
             .with_patience(Patience::from_options(options));
@@ -1723,12 +1729,22 @@ impl Provider {
             .map_or(authority, |(_, host)| host)
     }
 
-    /// The model this provider offers under `id`, if it offers one.
+    /// The model this provider lists under `key`, if it lists one.
     ///
-    /// Used to check a remembered choice before it becomes a request, and to find the window a
-    /// budget is taken from.
-    pub fn model(&self, id: &str) -> Option<&Model> {
-        self.models.iter().find(|model| model.id == id)
+    /// A sent id that is not also the key does not select it
+    /// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)). Used to check a remembered choice
+    /// before it becomes a request, and to find the window, the ceiling, the options and the variants
+    /// a budget or a request is taken from.
+    pub fn model(&self, key: &str) -> Option<&Model> {
+        self.models.iter().find(|model| model.key == key)
+    }
+
+    /// The model a request names as `sent`, where a block set that id.
+    ///
+    /// A fetched roster is keyed by the id the gateway listed. The window a block stated for that id
+    /// is this model's, even where the block listed the model under another key.
+    pub fn model_sent(&self, sent: &str) -> Option<&Model> {
+        self.models.iter().find(|model| model.id == sent)
     }
 
     /// The window to budget `model` against: its own, else this provider's, else the assumed one.
@@ -2302,17 +2318,38 @@ pub(crate) fn account_models(
 }
 
 /// The `models` block, in the order the file listed it.
-fn models(value: Option<&serde_json::Value>) -> Vec<Model> {
+///
+/// `aliases` is set for a gateway and not for AWS. An AWS entry's model id is the key, and `modelID`
+/// and `id` do not replace it ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
     let Some(serde_json::Value::Object(block)) = value else {
         return Vec::new();
     };
     block
         .iter()
-        .map(|(id, entry)| {
+        .map(|(key, body)| {
             // A value met while iterating the block, with no key to look it up by.
-            let entry = entry.as_object();
+            let entry = body.as_object();
+            let sent = if aliases {
+                entry
+                    .and_then(|entry| {
+                        string(entry.get("modelID")).or_else(|| string(entry.get("id")))
+                    })
+                    .unwrap_or_else(|| key.clone())
+            } else {
+                key.clone()
+            };
+            let name = if aliases {
+                entry
+                    .and_then(|entry| string(entry.get("name")))
+                    .unwrap_or_else(|| key.clone())
+            } else {
+                key.clone()
+            };
             Model {
-                id: id.to_string(),
+                key: key.clone(),
+                id: sent,
+                name,
                 context_window: entry.and_then(|entry| window(entry.get("limit"))),
                 output_limit: entry.and_then(|entry| ceiling(entry.get("limit"))),
                 options: entry.and_then(|entry| {
@@ -3262,6 +3299,40 @@ mod tests {
         assert_eq!(other.display_name(), "local");
     }
 
+    /// BACKEND-76: `modelID` is the sent id, then `id`, then the key. `name` is the label, then the
+    /// key. A blank value is absent. The sent id does not select the entry.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn model_id_is_the_sent_id_ahead_of_id_and_the_key_and_name_is_the_label() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gw.example.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "id": "loses", "name": "Coding"},
+                    "from-id": {"id": "  from-the-id  ", "name": "  "},
+                    "plain": {"modelID": " ", "id": "", "name": ""},
+                    "trimmed": {"modelID": "  sent  "}
+                }
+            }}}"#);
+        let coding = provider.model("coding-default").expect("the key");
+        assert_eq!(coding.id, "gpt-4o");
+        assert_eq!(coding.name, "Coding");
+        assert_eq!(coding.key, "coding-default");
+        assert!(provider.model("gpt-4o").is_none());
+        assert!(provider.model("loses").is_none());
+        assert!(!provider.offers("gpt-4o"));
+        let from_id = provider.model("from-id").expect("the key");
+        assert_eq!(from_id.id, "from-the-id");
+        assert_eq!(from_id.name, "from-id");
+        let plain = provider.model("plain").expect("the key");
+        assert_eq!(
+            (plain.id.as_str(), plain.name.as_str(), plain.key.as_str()),
+            ("plain", "plain", "plain")
+        );
+        let trimmed = provider.model("trimmed").expect("the key");
+        assert_eq!(trimmed.id, "sent");
+        assert_eq!(trimmed.name, "trimmed");
+    }
+
     /// The block that configures this account in the other tool, copied across unedited. Its models
     /// are keyed by inference-profile ARN, and the credential is the AWS chain rather than a token,
     /// so nothing here names one.
@@ -3296,6 +3367,33 @@ mod tests {
         assert_eq!(entry.display_name(), "GPT-5.6 Sol (Bedrock)");
         assert_eq!(entry.window(), 1_050_000);
         assert_eq!(entry.output(), 128_000);
+    }
+
+    /// BACKEND-76: `modelID` and `id` do not replace the model id an AWS entry is reached by. The
+    /// friendly name stays on the Bedrock entry, which is where a picker reads it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_aws_model_id_stays_the_key_when_the_entry_sets_model_id_or_id() {
+        let arn = "arn:aws:bedrock:us-west-2:1:application-inference-profile/abc";
+        let provider = one(&format!(
+            r#"{{"provider": {{"amazon-bedrock": {{
+                "options": {{"region": "us-west-2"}},
+                "models": {{
+                    "{arn}": {{"modelID": "other", "id": "also", "name": "Friendly"}}
+                }}
+            }}}}}}"#
+        ));
+        let model = provider.model(arn).expect("one model");
+        assert_eq!(model.key, arn);
+        assert_eq!(model.id, arn);
+        let entry = provider
+            .bedrock
+            .as_ref()
+            .expect("an AWS account")
+            .entry(arn)
+            .expect("the model");
+        assert_eq!(entry.id, arn);
+        assert_eq!(entry.display_name(), "Friendly");
     }
 
     /// An ARN is not a name anybody reads, so a block that named nothing friendlier leaves the id

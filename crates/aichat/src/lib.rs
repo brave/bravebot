@@ -519,6 +519,8 @@ struct Gateway<'a> {
     /// qualified by the provider's own id to say which service was meant, and that qualified form is
     /// one the gateway has never heard of.
     model: String,
+    /// The key the block lists the model under. Options are read from it.
+    key: String,
     token: Option<Secret>,
     /// Whether the token is an OAuth access token, sent as a bearer whatever header the provider
     /// puts its own key in ([`AichatClient::with_access_token`]).
@@ -606,14 +608,28 @@ impl<'a> AichatClient<'a> {
         model: impl Into<String>,
         token: Option<Secret>,
     ) -> Self {
+        let model = model.into();
         self.gateway = Some(Gateway {
             provider,
-            model: model.into(),
+            key: model.clone(),
+            model,
             token,
             access_token: false,
             redirects_refused: false,
             headers: Vec::new(),
         });
+        self
+    }
+
+    /// Read this gateway model's options, variants and stated limits from `key`, the key the block
+    /// lists it under, rather than from the id the request names.
+    ///
+    /// Does nothing where no gateway is set. A caller that does not set one leaves the key equal to
+    /// the sent id, which is the reading of an entry that names neither `modelID` nor `id`.
+    pub fn with_model_key(mut self, key: impl Into<String>) -> Self {
+        if let Some(gateway) = self.gateway.as_mut() {
+            gateway.key = key.into();
+        }
         self
     }
 
@@ -830,7 +846,7 @@ impl<'a> AichatClient<'a> {
             }
             if let Some(options) = gateway
                 .provider
-                .model(&gateway.model)
+                .model(&gateway.key)
                 .and_then(|model| model.request_options(request.variant.as_deref()))
             {
                 let merged: serde_json::Map<String, serde_json::Value> = options
@@ -2106,6 +2122,65 @@ mod tests {
             body(&http).get("provider"),
             Some(&serde_json::json!({"order": ["amazon-bedrock"]}))
         );
+    }
+
+    /// BACKEND-76: two keys may name one sent id and still send different option bodies. The request
+    /// names the parsed sent id, from `modelID` or from `id` alone. An entry that sets neither sends
+    /// the key. Looking the options up by the sent id would give both keys the first entry's body.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn two_keys_sharing_one_sent_id_send_it_and_each_keys_options() {
+        let provider = provider(
+            r#"{
+                "coding-default": {"modelID": "gpt-4o", "name": "Coding", "options": {"provider": {"order": ["a"]}}},
+                "review-default": {"id": "gpt-4o", "options": {"provider": {"order": ["b"]}}},
+                "plain": {}
+            }"#,
+        );
+        let coding = provider.model("coding-default").expect("the key");
+        let review = provider.model("review-default").expect("the key");
+        let plain = provider.model("plain").expect("the key");
+        assert_ne!(coding.key, coding.id);
+        assert_eq!(coding.id, "gpt-4o");
+        assert_ne!(review.key, review.id);
+        assert_eq!(review.id, "gpt-4o");
+        assert_eq!(plain.key, plain.id);
+        assert_eq!(plain.name, "plain");
+
+        let config = config();
+        let egress = Egress::new();
+        let sent = |model: &bravebot_config::provider::Model| {
+            let http = AichatClient::new(&config, &egress)
+                .for_gateway(&provider, model.id.as_str(), Some(Secret::new("a-token")))
+                .with_model_key(model.key.as_str())
+                .prepare(&request(&format!("openrouter/{}", model.key)))
+                .expect("prepared");
+            body(&http)
+        };
+        let coding_body = sent(coding);
+        let review_body = sent(review);
+        let plain_body = sent(plain);
+        assert_eq!(
+            coding_body.get("model"),
+            Some(&serde_json::Value::String(coding.id.clone()))
+        );
+        assert_eq!(
+            review_body.get("model"),
+            Some(&serde_json::Value::String(review.id.clone()))
+        );
+        assert_eq!(
+            plain_body.get("model"),
+            Some(&serde_json::Value::String(plain.key.clone()))
+        );
+        assert_eq!(
+            coding_body.get("provider"),
+            Some(&serde_json::json!({"order": ["a"]}))
+        );
+        assert_eq!(
+            review_body.get("provider"),
+            Some(&serde_json::json!({"order": ["b"]}))
+        );
+        assert!(plain_body.get("provider").is_none());
     }
 
     /// A gateway is reached at its own host with its own credential. Signing it as though it were

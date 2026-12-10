@@ -551,7 +551,7 @@ fn offered_by_ollama(
             conversation_tokens: Some(
                 provider.budget_in(
                     provider
-                        .model(&tagged.name)
+                        .model_sent(&tagged.name)
                         .and_then(|model| model.context_window)
                         .or(provider.context_window)
                         .or(shown
@@ -719,6 +719,27 @@ fn offered_by_account(
                     parameters: None,
                 },
             ))
+        })
+        .collect()
+}
+
+/// The picker rows a gateway block's `models` map becomes, in the file's order
+/// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
+///
+/// The row key is the gateway id, a slash, and the map key. The label is the entry's `name`. The
+/// window is that entry's budget. Whether a level is read is asked of the sent id.
+pub fn rows_for_named_models(provider: &bravebot_config::provider::Provider) -> Vec<Model> {
+    provider
+        .models
+        .iter()
+        .map(|model| Model {
+            key: format!("{}/{}", provider.id, model.key),
+            display_name: model.name.clone(),
+            premium: false,
+            provider: Some(provider.display_name().to_string()),
+            conversation_tokens: Some(provider.budget_of(model)),
+            reads_effort: crate::reads_effort(&provider.completion_url(), &model.id),
+            advertised: Advertised::default(),
         })
         .collect()
 }
@@ -999,7 +1020,7 @@ fn offered_by_gateway(
             // above the real one does not delay compaction, it removes it.
             conversation_tokens: Some(
                 provider
-                    .model(&entry.id)
+                    .model_sent(&entry.id)
                     .and_then(|model| model.context_window)
                     .or(provider.context_window)
                     .or(entry.context_length)
@@ -1683,6 +1704,57 @@ mod tests {
         );
         assert_eq!(models.len(), 3);
         assert!(models.iter().all(|model| model.reads_effort));
+    }
+
+    /// A refusal is remembered for the id a request sends. Remembering it for the map key would
+    /// leave the alias row offering a level the upstream model has turned down, and would take the
+    /// level from a row whose sent id was not refused.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_named_gateway_row_reads_a_level_for_the_sent_id() {
+        let serde_json::Value::Object(root) = serde_json::from_str(
+            r#"{"provider": {"openrouter": {
+                "options": {"baseURL": "https://alias-effort.example.invalid/api/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "name": "Coding"},
+                    "plain": {}
+                }
+            }}}"#,
+        )
+        .expect("json") else {
+            panic!("not an object");
+        };
+        let provider = bravebot_config::provider::Provider::all(&root)
+            .pop()
+            .expect("one provider");
+        crate::remember(
+            &crate::learned_key(&provider.completion_url(), "gpt-4o"),
+            crate::Refusals {
+                caching: false,
+                cache_ttl: false,
+                effort: true,
+                ..crate::Refusals::default()
+            },
+        );
+
+        let rows = rows_for_named_models(&provider);
+        let coding = rows
+            .iter()
+            .find(|row| row.key == "openrouter/coding-default")
+            .expect("the alias row");
+        let plain = rows
+            .iter()
+            .find(|row| row.key == "openrouter/plain")
+            .expect("the other row");
+        assert!(
+            !coding.reads_effort,
+            "a refusal of the sent id left the alias reading a level"
+        );
+        assert!(
+            plain.reads_effort,
+            "a refusal of one sent id took the level from another row"
+        );
     }
 
     /// A roster describing no parameters leaves the level to be judged by the service, and the

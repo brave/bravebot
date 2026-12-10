@@ -32,7 +32,7 @@ was, and the conversation budget stays where it was too.
 | the key under `provider` | | the gateway's id, which is also what a picker row names it by |
 | the entry | `name` | something friendlier to show than the id |
 | | `env` | variable names that may hold the bearer token, tried in order |
-| | `models` | the models to offer, keyed by the name the gateway knows each by |
+| | `models` | the models to offer, keyed by the name written after the gateway id. An entry may set `modelID`, or else `id`, as the id a request sends, and `name` as the picker label; otherwise the key is sent and shown |
 | | `whitelist` | model ids; of a fetched roster, only these are offered |
 | | `blacklist` | model ids; of a fetched roster, these are not offered |
 | `options` | `baseURL` | where requests go |
@@ -324,8 +324,9 @@ openrouter/z-ai/glm-4.6
 ```
 
 The name is split once, at the first slash, because most gateway names contain one. The id picks the
-service and only the remainder is sent, the id being bravebot's own filing that no gateway has heard
-of. A bare name your block lists still finds its gateway, so a choice already recorded by `/model`
+service and the remainder is sent, unless the entry for that key sets `modelID` or `id`, in which case
+that value is sent. The gateway id is bravebot's own filing that no gateway has heard of. A remainder
+that is not a configured key is sent unchanged. A bare name your block lists still finds its gateway, so a choice already recorded by `/model`
 keeps working.
 
 ### The context window
