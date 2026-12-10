@@ -377,26 +377,32 @@ impl StdioServer {
     /// the call that waits. Every other request of that method is answered `cancel`, a `ping` with
     /// the empty result, and any other method with the error for a method this client does not
     /// have, and none of their parameters is read.
+    ///
+    /// Returns how long a form was open for the person, which is the time the handler took and
+    /// nothing else: the caller does not charge it to the call's bound (SERVERS-28). A request
+    /// that asked nobody returns zero.
     fn answer_request<S: Sink>(
         &mut self,
         id: RpcId,
         method: &str,
         line: &str,
         asking: Option<(&mut Policy<'_, S>, &mut dyn ElicitationHandler<S>)>,
-    ) -> McpResult<()> {
+    ) -> McpResult<Duration> {
+        let mut form_open = Duration::ZERO;
         let reply = match method {
             ELICITATION_CREATE => {
-                let waited = Instant::now();
                 let answer = match (asking, ElicitationRequest::from_line(line)) {
                     (Some((policy, handler)), Some(request)) if self.elicitation => {
-                        match handler.elicit(policy, request) {
-                            // An answer that came after the limit is not delivered: the person was
-                            // told the question had closed, and the server is told `cancel`. The
-                            // server is not stopped for it.
-                            _ if waited.elapsed() > self.elicitation_limit => {
-                                ElicitationReply::Cancel
-                            }
-                            answered => answered,
+                        let waited = Instant::now();
+                        let answered = handler.elicit(policy, request);
+                        form_open = waited.elapsed();
+                        // An answer that came after the limit is not delivered: the person was
+                        // told the question had closed, and the server is told `cancel`. The
+                        // server is not stopped for it.
+                        if form_open > self.elicitation_limit {
+                            ElicitationReply::Cancel
+                        } else {
+                            answered
                         }
                     }
                     // A request that is not a form this client can put is recorded as answered
@@ -414,7 +420,19 @@ impl StdioServer {
             "ping" => RpcReply::result(id, serde_json::json!({})),
             _ => RpcReply::method_not_found(id),
         };
-        self.write_reply(&reply)
+        self.write_reply(&reply)?;
+        Ok(form_open)
+    }
+
+    /// Stop the server because a request ran out of its bound, and say so.
+    fn time_out(&mut self, method: &str) -> McpError {
+        self.stopped = true;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        McpError::TimedOut {
+            what: method.to_string(),
+            after: self.bound,
+        }
     }
 
     /// Send a request and wait for its reply, answering what the server asks meanwhile.
@@ -447,12 +465,17 @@ impl StdioServer {
             .map_err(|e| McpError::Transport(format!("could not send {method}: {e}")))?;
 
         // One deadline for the whole request, so a server writing lines that are not its reply
-        // cannot hold it past the bound. The time a person takes over a question the server asked
-        // is added to it, since a call that waits for a person is not slow (SERVERS-28).
+        // cannot hold it past the bound. The time a form was open for a person, and none other, is
+        // added to it, since a call that waits for a person is not slow (SERVERS-28).
         let mut deadline = Instant::now() + self.bound;
         // Skip anything that is not the reply to this request: servers may interleave
         // notifications, and a stray line must not be mistaken for a result.
         loop {
+            // Before the next line is taken, so a server that keeps its queue full cannot postpone
+            // the end of the bound: a line already waiting is returned however late it is.
+            if Instant::now() >= deadline {
+                return Err(self.time_out(method));
+            }
             let line = match self
                 .lines
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -472,15 +495,7 @@ impl StdioServer {
                         "the server closed its output before replying".into(),
                     ));
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    self.stopped = true;
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
-                    return Err(McpError::TimedOut {
-                        what: method.to_string(),
-                        after: self.bound,
-                    });
-                }
+                Err(RecvTimeoutError::Timeout) => return Err(self.time_out(method)),
             };
             if line.trim().is_empty() {
                 continue;
@@ -501,9 +516,7 @@ impl StdioServer {
                             &mut **handler as &mut dyn ElicitationHandler<S>,
                         )
                     });
-                    let began = Instant::now();
-                    self.answer_request(asked, &asked_method, &line, lent)?;
-                    deadline += began.elapsed();
+                    deadline += self.answer_request(asked, &asked_method, &line, lent)?;
                     continue;
                 }
                 Incoming::Reply { id } => id,

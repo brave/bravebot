@@ -2068,7 +2068,7 @@ done
             &policy,
             bravebot_sandbox::Stream::Null,
         )
-        .ok()?;
+        .expect("the fixture server launches where confinement works");
         server.initialize("bravebot", "0.1.0").expect("handshake");
         server.set_event_senders(listed.iter().map(ToString::to_string).collect());
         let listing = server.list_tools().expect("listed");

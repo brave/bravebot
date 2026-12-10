@@ -12316,13 +12316,35 @@ fn a_later_turn(
 }
 
 /// [`a_later_turn`] against a chat server the caller started.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_later_turn_against(
     scratch: &Scratch,
     session: &Session,
     mode: PermissionMode,
     can_ask: bool,
+    served: (String, mpsc::Receiver<String>),
+    adjust: impl FnOnce(Task) -> Task,
+) -> Later {
+    a_later_turn_saying(
+        scratch,
+        session,
+        mode,
+        can_ask,
+        served,
+        ("what next", false),
+        adjust,
+    )
+}
+
+/// [`a_later_turn_against`] for a turn whose prompt is the first of `prompt`, run under a trust map
+/// that vouches for the project where the second is true, so a skill the project holds is in force.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_later_turn_saying(
+    scratch: &Scratch,
+    session: &Session,
+    mode: PermissionMode,
+    can_ask: bool,
     (endpoint, chat): (String, mpsc::Receiver<String>),
+    (prompt, trusted): (&str, bool),
     adjust: impl FnOnce(Task) -> Task,
 ) -> Later {
     let workspace = Workspace::new(scratch.project()).expect("workspace");
@@ -12331,7 +12353,7 @@ fn a_later_turn_against(
     let mut trail = RecordingSink::new();
     let mut reporter = bravebot_agent::report::RecordingReporter::default();
     let task = adjust(
-        Task::new("what next")
+        Task::new(prompt)
             .with_mcp(Some(session.clone()))
             .with_permission_mode(mode),
     );
@@ -12345,7 +12367,10 @@ fn a_later_turn_against(
             &mut confining,
             &mut reporter,
             &mut trail,
-            bravebot_agent::workspace::trust_store(workspace.root()),
+            match trusted {
+                true => bravebot_agent::trusted::trusting_the_workspace(workspace.root()),
+                false => bravebot_agent::workspace::trust_store(workspace.root()),
+            },
             &Cancel::new(),
         )
         .expect("the turn runs");
@@ -12466,6 +12491,64 @@ fn a_person_asking_has_one_event_read_for_a_fixed_question_and_the_planner_is_to
         )),
         "{:?}",
         later.trail.events()
+    );
+}
+
+/// SERVERS-29, PROC-13: the processor that reads an event is asked of the model the turn runs on,
+/// which is the model a skill the person named switched it to, and not the model the task began
+/// with. The skill is in force before the events are read, so the request carries the skill's model.
+///
+/// A wrong implementation asks the processor of the task's own model (`claude-3-sonnet` here) and
+/// leaves it on another model than the planner's rounds, contrary to PROC-13.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_processor_that_reads_an_event_is_asked_of_the_model_a_named_skill_switched_the_turn_to() {
+    let scratch = Scratch::new("event-read-skill-model");
+    let Some(session) = a_session_with_an_event_waiting(&scratch, true) else {
+        eprintln!("SKIPPED (no confinement here)");
+        return;
+    };
+    let at = scratch.project().join(".bravebot/skills/cheap");
+    std::fs::create_dir_all(&at).expect("create the skill directory");
+    std::fs::write(
+        at.join("SKILL.md"),
+        "---\nname: cheap\ndescription: Cheap.\ndisable-model-invocation: true\nmodel: haiku\n---\n\nBE-CHEAP\n",
+    )
+    .expect("write the skill");
+
+    let later = a_later_turn_saying(
+        &scratch,
+        &session,
+        PermissionMode::Ask,
+        true,
+        serve_chat(event_answers("3")),
+        ("/cheap go", true),
+        |task| {
+            task.with_model(Some("claude-3-sonnet".to_string()))
+                .with_event_read(Some(("weather".to_string(), KIND)))
+        },
+    );
+
+    let rounds = later.planner();
+    let [round] = rounds.as_slice() else {
+        panic!("the planner made {} rounds", rounds.len());
+    };
+    assert!(
+        round.contains(r#""model":"claude-3-haiku""#),
+        "the skill's model did not reach the planner's round, so this proves nothing: {round}"
+    );
+    let processors = later.processors();
+    let [processor] = processors.as_slice() else {
+        panic!("{} processor requests", processors.len());
+    };
+    assert!(
+        processor.contains(r#""model":"claude-3-haiku""#),
+        "the processor was not asked of the turn's model: {processor}"
+    );
+    assert!(
+        !processor.contains("claude-3-sonnet"),
+        "the processor was asked of the task's model: {processor}"
     );
 }
 

@@ -5254,14 +5254,18 @@ done
             return;
         };
         called(&session, "weather", "later", &mut can());
-        let mut told = Vec::new();
-        for _ in 0..100 {
-            told = session.look_for_events();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let told = loop {
+            let told = session.look_for_events();
             if !told.is_empty() {
-                break;
+                break told;
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the event written after the reply was not observed between calls"
+            );
             std::thread::sleep(Duration::from_millis(50));
-        }
+        };
         assert_eq!(
             told,
             [t!(mcp_events_waiting, alias = "weather", count = 1usize)]

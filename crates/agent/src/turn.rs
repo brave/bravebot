@@ -3896,7 +3896,7 @@ where
             && confirmer.can_put_a_server_question().is_ok();
         let mut chat = crate::processor::Chat::new(config, egress, task.account_session())
             .spending(subscription.as_mut())
-            .on(task.model.as_deref())
+            .on(turn_model.as_deref())
             .stoppable_by(inputs.cancel);
         crate::server_events::read_at_turn_start(
             session,

@@ -2147,6 +2147,62 @@ fn the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound() {
     assert!(later.is_some(), "the server is still running");
 }
 
+/// A server that answers a call to `first` and, in the same breath, writes the reply to the request
+/// the client makes next (ids are counted from 1, so it is the next number), so that reply is queued
+/// before the client has asked for it. A call to `second` is answered by nothing more.
+const QUEUED_REPLY_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      ;;
+    *'"name":"first"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"one"}]}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"two"}]}}\n' "$((id + 1))"
+      ;;
+  esac
+done
+"##;
+
+/// SERVERS-28, E24: the deadline of a call is looked at before each line the server wrote is taken,
+/// so lines a server keeps queued cannot hold the call past it. Only the time a form was open for a
+/// person is added to the deadline, so a request that asks nobody does not move it either.
+///
+/// The second call has a bound that is already spent and a reply already waiting in the queue. A
+/// transport that takes a queued line however late it is returns that reply as the result.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_queued_line_is_not_taken_once_the_calls_deadline_has_passed() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    let script = fake_server("queued-reply-bound", QUEUED_REPLY_SERVER);
+    let mut server = launched(sandbox.as_ref(), &script);
+    server.initialize("bravebot", "0.1.0").expect("handshake");
+    server.set_bound(std::time::Duration::from_secs(10));
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_for_fake(&mut sink);
+    let first = server
+        .call_tool(&mut policy, "first", serde_json::json!({}))
+        .expect("the first call is answered");
+    assert_eq!(text_of(&mut policy, first), "one");
+    // Long enough for the reader to have taken the second reply off the pipe.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    server.set_bound(std::time::Duration::ZERO);
+    let second = server.call_tool(&mut policy, "second", serde_json::json!({}));
+
+    assert!(
+        matches!(second, Err(McpError::TimedOut { .. })),
+        "a queued line was taken after the call's deadline: {:?}",
+        second.map(|_| ())
+    );
+
+    std::fs::remove_file(&script).ok();
+}
+
 /// A server that handles the handshake and three calls. A call to `during` writes `lines` and then
 /// its reply, a call to `after` writes its reply and then `lines`, and a call to `quiet` writes only
 /// its reply. A line holds no single quote, so a test writes one as it is.

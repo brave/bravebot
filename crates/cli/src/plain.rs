@@ -301,17 +301,83 @@ fn open_streams(hosting: Option<crate::host::Hosting>) -> Streams {
             Box::new(hosting.output.clone()),
             Some(hosting.output),
         ),
-        None => (
-            Prompting::new(
-                Box::new(std::io::BufReader::new(std::io::stdin())) as Box<dyn BufRead + Send>,
-                Box::new(std::io::stderr()) as Box<dyn Write + Send>,
+        None => {
+            let (input, buffered) = Buffered::over(std::io::stdin());
+            (
+                Prompting::new(
+                    Box::new(input) as Box<dyn BufRead + Send>,
+                    Box::new(std::io::stderr()) as Box<dyn Write + Send>,
+                )
+                .bounded_by(ready_unless_buffered(
+                    buffered,
+                    bravebot_tui::input::stdin_has_input_within,
+                )),
+                Box::new(std::io::stdout()),
+                Box::new(std::io::stderr()),
+                None,
             )
-            .bounded_by(bravebot_tui::input::stdin_has_input_within),
-            Box::new(std::io::stdout()),
-            Box::new(std::io::stderr()),
-            None,
-        ),
+        }
     }
+}
+
+/// A line reader that says, to something that cannot see the reader itself, whether it holds a whole
+/// line that was read from its source and not yet taken.
+///
+/// What it holds is out of the descriptor, so a wait on the descriptor cannot see it (SERVERS-28).
+/// Part of a line is not counted: the read for it still has to wait for the rest.
+struct Buffered<R: std::io::Read> {
+    reader: std::io::BufReader<R>,
+    whole_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<R: std::io::Read> Buffered<R> {
+    /// A reader over `source`, and whether it holds a whole line.
+    fn over(source: R) -> (Self, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let whole_line = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = Self {
+            reader: std::io::BufReader::new(source),
+            whole_line: std::sync::Arc::clone(&whole_line),
+        };
+        (reader, whole_line)
+    }
+
+    fn count(&self) {
+        self.whole_line.store(
+            self.reader.buffer().contains(&b'\n'),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Buffered<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.reader.read(buf);
+        self.count();
+        read
+    }
+}
+
+impl<R: std::io::Read> BufRead for Buffered<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        let filled = self.reader.fill_buf().map(<[u8]>::len);
+        self.count();
+        filled?;
+        Ok(self.reader.buffer())
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.reader.consume(amount);
+        self.count();
+    }
+}
+
+/// The look a form's clock is kept by: a line the reader already holds is there at once, and the
+/// descriptor is waited on only where it holds none (SERVERS-28).
+fn ready_unless_buffered(
+    whole_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    wait: impl Fn(std::time::Duration) -> bool + Send + 'static,
+) -> impl Fn(std::time::Duration) -> bool + Send + 'static {
+    move |limit| whole_line.load(std::sync::atomic::Ordering::SeqCst) || wait(limit)
 }
 
 /// What the session says before anything is asked: the opening line naming `model`, the mode of a
@@ -2270,11 +2336,13 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
 
     /// A line session has somebody at it where stdin and stdout are both a terminal. Anywhere else
     /// (a pipe, a hosted background session, a redirect) a server's request for input is answered
-    /// `cancel` unasked (SERVERS-28).
+    /// `cancel` unasked (SERVERS-28). So it is where stdin cannot be waited on with a limit, since
+    /// the form's time could not then be kept.
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
         terminal_on_both(
             std::io::stdin().is_terminal(),
             std::io::stdout().is_terminal(),
+            cfg!(unix),
         )
     }
 
@@ -2286,9 +2354,15 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     }
 }
 
-/// Whether a form can be put: a terminal on both streams.
-fn terminal_on_both(stdin: bool, stdout: bool) -> Result<(), bravebot_core::policy::NobodyToAsk> {
-    match stdin && stdout {
+/// Whether a form can be put: a terminal on both streams, and an input a read can wait on with a
+/// limit, since the form closes after five minutes and a read that cannot be stopped would hold it
+/// open past them (SERVERS-28).
+fn terminal_on_both(
+    stdin: bool,
+    stdout: bool,
+    can_wait_on_input: bool,
+) -> Result<(), bravebot_core::policy::NobodyToAsk> {
+    match stdin && stdout && can_wait_on_input {
         true => Ok(()),
         false => Err(bravebot_core::policy::NobodyToAsk::Headless),
     }
@@ -6616,10 +6690,9 @@ mod tests {
     }
 
     /// SERVERS-28, E27: an empty line at an optional question that has no default is that question
-    /// declined and the form goes on to the next one. The first empty line takes the default of the
-    /// text field, the second leaves the optional list empty, and `1` sends. Rejects: an optional
-    /// question asked again until it is answered, the whole form cancelled by the empty line, and
-    /// the empty line sent as typed text.
+    /// declined and the form goes on to the next one. Rejects: an optional question asked again
+    /// until it is answered, the whole form cancelled by the empty line, and the empty line sent as
+    /// typed text.
     #[test]
     fn a_servers_form_declines_an_optional_question_left_empty_and_goes_on() {
         let mut asking = Prompting::new("\n\n1\n".as_bytes(), Vec::new());
@@ -6746,13 +6819,63 @@ mod tests {
         assert_eq!(asking.ask_user(&open).len(), 3);
     }
 
-    /// SERVERS-28, E31: lines put a form only where stdin and stdout are both a terminal.
+    /// SERVERS-28, E31: lines put a form only where stdin and stdout are both a terminal and the
+    /// input can be waited on with a limit, which it cannot where the platform has no such wait. A
+    /// form put there would wait on a line without end past its five minutes.
     #[test]
-    fn a_form_is_put_only_where_both_streams_are_a_terminal() {
-        assert_eq!(terminal_on_both(true, true), Ok(()));
-        for (stdin, stdout) in [(false, true), (true, false), (false, false)] {
-            assert!(terminal_on_both(stdin, stdout).is_err(), "{stdin} {stdout}");
+    fn a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on() {
+        assert_eq!(terminal_on_both(true, true, true), Ok(()));
+        for (stdin, stdout, can_wait) in [
+            (false, true, true),
+            (true, false, true),
+            (false, false, true),
+            (true, true, false),
+        ] {
+            assert!(
+                terminal_on_both(stdin, stdout, can_wait).is_err(),
+                "{stdin} {stdout} {can_wait}"
+            );
         }
+    }
+
+    /// SERVERS-28: input the reader already holds from one read of the descriptor is there when the
+    /// form's clock looks, though the descriptor itself is empty. A form of three questions whose
+    /// answers arrive in one read is answered whole, and only the first look needs the descriptor.
+    /// Rejects: a look at the descriptor alone, which takes the second question's answer, already in
+    /// the buffer, for no input and closes the form on the clock.
+    #[test]
+    fn a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer() {
+        let looks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&looks);
+        // The descriptor has the answers for the first look and nothing after it.
+        let descriptor = move |_: std::time::Duration| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        };
+        let (input, whole_line) = Buffered::over(std::io::Cursor::new("\n2\n1\n1\n"));
+        let mut asking = Prompting::new(input, Vec::new())
+            .bounded_by(ready_unless_buffered(whole_line, descriptor));
+        let answers = asking.ask_user(&a_servers_form());
+        assert_eq!(answers.len(), 3);
+        assert!(!answers.contains(&Answer::TimedOut), "{answers:?}");
+        assert_eq!(
+            looks.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a line held in the buffer was looked for on the descriptor"
+        );
+    }
+
+    /// SERVERS-28: part of a line in the buffer is not a line. The look still waits on the descriptor
+    /// for the rest, so a person who typed half of an answer and stopped is closed on the clock.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn part_of_a_line_in_the_buffer_does_not_stand_for_the_line() {
+        use std::io::BufRead;
+        let (mut input, whole_line) = Buffered::over(std::io::Cursor::new("first\nsecond"));
+        let ready = ready_unless_buffered(whole_line, |_| false);
+        let mut line = String::new();
+        input.read_line(&mut line).expect("a line");
+        assert_eq!(line, "first\n");
+        assert!(!ready(std::time::Duration::ZERO), "half a line was ready");
     }
 }
 

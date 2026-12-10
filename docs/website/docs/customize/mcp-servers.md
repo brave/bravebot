@@ -170,7 +170,7 @@ names you listed, it is at most 16 KiB, and fewer than 8 events from that server
 dropped and counted, and the count says nothing of what was dropped. Events are kept in memory only,
 so they are gone when the session ends.
 
-An event never starts a turn and is never shown to the model. The session says that a server left
+An event never starts a turn, and the planner never sees its text. The session says that a server left
 events, as its name and a number, in a note and on the hint line under the box:
 `chat: 2 events waiting  ·  /event`. The terminal looks about once a second while the box is at rest.
 No sender and no word of an event is in either.

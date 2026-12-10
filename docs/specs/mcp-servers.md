@@ -3200,7 +3200,10 @@ anything the server sends does not restart it. When it passes, the form is close
 `cancel` and is not stopped, the call goes on, and the person is told in a notice. An answer that
 arrives later is not delivered. The time a person spends on a form is not charged to the call's
 bound ([SERVERS-15](#SERVERS-15)), as the time spent on a list is not charged to the check
-([SERVERS-8](#SERVERS-8)).
+([SERVERS-8](#SERVERS-8)). Only the time a form was open is credited to the call. A `ping`, a method
+this client does not have, a request answered `cancel` unasked and the writing of those replies are
+not, and the call's deadline is checked before each line the server wrote is taken, so a server that
+keeps lines queued cannot hold the call past it.
 
 **Why.** A server sometimes needs a fact only the person has, such as a choice among accounts or a
 confirmation code, and without a way to ask it fails the call or guesses. Asking the person directly
@@ -3224,6 +3227,11 @@ also puts a question no mode answers and is refused where nobody can ask.
 - **The desktop window and the editor cannot ask yet.** No card in `ui/` draws a form, so a server
   there is answered `cancel` unasked, as [SERVERS-21](#SERVERS-21) is refused there with no card. A
   person who wants the call to work uses the terminal. The follow-up is a card that draws the form.
+- **The line client puts a form only where it can stop waiting for a line.** It waits on standard
+  input with a limit, so that the five minutes are kept, and only on Unix does it have that wait. On
+  another platform a form is answered `cancel` unasked with the reason of a run with no terminal, and
+  the full-screen client is the one that puts it. The wait also takes a line the client has already
+  read ahead as present, so several answers pasted together are not closed on the clock.
 - **One form is put at a time, with at most 16 fields.** A request with more fields, or a field with
   more than 16 options, is not a form and is answered `cancel`.
 - **Fields are asked in the alphabetical order of their property names.** A request carries its
@@ -3246,7 +3254,10 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_tui::ask::a_servers_form_marks_what_is_required_prefills_defaults_and_shows_descriptions`
 `verified-by: bravebot_cli::plain::the_end_of_the_input_at_a_servers_form_cancels_it`
 `verified-by: bravebot_cli::plain::a_servers_form_is_put_again_each_time_and_its_answer_is_kept_nowhere`
-`verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal`
+`verified-by: bravebot_cli::plain::a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on`
+`verified-by: bravebot_cli::plain::a_form_whose_answers_arrived_together_is_answered_whole_from_the_buffer`
+`verified-by: bravebot_cli::plain::part_of_a_line_in_the_buffer_does_not_stand_for_the_line`
+`verified-by: bravebot_mcp::stdio::a_queued_line_is_not_taken_once_the_calls_deadline_has_passed`
 `verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_tui::app::tests::input_turn::a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript`
 `verified-by: bravebot_ui_bridge::answering_tests::a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobody`
