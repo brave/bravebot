@@ -10009,7 +10009,9 @@ fn reach_script_listing(
             .allow_subprocesses(),
         bravebot_sandbox::policy::SandboxPolicy::allow_read,
     );
-    let mut server = bravebot_mcp::StdioServer::launch(
+    // Confinement the backend refuses is a platform without it, which the caller skips. Any other
+    // failure to start the fixture is a fault the tests exist to catch.
+    let mut server = match bravebot_mcp::StdioServer::launch(
         "weather",
         script.to_str().expect("path"),
         &[],
@@ -10017,8 +10019,11 @@ fn reach_script_listing(
         sandbox.as_ref(),
         &policy,
         bravebot_sandbox::Stream::Null,
-    )
-    .ok()?;
+    ) {
+        Ok(server) => server,
+        Err(bravebot_mcp::McpError::Confinement(_)) => return None,
+        Err(error) => panic!("the fixture server did not launch: {error}"),
+    };
     server.initialize("bravebot", "0.1.0").expect("handshake");
     server.set_event_senders(senders.iter().map(ToString::to_string).collect());
     let listing = server.list_tools().expect("listed");
