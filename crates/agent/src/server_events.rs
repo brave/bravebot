@@ -539,3 +539,65 @@ fn read_and_tell<S: Sink, R: crate::report::Reporter>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An event of the kind `Waiting` holds, with a slot of its own.
+    fn an_event(at: u64) -> (SlotStore, SlotId, Labelled<String>) {
+        let slot = SlotId::new(format!("event:{at}"));
+        (
+            SlotStore::new(),
+            slot,
+            Labelled::new("a sender".to_string(), Label::untrusted_private()),
+        )
+    }
+
+    /// SERVERS-29: an event put back into a queue that is already at the bound is dropped and
+    /// counted, as one arriving at it is, and the queue does not grow. An event put back with room
+    /// goes to the front and nothing is counted.
+    /// Rejects: a `put_back` that always pushes, which grows the queue past the bound and counts
+    /// nothing.
+    #[test]
+    fn an_event_put_back_into_a_full_queue_is_dropped_and_counted() {
+        let mut waiting = Waiting::default();
+        for at in 0..MAX_HELD_EVENTS as u64 {
+            let (store, slot, sender) = an_event(at);
+            waiting.queue.push_back(Waited {
+                store,
+                slot,
+                sender,
+            });
+        }
+        assert_eq!(waiting.waiting(), MAX_HELD_EVENTS);
+
+        let (store, slot, sender) = an_event(100);
+        waiting.put_back(TakenEvent {
+            store,
+            slot,
+            sender,
+        });
+        assert_eq!(waiting.waiting(), MAX_HELD_EVENTS, "the queue grew");
+        assert_eq!(waiting.dropped(), 1);
+        assert_eq!(waiting.unrecorded_dropped, 1);
+
+        waiting.queue.pop_front();
+        let (store, slot, sender) = an_event(101);
+        waiting.put_back(TakenEvent {
+            store,
+            slot,
+            sender,
+        });
+        assert_eq!(waiting.waiting(), MAX_HELD_EVENTS);
+        assert_eq!(
+            waiting.dropped(),
+            1,
+            "an event put back with room was counted"
+        );
+        assert_eq!(
+            waiting.queue.front().map(|waited| waited.slot.clone()),
+            Some(SlotId::new("event:101".to_string()))
+        );
+    }
+}
