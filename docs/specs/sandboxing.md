@@ -4260,7 +4260,9 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   the verbatim `\\?\UNC\host\share` and the device `\\.\pipe\x`) is refused from its text before the
   file system is asked anything about it, on every platform, since Windows connects to the host when
   it canonicalizes or checks such a path and the host would be one the planner chose. The verbatim
-  form of a drive (`\\?\C:\work`) is a directory on this machine and is not refused for it.
+  form of a drive (`\\?\C:\work`) is spelled as a drive path, as `C:\work` is, and is not refused
+  for it. The text does not say whether a drive letter is a local disk or a mapped share, so this
+  exception is about the spelling and a name under a letter is judged as every other drive path is.
 - **The person's own refusals still hold.** A `denyRead` or `denyWrite` entry covering the path
   refuses the request, and one narrower than a granted path takes its part of the grant back, since
   the person's rows are applied after the session's.

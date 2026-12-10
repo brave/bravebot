@@ -476,7 +476,9 @@ pub enum RequestRefusal {
 /// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which is a
 /// share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
 /// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is a directory on this machine and is not one.
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
+/// The text does not say whether a drive letter is a local disk or a mapped share; a name under a
+/// letter is judged as every other drive path is.
 ///
 /// Windows connects to the host a network path names when the path is canonicalized, opened or
 /// asked about, so a path that is one is refused before any of those is done to it. It is judged
@@ -528,10 +530,34 @@ pub fn judged_request(
     moved: Option<&Path>,
     person: &Rules,
 ) -> Result<PathBuf, RequestRefusal> {
+    judged_request_through(
+        named,
+        write,
+        home,
+        moved,
+        person,
+        |here| fs::canonicalize(here),
+        Path::exists,
+    )
+}
+
+/// [`judged_request`] with the two calls it makes to ask the file system about the path a request
+/// names a parameter (`canonicalize` and `exists`), so a test can record whether it was asked
+/// anything before a refusal. The helpers it calls after the network-path check read the file
+/// system themselves and are not covered by the parameters.
+fn judged_request_through(
+    named: &Path,
+    write: bool,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+    person: &Rules,
+    canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, RequestRefusal> {
     if names_a_network_path(named) {
         return Err(RequestRefusal::NetworkPath);
     }
-    let home = resolved(home.ok_or(RequestRefusal::NoHome)?);
+    let home = resolved_through(home.ok_or(RequestRefusal::NoHome)?, &canonicalize);
     if names_a_wildcard(named) {
         return Err(RequestRefusal::Wildcard);
     }
@@ -549,7 +575,7 @@ pub fn judged_request(
     {
         return Err(RequestRefusal::Rule(Reason::Climbs));
     }
-    let path = resolved(&spelled);
+    let path = resolved_through(&spelled, &canonicalize);
     if let Some(reason) = refused_for_adding_reach(&path, Some(&home), moved, write) {
         return Err(RequestRefusal::Rule(reason));
     }
@@ -561,7 +587,7 @@ pub fn judged_request(
         Some(Place::Persistence) => return Err(RequestRefusal::PersistenceLocation),
         None => {}
     }
-    if !path.exists() {
+    if !exists(&path) {
         return Err(RequestRefusal::Missing);
     }
     match denies(person, &path, write) {
@@ -3042,7 +3068,7 @@ mod tests {
     /// A request naming a share or a device is refused from its text, so Windows is never asked to
     /// connect to the host. Rejects a check made after `resolved` and `exists`, which on this host
     /// answers `Missing` or `NotAbsolute` for these names and on Windows has already connected, and
-    /// a check that refuses the verbatim form of a drive, which is a directory on this machine.
+    /// a check that refuses the verbatim form of a drive, which is spelled as a drive path.
     #[test]
     fn a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked() {
         let home = fresh("request-network-home");
@@ -3059,10 +3085,36 @@ mod tests {
                 r"\??\UNC\host\share",
                 "//",
             ] {
+                let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+                let refused = judged_request_through(
+                    Path::new(named),
+                    write,
+                    Some(&home),
+                    None,
+                    &rules,
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        fs::canonicalize(here)
+                    },
+                    |here| {
+                        asked.borrow_mut().push(here.to_path_buf());
+                        here.exists()
+                    },
+                );
+                assert_eq!(
+                    refused,
+                    Err(RequestRefusal::NetworkPath),
+                    "{named} (write {write})"
+                );
+                assert_eq!(
+                    asked.borrow().as_slice(),
+                    &[] as &[PathBuf],
+                    "{named} (write {write}) asked the file system before it was refused"
+                );
                 assert_eq!(
                     judged_request(Path::new(named), write, Some(&home), None, &rules),
                     Err(RequestRefusal::NetworkPath),
-                    "{named} (write {write})"
+                    "{named} (write {write}) through judged_request"
                 );
             }
             for named in [
@@ -3075,10 +3127,42 @@ mod tests {
                 assert_ne!(
                     judged_request(Path::new(named), write, Some(&home), None, &rules),
                     Err(RequestRefusal::NetworkPath),
-                    "{named} (write {write}) is a path on this machine"
+                    "{named} (write {write}) is spelled as a path on this machine"
                 );
             }
         }
+    }
+
+    /// The control for the test above: a name that is not a network path does reach the recorded
+    /// file system calls, so an empty record there means the refusal came first and not that the
+    /// record sees nothing.
+    #[test]
+    fn a_request_for_a_local_name_asks_the_recorded_file_system() {
+        let home = fresh("request-local-home");
+        let local = home.join("project");
+        fs::create_dir_all(&local).unwrap();
+        let asked = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let judged = judged_request_through(
+            &local,
+            false,
+            Some(&home),
+            None,
+            &Rules::none(),
+            |here| {
+                asked.borrow_mut().push(here.to_path_buf());
+                fs::canonicalize(here)
+            },
+            |here| {
+                asked.borrow_mut().push(here.to_path_buf());
+                here.exists()
+            },
+        );
+        assert_eq!(judged, Ok(resolved(&local)));
+        assert!(
+            asked.borrow().iter().any(|here| here.ends_with("project")),
+            "the record saw {:?}",
+            asked.borrow()
+        );
     }
 
     /// A state directory `BRAVEBOT_HOME` puts outside the home directory is refused to a request
