@@ -1986,22 +1986,31 @@ device path have no such spelling, and every door that opens a directory by name
 `/add-dir`, refuses a resolved name it cannot spell from `/` rather than handing over one that
 would be read as a path inside the project.
 
-A name that is a network path is refused from its text before it is resolved. It is one when it
-starts with two separators, `\` or `/` in any mix, which covers a share (`\\host\share`), the
-verbatim form of one (`\\?\UNC\host\share`) and a device path (`\\.\pipe\x`), and it is told by
-`bravebot_core::spelling::is_network_path`, the same on every host. On Windows `canonicalize` of such
-a name opens it and connects to the host it names, which `refuse_unkeyable` cannot prevent because it
-judges the name after it is resolved. The refusal is the first check of the function every door resolves
-through (`existing_directory`), so `--add-dir`, `/add-dir`, `/cd`, a name a settings file gave, an ACP
-`additionalDirectories` entry, a folder added in a window, a resume's recorded directory and
-`request_path` in a mode that answers are all covered by it. The verbatim form of a drive
-(`\\?\C:\work`) is a directory on this machine and is not refused. A name a settings file gave
-(`additionalDirectories`, from any layer, so one a checkout wrote) is refused whole, this machine's own
-share included, and is reported as a name that cannot be opened ([PERM-13](permissions.md#PERM-13)): a
-person who wants a drive that is also a share writes the drive letter. A name a person typed keeps the
-own-share spelling, which `existing_directory` lets through to be resolved and keyed as the drive path
-it names, since that name reaches no other host. A `//x` name is refused on a host that reads it as an
-ordinary path as well, so a name is refused alike wherever it is read.
+A name that is a network path is refused from its text before it is resolved. It is one in either of two
+cases, and `bravebot_core::spelling::is_network_path` tells them, the same on every host. The first is a
+name that starts with two separators, `\` or `/` in any mix, which covers a share (`\\host\share`), the
+verbatim form of one (`\\?\UNC\host\share`) and a device path (`\\.\pipe\x`), except the verbatim form of
+a drive (`\\?\C:\work`), which is a directory on this machine. The second is the native form `\??\`
+when what follows is not a drive (`\??\UNC\host\share`). A drive path, a name from the root of the
+current drive and a relative name are neither. On Windows `canonicalize` of such a name opens it and
+connects to the host it names, which `refuse_unkeyable` cannot prevent because it judges the name after
+it is resolved. This definition is the one every clause that refuses a network path uses, including
+[LINK-3](deep-links.md#LINK-3) and [ACP-9](acp.md#ACP-9).
+
+Two checks apply it, for two kinds of name. A name a person typed is refused by
+`is_refused_as_a_typed_network_path`, which is the first check of the function every typed door resolves
+through (`existing_directory`), so `--add-dir`, `/add-dir`, `/cd`, a folder added in a window and a
+resume's recorded directory are covered, and the startup count of the written roots takes the same
+decision ([CLI-11](cli.md#CLI-11)). A name that came from somewhere else is refused by
+`refuse_network_path_from_settings`, whole, this machine's own share included: a name a settings file
+gave (`additionalDirectories`, from any layer, so one a checkout wrote, reported as a name that cannot
+be opened, [PERM-13](permissions.md#PERM-13)), an ACP `additionalDirectories` entry ([ACP-9](acp.md#ACP-9))
+and the `path` of a `request_path` ([PATHREQ-3](tools/request-path.md#PATHREQ-3)), which is checked before
+the sandbox judges it, since judging a name resolves it. A person who wants a drive that is also a share
+writes the drive letter. A name a person typed keeps the own-share spelling, which `existing_directory`
+lets through to be resolved and keyed as the drive path it names, since that name reaches no other host. A
+`//x` name is refused on a host that reads it as an ordinary path as well, so a name is refused alike
+wherever it is read.
 
 The workspace separates a key with `/` whatever the host separates with, which is the same
 respelling a rule written in advance is matched with ([permissions.md](permissions.md)), and the

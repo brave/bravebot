@@ -270,8 +270,10 @@ put any part of the value in a sentence, or chose from it anything but whether t
 violation of shape 1.
 
 Whether a directory name is refused as a network path (`is_network_path`, in
-`existing_directory` and `refuse_network_path_from_settings` in `bravebot-agent`, which
-`opening::named_to_open` calls) is the same shape. The name is a typed one or an entry of
+`existing_directory` through `is_refused_as_a_typed_network_path`, and in
+`refuse_network_path_from_settings`, both in `bravebot-agent`, which `opening::named_to_open`, the ACP
+`additionalDirectories` adapter and `request_path` call) is the same shape. The name is a typed one or
+an entry of
 `additionalDirectories`, which a checkout may have written, and the branch is on its text alone,
 taken before the name is joined, expanded or resolved. Its only effect is that the file system is
 not asked about the name, which on Windows would connect to the host it names, and a refusal that
