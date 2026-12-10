@@ -186,7 +186,9 @@ export function apply(
           entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn, message.data.address), ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           archived: message.data.archived,
-          rewind: message.data.rewind ?? [],
+          // Listed before a rename this turn answered gave them all up (SESSION-19).
+          rewind: old.renamedInTurn ? [] : message.data.rewind ?? [],
+          renamedInTurn: false,
           bot: old.bot && compacted ? { ...old.bot, grounded: false } : old.bot,
         }, true)
       }
@@ -208,7 +210,8 @@ export function apply(
           entries: [...t.interruptPending(t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt)), { ...t.errored(`${kind}: ${detail}`), category: kind === 'cancelled' ? 'cancelled' : message.data.category, accountMessage: message.data.accountMessage, accountCommand: message.data.accountCommand, failureMessage: message.data.failureMessage, failureCodes: message.data.failureCodes, failureCause: message.data.failureCause, attempts: message.data.attempts, status: message.data.status, cutOff: message.data.cutOff, turn: message.data.turn }, ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           queuePaused: true,
-          rewind: message.data.rewind ?? [],
+          rewind: old.renamedInTurn ? [] : message.data.rewind ?? [],
+          renamedInTurn: false,
         }, kind === 'cancelled')
       }
       default:

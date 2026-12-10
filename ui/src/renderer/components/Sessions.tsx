@@ -29,6 +29,8 @@ export type SessionStatus = 'working' | 'answer' | 'approval' | 'failed' | 'back
 export interface SessionInfoValue {
   bot?: { name: string; avatar: string }
   status?: SessionStatus
+  /** A draft kept in preferences with no chat open, which has no record or handle to rename. */
+  unsent?: true
 }
 export const SessionInfo = createContext<Record<string, SessionInfoValue>>({})
 
@@ -455,19 +457,26 @@ function Group({
 
 type SessionAction = 'pin' | 'rename' | 'archive' | 'delete'
 
-/** The items of a conversation row's actions menu. Delete is offered only for an archived row. */
-export function SessionActions({ pinned, archived, choose }: {
+/**
+ * The items of a conversation row's actions menu. Delete is offered only for an archived row, and
+ * Rename only where something can take the name: not a chat a background process holds (BG-11), as
+ * its right-click menu has none, and not a draft with no chat open.
+ */
+export function SessionActions({ pinned, archived, renamable, choose }: {
   pinned: boolean
   archived: boolean
+  renamable: boolean
   choose: (id: SessionAction) => void
 }): React.JSX.Element {
   return <>
     <leo-menu-item onClick={() => choose('pin')}>
       <span className="menu-icon-row"><Icon name="pin" />{pinned ? 'Unpin conversation' : 'Pin conversation'}</span>
     </leo-menu-item>
-    <leo-menu-item data-test="session-rename" onClick={() => choose('rename')}>
-      <span className="menu-icon-row"><Icon name="edit-pencil" />Rename conversation…</span>
-    </leo-menu-item>
+    {renamable && (
+      <leo-menu-item data-test="session-rename" onClick={() => choose('rename')}>
+        <span className="menu-icon-row"><Icon name="edit-pencil" />Rename conversation…</span>
+      </leo-menu-item>
+    )}
     <leo-menu-item onClick={() => choose('archive')}>
       <span className="menu-icon-row"><Icon name="inbox" />{archived ? 'Restore conversation' : 'Archive conversation'}</span>
     </leo-menu-item>
@@ -561,7 +570,8 @@ const Session = memo(function Session({
         onClick={() => setMenu((open) => !open)} />
       {menu && (
         <Menu isOpen target={trigger.current ?? undefined} placement="bottom-end" positionStrategy="fixed" onClose={shut}>
-          <SessionActions pinned={!!preferences?.pinned} archived={!!preferences?.archived} choose={choose} />
+          <SessionActions pinned={!!preferences?.pinned} archived={!!preferences?.archived}
+            renamable={!heldInBackground(session) && !info?.unsent} choose={choose} />
         </Menu>
       )}
     </div>

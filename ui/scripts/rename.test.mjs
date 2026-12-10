@@ -39,6 +39,14 @@ const plainButton = {
   },
 }
 
+/** A renderer module as one bundle, run here. */
+function load(path) {
+  const source = buildSync({ entryPoints: [path], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['electron'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)((id) => require(id), module, module.exports)
+  return module.exports
+}
+
 let bundle
 const components = () => (bundle ??= loadComponents({
   contents: "export { RenameDialog } from './src/renderer/components/RenameDialog.tsx'\nexport { SessionActions } from './src/renderer/components/Sessions.tsx'\nexport { CONTEXT, command, NOTHING_OPEN, isEnabled } from './src/shared/commands.ts'",
@@ -83,17 +91,44 @@ test('during a turn the dialog says the name is written when the turn ends, and 
 test('a row offers Rename conversation… between Pin and Archive, archived or not, and choosing it asks to rename', async () => {
   const { SessionActions } = await components()
   for (const archived of [false, true]) {
-    const markup = renderToStaticMarkup(React.createElement(SessionActions, { pinned: false, archived, choose() {} }))
+    const markup = renderToStaticMarkup(React.createElement(SessionActions, { pinned: false, archived, renamable: true, choose() {} }))
     const pin = markup.indexOf('Pin conversation')
     const rename = markup.indexOf('Rename conversation…')
     const archive = markup.indexOf(archived ? 'Restore conversation' : 'Archive conversation')
     assert.ok(pin >= 0 && pin < rename && rename < archive, markup)
   }
   const chosen = []
-  const items = SessionActions({ pinned: false, archived: false, choose: (id) => chosen.push(id) }).props.children
+  const items = SessionActions({ pinned: false, archived: false, renamable: true, choose: (id) => chosen.push(id) }).props.children
   const item = items.find((each) => each && each.props['data-test'] === 'session-rename')
   item.props.onClick()
   assert.deepEqual(chosen, ['rename'])
+})
+
+test('a row nothing can rename offers no Rename conversation…', async () => {
+  const { SessionActions } = await components()
+  const markup = renderToStaticMarkup(React.createElement(SessionActions, { pinned: false, archived: false, renamable: false, choose() {} }))
+  assert.ok(!markup.includes('Rename conversation…'), markup)
+  assert.ok(markup.includes('Archive conversation'), markup)
+  const row = readFileSync('src/renderer/components/Sessions.tsx', 'utf8')
+  assert.match(row, /renamable=\{!heldInBackground\(session\) && !info\?\.unsent\}/)
+})
+
+test('a draft kept with no chat open is listed as unsent, and an open draft or a record is not', () => {
+  const { listSessions } = load('src/renderer/session-list.ts')
+  const { conversationKey } = load('src/shared/experience.ts')
+  const open = { handle: 'h-1', draftId: 'draft:open', summary: { id: null, directory: '/p', title: 'New Chat', project: 'p', branch: null }, entries: [], running: false }
+  const listing = listSessions({
+    sessions: [{ id: 'saved', directory: '/p', title: 'Saved', project: 'p', branch: null, updated: 1, bytes: 1 }],
+    opened: [open],
+    conversations: { [conversationKey('/p', 'draft:kept')]: { draft: 'half a prompt' } },
+    bots: [],
+    now: 600,
+    currentKey: '',
+  })
+  assert.ok(listing.ownSessions.some((row) => row.id === 'draft:kept'), 'the kept draft is listed')
+  assert.equal(listing.info[conversationKey('/p', 'draft:kept')]?.unsent, true)
+  assert.equal(listing.info[conversationKey('/p', 'draft:open')]?.unsent, undefined)
+  assert.equal(listing.info[conversationKey('/p', 'saved')]?.unsent, undefined)
 })
 
 test('a right-click on a conversation offers Rename…, and one on a chat a background process holds does not (BG-11)', async () => {
@@ -118,13 +153,74 @@ test('the Chat menu offers Rename Chat… next to Add Note…, on an open chat, 
   assert.match(readFileSync('src/main/menu.ts', 'utf8'), /item\('session\.note'\),\s*item\('session\.rename'\)/)
 })
 
-test('a row names an open chat by its handle when the dialog opens, and a rename drops the Undo points', () => {
+test('a row names an open chat by its handle when the dialog opens', () => {
   const app = readFileSync('src/renderer/App.tsx', 'utf8')
-  // A draft chat whose first turn ends while the dialog is up gets an id the row did not have.
   assert.match(app, /onRename=\{askRename\}/)
   assert.match(app, /const askRename = useCallback\(\(summary: SessionSummary\) => \{\s*const open = [^\n]*\(item\.summary\.id \?\? item\.draftId\) === summary\.id[^\n]*\n\s*setRenaming\(open \? \{ handle: open\.handle,/)
-  // The bridge closes the rewind points on a rename (SESSION-19), so the window offers none.
-  assert.match(app, /updateSession\(open\.handle, \(old\) => \(old \? \{ \.\.\.old, rewind: \[\], summary: \{ \.\.\.old\.summary, title \} \}/)
+  assert.match(app, /const open = openFor\(summary, openedLives\.current\.values\(\), \(handle\) => openedLives\.current\.get\(handle\)\)/)
+  assert.match(app, /const params = renameParams\(summary, open, name\)/)
+})
+
+/** An open chat as the window holds it, with only what renaming reads. */
+const live = (over = {}) => ({ handle: 'h-1', draftId: 'draft:1', summary: { id: null, directory: '/p', title: 'New Chat', project: 'p', branch: null }, entries: [], running: false, rewind: [], ...over })
+
+test('a draft whose first turn gave it an id while the dialog was up is renamed through the handle taken when it opened', () => {
+  const { openFor, renameParams } = load('src/renderer/renaming.ts')
+  // The row was the draft's: its id was the draft id, and the dialog took the handle.
+  const asked = { handle: 'h-1', id: null, directory: '/p', title: 'New Chat' }
+  // Since then the first turn ended and the chat has a saved id.
+  const promoted = live({ summary: { ...live().summary, id: 'saved-1' } })
+  const opened = new Map([['h-1', promoted]])
+  const open = openFor(asked, opened.values(), (handle) => opened.get(handle))
+  assert.equal(open, promoted)
+  assert.deepEqual(renameParams(asked, open, 'Parser work'), { session: 'h-1', name: 'Parser work' })
+  // Looked up by the row's draft id instead, the chat is not found and nothing names it.
+  const byRow = openFor({ id: 'draft:1', directory: '/p', title: 'New Chat' }, opened.values(), (handle) => opened.get(handle))
+  assert.equal(byRow, undefined, 'the draft id still finds the promoted chat')
+  assert.deepEqual(renameParams({ id: 'draft:1', directory: '/p', title: 'New Chat' }, byRow, 'Parser work'), { directory: '/p', id: 'draft:1', name: 'Parser work' })
+})
+
+test('a chat the window does not have open is renamed by folder and id, and one that closed with no id is not sent', () => {
+  const { openFor, renameParams } = load('src/renderer/renaming.ts')
+  const none = new Map()
+  const stored = { id: 'abc', directory: '/p', title: 'Old' }
+  assert.deepEqual(renameParams(stored, openFor(stored, none.values(), (h) => none.get(h)), 'New'), { directory: '/p', id: 'abc', name: 'New' })
+  const gone = { handle: 'h-9', id: null, directory: '/p', title: 'New Chat' }
+  assert.equal(renameParams(gone, openFor(gone, none.values(), (h) => none.get(h)), 'New'), null)
+})
+
+test('a rename drops the Undo points, and the end of a turn it was answered in offers none either (SESSION-19)', () => {
+  const { renamedLive } = load('src/renderer/renaming.ts')
+  const { apply } = load('src/renderer/apply.ts')
+  const point = { turn: 1, prompt: 'a question' }
+  const idle = renamedLive(live({ rewind: [point] }), { renamed: 'now', title: 'Parser work' })
+  assert.deepEqual(idle.rewind, [])
+  assert.equal(idle.summary.title, 'Parser work')
+  assert.notEqual(idle.renamedInTurn, true, 'a rename between turns holds back the next turn\'s points')
+
+  for (const event of ['turn.done', 'turn.error']) {
+    let state = renamedLive(live({ running: true, rewind: [point], entries: [], turns: {}, todos: [], agents: [] }), { renamed: 'afterTurn', title: 'Parser work' })
+    assert.equal(state.renamedInTurn, true)
+    // The turn listed its points before the name was written, and its end reaches the window after the answer.
+    const data = { turn: 1, reply: 'done', rewind: [point], prompt: null, archived: 0, contextTokens: 0, kind: 'failed', message: 'x' }
+    apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
+    assert.deepEqual(state.rewind, [], `${event} brought back a point the rename gave up`)
+    assert.equal(state.renamedInTurn, false)
+    // The next turn's points are its own.
+    state = { ...state, running: true }
+    apply({ event, data }, (update) => { state = update(state) }, () => {}, () => {})
+    assert.deepEqual(state.rewind, [point], `${event} after the next turn lost its points`)
+  }
+})
+
+test('a chat the person named "New Chat" keeps the name when its first prompt is sent', () => {
+  const { titledBy } = load('src/renderer/live.ts')
+  const { renamedLive } = load('src/renderer/renaming.ts')
+  assert.equal(titledBy(live(), 'fix the parser').title, 'fix the parser', 'an unnamed chat takes its first prompt')
+  const named = renamedLive(live(), { renamed: 'now', title: 'New Chat' })
+  assert.equal(titledBy(named, 'fix the parser').title, 'New Chat')
+  const use = readFileSync('src/renderer/use-turn.ts', 'utf8')
+  assert.match(use, /summary: titledBy\(old, task\)/)
 })
 
 test('the router sends the right-click and the menu item to their rename actions', () => {

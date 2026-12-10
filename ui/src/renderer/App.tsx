@@ -87,8 +87,7 @@ import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
 
-/** A conversation to rename: a row's summary, or the open chat named by its handle. */
-type Renaming = { id: string | null; directory: string; title: string; handle?: string }
+import { type Renaming, openFor, renameParams, renamedLive } from './renaming'
 
 export function App(): React.JSX.Element {
   /** Settings take the place of the chat view while open; which page was last open is kept. */
@@ -652,16 +651,12 @@ export function App(): React.JSX.Element {
    * renamed by directory and id, which the bridge refuses while another process holds the record.
    */
   const renameConversation = useCallback(async (summary: Renaming, name: string) => {
-    const open = summary.handle !== undefined
-      ? openedLives.current.get(summary.handle)
-      : [...openedLives.current.values()].find((item) => summary.id !== null && (item.summary.id ?? item.draftId) === summary.id && item.summary.directory === summary.directory)
+    const open = openFor(summary, openedLives.current.values(), (handle) => openedLives.current.get(handle))
     try {
-      if (!open && summary.id === null) throw new Error('That chat is no longer open.')
-      const { title } = open
-        ? await call<RenamedSession>('session.rename', { session: open.handle, name })
-        : await call<RenamedSession>('session.rename', { directory: summary.directory, id: summary.id, name })
-      // The bridge gives up the rewind points with the old name (SESSION-19), so Undo is not offered.
-      if (open) updateSession(open.handle, (old) => (old ? { ...old, rewind: [], summary: { ...old.summary, title } } : old))
+      const params = renameParams(summary, open, name)
+      if (!params) throw new Error('That chat is no longer open.')
+      const answer = await call<RenamedSession>('session.rename', params)
+      if (open) updateSession(open.handle, (old) => (old ? renamedLive(old, answer) : old))
       await refresh()
       return true
     } catch (error) {

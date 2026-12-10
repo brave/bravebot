@@ -242,6 +242,17 @@ export interface Live {
   /** The points the session can be put back to, newest first, as the agent last listed them. */
   rewind?: RewindPoint[]
   /**
+   * The person gave the chat its name, so the first prompt does not name it, whatever the name
+   * says ("New Chat" included).
+   */
+  named?: boolean
+  /**
+   * A rename was answered while a turn ran. The bridge gives up every rewind point when it writes
+   * the name (SESSION-19), which can be after the turn listed its points, so the turn's end
+   * offers none.
+   */
+  renamedInTurn?: boolean
+  /**
    * The folders open beside the project, as the agent's last `session.folders.list`, `.add` or
    * `.close` answer listed them (TRUST-9). Absent until the first answer.
    */
@@ -330,6 +341,14 @@ export function thinking(live: Live): boolean {
 }
 
 export const NEW_CHAT = 'New Chat'
+
+/**
+ * The summary once `task` is sent: a chat nobody has named yet is called by its first prompt. One
+ * the person named keeps the name, "New Chat" included.
+ */
+export function titledBy(live: Live, task: string): Live['summary'] {
+  return live.summary.title === NEW_CHAT && !live.named ? { ...live.summary, title: task.slice(0, 70) } : live.summary
+}
 
 /** The fields every new `Live` starts with, whichever answer it is built from. */
 type Starting = 'turns' | 'quarantine' | 'phase' | 'checking' | 'hook' | 'agents' | 'agentCounts' | 'composing' | 'thinking' | 'tokens' | 'running'
