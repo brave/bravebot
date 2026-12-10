@@ -402,9 +402,16 @@ impl Session {
         self.session_model.is_some()
     }
 
-    /// Whether the model in force is a project-level pick (no session-only pick above it).
+    /// Whether the model in force is a project-level pick: no session-only pick and no standing
+    /// definition's model sits above it.
     pub fn model_is_for_this_project(&self) -> bool {
-        self.session_model.is_none() && self.project_model.is_some()
+        self.session_model.is_none()
+            && self.project_model.is_some()
+            && self
+                .standing
+                .as_ref()
+                .and_then(|standing| standing.model.as_ref())
+                .is_none()
     }
 
     /// Put `model` in force for this session, over every saved pick and file, and record nothing.

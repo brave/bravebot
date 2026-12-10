@@ -261,7 +261,8 @@ and the hit rate, and the token total and the two cache rows are not drawn.
    request name. A pick made with `/model session` is drawn with a row under the model that says
    `this session only`, a pick made with `/model project` (when no session pick is active) is drawn
    with a row under the model that says `this project`, and no other pick, nor the model `--model`
-   named, has that row. The row goes when the override is cleared. The effort level in force is drawn
+   named, has that row. A model a standing definition names answers over a project pick, so it is
+   drawn without that row while the definition stands. The row goes when the override is cleared. The effort level in force is drawn
    the same way: a level chosen with `/effort session` has a row under the effort that says
    `this session only`, a level chosen with `/effort project` (when no session level is active) has a
    row under the effort that says `this project`, and a level that was
@@ -347,6 +348,7 @@ whatever whoever made it chose.
 `verified-by: bravebot_tui::status::the_status_line_names_a_session_only_pick_as_it_names_a_recorded_one`
 `verified-by: bravebot_tui::status::the_status_line_says_a_session_only_level_is_for_this_session_only`
 `verified-by: bravebot_tui::status::the_status_line_says_a_project_model_is_for_this_project`
+`verified-by: bravebot_tui::app::tests::commands_other::a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects`
 `verified-by: bravebot_tui::status::the_status_line_says_a_project_level_is_for_this_project`
 `verified-by: bravebot_tui::status::on_the_account_a_session_only_level_is_said_to_apply_from_clear_and_not_the_next_session`
 `verified-by: bravebot_tui::app::tests::backends_effort::the_status_of_a_session_names_the_scope_of_a_level_chosen_with_effort_session`

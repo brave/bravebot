@@ -3641,6 +3641,45 @@ fn a_checkouts_away_recap_does_not_turn_the_recap_on() {
     );
 }
 
+/// BACKEND-11, INFO-PANEL: a saved project pick is marked as the project's only while it is the
+/// model in force. A standing definition that names a model answers over it, so the model shown is
+/// the definition's and is not labelled as the project's, and the label returns where the
+/// definition names none.
+///
+/// Rejects: a label that follows the presence of a project record and not the model that won.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_standing_definitions_model_over_a_project_pick_is_not_labelled_as_the_projects() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = crate::test_profile::project("project-model-under-a-definition");
+    std::fs::create_dir_all(&project).expect("the project directory");
+    bravebot_session::store::save_project_model(&project, "proj-model");
+    let config = a_config_with_a_named_roster();
+    let settings = bravebot_config::Settings::default();
+    let mut session = Session::new("none")
+        .in_workspace(&project)
+        .with_stored_history();
+    session.adopt_model(&settings, &config);
+    assert_eq!(session.model(), Some("proj-model"));
+    assert!(session.model_is_for_this_project());
+
+    session.work_under(bravebot_agent::standing_definition::Addressed {
+        model: Some("the-definitions-model".to_string()),
+        ..standing()
+    });
+    assert_eq!(session.model(), Some("the-definitions-model"));
+    assert!(!session.model_is_for_this_project());
+
+    session.work_under(bravebot_agent::standing_definition::Addressed {
+        model: None,
+        ..standing()
+    });
+    assert_eq!(session.model(), Some("proj-model"));
+    assert!(session.model_is_for_this_project());
+}
+
 /// CMD-17, BACKEND-11: project model persists per project, outranks global model, yields to
 /// session model, clears with `/model project clear` and `/model session clear`, and refuses
 /// lower-scope changes while a higher-precedence override is active (both on command dispatch and
