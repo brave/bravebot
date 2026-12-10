@@ -986,9 +986,12 @@ fn path_of(uri: &str) -> Option<String> {
             bytes.push(byte);
         }
     }
+    // A network path is judged on the decoded text: `file:////host/share/x` and
+    // `file:///%2F%2Fhost/share/x` both spell `//host/share/x`, a share Windows connects to.
     String::from_utf8(bytes)
         .ok()
         .filter(|path| !path.contains('\0'))
+        .filter(|path| !crate::attached::names_a_network_path(path))
 }
 
 // ---------------------------------------------------------------- events
@@ -1662,6 +1665,32 @@ mod tests {
         assert_eq!(path_of("file://other-host/home/me/a.png"), None);
         assert_eq!(path_of("https://example.com/a.png"), None);
         assert_eq!(path_of("file:///bad%zz"), None);
+    }
+
+    #[test]
+    fn a_file_link_spelling_a_network_path_names_no_path() {
+        // Each decodes to a path that starts with two separators, which Windows reads as a share.
+        for uri in [
+            "file:////host/share/x",
+            "file://///host/share/x",
+            "file:///%2F%2Fhost/share/x",
+            "file:///%2f/host/share/x",
+            "file:///%5C%5Chost/share/x",
+            "file://localhost//host/share/x",
+            "file:///\\\\host/share/x",
+            "file:///%2F%2F%3F%2FUNC%2Fhost%2Fshare",
+        ] {
+            assert_eq!(path_of(uri), None, "{uri}");
+        }
+        // One leading separator and a separator after the first segment are an ordinary path.
+        assert_eq!(
+            path_of("file:///home//me/a.txt").as_deref(),
+            Some("/home//me/a.txt")
+        );
+        assert_eq!(
+            path_of("file://localhost/home/me/a.png").as_deref(),
+            Some("/home/me/a.png")
+        );
     }
 
     #[test]
