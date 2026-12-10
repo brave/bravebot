@@ -8509,13 +8509,7 @@ mod coverage_tests {
         let workspace = Workspace::new(&directory).unwrap();
         open_rewind_point(&mut state, &workspace, "a question");
         let mut bridge = Bridge::new(Box::new(|_| {}));
-        let session = bridge.mint(Open::opened(
-            directory.clone(),
-            state,
-            true,
-            None,
-            false,
-        ));
+        let session = bridge.mint(Open::opened(directory.clone(), state, true, None, false));
         let shared = Arc::clone(&bridge.open[&session].state);
         // Held as a turn holds it between its save and its end.
         let held = shared.lock().unwrap();
@@ -8539,8 +8533,15 @@ mod coverage_tests {
 
         let mut state = shared.lock().unwrap();
         assert_eq!(state.handle.as_ref().unwrap().title(), "Late name");
-        assert!(state.rewind.points().is_empty(), "a rewind point outlived the old name");
-        assert_eq!(pending_name(&state.renaming), None, "the name is still waiting");
+        assert!(
+            state.rewind.points().is_empty(),
+            "a rewind point outlived the old name"
+        );
+        assert_eq!(
+            pending_name(&state.renaming),
+            None,
+            "the name is still waiting"
+        );
         if let Some(handle) = state.handle.as_mut() {
             handle.discard_unwritten("");
         }
