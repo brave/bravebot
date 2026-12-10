@@ -1502,6 +1502,7 @@ fn opening_screen(session: &bravebot_tui::state::Session) -> String {
 /// INPUT-55: `/config` Tip of the Day on a session that persists writes `tipOfTheDay` to the
 /// person's settings file, says the choice was kept, and the opening screen follows it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn picking_tip_of_the_day_in_config_writes_the_settings_file() {
     with_temp_home("tip-of-the-day-saved", || {
         let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
@@ -1532,6 +1533,7 @@ fn picking_tip_of_the_day_in_config_writes_the_settings_file() {
 /// kept. The failure comes from the file system under `save_tip_of_the_day`, so the error the
 /// production setter returns is the one the handler turns into the note.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn picking_tip_of_the_day_when_the_settings_file_cannot_be_written_applies_to_this_session_only() {
     with_temp_home("tip-of-the-day-unwritable", || {
         let file = bravebot_config::user_settings_file(&store::directory().expect("a home"));
