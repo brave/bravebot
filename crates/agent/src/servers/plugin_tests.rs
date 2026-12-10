@@ -1295,3 +1295,53 @@ fn a_plugins_local_server_is_unconfined_where_this_host_has_no_confinement_and_a
         }
     }
 }
+
+/// PLUGIN-7, SERVERS-27: a yes to a plugin's server whose handshake then fails records nothing, so
+/// the next start asks about it again, and an approval given in an earlier start is kept.
+///
+/// Rejects a start that leaves the yes of a server that was never reached in `mcp-approved`, which
+/// lets the retry of a failed replacement go through without the question the clauses require, and
+/// one that takes back an approval an earlier start recorded.
+#[test]
+fn a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept() {
+    let root = root("plugin-server-failed-handshake-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let start = |asker: &mut Asked| {
+        reach(
+            &requested(&root, "demo_weather"),
+            &root.join("project"),
+            &at,
+            &Managed::default(),
+            Asking::Person,
+            asker,
+            Stream::Null,
+        )
+    };
+
+    let mut first = Asked::saying(Answer::Once);
+    let failed = start(&mut first);
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(first.shown.len(), 1, "control: the question was put");
+    assert_eq!(
+        recorded(&home),
+        "",
+        "the yes of a server that was not reached is kept"
+    );
+
+    let mut retry = Asked::saying(Answer::Once);
+    start(&mut retry);
+    assert_eq!(retry.shown.len(), 1, "the retry asks again");
+
+    let mut earlier = Asked::saying(Answer::Once);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut earlier);
+    let kept = recorded(&home);
+    assert!(kept.starts_with("plugin "), "control: {kept}");
+    let mut third = Asked::saying(Answer::No);
+    start(&mut third);
+    assert!(third.shown.is_empty(), "an earlier yes is not asked again");
+    assert_eq!(recorded(&home), kept, "an earlier yes is taken back");
+}

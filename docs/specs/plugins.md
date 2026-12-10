@@ -409,7 +409,9 @@ and never asked, so it stays stopped until the next session ([HOOK-11](hooks.md#
 
 A server that a live session has already reached is held to the install of the plugin that its
 approval was over: the tree digest and a token the record holds that is new at each install and each
-update that replaces the plugin. Where the plugin's record holds another one, as after an update the
+update that replaces the plugin. The binding, the enabled state and the tree digest are checked against
+one read of the record, and the record is read again after the tree was hashed, so a record that changed
+meanwhile stops the server. Where the plugin's record holds another one, as after an update the
 person accepted, or after a removal and an install of the same files, the session stops the server as
 updated, with no question: each call and prompt to it is
 refused, a turn leaves its tools out, and a turn that finds it in that state names the plugin once in
@@ -421,11 +423,14 @@ the plugin and says which aliases it dropped, and the desktop drops it at the st
 or plan run, whichever way the record changed. The servers it drops are released before the ones the
 plugin still carries are started, and a server dropped is not used in between. A turn or run stopped
 while the question waits leaves it to the next one. A replacement whose handshake fails or runs out of
-time is asked about and tried again at the next turn or plan run, and the desktop stops asking about
+time is asked about and tried again at the next turn or plan run, and a yes given to it before the
+handshake failed is not kept, so the retry puts the question again. The desktop stops asking about
 an alias when it was reached, when the person answered no to it, or when no installed plugin carries
-it any more. A no the person gave stays given when a later question of the same turn or run is stopped,
-and an alias not yet answered stays pending. The alias of a plugin that is turned off stays pending and
-dormant, neither asked about nor reached, until the plugin is turned on again or removed. A server the plugin
+it any more. A no the person gave stays given when a later question of the same turn or run is
+stopped, including a stop that arrives as the no is received, and an alias not yet answered stays
+pending. A yes that arrives with the turn already stopped approves nothing. The alias of a plugin
+that is turned off stays pending and dormant, neither asked about nor reached, until the plugin is
+turned on again or removed, including an alias an update replaced while the plugin was turned off. A server the plugin
 still carries is then
 asked about again against the tree as it is now: the desktop puts the question at the start of that
 turn or run, and the terminal client puts it at `/mcp reconnect`. In the terminal client a plugin
@@ -491,9 +496,16 @@ the script changed.
 `verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
+`verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
-`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
 

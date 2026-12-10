@@ -927,6 +927,10 @@ pub struct BridgeConfirmer {
     locally: Option<crate::device_view::Locally>,
     /// Whether a plugin's hook may be asked about. See [`Self::asking_about_hooks`].
     asks_about_hooks: bool,
+    /// Run by a test as a reply is received, before the stop flag is read for it, so a test can stop
+    /// the turn at the one point a stop was once read as an unanswered question.
+    #[cfg(test)]
+    on_received: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl BridgeConfirmer {
@@ -954,7 +958,16 @@ impl BridgeConfirmer {
             scope_watch: None,
             locally: None,
             asks_about_hooks: false,
+            #[cfg(test)]
+            on_received: None,
         }
+    }
+
+    /// Run `received` as each reply is received, before the stop flag is read for it.
+    #[cfg(test)]
+    pub(crate) fn on_receipt(mut self, received: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_received = Some(Box::new(received));
+        self
     }
 
     /// Ask `locally`, before a question devices are not offered is put, whether a connection that
@@ -1079,16 +1092,21 @@ impl BridgeConfirmer {
     }
 
     /// The person's answer to the question about starting a server, or `None` where the wait was
-    /// interrupted or nobody answered, which is not a decision. An accepted answer is returned
-    /// whether or not the turn is stopped afterwards.
+    /// interrupted or nobody answered, which is not a decision. An accepted no is returned whether
+    /// or not the turn was stopped as it arrived or after it, because the confirmer says what it
+    /// received and the caller does not read the stop flag again to tell a no from an interrupted
+    /// wait. A yes that arrives with the turn already stopped is not one (the stop wins).
     pub(crate) fn answer_to_start(
         &mut self,
         question: &bravebot_agent::servers::Question<'_>,
     ) -> Option<bravebot_agent::servers::Answer> {
-        match self.ask(Kind::McpServer, "mcp-server.request", |id| {
+        match self.ask_received(Kind::McpServer, false, "mcp-server.request", |id| {
             wire::mcp_server_request(id, question)
         }) {
-            Some(Reply::McpServer(answer)) => Some(answer),
+            Some((Reply::McpServer(bravebot_agent::servers::Answer::No), _)) => {
+                Some(bravebot_agent::servers::Answer::No)
+            }
+            Some((Reply::McpServer(answer), false)) => Some(answer),
             _ => None,
         }
     }
@@ -1103,6 +1121,22 @@ impl BridgeConfirmer {
         event: &'static str,
         data: impl FnOnce(u64) -> Value,
     ) -> Option<Reply> {
+        self.ask_received(kind, local_only, event, data)
+            .and_then(|(reply, stopped)| (!stopped).then_some(reply))
+    }
+
+    /// As [`Self::ask_where`], giving the reply that was received for the question with whether the
+    /// turn was already stopped when it was, and `None` where no reply was received: the wait was
+    /// interrupted, nobody could answer or the reply was for another question. A reply received is
+    /// not dropped here for a stop, so a caller that must keep an accepted refusal does not have to
+    /// ask the stop flag afterwards, which a stop that arrives in between would have changed.
+    fn ask_received(
+        &mut self,
+        kind: Kind,
+        local_only: bool,
+        event: &'static str,
+        data: impl FnOnce(u64) -> Value,
+    ) -> Option<(Reply, bool)> {
         if self.cancel.is_cancelled() {
             return None;
         }
@@ -1151,7 +1185,13 @@ impl BridgeConfirmer {
                 .answers
                 .recv_timeout(std::time::Duration::from_millis(50))
             {
-                Ok(reply) => break (!self.cancel.is_cancelled()).then_some(reply),
+                Ok(reply) => {
+                    #[cfg(test)]
+                    if let Some(received) = &self.on_received {
+                        received();
+                    }
+                    break Some((reply, self.cancel.is_cancelled()));
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
             }
@@ -1171,7 +1211,7 @@ impl BridgeConfirmer {
         // match the outstanding question, so this should be unreachable — and it is
         // checked anyway, because the cost of being wrong is an approval landing on a
         // question nobody was shown.
-        reply.filter(|reply| reply.kind() == kind)
+        reply.filter(|(reply, _)| reply.kind() == kind)
     }
 
     /// Put a question whose answer is a yes or a no, and read anything but a yes as a no.

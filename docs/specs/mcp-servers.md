@@ -2950,7 +2950,10 @@ it on again asks nothing for a directory that still matches.
 
 A server a session has reached is held to the install of the plugin that its approval was over: the
 tree digest and a token the record holds that is new at each install and each update that replaces the
-plugin ([PLUGIN-7](plugins.md#PLUGIN-7)). At each turn that offers its tools and each call and prompt, a
+plugin ([PLUGIN-7](plugins.md#PLUGIN-7)). The binding, the enabled state and the tree digest are all
+checked against one read of the plugin's record, and the record is read again after the tree was
+hashed: a record that changed meanwhile stops the server, so the tree of a new install is never taken
+for the tree of the install the server was reached over. At each turn that offers its tools and each call and prompt, a
 record that holds another digest or another token, as after an accepted update or a removal and an
 install of the same files, stops the running server as updated: nothing
 is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
@@ -2963,12 +2966,17 @@ start of the next turn or plan run, releases the stopped server before it starts
 puts that question to the window there. A turn or run stopped while the question waits leaves the
 replacement to be asked about by the next one. A replacement whose handshake fails or runs out of time
 is not reached and is asked about and tried again at the next turn or plan run, since the earlier
-server is already gone. The desktop stops asking about a replacement when it was reached, when the
+server is already gone: a yes given to a plugin's server that then did not complete its handshake is
+not kept in `mcp-approved`, so the retry puts the question again, while a yes recorded by an earlier
+start stays. The desktop stops asking about a replacement when it was reached, when the
 person answered no to it, or when no installed plugin carries the alias any more. A no the person gave
-stays given when a later question of the same turn or run is stopped, and an alias not yet answered stays
-pending. The alias of a plugin that
+stays given when a later question of the same turn or run is stopped, including a stop that arrives as
+the no is received, and an alias not yet answered stays pending. A yes that arrives with the turn
+already stopped approves nothing. The alias of a plugin that
 is turned off stays pending and dormant, neither asked about nor reached, until the plugin is turned on again
-or removed. A plugin turned off and
+or removed, including an alias the plugin's update replaced while it was turned off: it is queued at
+the next turn as the aliases of a plugin that is turned on are, and is asked about once, when the
+plugin is turned on again. A plugin turned off and
 on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
 file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
@@ -3052,6 +3060,15 @@ decide what runs under that name.
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
 `verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
+`verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
 `verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
 `verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`

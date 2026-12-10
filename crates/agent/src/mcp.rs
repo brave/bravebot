@@ -3588,6 +3588,43 @@ mod tests {
         );
     }
 
+    /// PLUGIN-9, PLUGIN-11: a plugin turned off and then updated has the servers it replaced kept to be
+    /// reached again, since a plugin that is turned off is not read and whether it still carries them
+    /// is not known until it is turned on again. The same plugin removed instead has them gone.
+    ///
+    /// Rejects: a split that tells the aliases of a plugin that is turned off to be gone because only
+    /// the enabled plugins are read, which drops the replacement for good.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again() {
+        let root = scratch_root_named("servers-after-change-dormant");
+        let (home, session) = demo_with_two_servers(&root);
+        crate::plugins::set_enabled(&home, "demo", false).expect("disable");
+        update_demo(&root, &home);
+
+        let after = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+
+        assert_eq!(after.again, ["demo_weather", the_odd_alias().as_str()]);
+        assert!(after.gone.is_none(), "{:?}", after.gone);
+        assert_eq!(
+            crate::servers::dormant_on(&machine_on(&home), &after.again),
+            after.again,
+            "each is dormant until the plugin is turned on"
+        );
+        assert_eq!(
+            after
+                .session
+                .expect("the person's server is kept")
+                .aliases(),
+            ["own"]
+        );
+
+        crate::plugins::remove(&home, "demo").expect("remove");
+        let removed = crate::servers::after_a_plugin_change(&session, &machine_on(&home));
+        assert!(removed.again.is_empty(), "{:?}", removed.again);
+        assert!(removed.gone.is_some());
+    }
+
     /// PLUGIN-9, LAYER-3: after a removal every server the plugin carried is gone, none is to be
     /// reached again, and the alias a plugin's file chose is drawn with its escape sequence and line
     /// break written out, in the note for a server still carried and in the note for one that is gone.

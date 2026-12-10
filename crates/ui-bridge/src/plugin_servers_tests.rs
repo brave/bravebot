@@ -208,17 +208,27 @@ fn the_next_turn_runs(
     usize,
     Option<usize>,
 ) {
-    the_next_turn_with(held, replies, watching, false)
+    the_next_turn_with(held, replies, watching, StopAt::Question)
 }
 
-/// As [`the_next_turn_runs`]. Where `stop_when_answered` is set the session has a view, and the turn
-/// is stopped as the view records the first answer, which is after the confirmer accepted it and
-/// before the settlement notes it.
+/// Where a turn is stopped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopAt {
+    /// While the question after the last reply is waiting.
+    Question,
+    /// As the view records the first answer, which is after the confirmer accepted it and before the
+    /// settlement notes it.
+    ViewUpdate,
+    /// As the confirmer receives the first reply, before it reads whether the turn is stopped.
+    Receipt,
+}
+
+/// As [`the_next_turn_runs`], stopped where `stop` says. `ViewUpdate` gives the session a view.
 fn the_next_turn_with(
     held: &Held,
     replies: &[bravebot_agent::servers::Answer],
     watching: Option<bravebot_agent::mcp::Session>,
-    stop_when_answered: bool,
+    stop: StopAt,
 ) -> (
     Option<bravebot_agent::mcp::Session>,
     Vec<Event>,
@@ -238,7 +248,7 @@ fn the_next_turn_with(
     let put = std::sync::atomic::AtomicUsize::new(0);
     let watching_any = watching.is_some();
     let emitter = Emitter::new(Box::new(move |event| {
-        if stop_when_answered
+        if stop == StopAt::ViewUpdate
             && event.name == "session.view.update"
             && put.load(std::sync::atomic::Ordering::SeqCst) >= 1
         {
@@ -262,7 +272,11 @@ fn the_next_turn_with(
         Arc::new(AtomicU64::new(0)),
         cancel.clone(),
     );
-    if stop_when_answered {
+    if stop == StopAt::Receipt {
+        let at_receipt = cancel.clone();
+        confirmer = confirmer.on_receipt(move || at_receipt.cancel());
+    }
+    if stop == StopAt::ViewUpdate {
         emitter.start_view("s1", false).expect("a view");
     }
     // A question is answered from the channel at once.
@@ -491,8 +505,12 @@ fn a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn() {
     );
 
     up.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (after, _, _) = the_next_turn_starts(&held);
+    let (after, retry, retried) = the_next_turn_starts(&held);
 
+    assert_eq!(
+        retried, 1,
+        "the retry asks about the replacement again before reaching it: {retry:?}"
+    );
     let after = after.expect("the next turn reaches the replacement once it answers");
     assert_eq!(after.aliases(), [SERVER]);
     assert!(
@@ -581,6 +599,74 @@ fn a_pending_replacement_stays_pending_while_its_plugin_is_turned_off() {
         pending(&held).is_empty(),
         "a reached alias is still pending"
     );
+}
+
+/// PLUGIN-9, PLUGIN-11: a plugin turned off and then updated before the next turn is not reached or
+/// asked about by that turn, and the alias stays pending, so that when the plugin is turned on again
+/// the next turn asks once and reaches the replacement. The same holds where the update comes before
+/// the disable.
+///
+/// Rejects: a split after a plugin change that sends the aliases of a plugin that is turned off to
+/// the gone note because only enabled plugins are read, which forgets the replacement and leaves the
+/// session without the plugin's server after it is turned on again.
+#[test]
+fn a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again() {
+    a_turned_off_plugin_that_is_updated_is_asked_about_once_it_is_on_again(true);
+}
+
+/// As above, where the plugin is updated and then turned off before the next turn.
+#[test]
+fn a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again() {
+    a_turned_off_plugin_that_is_updated_is_asked_about_once_it_is_on_again(false);
+}
+
+fn a_turned_off_plugin_that_is_updated_is_asked_about_once_it_is_on_again(disabled_first: bool) {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    {
+        let mut held = holding_the_plugins_server();
+        let (url, _) = serve();
+        std::fs::write(
+            held.scratch.path().join("source").join("servers.json"),
+            format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}/mcp"}}}}}}"#),
+        )
+        .expect("the replacement's address");
+        if disabled_first {
+            dispatch(&mut held.bridge, "plugins.disable", json!({"name": "demo"}));
+        }
+        let outcome = run_job(
+            &mut held.bridge,
+            &held.events,
+            "plugins.update",
+            json!({"name": "demo"}),
+        );
+        assert_eq!(outcome, "updated");
+        if !disabled_first {
+            dispatch(&mut held.bridge, "plugins.disable", json!({"name": "demo"}));
+        }
+
+        let (during, events, asked) = the_next_turn_starts(&held);
+
+        assert!(during.is_none(), "{disabled_first}: a server is held");
+        assert_eq!(
+            asked, 0,
+            "{disabled_first}: a turned off plugin was asked about: {events:?}"
+        );
+        assert_eq!(
+            pending(&held),
+            [SERVER],
+            "{disabled_first}: the replacement of a turned off plugin was forgotten: {events:?}"
+        );
+
+        dispatch(&mut held.bridge, "plugins.enable", json!({"name": "demo"}));
+        let (after, events, asked) = the_next_turn_starts(&held);
+
+        assert_eq!(asked, 1, "{disabled_first}: asked once: {events:?}");
+        let after = after.expect("the next turn reaches the replacement");
+        assert_eq!(after.aliases(), [SERVER], "{disabled_first}");
+        assert!(pending(&held).is_empty(), "{disabled_first}: still pending");
+    }
 }
 
 /// PLUGIN-9: a plugin removed after its replacement failed to start no longer carries the alias, so
@@ -697,8 +783,12 @@ fn a_no_accepted_just_before_the_turn_is_stopped_is_kept() {
     );
     assert_eq!(outcome, "updated");
 
-    let (_, events, asked, _) =
-        the_next_turn_with(&held, &[bravebot_agent::servers::Answer::No], None, true);
+    let (_, events, asked, _) = the_next_turn_with(
+        &held,
+        &[bravebot_agent::servers::Answer::No],
+        None,
+        StopAt::ViewUpdate,
+    );
 
     assert_eq!(asked, 1, "control: the question was put: {events:?}");
     assert!(
@@ -711,6 +801,74 @@ fn a_no_accepted_just_before_the_turn_is_stopped_is_kept() {
         pending(&held).is_empty(),
         "an accepted no was lost when the turn was stopped just after it"
     );
+}
+
+/// PLUGIN-7, SERVERS-27: a stop that arrives as the confirmer receives the person's no, before it
+/// reads whether the turn is stopped, does not turn the no into an unanswered question: the next turn
+/// does not ask about the server again. A yes received at the same point is not a yes (the stop wins);
+/// so that replacement is still asked about by the next turn.
+///
+/// Rejects: a confirmer that reads the stop flag after a reply was received and returns nothing for
+/// it, which leaves the declined alias pending and asks the person again at the next turn.
+#[test]
+fn a_no_received_as_the_turn_is_stopped_is_kept() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (_, events, asked, _) = the_next_turn_with(
+        &held,
+        &[bravebot_agent::servers::Answer::No],
+        None,
+        StopAt::Receipt,
+    );
+
+    assert_eq!(asked, 1, "control: the question was put: {events:?}");
+    assert!(
+        pending(&held).is_empty(),
+        "a no received as the turn was stopped was lost: {events:?}"
+    );
+}
+
+/// A yes received as the turn is stopped approves nothing, and the alias stays pending.
+///
+/// Rejects: a confirmer that returns the reply of a stopped turn whatever it says.
+#[test]
+fn a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked, _) = the_next_turn_with(
+        &held,
+        &[bravebot_agent::servers::Answer::Once],
+        None,
+        StopAt::Receipt,
+    );
+
+    assert_eq!(asked, 1, "control: the question was put: {events:?}");
+    assert!(after.is_none(), "a stopped yes started a server: {after:?}");
+    assert_eq!(pending(&held), [SERVER], "{events:?}");
 }
 
 /// PLUGIN-9: a no to the question about the replacement leaves the session with no server of the

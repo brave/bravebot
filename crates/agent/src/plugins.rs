@@ -558,6 +558,13 @@ pub enum Mismatch {
 /// [`stage`] computed over the copy, so a tree nobody touched matches.
 pub fn tree_matches_record(home: &Path, name: &str) -> Result<(), Mismatch> {
     let recorded = read_record(home, name).ok_or(Mismatch::NoRecord)?;
+    tree_matches(home, name, &recorded)
+}
+
+/// [`tree_matches_record`] against a record the caller already read, so a caller that matched
+/// something else on that record (the binding a server was reached over) holds the tree to the
+/// digest of the same record and not of one read after it. Reads no record.
+pub fn tree_matches(home: &Path, name: &str, recorded: &Installed) -> Result<(), Mismatch> {
     let now = digest_tree(&installed_dir(home, name)).map_err(|_| Mismatch::Unreadable)?;
     if now == recorded.digest {
         Ok(())

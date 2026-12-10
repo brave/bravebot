@@ -275,8 +275,10 @@ pub struct AfterAPluginChange {
     /// The session that is left: the one given where nothing was replaced, `None` where nothing is
     /// left.
     pub session: Option<Session>,
-    /// The aliases dropped that the installed, enabled plugins still carry, which a front end settles
-    /// again (the desktop at once, the terminal at `/mcp reconnect`).
+    /// The aliases dropped that the installed, enabled plugins still carry, and those of a plugin
+    /// that is turned off, whose declarations cannot be read until it is turned on again. A front end
+    /// settles them again (the desktop at once, leaving the dormant ones pending, the terminal at
+    /// `/mcp reconnect`).
     pub again: Vec<String>,
     /// The note saying `again` was stopped and how to start it, where there is one.
     pub stopped: Option<String>,
@@ -311,10 +313,14 @@ pub fn after_a_plugin_change(held: &Session, machine: &Machine) -> AfterAPluginC
         };
     }
     let carried = carried_now_on(machine, &remaining.replaced);
+    // An alias of a plugin that is turned off is not read, so whether the plugin still carries it is
+    // not known until it is turned on again. It is kept with the ones to settle again, and a front
+    // end that reaches them leaves it dormant until then (PLUGIN-11).
+    let dormant = dormant_on(machine, &remaining.replaced);
     let (again, gone): (Vec<String>, Vec<String>) = remaining
         .replaced
         .into_iter()
-        .partition(|alias| carried.contains(alias));
+        .partition(|alias| carried.contains(alias) || dormant.contains(alias));
     let drawn = |aliases: &[String]| {
         aliases
             .iter()
@@ -519,6 +525,8 @@ pub fn reach<A: Asker + ?Sized>(
         .map(PluginServers::read)
         .unwrap_or_default();
     let mut from_plugins = Vec::new();
+    // What the person had approved before this start, so a yes given during it can be told apart.
+    let asked_before = answering.directory.as_deref().map(Approvals::read);
     let plans = settle_with(
         requested,
         project,
@@ -585,6 +593,12 @@ pub fn reach<A: Asker + ?Sized>(
     }
     // Each server a plugin carries is held as that plugin's, so a turn hashes the plugin's
     // directory again before it offers the server and before a call reaches it (PLUGIN-7).
+    forget_approvals_of_unreached(
+        &asked_before,
+        (&from_plugins, &carried),
+        &started,
+        answering,
+    );
     let started = held_as_their_plugins(started, &from_plugins, &carried, &mut notes);
     let session = (!started.is_empty()).then(|| {
         Session::new(
@@ -596,6 +610,45 @@ pub fn reach<A: Asker + ?Sized>(
         )
     });
     Reached { session, notes }
+}
+
+/// A yes given during this start to a plugin's server that did not start is taken back, so the next
+/// start asks about it again (PLUGIN-7, SERVERS-27): a replacement whose handshake failed or ran out
+/// of time, or whose plugin changed while the question waited, was not reached on that yes. An
+/// approval that was in the file before the start is left as it was, and so is the approval of a
+/// server that started. Nothing is read out of the plugin: the comparison is between digests the
+/// driver made and aliases this start settled.
+fn forget_approvals_of_unreached(
+    before: &Option<Approvals>,
+    (from_plugins, carried): (&[(String, String)], &PluginServers),
+    started: &[crate::mcp::Reached],
+    home: &Home,
+) {
+    let (Some(before), Some(directory)) = (before, home.directory.as_deref()) else {
+        return;
+    };
+    if !home.writable {
+        return;
+    }
+    let mut now = Approvals::read(directory);
+    let mut taken_back = false;
+    for (alias, plugin) in from_plugins {
+        if started.iter().any(|server| server.alias() == alias) {
+            continue;
+        }
+        let Some(server) = carried.servers().iter().find(|read| read.alias == *alias) else {
+            continue;
+        };
+        let Some(digest) = server.digest() else {
+            continue;
+        };
+        if !before.approves_plugin(&digest) {
+            taken_back |= now.forget_plugin(plugin, &server.named, &digest);
+        }
+    }
+    if taken_back {
+        crate::home::replace(&mcp::approvals_file(directory), now.to_text()).ok();
+    }
 }
 
 /// The planned servers a plugin carries are kept only while the plugin is enabled and its directory,
