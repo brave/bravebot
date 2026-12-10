@@ -63,6 +63,10 @@ struct Totals {
     turn: crate::outcome::Spent,
     /// Each delegate's last report, from its first request until the turn reports again.
     delegates: BTreeMap<DelegateId, Delegated>,
+    /// When the latest request reported through any handle of this turn ended, on the driver's
+    /// clock. The turn's and its delegates' requests share one prompt cache, so one reading serves
+    /// them all ([`crate::report::Request::since_previous_request_ms`]).
+    last_request_ended: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -386,9 +390,10 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// As `spent`, with the request's own usage forwarded beside the combined total and named
     /// for the delegate whose handle it came through.
     fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
-        let combined = self.fold_spent(spent);
+        let (combined, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let request = crate::report::Request {
             from: request.from.or(self.from),
+            since_previous_request_ms,
             ..request
         };
         let mut held = self.lent.hold();
@@ -450,6 +455,21 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
             },
             |held| held.confirm_write_noting_the_mode(request),
             |refuse| refuse.confirm_write_noting_the_mode(request),
+        )
+    }
+
+    fn confirm_personal_write_noting_the_mode(
+        &mut self,
+        request: &WriteRequest,
+    ) -> (WriteDecision, Option<crate::confirm::WhoAnswered>) {
+        self.asked(
+            |unasked| {
+                unasked
+                    .personal_write_noting_the_mode()
+                    .map(|(answer, mode)| (answer, Some(crate::confirm::WhoAnswered::Mode(mode))))
+            },
+            |held| held.confirm_personal_write_noting_the_mode(request),
+            |refuse| refuse.confirm_personal_write_noting_the_mode(request),
         )
     }
 
@@ -773,6 +793,41 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
         totals.reported()
     }
 
+    /// [`Borrowed::fold_spent`], and under the same lock the time from the end of the latest
+    /// earlier request to the start of this one, which is `None` for the first request or where
+    /// the request kept no clock.
+    ///
+    /// Read from `Instant`s the driver took and nothing else. A request that started before the
+    /// latest one ended reads as zero, and the latest end only moves forward, so a delegate that
+    /// finishes late does not make the next request look idle. A handle that lends this one onward
+    /// forwards the request with its interval, and the outermost handle's reading is the one that
+    /// reaches the reporter.
+    fn fold_request(
+        &mut self,
+        spent: crate::outcome::Spent,
+        interval: Option<crate::timing::Interval>,
+    ) -> (crate::outcome::Spent, Option<u64>) {
+        self.spent = spent;
+        let mut totals = self.lent.totals();
+        match self.from {
+            Some(delegate) => totals.delegates.entry(delegate).or_default().spent = spent,
+            None => {
+                totals.turn = spent;
+                totals.delegates.retain(|_, delegate| !delegate.collected);
+            }
+        }
+        let since = interval.and_then(|interval| {
+            let earlier = totals.last_request_ended;
+            totals.last_request_ended =
+                Some(earlier.map_or(interval.end, |ended| ended.max(interval.end)));
+            earlier.map(|ended| {
+                u64::try_from(interval.start.saturating_duration_since(ended).as_millis())
+                    .unwrap_or(u64::MAX)
+            })
+        });
+        (totals.reported(), since)
+    }
+
     /// Keep request intervals available on successful, failed and cancelled returns alike.
     pub fn take_inference(&mut self) -> Vec<crate::timing::Interval> {
         std::mem::take(&mut self.inference)
@@ -796,6 +851,102 @@ mod tests {
             tokens,
             ..Default::default()
         }
+    }
+
+    /// A request that ran from `start` to `end` milliseconds after `origin`.
+    fn a_request_between(
+        origin: std::time::Instant,
+        start: u64,
+        end: u64,
+    ) -> crate::report::Request {
+        let at = |ms| origin + std::time::Duration::from_millis(ms);
+        crate::report::Request {
+            usage: Default::default(),
+            from: None,
+            interval: Some(crate::timing::Interval {
+                start: at(start),
+                end: at(end),
+            }),
+            since_previous_request_ms: None,
+        }
+    }
+
+    /// The time since the previous request is read from the driver's clock between consecutive
+    /// requests of the turn, delegates' included, because they share one prompt cache. The first
+    /// request has none, a request that overlapped the latest one reads zero, and the latest end only
+    /// moves forward.
+    ///
+    /// Rejects reporting the first request as zero, measuring from the run's start, measuring per
+    /// handle so a delegate's first request reads none, taking the previous request's own end
+    /// where a longer request finished later, and an unclocked request that clears the latest end.
+    #[test]
+    fn a_request_records_the_time_since_the_previous_request_of_the_turn_or_any_delegate() {
+        let origin = std::time::Instant::now();
+        let mut recording = RecordingReporter::default();
+        {
+            let lent = Lent::new(&mut recording);
+            let mut turn = lent.turn();
+            let mut delegate = lent.delegate(DelegateId::nth(1));
+            // The turn's request ends at 1000 ms.
+            turn.request_spent(a_request_between(origin, 500, 1_000), a_total(1));
+            // A delegate's, 4000 ms after it, ends at 6000 ms.
+            delegate.request_spent(a_request_between(origin, 5_000, 6_000), a_total(2));
+            // The turn's next starts at 5500 ms, before the delegate's ended, and ends at 5800.
+            turn.request_spent(a_request_between(origin, 5_500, 5_800), a_total(3));
+            // The next starts at 6300 ms. The latest end is the delegate's 6000, not 5800.
+            turn.request_spent(a_request_between(origin, 6_300, 6_400), a_total(4));
+            // A request that kept no clock reads none.
+            let mut unclocked = a_request_between(origin, 0, 0);
+            unclocked.interval = None;
+            turn.request_spent(unclocked, a_total(5));
+            // The next clocked request is measured from the 6400 ms end the unclocked one left in
+            // place, and starts 500 ms after it.
+            turn.request_spent(a_request_between(origin, 6_900, 7_000), a_total(6));
+        }
+        let since: Vec<Option<u64>> = recording
+            .requests_spent
+            .iter()
+            .map(|request| request.since_previous_request_ms)
+            .collect();
+        assert_eq!(
+            since,
+            [None, Some(4_000), Some(0), Some(300), None, Some(500)]
+        );
+    }
+
+    /// A delegate that lends its own handle onward and runs a turn beneath it reports through two
+    /// handles, each with its own latest end. The reading that reaches the reporter is the
+    /// outermost handle's, which has seen the requests of the whole turn.
+    ///
+    /// Rejects keeping the inner handle's reading, which saw only the requests made beneath the
+    /// delegate and so reads the first of them as none or measures from an older end.
+    #[test]
+    fn the_outermost_handles_request_reading_is_the_one_that_reaches_the_reporter() {
+        let origin = std::time::Instant::now();
+        let mut recording = RecordingReporter::default();
+        {
+            let lent = Lent::new(&mut recording);
+            let mut turn = lent.turn();
+            let mut delegate = lent.delegate(DelegateId::nth(1));
+            // The turn's request ends at 1000 ms.
+            turn.request_spent(a_request_between(origin, 500, 1_000), a_total(1));
+            let within = Lent::new(&mut delegate);
+            let mut own = within.turn();
+            // The delegate's first, which its inner handle has no earlier request for: 200 ms
+            // after the turn's.
+            own.request_spent(a_request_between(origin, 1_200, 1_500), a_total(2));
+            // The turn's next ends at 9000 ms, which the inner handle never saw.
+            turn.request_spent(a_request_between(origin, 8_000, 9_000), a_total(3));
+            // The delegate's next starts at 9400 ms. Its inner handle's latest end is 1500, so it
+            // would read 7900.
+            own.request_spent(a_request_between(origin, 9_400, 9_500), a_total(4));
+        }
+        let since: Vec<Option<u64>> = recording
+            .requests_spent
+            .iter()
+            .map(|request| request.since_previous_request_ms)
+            .collect();
+        assert_eq!(since, [None, Some(200), Some(6_500), Some(400)]);
     }
 
     /// One question with one row, which a double that answers questions picks.
@@ -1063,6 +1214,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         }
     }
 
@@ -1373,6 +1525,201 @@ mod tests {
                 .answering_unasked()
                 .is_none()
         );
+    }
+
+    /// IMAGEGEN-6: `Borrowed::confirm_personal_write_noting_the_mode` uses the personal-write
+    /// mode shortcut rather than the general write shortcut, so Accept Edits, Auto, and Accept
+    /// Runs still ask the inner confirmer through `.turn()` and `.delegate(..)`, while Plan
+    /// refuses and Bypass approves unasked.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test checks five permission modes across turn and delegate with a local counting confirmer"
+    )]
+    fn borrowed_personal_write_asks_inner_confirmer_except_plan_and_bypass() {
+        use crate::confirm::{Confirmer, Intent, WhoAnswered, WriteDecision, WriteRequest};
+        use crate::diff::Diff;
+
+        struct CountingWrites {
+            asked: usize,
+        }
+        impl Confirmer for CountingWrites {
+            fn confirm_write(&mut self, _request: &WriteRequest) -> WriteDecision {
+                self.asked += 1;
+                WriteDecision::approve()
+            }
+            fn confirm_run(
+                &mut self,
+                request: &crate::confirm::RunRequest,
+            ) -> crate::confirm::RunDecision {
+                crate::confirm::Unattended.confirm_run(request)
+            }
+            fn confirm_read_output(
+                &mut self,
+                request: &crate::confirm::OutputRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_read_output(request)
+            }
+            fn confirm_host(
+                &mut self,
+                request: &crate::confirm::HostRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_host(request)
+            }
+            fn confirm_fetch(
+                &mut self,
+                request: &crate::confirm::FetchRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_fetch(request)
+            }
+            fn confirm_vetted_read(
+                &mut self,
+                request: &crate::confirm::VetRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_vetted_read(request)
+            }
+            fn confirm_exposing_read(
+                &mut self,
+                request: &crate::confirm::ExposureRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_exposing_read(request)
+            }
+            fn confirm_manifest(
+                &mut self,
+                request: &crate::confirm::ManifestRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_manifest(request)
+            }
+            fn confirm_vouch(
+                &mut self,
+                request: &crate::confirm::VouchRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_vouch(request)
+            }
+            fn confirm_path(
+                &mut self,
+                request: &crate::confirm::PathRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_path(request)
+            }
+            fn confirm_server(
+                &mut self,
+                request: &crate::confirm::ServerRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_server(request)
+            }
+            fn confirm_tool_list(
+                &mut self,
+                request: &crate::confirm::ToolListRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_tool_list(request)
+            }
+            fn confirm_mcp_call(
+                &mut self,
+                request: &crate::confirm::McpCallRequest,
+            ) -> crate::confirm::CallDecision {
+                crate::confirm::Unattended.confirm_mcp_call(request)
+            }
+            fn confirm_move(
+                &mut self,
+                request: &crate::confirm::MoveRequest,
+            ) -> crate::confirm::Decision {
+                crate::confirm::Unattended.confirm_move(request)
+            }
+            fn confirm_message(
+                &mut self,
+                request: &crate::confirm::MessageRequest,
+            ) -> crate::confirm::MessageDecision {
+                crate::confirm::Unattended.confirm_message(request)
+            }
+            fn ask_user(
+                &mut self,
+                asking: &bravebot_core::ask::Asking,
+            ) -> Vec<bravebot_core::ask::Answer> {
+                crate::confirm::Unattended.ask_user(asking)
+            }
+            fn interjection(&mut self) -> Option<String> {
+                crate::confirm::Unattended.interjection()
+            }
+        }
+
+        let request = WriteRequest {
+            written_since_checkout: false,
+            intent: Intent::Create,
+            existing: None,
+            path: "out.png".to_string(),
+            contents: String::new(),
+            diff: Diff::compute("", ""),
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: None,
+        };
+
+        for mode in [
+            PermissionMode::AcceptEdits,
+            PermissionMode::Auto,
+            PermissionMode::AcceptRuns,
+        ] {
+            let mut inner = CountingWrites { asked: 0 };
+            {
+                let mut confining = crate::permission_mode::Confining::new(&mut inner, mode, false);
+                let lent = Lent::confirming(&mut confining);
+
+                let (turn_ans, turn_who) =
+                    lent.turn().confirm_personal_write_noting_the_mode(&request);
+                assert!(turn_ans.approved(), "{mode:?} turn");
+                assert_eq!(turn_who, Some(WhoAnswered::Person), "{mode:?} turn");
+
+                let (del_ans, del_who) = lent
+                    .delegate(DelegateId::nth(1))
+                    .confirm_personal_write_noting_the_mode(&request);
+                assert!(del_ans.approved(), "{mode:?} delegate");
+                assert_eq!(del_who, Some(WhoAnswered::Person), "{mode:?} delegate");
+            }
+            assert_eq!(
+                inner.asked, 2,
+                "{mode:?} must forward both turn and delegate personal writes to inner confirmer"
+            );
+        }
+
+        for (mode, expected_approved, expected_name) in [
+            (PermissionMode::Plan, false, "plan"),
+            (PermissionMode::Bypass, true, "bypass"),
+        ] {
+            let mut inner = CountingWrites { asked: 0 };
+            {
+                let mut confining = crate::permission_mode::Confining::new(&mut inner, mode, false);
+                let lent = Lent::confirming(&mut confining);
+
+                let (turn_ans, turn_who) =
+                    lent.turn().confirm_personal_write_noting_the_mode(&request);
+                assert_eq!(turn_ans.approved(), expected_approved, "{mode:?} turn");
+                assert_eq!(
+                    turn_who,
+                    Some(WhoAnswered::Mode(expected_name)),
+                    "{mode:?} turn"
+                );
+
+                let (del_ans, del_who) = lent
+                    .delegate(DelegateId::nth(1))
+                    .confirm_personal_write_noting_the_mode(&request);
+                assert_eq!(del_ans.approved(), expected_approved, "{mode:?} delegate");
+                assert_eq!(
+                    del_who,
+                    Some(WhoAnswered::Mode(expected_name)),
+                    "{mode:?} delegate"
+                );
+            }
+            assert_eq!(
+                inner.asked, 0,
+                "{mode:?} must answer unasked without reaching inner confirmer"
+            );
+        }
     }
 
     /// A reporter and a sink that count the calls open at once. A call opens when the handle says

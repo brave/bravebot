@@ -92,21 +92,26 @@ fn settled_under(
     let carried = PluginServers::read(home);
     let mut taken = Vec::new();
     let mut notes = Vec::new();
+    let at = Home {
+        directory: Some(home.to_path_buf()),
+        writable: true,
+    };
+    let mut unsaved = Vec::new();
     let plans = settle_with(
         &requested(root, alias),
         &root.join("project"),
-        &Home {
-            directory: Some(home.to_path_buf()),
-            writable: true,
-        },
+        &at,
         managed,
         asking,
         asker,
         &|_| None,
         prelude,
-        (&carried, &mut taken),
+        (&carried, &mut taken, &mut unsaved),
         &mut notes,
     );
+    // What a start does once the servers of these plans have started.
+    let started: Vec<&str> = plans.iter().map(|(alias, _)| alias.as_str()).collect();
+    keep_approvals(&unsaved, &started, &at, &mut notes);
     Settled {
         plans,
         notes,
@@ -1294,4 +1299,602 @@ fn a_plugins_local_server_is_unconfined_where_this_host_has_no_confinement_and_a
             assert_eq!(asker.shown.len(), 1, "{host}: the one question");
         }
     }
+}
+
+/// PLUGIN-7, SERVERS-27: a yes to a plugin's server whose handshake then fails records nothing, so
+/// the next start asks about it again, and an approval given in an earlier start is kept.
+///
+/// Rejects a start that leaves the yes of a server that was never reached in `mcp-approved`, which
+/// lets the retry of a failed replacement go through without the question the clauses require, and
+/// one that takes back an approval an earlier start recorded.
+#[test]
+fn a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept() {
+    let root = root("plugin-server-failed-handshake-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let start = |asker: &mut Asked| {
+        reach(
+            &requested(&root, "demo_weather"),
+            &root.join("project"),
+            &at,
+            &Managed::default(),
+            Asking::Person,
+            asker,
+            Stream::Null,
+        )
+    };
+
+    let mut first = Asked::saying(Answer::Once);
+    let failed = start(&mut first);
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(first.shown.len(), 1, "control: the question was put");
+    assert_eq!(
+        recorded(&home),
+        "",
+        "the yes of a server that was not reached is kept"
+    );
+
+    let mut retry = Asked::saying(Answer::Once);
+    start(&mut retry);
+    assert_eq!(retry.shown.len(), 1, "the retry asks again");
+
+    let mut earlier = Asked::saying(Answer::Once);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut earlier);
+    let kept = recorded(&home);
+    assert!(kept.starts_with("plugin "), "control: {kept}");
+    let mut third = Asked::saying(Answer::No);
+    start(&mut third);
+    assert!(third.shown.is_empty(), "an earlier yes is not asked again");
+    assert_eq!(recorded(&home), kept, "an earlier yes is taken back");
+}
+
+/// The digest, plugin and name the first server of the plugins under `home` is approved by.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn approval_key(home: &Path) -> (Digest, String, String) {
+    let carried = PluginServers::read(home);
+    let server = carried.servers().first().expect("a server");
+    (
+        server.digest().expect("a digest"),
+        server.plugin.clone(),
+        server.named.clone(),
+    )
+}
+
+/// PLUGIN-7, SERVERS-27: a start whose server does not start removes nothing from `mcp-approved`,
+/// including a yes another session saved for the same server while this start's question waited.
+///
+/// Rejects a start that takes back its own yes by rewriting the file from a snapshot, which
+/// deletes the yes a session saved for a server that did start, and one that writes the file
+/// whether or not the server started.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_failed_start_does_not_remove_a_yes_another_session_saved() {
+    let root = root("plugin-server-failed-start-keeps-other-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let (digest, plugin, named) = approval_key(&home);
+    let mut asker = Asked::saying(Answer::Once);
+    let other = home.clone();
+    asker.edit = Some(Box::new(move || {
+        let mut approvals = Approvals::read(&other);
+        approvals.approve_plugin(&plugin, &named, digest);
+        std::fs::write(mcp::approvals_file(&other), approvals.to_text()).expect("the other yes");
+    }));
+
+    let failed = reach(
+        &requested(&root, "demo_weather"),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        &mut asker,
+        Stream::Null,
+    );
+
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    let kept = recorded(&home);
+    assert!(
+        kept.starts_with("plugin "),
+        "the yes another session saved was removed: {kept:?}"
+    );
+}
+
+/// Put the question for `alias` to `asker` as a start does, and return the yes it is holding
+/// unwritten, with the state directory it was given under. What a start does once the server has
+/// completed its handshake is [`keep_approvals`], which a test calls when it wants that to happen.
+fn consent(root: &Path, home: &Path, alias: &str, asker: &mut Asked) -> (Vec<Unsaved>, Home) {
+    let carried = PluginServers::read(home);
+    let at = Home {
+        directory: Some(home.to_path_buf()),
+        writable: true,
+    };
+    let (mut taken, mut notes, mut unsaved) = (Vec::new(), Vec::new(), Vec::new());
+    let plans = settle_with(
+        &requested(root, alias),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        asker,
+        &|_| None,
+        Prelude::current(),
+        (&carried, &mut taken, &mut unsaved),
+        &mut notes,
+    );
+    assert_eq!(plans.len(), 1, "control: {notes:?}");
+    assert_eq!(unsaved.len(), 1, "control: the yes is held");
+    (unsaved, at)
+}
+
+/// PLUGIN-7, SERVERS-27: a yes that is held while a server starts is added to what `mcp-approved`
+/// holds when the server has started, so a different approval another session saved while the
+/// question waited is still there.
+///
+/// Rejects a write that builds the file from an empty store, or from the file as it was before the
+/// question, which deletes the approval the other session saved. The failed-start test above
+/// returns before the file is read, so it cannot show this.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited() {
+    let root = root("plugin-server-started-keeps-other-yes");
+    let home = install(&root, "home", "demo", WEATHER);
+    let other_digest = Declaration::http("http://127.0.0.1:2/other".into())
+        .expect("declaration")
+        .plugin_digest("other", "/elsewhere/other", "aa");
+    let mut asker = Asked::saying(Answer::Once);
+    let elsewhere = home.clone();
+    asker.edit = Some(Box::new(move || {
+        let mut approvals = Approvals::read(&elsewhere);
+        approvals.approve_plugin("other", "tool", other_digest);
+        std::fs::write(mcp::approvals_file(&elsewhere), approvals.to_text())
+            .expect("the other session's yes");
+    }));
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    assert!(
+        recorded(&home).contains(" other tool"),
+        "control: the other yes was saved while the question waited"
+    );
+
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+
+    let kept = recorded(&home);
+    assert!(kept.contains(" demo weather"), "this start's yes: {kept:?}");
+    assert!(
+        kept.contains(" other tool"),
+        "the yes another session saved was removed: {kept:?}"
+    );
+}
+
+/// PLUGIN-9, KEPT-001: a handshake that completes after the plugin was removed writes no yes, since
+/// the removal withdrew the plugin's approvals and what was given for that install is not for
+/// whatever is installed next.
+///
+/// Rejects a write that checks only that the alias started, and writes back the yes the removal
+/// withdrew.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes() {
+    let root = root("plugin-server-removed-before-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+
+    crate::plugins::remove(&home, "demo").expect("remove");
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a removed plugin's yes was written back"
+    );
+}
+
+/// PLUGIN-9, KEPT-001: the same files installed again are another install. A handshake that
+/// completes after the reinstall writes no yes for it, and a yes a session wrote for the earlier
+/// install does not answer for the new one, so the question is put again.
+///
+/// Rejects a persisted approval digest that leaves out the install token, and a write that does
+/// not compare the install it was given for with the one the plugin has now.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written() {
+    let root = root("plugin-server-reinstall-asks");
+    let home = install(&root, "home", "demo", WEATHER);
+
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    crate::plugins::remove(&home, "demo").expect("remove");
+    install(&root, "home", "demo", WEATHER);
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut Vec::new());
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a yes for the earlier install was written"
+    );
+    let mut after = Asked::saying(Answer::No);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut after);
+    assert_eq!(after.shown.len(), 1, "the reinstall is asked about");
+
+    let mut yes = Asked::saying(Answer::Once);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut yes);
+    let earlier = recorded(&home);
+    assert!(earlier.starts_with("plugin "), "control: {earlier}");
+    crate::plugins::remove(&home, "demo").expect("remove");
+    install(&root, "home", "demo", WEATHER);
+    std::fs::write(mcp::approvals_file(&home), &earlier).expect("the earlier yes, put back");
+    let mut asker = Asked::saying(Answer::No);
+    settled(&root, &home, "demo_weather", Asking::Person, &mut asker);
+    assert_eq!(
+        asker.shown.len(),
+        1,
+        "a yes given for the earlier install answered for the new one"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: an approval the plugin's server was given before install tokens existed is
+/// keyed on the tree digest alone. It still answers for a record that has no token, whose binding
+/// is that digest, and it answers nothing for a record that has one, so the person is asked once.
+///
+/// Rejects a persisted approval digest that leaves out the token of a record that has one (the
+/// legacy line would answer for it), and one that stops answering for a record with none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token()
+{
+    let legacy = |home: &Path| {
+        let record = crate::plugins::read_record(home, "demo").expect("record");
+        let carried = PluginServers::read(home);
+        let declaration = carried.servers()[0]
+            .declaration
+            .as_ref()
+            .expect("declaration");
+        let digest = declaration.plugin_digest(
+            "demo",
+            &crate::plugins::installed_dir(home, "demo").to_string_lossy(),
+            &record.digest,
+        );
+        let mut approvals = Approvals::read(home);
+        approvals.approve_plugin("demo", "weather", digest);
+        std::fs::write(mcp::approvals_file(home), approvals.to_text()).expect("the legacy yes");
+    };
+
+    let root = root("plugin-server-legacy-tree-approval");
+    let tokenless = install(&root, "tokenless", "demo", WEATHER);
+    let record = crate::plugins::plugins_dir(&tokenless).join("demo.record");
+    let text = std::fs::read_to_string(&record).expect("record text");
+    assert!(
+        text.contains("install = "),
+        "control: the install has a token"
+    );
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("install = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&record, without).expect("a record from before tokens");
+    assert!(
+        crate::plugins::read_record(&tokenless, "demo")
+            .expect("record")
+            .install
+            .is_empty(),
+        "control: no token"
+    );
+    legacy(&tokenless);
+    let mut asker = Asked::saying(Answer::No);
+    let answered = settled(
+        &root,
+        &tokenless,
+        "demo_weather",
+        Asking::Person,
+        &mut asker,
+    );
+    assert!(
+        asker.shown.is_empty(),
+        "the legacy yes did not answer for a record with no token: {:?}",
+        asker.shown
+    );
+    assert_eq!(answered.plans.len(), 1, "{:?}", answered.notes);
+
+    let tokened = install(&root, "tokened", "demo", WEATHER);
+    assert!(
+        !crate::plugins::read_record(&tokened, "demo")
+            .expect("record")
+            .install
+            .is_empty(),
+        "control: a token"
+    );
+    legacy(&tokened);
+    let mut asker = Asked::saying(Answer::No);
+    settled(&root, &tokened, "demo_weather", Asking::Person, &mut asker);
+    assert_eq!(
+        asker.shown.len(),
+        1,
+        "the legacy yes answered for a record that has a token"
+    );
+}
+
+/// How long a test waits for a removal or an update to reach the records lock, and for it to finish
+/// once the write is done. A broken implementation fails at this deadline with a message.
+const REACHES_THE_LOCK_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long the operation is shown to be held back by the lock while the write of the yes waits.
+const HELD_BACK_FOR: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Runs `operation` on another thread from the seam of [`keep_approvals_between`] that is between
+/// the check of the plugin's record and the read of the file, and returns what it returned once the
+/// yes is written.
+///
+/// The seam waits until the operation signals that it is about to take the records lock
+/// ([`crate::plugins::reaching`]), and then for [`HELD_BACK_FOR`] while the operation has not
+/// finished and the record is still there: it is held back by the lock and has not run first. A
+/// signal that does not come within `deadline`, or an operation that finished before the write,
+/// fails the test with a message. The result is received over a channel with the same deadline, and
+/// the thread is joined only once it has answered.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn overlapping_the_write_of_a_yes<T: Send + 'static>(
+    home: &Path,
+    (unsaved, at): &(Vec<Unsaved>, Home),
+    deadline: std::time::Duration,
+    operation: impl FnOnce(PathBuf) -> T + Send + 'static,
+) -> T {
+    let (reached, _watching) = crate::plugins::reaching::watch(home);
+    let (answer, answered) = std::sync::mpsc::channel();
+    let mut answer = Some(answer);
+    let mut operation = Some(operation);
+    let mut thread = None;
+    let mut failure: Option<String> = None;
+    keep_approvals_between(unsaved, &["demo_weather"], at, &mut Vec::new(), &mut || {
+        let value = home.to_path_buf();
+        let operation = operation.take().expect("the seam runs once");
+        let answer = answer.take().expect("the seam runs once");
+        thread = Some(std::thread::spawn(move || {
+            answer.send(operation(value)).ok();
+        }));
+        if reached.recv_timeout(deadline).is_err() {
+            failure = Some(format!(
+                "the operation did not reach the records lock within {deadline:?}"
+            ));
+        } else if crate::plugins::read_record(home, "demo").is_none() {
+            failure = Some("the record was gone while the write was held".to_string());
+        } else if answered.recv_timeout(HELD_BACK_FOR).is_ok() {
+            failure = Some(
+                    "the operation finished while the write of the yes was held: it was not held back by the lock"
+                        .to_string(),
+                );
+        }
+    });
+    assert_eq!(failure, None);
+    let result = answered
+        .recv_timeout(deadline)
+        .expect("the operation finished within the deadline once the write was done");
+    thread
+        .expect("the operation was started")
+        .join()
+        .expect("the operation did not panic");
+    result
+}
+
+/// PLUGIN-7, SERVERS-27: a yes held for a server that did start is not written when the records
+/// lock cannot be taken, and the caller is told it was not kept, so the next start asks again.
+///
+/// The lock file is a directory, so opening it fails after the server started and the yes is
+/// eligible. Rejects a start that writes the yes without the lock, and one that drops the failure
+/// without a note: the failed-start test above has no started server and returns before the lock.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken()
+{
+    let root = root("plugin-server-started-lock-unavailable");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+    // The name of the records lock file of `crate::plugins::lock_records`.
+    std::fs::create_dir(home.join("plugins.lock")).expect("a directory where the lock file goes");
+    let mut notes = Vec::new();
+
+    keep_approvals(&unsaved, &["demo_weather"], &at, &mut notes);
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a yes was written without the records lock"
+    );
+    let marker = t!(servers_not_kept, alias = "demo_weather", reason = "").to_string();
+    let marker = marker.trim_end().trim_end_matches(':');
+    assert!(
+        notes.len() == 1 && notes[0].starts_with(marker),
+        "the caller was not told the yes was not kept: {notes:?}"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: a removal that starts after the plugin's record was checked and before the
+/// yes is written takes the yes with it, so no approval line for the removed install remains.
+///
+/// The removal runs on another thread from the seam between the check and the read, which waits
+/// until the removal has signalled that it is about to take the lock and shows that it has not
+/// finished. Under the lock it waits until the yes is written and then withdraws it. Rejects a check
+/// and a write that are not under the lock the removal holds: the removal finishes first and the
+/// yes is written back.
+#[test]
+fn a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install() {
+    removal_overlapping_the_write(REACHES_THE_LOCK_WITHIN);
+}
+
+/// The body of the test above, with the deadline for the removal to reach the lock given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn removal_overlapping_the_write(deadline: std::time::Duration) {
+    let root = root("plugin-server-removal-overlaps-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let held = consent(&root, &home, "demo_weather", &mut asker);
+
+    overlapping_the_write_of_a_yes(&home, &held, deadline, |value| {
+        crate::plugins::remove(&value, "demo")
+    })
+    .expect("remove");
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a line for the removed install was written back"
+    );
+    assert!(
+        crate::plugins::read_record(&home, "demo").is_none(),
+        "control: removed"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: an update that starts after the plugin's record was checked and before the
+/// yes is written withdraws the yes with the rest of the earlier install's approvals, so no line for
+/// the earlier install remains although the update rewrote the record with a new install token.
+///
+/// The update runs on another thread from the same seam as the removal test. Rejects an update that
+/// withdraws without the lock the write holds: the withdrawal finishes first and the yes written for
+/// the earlier binding survives.
+#[test]
+fn an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install() {
+    update_overlapping_the_write(REACHES_THE_LOCK_WITHIN);
+}
+
+/// The body of the test above, with the deadline for the update to reach the lock given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn update_overlapping_the_write(deadline: std::time::Duration) {
+    let root = root("plugin-server-update-overlaps-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let before = crate::plugins::read_record(&home, "demo").expect("record");
+    let mut asker = Asked::saying(Answer::Once);
+    let held = consent(&root, &home, "demo_weather", &mut asker);
+    std::fs::write(
+        root.join("src-demo").join("server.sh"),
+        "#!/bin/sh\necho two\n",
+    )
+    .expect("edit the source");
+
+    let updated = overlapping_the_write_of_a_yes(&home, &held, deadline, |value| {
+        crate::plugins::update_typed("demo", &value, &mut UpdateYes)
+    });
+    assert_eq!(updated, Ok(crate::plugins::Updated::Replaced));
+
+    let after = crate::plugins::read_record(&home, "demo").expect("record");
+    assert_ne!(
+        after.install, before.install,
+        "control: the update gave the record a new install token"
+    );
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a line for the earlier install was written back"
+    );
+}
+
+/// PATH-003 for the reach entry point a front end settles a replaced plugin server with: a project
+/// root whose name is not text is not recorded by answer 2 (a line of `mcp-projects` is text), and
+/// the root named by its replacement-character rendering is recorded as that directory and is not
+/// taken for the first.
+///
+/// Rejects a reach that converts the root to text before it is used: the root that is not text would
+/// be recorded as its lookalike, which is a different directory. Linux only, since the volume of
+/// other hosts may not hold a name that is not text.
+#[cfg(target_os = "linux")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike() {
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = root("plugin-server-reach-root-bytes");
+    let home = install(&scratch, "home", "demo", WEATHER);
+    let machine = Machine {
+        home: Home {
+            directory: Some(home.clone()),
+            writable: true,
+        },
+        managed: Managed::default(),
+    };
+    let invalid = scratch.join(std::ffi::OsStr::from_bytes(b"work-\xff"));
+    let lookalike = scratch.join("work-\u{FFFD}");
+    std::fs::create_dir_all(&invalid).expect("the root that is not text");
+    std::fs::create_dir_all(&lookalike).expect("the lookalike");
+    let reach_from = |root: &Path| {
+        let mut asker = Asked::saying(Answer::Project);
+        reach_plugin_servers_on(
+            &machine,
+            root,
+            &["demo_weather".to_string()],
+            Asking::Person,
+            &mut asker,
+            Stream::Null,
+        );
+        assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    };
+
+    reach_from(&invalid);
+    let projects = Projects::read(&home);
+    let lookalike_root = lookalike.canonicalize().expect("the lookalike exists");
+    assert!(
+        !projects.contains(&lookalike_root),
+        "the root that is not text was recorded as its lookalike"
+    );
+    assert_eq!(
+        projects.to_text(),
+        "",
+        "a root that is not text cannot be a line of the file"
+    );
+
+    reach_from(&lookalike);
+    assert!(
+        Projects::read(&home).contains(&lookalike_root),
+        "the lookalike was not recorded as itself"
+    );
+}
+
+/// PLUGIN-7, SERVERS-27: a start whose server does not start writes nothing to `mcp-approved`, so
+/// no yes is left behind where the file cannot be written afterwards.
+///
+/// Rejects a start that saves the yes when it is given and takes it back after the handshake
+/// fails: with the state directory unwritable the save is the step that fails and says so.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_failed_start_writes_no_approval_and_says_nothing_of_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = root("plugin-server-failed-start-writes-nothing");
+    let home = install(&root, "home", "demo", WEATHER);
+    let at = Home {
+        directory: Some(home.clone()),
+        writable: true,
+    };
+    let mut asker = Asked::saying(Answer::Once);
+    let locked = home.clone();
+    asker.edit = Some(Box::new(move || {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
+            .expect("a directory nothing can be written into");
+    }));
+
+    let failed = reach(
+        &requested(&root, "demo_weather"),
+        &root.join("project"),
+        &at,
+        &Managed::default(),
+        Asking::Person,
+        &mut asker,
+        Stream::Null,
+    );
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).expect("restored");
+
+    assert!(failed.session().is_none(), "control: {:?}", failed.notes);
+    assert_eq!(asker.shown.len(), 1, "control: the question was put");
+    assert_eq!(recorded(&home), "", "a yes was written for a failed start");
+    let marker = t!(servers_not_kept, alias = "demo_weather", reason = "").to_string();
+    let marker = marker.trim_end().trim_end_matches(':');
+    assert!(
+        failed.notes.iter().all(|note| !note.starts_with(marker)),
+        "a write that was not needed was tried: {:?}",
+        failed.notes
+    );
 }

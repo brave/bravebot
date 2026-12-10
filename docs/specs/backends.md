@@ -971,7 +971,9 @@ what keeps a known name usable against a proxy or a private deployment.
 
 A name selecting a gateway model may carry the gateway's own identifier ahead of the name that
 gateway knows the model by, separated once. The identifier selects the service; only the remainder is
-sent to it, and it is also what a reply's name is compared against. A name no configured gateway
+sent to it, and it is also what a reply's name is compared against. Where the entry listed under that
+remainder names a sent id, [BACKEND-76](#BACKEND-76) sends that id and compares a reply against it.
+A name no configured gateway
 claims reaches the service that does recognise it, as before, except a name written for a service
 bravebot recognises that has no `provider` entry, which is refused ([BACKEND-3](#BACKEND-3)).
 
@@ -1020,6 +1022,58 @@ qualified name at all, which is what keeps the other rosters' spellings out of t
 `verified-by: bravebot_config::lib::an_entry_named_xai_that_states_no_endpoint_holds_nothing_and_its_models_are_not_read`
 `verified-by: bravebot_config::lib::a_gateway_listing_a_name_that_begins_with_xai_is_reached_by_its_qualified_name_alone`
 `verified-by: bravebot_config::lib::the_settings_and_key_a_vertex_sign_in_writes_resolve_the_model_with_no_configuration`
+
+<a id="BACKEND-76"></a>
+### BACKEND-76: a gateway model may name the id a request sends and the label a picker shows
+
+A gateway model's entry may set `modelID`, `id`, and `name`. The id a request sends is `modelID`
+when that value is a non-empty string, otherwise `id` when that value is a non-empty string,
+otherwise the key the entry is listed under. Surrounding space is removed before a value is read,
+and a value that is empty after that is absent. The picker row's label is `name` on the same
+reading, otherwise the key. The row's key is the gateway id, a slash, and the map key.
+
+The options, the variants, and the stated context window are that entry's, read by the map key. The
+stated output limit is that entry's, read by the map key, where [BACKEND-41](#BACKEND-41) gives the
+request a ceiling. A Chat Completions request carries no ceiling, so the entry's limit does not
+reach it. Two keys may name one sent id and still send different option bodies. A name selects an
+entry only when the part after the gateway id, or the whole bare name, is that map key. A sent id
+that is not also a key does not select the entry. A qualified remainder that is not a key is sent
+as written.
+
+Whether a row reads an effort level is asked of the sent id, on the terms
+[BACKEND-22](#BACKEND-22) gives a refusal.
+
+`doctor` shows the key when it is the sent id, and `key (sent id)` when the two differ.
+
+An `amazon-bedrock` entry does not read `modelID` or `id` as a replacement for the model id. The id
+stays the key.
+
+An import of an opencode gateway model keeps `modelID`, `id`, and `name` when each is a non-empty
+string, and still drops every other model field it does not read, including `variants`. An
+`amazon-bedrock` model import keeps `name` and does not keep `modelID` or `id`.
+
+**Why.** The map key is the name a person writes after the gateway id, and the id the upstream model
+is called is often a different string. The label is a third string: the key is what a later session
+selects by, and the upstream id is what a request has to carry. Options stay on the key because two
+keys can share one sent id and still be different requests.
+
+`verified-by: bravebot_config::provider::model_id_is_the_sent_id_ahead_of_id_and_the_key_and_name_is_the_label`
+`verified-by: bravebot_config::provider::an_aws_model_id_stays_the_key_when_the_entry_sets_model_id_or_id`
+`verified-by: bravebot_config::lib::an_entry_naming_no_sent_id_and_no_label_sends_and_labels_the_key`
+`verified-by: bravebot_config::lib::a_qualified_name_that_is_not_a_configured_key_sends_the_remainder`
+`verified-by: bravebot_aichat::lib::two_keys_sharing_one_sent_id_send_it_and_each_keys_options`
+`verified-by: bravebot_config::lib::variants_are_the_map_keys_and_a_sent_id_that_is_not_a_key_offers_none`
+`verified-by: bravebot_aichat::anthropic::a_messages_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::generate_content::a_generate_content_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::responses::a_responses_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_aichat::ollama_chat::an_ollama_request_sends_the_sent_id_and_the_keys_options`
+`verified-by: bravebot_agent::backend::selecting_an_alias_keeps_the_sent_id_and_the_map_key_apart`
+`verified-by: bravebot_agent::backend::the_backend_sends_an_alias_id_and_the_keys_options`
+`verified-by: bravebot_tui::app::tests::backends_models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_ui_bridge::models::a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key`
+`verified-by: bravebot_aichat::models::a_named_gateway_row_reads_a_level_for_the_sent_id`
+`verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
+`verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
 <a id="BACKEND-19"></a>
 ### BACKEND-19: a gateway that was told no models is asked what it serves
@@ -4166,9 +4220,26 @@ model under their pick is one the layer allows.
 **How it is built.** The keys are `"models": { "allow": [...], "deny": [...] }` in `managed.json`,
 the file [BACKEND-38](#BACKEND-38) reads. An entry is the model's name as a request carries it,
 compared exactly once trimmed: an inference-profile ARN, or a roster slug such as `z-ai/glm-4.6`.
-A gateway model has two spellings, `openrouter/z-ai/glm-4.6` and the `z-ai/glm-4.6` the gateway is
-sent, and an entry naming either one answers for the model however it was asked for: a deny entry
-refuses it and an allow entry permits it. A ChatGPT or xAI account model has two spellings in the
+A gateway model is refused by a deny entry that names the name the person asked for, the map key,
+the id the gateway is sent, or the gateway id joined with a slash to either of those. An allow
+entry permits it only when the entry names the id the gateway is sent, or the gateway id joined to
+that id. The map key is written in the person's own settings, so an allow entry that names only the
+key does not permit a request that sends a different id. Where the map key is the sent id, the
+spellings are `openrouter/z-ai/glm-4.6` and `z-ai/glm-4.6`, and an entry naming either one answers
+for the model. Where they differ, an entry `mine` that sends `gpt-4o` is refused by a deny of
+`mine`, `openrouter/mine`, `gpt-4o` or `openrouter/gpt-4o`, and permitted by an allow of `gpt-4o`
+or `openrouter/gpt-4o` only. A deny of `mine` does not refuse a request that asks for `gpt-4o`
+and does not select `mine`. A deny of the map key refuses the alias even where the allow list
+names the sent id. A name that is not a configured key is not that entry
+([BACKEND-76](#BACKEND-76)). The spellings are those of the service that answers the name
+([BACKEND-3](#BACKEND-3)). Bedrock is asked before a gateway, so a bare name Bedrock offers is
+matched by that name alone, including where a gateway lists the same key and sends a different id.
+An allow entry that names only that sent id does not permit the Bedrock request, and a deny of the
+sent id does not refuse it. The gateway's qualified spelling is still matched as the gateway route.
+The same holds where the gateway entry names no separate sent id, so that qualified spelling is the
+gateway id joined to the Bedrock id. A deny or an allow written only as that spelling answers for
+the gateway route and does not answer for the bare name.
+A ChatGPT or xAI account model has two spellings in the
 same way, `chatgpt/gpt-5` and the `gpt-5` the account is sent, or `xai/grok-4.5` and `grok-4.5`, and
 an entry naming either one answers for it likewise.
 
@@ -4196,6 +4267,9 @@ models, and the goal judge.
 `verified-by: bravebot_config::lib::a_tier_word_is_checked_as_the_model_it_names`
 `verified-by: bravebot_config::lib::a_managed_layer_silent_on_models_refuses_none`
 `verified-by: bravebot_config::lib::a_gateway_model_is_matched_by_either_of_its_spellings`
+`verified-by: bravebot_config::lib::a_deny_may_name_the_key_or_the_sent_id_and_an_allow_only_the_sent_id`
+`verified-by: bravebot_config::lib::a_bedrock_name_a_gateway_alias_shares_is_matched_as_the_name_bedrock_is_sent`
+`verified-by: bravebot_config::lib::a_qualified_gateway_entry_does_not_decide_the_bedrock_name_it_overlaps`
 `verified-by: bravebot_config::lib::an_account_model_is_matched_by_either_of_its_spellings`
 `verified-by: bravebot_agent::backend::a_model_the_managed_layer_refuses_is_served_by_nothing`
 `verified-by: bravebot_agent::backend::a_pick_the_managed_layer_refuses_is_set_aside_with_the_file_that_refused_it`
@@ -6322,13 +6396,17 @@ cancel kills it rather than asking it to stop.
   suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
-  from one that was never established. A request does not record the time since the previous one,
-  and nothing a request does depends on it. A request's own cache read and write figures are in the
-  `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
+  from one that was never established. A request records the time since the previous request of
+  its turn, a delegate's included, and nothing a request does depends on it. The first request of a
+  turn has none, so the gap between two turns is not recorded. A failed request, and a request with
+  no clock reading, records no value and does not move the latest request end. A request's own cache read and write
+  figures and that time are in the `--json-stream` `usage` event ([CLI-24](cli.md#CLI-24)).
 
   The tools entry can miss inside its lifetime for a reason that is not found. The usage event
-  holds each request's own read and write, so the request that missed is found, and no field
-  records the time since the previous request.
+  holds each request's own read and write and the time since the previous request, so the request
+  that missed is found. That time is the gap between two requests, not the age of the entry that
+  missed, so it does not say whether the entry had expired. The reason for the miss is still not
+  found.
 
 - **The aichat endpoint Brave runs reports nothing about a cache, so BACKEND-31 measures nothing
   there.** That server does not answer `include_usage` with an OpenAI `usage` block at all: it sends

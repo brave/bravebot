@@ -145,8 +145,9 @@ class TurnResult:
     by_tool: object = None
     reads: object = None
     # One dict per model request of the turn, from the `request` object of each `usage` event of a
-    # `--json-stream` run: input, output, cache_read, cache_write and delegate_depth (None where the
-    # turn's own planner made the request). None where the tool does not say.
+    # `--json-stream` run: input, output, cache_read, cache_write, delegate_depth (None where the
+    # turn's own planner made the request) and since_previous_request_ms (None for the turn's first
+    # request, and from a bravebot that does not write it). None where the tool does not say.
     requests_detail: object = None
     # Compactions the conversation has made up to and including this turn, and the nested delegates
     # this turn started, as the `--trace` trail records them. None where the trail was not read.
@@ -808,7 +809,8 @@ def parse_bravebot(stdout):
         if own:
             detail.append({"input": own["input"], "output": own["output"],
                            "cache_read": own["cache_read"], "cache_write": own["cache_written"],
-                           "delegate_depth": own.get("delegate_depth")})
+                           "delegate_depth": own.get("delegate_depth"),
+                           "since_previous_request_ms": own.get("since_previous_request_ms")})
     return (TurnResult(usage, result.get("reply") or "", len(calls), delegates=delegates,
                        loaded=loaded, by_tool=by_tool, reads=reads,
                        requests_detail=detail or None),

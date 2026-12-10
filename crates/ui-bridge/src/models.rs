@@ -135,19 +135,7 @@ fn roster(config: &Config, scope: RosterScope<'_>) -> (Vec<Model>, Vec<Said>, Or
 
 /// The rows of the models a gateway's block names, which it describes none of.
 fn named_rows(provider: &bravebot_config::provider::Provider) -> Vec<Model> {
-    provider
-        .models
-        .iter()
-        .map(|model| Model {
-            key: format!("{}/{}", provider.id, model.id),
-            display_name: model.id.clone(),
-            premium: false,
-            reads_effort: true,
-            provider: Some(provider.display_name().to_string()),
-            conversation_tokens: Some(provider.budget_of(model)),
-            advertised: Advertised::default(),
-        })
-        .collect()
+    bravebot_aichat::models::rows_for_named_models(provider)
 }
 
 /// What the ChatGPT account offers, asked of the serving host with the stored sign-in
@@ -1221,6 +1209,39 @@ mod tests {
         assert_eq!(rows[0]["providerKey"], "chatgpt");
         assert_eq!(rows[0]["readsEffort"], false);
         assert_eq!(rows[1]["providerKey"], "xai");
+    }
+
+    /// BACKEND-76: the row is labelled with `name` and keyed by the map key, not by the id a request
+    /// sends. An entry that sets no `name` is labelled with the key.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key() {
+        let provider = bravebot_config::Settings::parse(
+            r#"{"provider": {"openrouter": {
+                "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o", "name": "Coding"},
+                    "plain": {}
+                }
+            }}}"#,
+        )
+        .providers()
+        .first()
+        .expect("one provider")
+        .clone();
+        let rows = named_rows(&provider);
+        let coding = rows
+            .iter()
+            .find(|row| row.key == "openrouter/coding-default")
+            .expect("the named row");
+        assert_eq!(coding.display_name, "Coding");
+        assert!(coding.reads_effort);
+        let plain = rows
+            .iter()
+            .find(|row| row.key == "openrouter/plain")
+            .expect("the plain row");
+        assert_eq!(plain.display_name, "plain");
+        assert!(rows.iter().all(|row| !row.key.ends_with("gpt-4o")));
     }
 
     /// BACKEND-7, BACKEND-14 and COMPACT-9 in the window: every turn is built from a fresh

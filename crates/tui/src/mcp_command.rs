@@ -62,7 +62,7 @@ pub fn run<A: Asker + ?Sized>(
 }
 
 /// As [`run`], reading the declarations and approvals `machine` holds.
-fn run_on<A: Asker + ?Sized>(
+pub(crate) fn run_on<A: Asker + ?Sized>(
     session: &mut Session,
     settings: &Settings,
     root: &Path,
@@ -224,7 +224,7 @@ fn held(session: &Session) -> Vec<String> {
 }
 
 /// Make what `/status` and the panel read say what the session holds.
-fn refresh(servers: &mut Servers) {
+pub(crate) fn refresh(servers: &mut Servers) {
     servers.started = servers
         .session
         .as_ref()
@@ -759,7 +759,7 @@ pub(crate) mod tests {
     }
 
     /// A server answering the handshake and the list, for as long as the test runs.
-    fn serve(alias: &'static str) -> String {
+    pub(crate) fn serve(alias: &'static str) -> String {
         use std::io::{BufRead, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!(

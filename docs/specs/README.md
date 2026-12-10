@@ -61,14 +61,14 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [chatgpt-sign-in.md](chatgpt-sign-in.md) | `CHATGPT` | 17 | signing in to OpenAI with a ChatGPT account through a browser, from a typed command or the window's own sign-in, and offering the account's models in the picker (proposed, built and exercised against a real account; whether OpenAI's terms allow it is undecided, and what that account did not show is listed in the spec) |
 | [xai-sign-in.md](xai-sign-in.md) | `XAI` | 22 | signing in to xAI with a SuperGrok subscription through a code a person enters on any device, from a typed command or the window's own sign-in, the file the tokens are kept in, replacing an access token before it expires, and how the account's models are named (proposed; the command, the turn's request and the account's models are built) |
 | [google-sign-in.md](google-sign-in.md) | `GOOGLE` | 16 | signing in to Google for Vertex AI with an OAuth client of the person's own, through a browser and with no Google Cloud CLI, the file the tokens and the client are kept in, replacing the access token before it expires, and what the commands, the credential record and the sandbox say of it (proposed; the command and the turn's request are built; whether Google's terms allow a person's own client is unconfirmed) |
-| [sandboxing.md](sandboxing.md) | `SANDBOX` | 34 | operating-system confinement for processes running code we did not write |
+| [sandboxing.md](sandboxing.md) | `SANDBOX` | 35 | operating-system confinement for processes running code we did not write |
 | [mcp.md](mcp.md) | `MCP` | 16 | tools that come from outside this repository, the prompts such a server offers a person, and what they are allowed to do |
 | [mcp-servers.md](mcp-servers.md) | `SERVERS` | 27 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
 | [network-egress.md](network-egress.md) | `NET` | 12 | every request that leaves this process, and what comes back |
-| [backends.md](backends.md) | `BACKEND` | 75 | which service answers a request, and what a person may choose between |
+| [backends.md](backends.md) | `BACKEND` | 76 | which service answers a request, and what a person may choose between |
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
 | [compaction.md](compaction.md) | `COMPACT` | 19 | shortening a long conversation into a summary of itself, in the request only |
 | [retrieval.md](retrieval.md) | `RETRIEVE` | 23 | retrieving earlier excerpts of a long bot conversation instead of summarising it: the setting, what is embedded, the file the vectors are kept in, the request a retrieving turn sends, and what an administrator may pin |
@@ -124,6 +124,7 @@ the routing-versus-content split they share.
 | [tools/fetch-url.md](tools/fetch-url.md) | `FETCH` | 9 | `fetch_url` |
 | [tools/web-search.md](tools/web-search.md) | `WEBSEARCH` | 10 | `web_search` |
 | [tools/download-url.md](tools/download-url.md) | `DOWNLOAD` | 5 | `download_url` |
+| [tools/image-generate.md](tools/image-generate.md) | `IMAGEGEN` | 10 | `image_generate` |
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |

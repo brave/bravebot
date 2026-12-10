@@ -1663,6 +1663,11 @@ fn launch(
                 .stdin(Stdio::from(stdin))
                 .stdout(Stdio::from(stdout))
                 .stderr(Stdio::from(stderr));
+            // This step's own redirections, opened above before `launch` was ever called, can
+            // have taken an unbounded time: a backend that wrote a file for `sandbox-exec` alone
+            // to read must not read that wait as the file being abandoned (SANDBOX-35). A
+            // `Command` no backend wrote one for is read for nothing this looks for.
+            bravebot_sandbox::process::confined_command_about_to_spawn(&command);
             bravebot_sandbox::process::starting_a_program(|| command.spawn())
                 .map(Process::plain)
                 .map_err(|e| ExecError::NotStarted {

@@ -164,6 +164,7 @@ fn with_tools_offered<R>(
         remembering: None,
         budget_left: None,
         advising: None,
+        image_model: None,
         classifying: None,
         typed,
         messaging: None,

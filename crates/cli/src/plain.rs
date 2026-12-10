@@ -1806,6 +1806,10 @@ fn change(request: &WriteRequest) -> Vec<String> {
         added: request.diff.added(),
         removed: request.diff.removed(),
         changes: &changes,
+        outgoing: request
+            .outgoing
+            .as_ref()
+            .map(|sent| (sent.to.as_str(), sent.text.as_str())),
     }));
     lines
 }
@@ -4168,6 +4172,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         let lines = change(&request).join("\n");
@@ -4215,6 +4220,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4289,6 +4295,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4316,6 +4323,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4325,6 +4333,65 @@ mod tests {
         assert!(hidden.contains(&said), "{hidden}");
         assert!(hidden.contains("\u{2039}U+200B\u{203a}"), "{hidden}");
         assert!(!asked("plain\n", true).contains(&said));
+    }
+
+    /// IMAGEGEN-6: the question a session in lines puts for a write that sends a request out names
+    /// where it goes and draws every line of the prompt, past the forty-line preview, with a
+    /// character that draws as nothing written out. An implementation that drops the pass-through
+    /// shows no prompt, one that caps it at the preview approves the tail unseen, and one that does
+    /// not spell it hides the character.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_plain_write_question_draws_the_whole_prompt_it_sends() {
+        let mut prompt: String = (1..=47).map(|n| format!("prompt {n}\n")).collect();
+        prompt.push_str("last\u{202e}line");
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "out.png".to_string(),
+            contents: String::new(),
+            existing: None,
+            diff: bravebot_agent::diff::Diff::compute("", ""),
+            intent: bravebot_agent::confirm::Intent::Create,
+            untrusted: true,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: Some(bravebot_agent::confirm::Outgoing {
+                to: "gpt-image-1 @ api.example".to_string(),
+                text: prompt,
+            }),
+        };
+        let rows = change(&request);
+        assert!(
+            rows.contains(&bravebot_approval::outgoing_heading(
+                "gpt-image-1 @ api.example"
+            )),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.ends_with("prompt 47")),
+            "the tail of the prompt was cut: {rows:?}"
+        );
+        assert!(
+            !rows.contains(&t!(transcript_more_lines, count = 8).to_string()),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.ends_with("last\u{2039}U+202E\u{203a}line")),
+            "{rows:?}"
+        );
+
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(b"n\n".to_vec())),
+            Vec::new(),
+        );
+        asking.confirm_write(&request);
+        let drawn = String::from_utf8(asking.output).expect("text");
+        assert!(drawn.contains("prompt 47\n"), "{drawn}");
     }
 
     /// PROMPT-4, PROMPT-13: the question a session in lines puts for a write draws every row of a
@@ -4348,6 +4415,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let rows = change(&request);
         assert!(rows.contains(&"+ line 47".to_string()), "{rows:?}");
@@ -4389,6 +4457,7 @@ mod tests {
                 may_always: false,
                 record: None,
                 may_edit: false,
+                outgoing: None,
             })
             .join("\n")
         };
@@ -4419,6 +4488,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
 
         let lines = change(&request).join("\n");
@@ -5721,6 +5791,7 @@ mod tests {
                     may_always: false,
                     record: None,
                     may_edit: false,
+                    outgoing: None,
                 });
             }),
             held(Held::Write)

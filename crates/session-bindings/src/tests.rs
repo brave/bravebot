@@ -1336,7 +1336,7 @@ fn waiting_write() -> Value {
     json!({
         "request": 7, "path": "notes.md", "shownPath": "notes.md", "intent": "edit",
         "untrusted": false, "remark": null, "credentials": [], "writtenSinceCheckout": false,
-        "lineEndings": null, "hidden": 0, "hiddenNote": null, "existing": true, "added": 1,
+        "lineEndings": null, "hidden": 0, "hiddenNote": null, "outgoing": null, "existing": true, "added": 1,
         "removed": 0, "exact": true, "changes": [{"kind": "added", "text": "x"}],
     })
 }

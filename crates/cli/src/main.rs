@@ -2690,7 +2690,7 @@ fn interactive(
         bravebot_tui::app::Start::Sending(_, asked) => asked.model.as_deref(),
         _ => None,
     };
-    if let Some(ended) = import::before_the_session(&mut config, named) {
+    if let Some(ended) = import::before_the_session_interactive(&mut config, named) {
         return ended;
     }
 
@@ -4469,6 +4469,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let run = bravebot_agent::confirm::RunRequest::from_pipeline(
             &bravebot_core::Pipeline::new(vec![bravebot_core::Stage::new(
@@ -4718,6 +4719,7 @@ mod tests {
             may_always: false,
             record: None,
             may_edit: false,
+            outgoing: None,
         };
         let vouch = VouchRequest {
             path: "notes.md".to_string(),

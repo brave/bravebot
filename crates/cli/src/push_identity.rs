@@ -200,10 +200,20 @@ fn greeting_command(program: &Resolved, key: &Path, host: &str) -> std::process:
     command
 }
 
-/// `git config --get remote.origin.url`: the address `origin` has.
-fn origin_command(program: &Resolved) -> std::process::Command {
+/// `git -C <directory> config --get remote.origin.url`: the address `origin` has in the repository
+/// at `directory`.
+///
+/// A `git` that is an asdf or pyenv shim is started in the root of the filesystem ([SANDBOX-30]),
+/// so the repository is named with `-C` and not left to the directory the command runs in. The
+/// directory is passed as the `OsStr` it is, so a name that is not text reaches `git` unchanged.
+///
+/// [SANDBOX-30]: ../../../docs/specs/sandboxing.md
+fn origin_command(program: &Resolved, directory: &Path) -> std::process::Command {
     let mut command = started(program);
-    command.args(["config", "--get", "remote.origin.url"]);
+    command
+        .arg("-C")
+        .arg(directory)
+        .args(["config", "--get", "remote.origin.url"]);
     command
 }
 
@@ -351,9 +361,10 @@ fn run(program: &str, build: impl FnOnce(&Resolved) -> std::process::Command) ->
 
 /// What the person's repository names as its remote: the address `origin` has, read from the
 /// directory the command ran in. Display only, so a repository's own configuration choosing
-/// nothing here is not a trust question.
+/// nothing here is not a trust question. A directory the process cannot name reads as no address.
 fn origin() -> Option<Address> {
-    let answer = run("git", origin_command)?;
+    let directory = std::env::current_dir().ok()?;
+    let answer = run("git", |program| origin_command(program, &directory))?;
     bravebot_sandbox::scope::ssh_address(&["push".to_string(), answer.lines().next()?.to_string()])
 }
 
@@ -826,8 +837,35 @@ mod tests {
                 Path::new("/h/.ssh/bot.pub"),
                 "github.com",
             ),
-            origin_command(&at("/usr/bin/git")),
+            origin_command(&at("/usr/bin/git"), Path::new("/h/repo")),
         ]
+    }
+
+    /// SANDBOX-30. The regression it rejects: an origin lookup that leaves the repository to the
+    /// directory the command runs in. A `git` that is an asdf or pyenv shim is started in the root
+    /// of the filesystem, so it would answer for the root's repository and not the invoking one
+    /// (SANDBOX-16). The command names the directory with `-C` before the subcommand, and a name
+    /// that is not text reaches `git` as the bytes it has, not as its lossy rendering.
+    #[cfg(unix)]
+    #[test]
+    fn the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has() {
+        use std::os::unix::ffi::OsStrExt;
+        let invalid = std::ffi::OsStr::from_bytes(b"/h/repo-\xff");
+        let lookalike = std::ffi::OsStr::new("/h/repo-\u{FFFD}");
+        for directory in [invalid, lookalike] {
+            let command = origin_command(&at("/usr/bin/git"), Path::new(directory));
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                [
+                    std::ffi::OsStr::new("-C"),
+                    directory,
+                    std::ffi::OsStr::new("config"),
+                    std::ffi::OsStr::new("--get"),
+                    std::ffi::OsStr::new("remote.origin.url"),
+                ],
+                "{directory:?}"
+            );
+        }
     }
 
     /// The `ssh-keygen`, `ssh` and `git` starts are each built from [`started`], so the removal of
@@ -864,7 +902,7 @@ mod tests {
             (
                 &git,
                 "/usr/bin/git",
-                vec!["config", "--get", "remote.origin.url"],
+                vec!["-C", "/h/repo", "config", "--get", "remote.origin.url"],
             ),
         ] {
             assert_eq!(command.get_program(), program);

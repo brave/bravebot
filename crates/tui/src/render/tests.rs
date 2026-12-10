@@ -2650,14 +2650,14 @@ mod scroller {
         session.type_char('/');
         let (at_rest, _) = screen(&session);
         assert!(
-            at_rest.contains("/help"),
+            at_rest.contains("/model"),
             "nothing was offered beneath the box at rest, so the scroller proves nothing: {at_rest}"
         );
 
         session.open_scroller();
         let (drawn, _) = screen(&session);
         assert!(
-            !drawn.contains("/help"),
+            !drawn.contains("/model"),
             "a command was still offered under the scroller: {drawn}"
         );
         assert_eq!(
@@ -7387,6 +7387,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/model",
         "/effort",
         "/advisor",
+        "/image-model",
         "/variant",
         "/style",
         "/loop",

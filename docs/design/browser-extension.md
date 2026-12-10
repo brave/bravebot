@@ -430,6 +430,7 @@ table, so a tool that breaks a rule, or is added without its rows, fails a test.
 | `role` | One of ten roles an element can be asked for by: button, link, textbox, checkbox, radio, combobox, menuitem, tab, option, switch. |
 | `onto_role`, `onto_name` | The role and the accessible name of the element `drag_element` drops the first on, with the same lists and limits as `role` and `name`. |
 | `element_number` | A whole number from 1 to 40, given in place of `role` and `name`: the number of a line of the list `list_page_elements` made for that URL, which the person read in the transcript beside the role and name of the element on that line. It leads to the element that line was made for, and the window shows that element. |
+| `chosen_number` | The same kind of number as `element_number`, given in its place where a processor chose it from the list instead of the person ([ROUTE-10](../specs/routing.md#ROUTE-10)). The window shows the element as it does for `element_number`, and says that a processor chose the number. |
 | `text` | The text `type_text` puts in a field, written out in full, at most 2,000 characters. |
 | `code` | The code `run_script` runs, at most 2,000 characters. The question draws it one numbered row to a line, under a row that counts the lines, with each character that cannot be seen written out as `‹U+XXXX›` and counted ([PROMPT-13](../specs/prompting.md#PROMPT-13)). A window of the extension shows it again, with the exact address, before anything runs ([BROWSER-46](../specs/browser.md#BROWSER-46)). |
 | `option` | The text of the option `select_option` chooses, at most 200 characters. |
@@ -534,9 +535,9 @@ The server declared with no group offers `get_platform_info`, `list_tabs`, `list
 | `remove-data` | `remove_reading_list_entry` | `brave-remove-data:remove_reading_list_entry` | `url` |
 | `remove-data` | `delete_downloaded_file` | `brave-remove-data:delete_downloaded_file` | `filename`, `url` |
 | `scripts` | `run_script` | `brave-scripts:run_script` | `code`, `url` |
-| `input` | `click_element` | `brave-input:click_element` | `button`, `count`, `element_number`, `name`, `role`, `url` |
-| `input` | `type_text` | `brave-input:type_text` | `element_number`, `name`, `role`, `text`, `url` |
-| `input` | `select_option` | `brave-input:select_option` | `element_number`, `name`, `option`, `role`, `url` |
+| `input` | `click_element` | `brave-input:click_element` | `button`, `chosen_number`, `count`, `element_number`, `name`, `role`, `url` |
+| `input` | `type_text` | `brave-input:type_text` | `chosen_number`, `element_number`, `name`, `role`, `text`, `url` |
+| `input` | `select_option` | `brave-input:select_option` | `chosen_number`, `element_number`, `name`, `option`, `role`, `url` |
 | `input` | `press_key` | `brave-input:press_key` | `key`, `url` |
 | `input` | `scroll_page` | `brave-input:scroll_page` | `direction`, `pages`, `url` |
 | `input` | `wait_for_element` | `brave-input:wait_for_element` | `name`, `role`, `seconds`, `url` |
@@ -699,8 +700,11 @@ The list is a tool's result, so it is untrusted and private: the person reads it
 and the planner holds a reference it cannot read. The person tells the session which line, in their
 own words, as they would give a URL, or the session reads the list after the person let it through
 with `vet_content`. [ROUTE-9](../specs/routing.md#ROUTE-9) says why that meets the routing rule. A
-processor can also choose the number, and a gate of the kernel then carries it into the call after
-the person answers it ([ROUTE-10](../specs/routing.md#ROUTE-10)).
+processor can also choose the number, and a gate of the kernel then carries it into the call's
+`chosen_number`, in place of `element_number`, after the person answers it
+([ROUTE-10](../specs/routing.md#ROUTE-10)). The extension treats `chosen_number` as it does
+`element_number`, and the window also says that a processor chose the number
+([BROWSER-34](../specs/browser.md#BROWSER-34)).
 
 1. `list_page_elements` injects `inPage` with the step `list`. The page walks the elements as the
    matcher does and answers, for each element that has a role, is displayed and is not refused, its
@@ -710,10 +714,11 @@ the person answers it ([ROUTE-10](../specs/routing.md#ROUTE-10)).
    one that is not displayed are counted and not numbered. The worker drops an element whose link or
    form goes to a blocked site, builds the text, and keeps the places and fingerprints with the URL
    and the time in `chrome.storage.session` (`extension/numbering.js`).
-2. A call with `element_number` reads that record. It is refused, with a sentence of ours and before
-   the page is reached, when there is none, when it is for another URL, when it is more than five
-   minutes old, and when the number is past its end. Otherwise `resolveElement` injects `inPage` with
-   the step `find`, the place as `at` and the fingerprint as `expect`, and no word the planner wrote.
+2. A call with `element_number` or `chosen_number` reads that record. It is refused, with a sentence
+   of ours and before the page is reached, when there is none, when it is for another URL, when it is
+   more than five minutes old, and when the number is past its end. Otherwise `resolveElement`
+   injects `inPage` with the step `find`, the place as `at` and the fingerprint as `expect`, and no
+   word the planner wrote.
 3. The page finds the element at that place and answers `stale` unless it is displayed and has the
    fingerprint, before it draws the outline. The rest is the path of a role and a name: the facts for
    the window, the outline, the answer, and the fingerprint compared again by the step `act`.
@@ -2880,10 +2885,12 @@ read from a page is not such a form, as a tab id is not (`crates/browser/src/too
   processor. A processor reads the numbered list and answers with one number. `bravebot-choice`, a
   crate that is not the driver, reads that number from the answer once
   ([PROC-16](../specs/processors.md#PROC-16)). `Policy::carry_a_choice` carries it into the one
-  argument that a person's declaration names with a flag, `--choice tool:argument`, after the person
+  argument that a person's declaration names with a flag, `--choice tool:argument`, which is
+  `chosen_number` and not `element_number` for the three tools of `input`, after the person
   answered the call, and the question draws the number and that a processor chose it
   ([ROUTE-10](../specs/routing.md#ROUTE-10), [MCP-14](../specs/mcp.md#MCP-14)). The window shows the
-  element as it does for a number the person gave, and the person allows it there. Choosing a file
+  element as it does for a number the person gave, and also says that a processor chose the number
+  ([BROWSER-34](../specs/browser.md#BROWSER-34)), and the person allows it there. Choosing a file
   for an upload is built as the tool of `upload-trusted`
   ([BROWSER-45](../specs/browser.md#BROWSER-45)). Acting in a frame is not built.
 - A reversal removes the six tools from `groups.js` and the relay's table, and ROUTE-9, BROWSER-33
