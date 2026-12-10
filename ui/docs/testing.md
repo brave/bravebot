@@ -549,7 +549,7 @@ table above. Two jobs:
   `bravebot-ui-files`, since nothing in that set opens a window. What stays this job's alone is the
   Electron build and the walkthrough.
 
-The workflow does not run the other Electron drivers, packaged-app checks, or the
+The workflow does not run the other Electron drivers (apart from the two above), packaged-app checks, or the
 upstream agent's full test suite. `drive:menu` is one of those drivers, and the allow-list rules it
 checks run as `allow-list.test.mjs` among the Node tests. Run the applicable local checks above. The
 exception is the Windows installers, which `Install on Windows` installs and starts on a runner of each
@@ -561,5 +561,5 @@ is the whole gate. `cargo fmt --all -- --check` is deliberately absent because t
 rustfmt-clean; introducing that gate requires a separate formatting change. The reasoning for each of these lives in
 comments in the workflow itself.
 
-The manual walkthrough runs in CI without credentials. Drivers that require a live
+The manual walkthrough and the two drivers above run in CI without credentials. Drivers that require a live
 provider or a packaged app remain local checks.
