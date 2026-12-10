@@ -348,8 +348,9 @@ impl StdioServer {
         if self.event_senders.is_empty() {
             return;
         }
-        // The method with an id is a request, and is answered as one. It is not an event.
-        if incoming.is_event_request() {
+        // The method with an id is a request, and is answered as one. It is not an event. Nor is
+        // the method with an id written as `null`: the member is there.
+        if incoming.is_event_request() || incoming.is_event_with_a_null_id() {
             self.events_dropped = self.events_dropped.saturating_add(1);
         }
         if !incoming.is_event() {
@@ -590,7 +591,11 @@ impl StdioServer {
                     continue;
                 }
                 Incoming::Reply { id } => id,
-                Incoming::Notification { .. } | Incoming::Other => continue,
+                Incoming::Notification { .. }
+                | Incoming::NullIdMessage { .. }
+                | Incoming::Other => {
+                    continue;
+                }
             };
             if reply_id.as_ref().and_then(RpcId::as_u64) != Some(id) {
                 continue;

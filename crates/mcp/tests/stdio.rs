@@ -2385,13 +2385,15 @@ fn a_server_whose_declaration_lists_no_sender_has_no_event_held_or_counted() {
     std::fs::remove_file(&script).ok();
 }
 
-/// SERVERS-29, T2, T3: a line that has the method of an event and an id is a request and not an
-/// event, so it is not held, it is counted as dropped, and the server is answered as for any request
-/// this client does not have. A notification that lacks a string `sender` or a string `text`, and
-/// one whose params are not an object, is dropped and counted.
+/// SERVERS-29, T2, T3: a line that has the method of an event and an id, a `null` one included, is
+/// a request or a message with an id and not an event, so it is not held, it is counted as dropped,
+/// and a request is answered as for any request this client does not have. A notification that lacks
+/// a string `sender` or a string `text`, and one whose params are not an object, is dropped and
+/// counted.
 ///
 /// The wrong implementation is a transport that matches the method alone, which would hold a
-/// request as an event and leave the server waiting for its answer.
+/// request as an event and leave the server waiting for its answer, or one that reads a `null` id
+/// as no id.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_counted() {
@@ -2405,11 +2407,13 @@ fn a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_
         r#"{"jsonrpc":"2.0","method":"notifications/event","params":{"sender":"alice","text":7}}"#;
     let no_params = r#"{"jsonrpc":"2.0","method":"notifications/event"}"#;
     let list = r#"{"jsonrpc":"2.0","method":"notifications/event","params":["alice","t"]}"#;
+    let null_id = r#"{"jsonrpc":"2.0","id":null,"method":"notifications/event","params":{"sender":"alice","text":"t"}}"#;
     let (mut server, script) = eventful(
         sandbox.as_ref(),
         "events-malformed",
         &[
             with_id.to_string(),
+            null_id.to_string(),
             no_text.to_string(),
             number.to_string(),
             no_params.to_string(),
@@ -2426,7 +2430,10 @@ fn a_request_with_the_event_method_and_a_malformed_notification_are_dropped_and_
         .expect("the request the server made did not stop the call");
     let (held, dropped) = server.take_events();
 
-    assert_eq!(dropped, 5, "one request and four malformed notifications");
+    assert_eq!(
+        dropped, 6,
+        "one request, one with a null id and four malformed notifications"
+    );
     assert_eq!(held.len(), 1);
     let (_, text) = held.into_iter().next().expect("one").into_parts();
     assert_eq!(said(&mut policy, text), "the one that is kept");

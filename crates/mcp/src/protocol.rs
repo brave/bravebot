@@ -637,6 +637,9 @@ pub enum Incoming {
     Request { id: RpcId, method: String },
     /// A `method` and no `id`: the server tells this client something and expects no answer.
     Notification { method: String },
+    /// A `method` and an `id` written as `null`: neither a notification, which has no `id`, nor a
+    /// request this client can answer, which has an id to answer with.
+    NullIdMessage { method: String },
     /// Anything else: not JSON, not an object, a `method` that is not a string, or an `id` that is
     /// neither a number nor a string.
     Other,
@@ -657,6 +660,12 @@ impl Incoming {
     /// so it is not an event. SERVERS-29.
     pub(crate) fn is_event_request(&self) -> bool {
         matches!(self, Self::Request { method, .. } if method == EVENT)
+    }
+
+    /// Whether this is the method [`EVENT`] with an id written as `null`, which has an id member
+    /// and so is not an event. SERVERS-29.
+    pub(crate) fn is_event_with_a_null_id(&self) -> bool {
+        matches!(self, Self::NullIdMessage { method } if method == EVENT)
     }
 }
 
@@ -1276,10 +1285,15 @@ impl<S: Sink, F: FnMut(ElicitationRequest) -> ElicitationReply> ElicitationHandl
 pub fn classify(line: &str) -> Incoming {
     #[derive(Deserialize)]
     struct Message {
-        #[serde(default)]
+        // Read as a value whatever it is, so that `null` is a member that is present and not an
+        // absent one, which `Option`'s own reading would make of it.
+        #[serde(default, deserialize_with = "present")]
         id: Option<Value>,
         #[serde(default)]
         method: Option<Value>,
+    }
+    fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+        Value::deserialize(d).map(Some)
     }
     // A struct would also be read from a JSON array, so only an object is looked at.
     if !line.trim_start().starts_with('{') {
@@ -1288,6 +1302,9 @@ pub fn classify(line: &str) -> Incoming {
     let Ok(message) = serde_json::from_str::<Message>(line) else {
         return Incoming::Other;
     };
+    // An `id` written as `null` is a member that is present, so a message with a method and that id
+    // is not one with no id.
+    let null_id = matches!(message.id, Some(Value::Null));
     let id = match message.id {
         None | Some(Value::Null) => None,
         Some(Value::Number(number)) => Some(RpcId::Number(number)),
@@ -1297,6 +1314,7 @@ pub fn classify(line: &str) -> Incoming {
     match (message.method, id) {
         (None | Some(Value::Null), id) => Incoming::Reply { id },
         (Some(Value::String(method)), Some(id)) => Incoming::Request { id, method },
+        (Some(Value::String(method)), None) if null_id => Incoming::NullIdMessage { method },
         (Some(Value::String(method)), None) => Incoming::Notification { method },
         (Some(_), _) => Incoming::Other,
     }
@@ -2811,6 +2829,26 @@ mod tests {
         }
     }
 
+    /// An event is the method with no `id` member. The same method with an `id` of any kind, a
+    /// `null` included, is not one, and a message with a null id is neither held nor taken as a
+    /// notification.
+    #[test]
+    fn only_a_message_with_the_event_method_and_no_id_member_is_an_event() {
+        let event = r#"{"jsonrpc":"2.0","method":"notifications/event","params":{}}"#;
+        assert!(classify(event).is_event());
+        for other in [
+            r#"{"jsonrpc":"2.0","id":null,"method":"notifications/event","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":0,"method":"notifications/event","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":"","method":"notifications/event","params":{}}"#,
+        ] {
+            assert!(!classify(other).is_event(), "{other}");
+        }
+        assert!(
+            classify(r#"{"id":null,"method":"notifications/event"}"#).is_event_with_a_null_id()
+        );
+        assert!(!classify(event).is_event_with_a_null_id());
+    }
+
     /// A line is a reply, a request, a notification or something else by its `method` and `id`
     /// alone, and an id comes back as it was written, so a reply to a request can carry it. A
     /// classifier that read a request as a notification, or took the id as a number only, would
@@ -2852,7 +2890,7 @@ mod tests {
         );
         assert_eq!(
             classify(r#"{"jsonrpc":"2.0","id":null,"method":"notifications/progress"}"#),
-            Incoming::Notification {
+            Incoming::NullIdMessage {
                 method: "notifications/progress".into()
             }
         );
