@@ -698,6 +698,13 @@ impl Session {
         *held(&self.0.project) = root.to_path_buf();
     }
 
+    /// How many handles of this session exist. A test reads it to see that the session a front end
+    /// replaced was let go, which is what stops its server processes (PLUGIN-9).
+    #[doc(hidden)]
+    pub fn handles(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+
     /// The aliases of the servers reached, in order.
     pub fn aliases(&self) -> Vec<String> {
         self.0

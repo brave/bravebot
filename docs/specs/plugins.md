@@ -302,7 +302,11 @@ source, and a local path has none.
 
 The install copies the staged plugin to `~/.bravebot/plugins/<name>/` and records its source, the
 requested and resolved ref ([PLUGIN-14](#PLUGIN-14)), whether it is enabled
-([PLUGIN-11](#PLUGIN-11)) and the SHA-256 of the copied tree beside it. Reading that directory is
+([PLUGIN-11](#PLUGIN-11)), the SHA-256 of the copied tree beside it and an install token. The token is
+random, is new at each install and at each update that replaces the plugin, and is kept by an enable
+and a disable, so a session can tell an install of the same files from the one its server was approved
+for ([PLUGIN-7](#PLUGIN-7)). A record with no token line is read as before and binds to its digest alone.
+Reading that directory is
 trusted by provenance, as `~/.bravebot/agents` is. A plugin directory found in a workspace, including
 one named `.bravebot/plugins`, offers nothing, and is a file read through the trust map like any other
 and therefore not trusted until the map says so.
@@ -330,6 +334,8 @@ authors them.
 `verified-by: bravebot_agent::plugins::an_install_leaves_the_rules_the_trust_map_and_the_state_beside_it_untouched`
 `verified-by: bravebot_agent::plugin_sources::an_enabled_plugin_offers_its_skill_and_definition_and_a_disabled_one_offers_nothing`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_directory_in_a_workspace_offers_nothing`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 
 <a id="PLUGIN-6"></a>
 ### PLUGIN-6: a plugin carries no decision
@@ -615,6 +621,15 @@ nobody saw.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_reconnect_after_a_plugin_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::plugins::the_same_files_installed_again_bind_differently_and_enable_and_disable_keep_the_binding`
+`verified-by: bravebot_agent::plugins::a_record_with_no_install_token_reads_and_binds_to_its_digest`
 
 <a id="PLUGIN-10"></a>
 ### PLUGIN-10: a plugin's text reaches a turn only as the part it is
@@ -805,6 +820,10 @@ work lands, in the same commit as the code.
   new session, so a running delegate keeps the earlier session and its connection to a replaced server
   until it ends. The refusal at each call and prompt and the tools left out by `Session::offer` are
   what keep it from the earlier server ([PLUGIN-7](#PLUGIN-7)).
+- A plugin's record gained an `install` line, the install token ([PLUGIN-5](#PLUGIN-5)). A build from
+  before the line reads a record that has one as no record, so it lists the plugin as not installed and
+  offers none of its parts. A person who goes back to such a build installs the plugin again with it. A
+  build that reads the line reads an older record as before.
 - The sentences for a server stopped as updated name the routes that ask in the same session: in the
   terminal client `/mcp disable <alias>` and then `/mcp reconnect <alias>`, because `/mcp reconnect`
   alone refuses a server the session still holds, and on the desktop the next turn. A session in

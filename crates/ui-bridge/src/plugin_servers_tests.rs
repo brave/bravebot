@@ -176,6 +176,26 @@ fn the_next_turn_starts_answering(
     held: &Held,
     answer: Option<bravebot_agent::servers::Answer>,
 ) -> (Option<bravebot_agent::mcp::Session>, Vec<Event>, usize) {
+    let (session, events, asked, _) = the_next_turn_runs(held, answer, None);
+    (session, events, asked)
+}
+
+/// As [`the_next_turn_starts_answering`], and where `watching` is a handle of the session the turn
+/// is about to replace, which this takes over, also returns how many handles of it exist at the
+/// moment the first question goes out, `watching` being one of them. A session whose last handle is
+/// gone has stopped its servers' processes, so one where only `watching` is left has been released.
+fn the_next_turn_runs(
+    held: &Held,
+    answer: Option<bravebot_agent::servers::Answer>,
+    watching: Option<bravebot_agent::mcp::Session>,
+) -> (
+    Option<bravebot_agent::mcp::Session>,
+    Vec<Event>,
+    usize,
+    Option<usize>,
+) {
+    let handles_at_the_question = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&handles_at_the_question);
     let (sender, said) = mpsc::channel();
     let (answers, replies) = mpsc::channel();
     let pending: Pending = Arc::new(Mutex::new(None));
@@ -183,11 +203,15 @@ fn the_next_turn_starts_answering(
     // With no answer to give, the turn is stopped as the question goes out, so it is stopped while
     // the person is still deciding.
     let stopping = answer.is_none().then(|| cancel.clone());
+    let watching_any = watching.is_some();
     let emitter = Emitter::new(Box::new(move |event| {
-        if event.name == "mcp-server.request"
-            && let Some(cancel) = &stopping
-        {
-            cancel.cancel();
+        if event.name == "mcp-server.request" {
+            if let Some(watched) = &watching {
+                counted.store(watched.handles(), std::sync::atomic::Ordering::SeqCst);
+            }
+            if let Some(cancel) = &stopping {
+                cancel.cancel();
+            }
         }
         sender.send(event).ok();
     }));
@@ -226,7 +250,9 @@ fn the_next_turn_starts_answering(
         .iter()
         .filter(|event| event.name == "mcp-server.request")
         .count();
-    (session, events, asked)
+    let handles =
+        watching_any.then(|| handles_at_the_question.load(std::sync::atomic::Ordering::SeqCst));
+    (session, events, asked, handles)
 }
 
 fn held_session(held: &Held) -> bravebot_agent::mcp::Session {
@@ -246,7 +272,9 @@ fn held_session(held: &Held) -> bravebot_agent::mcp::Session {
 /// the person is asked about the tree as it is now before anything is called.
 ///
 /// Rejects: a `session_servers` that keeps the session's started servers as they were, which keeps
-/// the connection the person approved the earlier tree for and asks nothing.
+/// the connection the person approved the earlier tree for and asks nothing, and one that keeps the
+/// earlier session until the replacement has been reached, so its processes are still running when
+/// the replacement starts.
 #[test]
 fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
     if !profile::in_isolated_profile() {
@@ -264,8 +292,19 @@ fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
     );
     assert_eq!(outcome, "updated");
 
-    let (after, events, asked) = the_next_turn_starts(&held);
+    let (after, events, asked, handles) = the_next_turn_runs(
+        &held,
+        Some(bravebot_agent::servers::Answer::Once),
+        Some(before.clone()),
+    );
 
+    // The test's own `before` and the watched handle are the two left; the session's state holds
+    // none, so the earlier session's processes have stopped.
+    assert_eq!(
+        handles,
+        Some(2),
+        "the earlier session was still held when the replacement was asked about"
+    );
     let after = after.expect("the plugin's server is reached again");
     assert_eq!(after.aliases(), [SERVER]);
     assert!(

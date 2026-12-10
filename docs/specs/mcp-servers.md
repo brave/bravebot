@@ -3041,6 +3041,10 @@ decide what runs under that name.
 `verified-by: bravebot_cli::mcp::a_joined_alias_at_the_longest_length_lists_as_usable_and_one_more_lists_as_too_long`
 `verified-by: bravebot_cli::mcp::a_plugins_server_no_session_here_starts_says_why_and_fails_nothing`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
 `verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
 `verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
 `verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
