@@ -451,6 +451,12 @@ export const modeNoticed = (text: string): Entry => ({ kind: 'narration', id: ne
 export const isModeNotice = (entry: Entry): boolean => entry.kind === 'narration' && entry.modeNotice === true
 /** Whether nothing has been said in a session yet. A mode's notice is not something said. */
 export const nothingSaid = (entries: Entry[]): boolean => entries.every(isModeNotice)
+/**
+ * The entries a transcript draws, and so the ones Find searches: of a fresh session only `notice`, the mode
+ * notice that stands over its composer while bypass holds, where there is one, and every entry otherwise.
+ */
+export const drawnEntries = (entries: Entry[], fresh: boolean, notice: Entry | undefined): Entry[] =>
+  fresh ? (notice ? [notice] : []) : entries
 export const askSettled = (settled: AskSettled): Entry => ({ kind: 'ask-settled', id: nextId(), rows: settled.rows })
 /** What `/schedule` answered, drawn as a narration: for the person to read and never part of the conversation. */
 export const scheduleAnswered = (answer: { lines: string[]; refused: boolean }): Entry => ({
