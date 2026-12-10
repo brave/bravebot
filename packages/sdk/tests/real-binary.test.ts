@@ -202,6 +202,24 @@ describe('the real bravebot command line through the library', () => {
     assert.equal(made.stub.requests.some((body) => body.includes('plan:after-steer')), true, 'the planner was sent the steer')
   })
 
+  test('a prompt sent behind a running turn takes that turn once the real command line has refused the library\'s own probe, and the probe is in no event', async () => {
+    const made = await rig({ 'plan:slow': [{ say: 'late', hold: 'slow' }], 'plan:next': [{ say: 'next answer' }] })
+    const events: BravebotEvent[] = []
+    const session = begin({ ...made.options, trustInputLines: true, onEvent: (event) => events.push(event) })
+    session.send('plan:slow')
+    await made.stub.reached('slow')
+    const behind = session.prompt('plan:next')
+    made.stub.release('slow')
+    const first = await within(behind, 'the prompt behind the running turn')
+    assert.equal(first.result.reply, 'late', 'the first turn that ended after the line was sent')
+    const second = await within(session.nextTurn(), 'the turn of the prompt')
+    await within(session.close(), 'the process to end')
+    assert.ok(second)
+    assert.equal(second.result.reply, 'next answer')
+    assert.deepEqual(events.filter((event) => isEvent(event, 'input_refused')), [], 'the real command line refused the probe and the library kept it from the caller')
+    assert.deepEqual([...first.events, ...second.events].filter((event) => isEvent(event, 'input_refused')), [])
+  })
+
   test('a prompt the real command line refuses rejects with its reason and the session goes on to the next turn', async () => {
     const made = await rig({ 'plan:next': [{ say: 'next answer' }] })
     const session = begin({ ...made.options, trustInputLines: true })

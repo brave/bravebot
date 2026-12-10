@@ -151,8 +151,12 @@ any callback receives it, so a callback that changes the event does not change w
 answered or how many arrays the decline holds. The positions sent are a copy of the checked
 values: `answer` refuses anything that is not arrays of integers with an `ArgumentError` before it
 writes a line, and the handler path declines instead. A session with no handler sends no answer to a question, and the command line declines
+<<<<<<< HEAD
 the question when the turn is stopped or the input closes. The only `answer` line a session writes
 that the caller did not ask for is the probe of [SDK-8](#SDK-8). The library has no handler, option or
+=======
+the question when the turn is stopped or the input closes. The library has no handler, option or
+>>>>>>> b8f6844d96 (Specify the prompt probe line and test every way its wait ends)
 method for a question that asks whether to allow an effect, and the command line writes no such
 question to a session: it refuses an effect that would ask. The line input
 also takes a typed answer with `--trust-input-lines`, and the library has no method that sends one.
@@ -205,9 +209,13 @@ That line, the probe, is `{"type":"answer","id":0,"choices":[]}`, from every ses
 question handler. The command line numbers its questions from 1, so no question has id 0 and it always
 refuses the probe with `no_such_question`, in the order it reads lines, and the probe changes nothing
 in the conversation. The refusal of a probe is the library's own: it reaches neither `onEvent` nor the
-`events` of a turn.
+`events` of a turn. A probe wait also ends when the process fails or ends, or when the session was
+closed before the result arrived, and the prompt then settles with the result it took. A turn that
+a waiting `prompt()` was given stays ahead of the turns that end after it: `nextTurn()` does not get
+a later turn while that prompt waits, and if the prompt is refused the earlier turn goes to
+`nextTurn()` first.
 
-`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, a result that ends an earlier turn before the refusal of the prompt arrives, and the probe line a session without a question handler sends, which is an answer to question 0 whose refusal never reaches onEvent; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
+`verified-by: by-construction (packages/sdk/tests/run.test.ts and tests/real-binary.test.ts hold that the sink receives the text, that stdout holds only the stream, and that a run without a sink does not fail; tests/session.test.ts holds a process that ends while the session is open, a kill in the middle of a turn, a result that ends an earlier turn before the refusal of the prompt arrives, the probe line a session without a question handler sends, which is an answer to question 0 whose refusal never reaches onEvent or a later turn, and a prompt that waits on its probe when the process fails or ends or the session was closed; tests/real-binary.test.ts runs the probe against the command line; tests/run.test.ts and tests/session.test.ts hold a callback that throws)`
 
 <a id="SDK-9"></a>
 ### SDK-9: what the library does not offer

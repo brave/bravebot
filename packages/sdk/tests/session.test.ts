@@ -439,7 +439,8 @@ test('a prompt the command line refuses after an earlier turn ended rejects, and
 })
 
 test('a prompt is settled by an earlier turn that ended before its line was read only once the line was taken', async () => {
-  const { session, handlers, sent } = driven()
+  const seen: string[] = []
+  const { session, handlers, sent } = driven({ onEvent: (event) => seen.push(event.event) })
   session.send('earlier')
   let settled = false
   const later = session.prompt('later').then((turn) => {
@@ -447,15 +448,56 @@ test('a prompt is settled by an earlier turn that ended before its line was read
     return turn
   })
   handlers.message({ type: 'result', result: finished('earlier') })
+  // Nothing can be waited for here, since the check is that the prompt has not settled: a macrotask
+  // runs after every promise reaction the delivered result queued, including the prompt taking it, so
+  // a prompt that settled on the result alone would already have set `settled`.
   await nextMacrotask()
   assert.equal(settled, false, 'the result alone does not settle a line that may still be refused')
   // The command line reads lines in order and refuses the probe the library sent after the prompt, which says the prompt was read.
-  const probe = JSON.parse(sent[sent.length - 1] as string) as { type: string }
-  assert.equal(probe.type, 'answer')
+  // The probe is an answer to question 0, which the command line never asks.
+  assert.deepEqual(JSON.parse(sent[sent.length - 1] as string), { type: 'answer', id: 0, choices: [] })
   handlers.message({ type: 'event', event: { schema: 1, event: 'input_refused', line: sent.length, reason: 'no_such_question' } })
   const turn = await within(later, 'the later turn')
   assert.equal(turn.result.reply, 'earlier', 'the first turn that ended after the line was sent')
-  assert.deepEqual(turn.events, [], 'the probe refusal is not an event of the turn')
+  // The refusal of the probe is the library's own: it is in no observer and in no later turn's events.
+  handlers.message({ type: 'result', result: finished('next') })
+  const next = await turnOf(session.nextTurn())
+  assert.deepEqual(next.events, [], 'the probe refusal is not an event of the next turn')
+  assert.deepEqual(turn.events, [])
+  assert.deepEqual(seen, [], 'the probe refusal did not reach onEvent')
+})
+
+/** A prompt whose earlier turn ended before its line was read, so it waits on its probe. */
+async function waitingOnProbe(): Promise<{ session: Session; handlers: Handlers; later: Promise<Turn> }> {
+  const made = driven()
+  made.session.send('earlier')
+  const later = made.session.prompt('later')
+  made.handlers.message({ type: 'result', result: finished('earlier') })
+  await nextMacrotask()
+  return { ...made, later }
+}
+
+test('a prompt that waits on its probe settles with the turn it took when the process fails', async () => {
+  const { handlers, later } = await waitingOnProbe()
+  handlers.failed(new ProcessError('the process failed'))
+  assert.equal((await within(later, 'the prompt')).result.reply, 'earlier')
+})
+
+test('a prompt that waits on its probe settles with the turn it took when the process ends', async () => {
+  const { handlers, later } = await waitingOnProbe()
+  handlers.ended({ code: 0, signal: null })
+  assert.equal((await within(later, 'the prompt')).result.reply, 'earlier')
+})
+
+test('a prompt whose session was closed before the result arrived settles with the turn it took and sends no probe', async () => {
+  const { session, handlers, sent } = driven()
+  session.send('earlier')
+  const later = session.prompt('later')
+  const written = sent.length
+  void session.close()
+  handlers.message({ type: 'result', result: finished('earlier') })
+  assert.equal((await within(later, 'the prompt')).result.reply, 'earlier')
+  assert.equal(sent.length, written, 'nothing was written after the session closed')
 })
 
 test('a session with no question handler learns that a prompt was read with an answer to question 0, whose refusal the caller never sees', async () => {
