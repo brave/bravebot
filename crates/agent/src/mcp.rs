@@ -3993,7 +3993,6 @@ done
     /// [`reach_script_server`] that keeps what an earlier reach under `name` left in its home and
     /// project, the approvals it recorded among them, where `fresh` is false.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn reach_script_server_in(
         name: &str,
         aliases: &[&str],
@@ -4001,6 +4000,60 @@ done
         senders: &[&str],
         asking: crate::servers::Asking,
         present: bool,
+        fresh: bool,
+    ) -> Option<crate::servers::Reached> {
+        reach_with_forms(
+            name,
+            aliases,
+            script,
+            senders,
+            asking,
+            (present, present),
+            fresh,
+        )
+    }
+
+    /// An asker with somebody there to approve a start, whose front end draws a server's form only
+    /// where `draws_forms` says so, as the desktop's does not.
+    #[cfg(unix)]
+    struct Approving<'a> {
+        person: crate::servers::Person<&'a [u8], Vec<u8>>,
+        draws_forms: bool,
+    }
+
+    #[cfg(unix)]
+    impl crate::servers::Asker for Approving<'_> {
+        fn anybody_there(&self) -> bool {
+            self.person.anybody_there()
+        }
+
+        fn can_put_a_form(&self) -> bool {
+            self.draws_forms
+        }
+
+        fn ask_to_start(
+            &mut self,
+            question: &crate::servers::Question<'_>,
+        ) -> crate::servers::Answer {
+            self.person.ask_to_start(question)
+        }
+
+        fn ask_to_move(&mut self, request: &crate::confirm::MoveRequest) -> bool {
+            self.person.ask_to_move(request)
+        }
+    }
+
+    /// [`reach_script_server_in`] with a person who is `present` and whose front end draws a form
+    /// as `draws_forms` says, given as `(present, draws_forms)`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn reach_with_forms(
+        name: &str,
+        aliases: &[&str],
+        script: &str,
+        senders: &[&str],
+        asking: crate::servers::Asking,
+        (present, draws_forms): (bool, bool),
         fresh: bool,
     ) -> Option<crate::servers::Reached> {
         use std::os::unix::fs::PermissionsExt;
@@ -4040,10 +4093,13 @@ done
         std::fs::write(records::declarations_file(&home), declarations.to_text())
             .expect("mcp.json");
         let answers = "1\n".repeat(aliases.len());
-        let mut person = crate::servers::Person {
-            answers: answers.as_bytes(),
-            screen: Vec::new(),
-            present,
+        let mut person = Approving {
+            person: crate::servers::Person {
+                answers: answers.as_bytes(),
+                screen: Vec::new(),
+                present,
+            },
+            draws_forms,
         };
         Some(crate::servers::reach(
             &requested,
@@ -4157,6 +4213,44 @@ done
         let seen = called(&session, "weather", "handshake", &mut can());
         assert!(seen.contains("'capabilities':{},"), "{seen}");
         assert!(!seen.contains("elicitation"), "{seen}");
+    }
+
+    /// SERVERS-28: a server approved by a person at a front end that draws no form is not told it
+    /// may ask, as the desktop's start is. The control is the same server started where the front
+    /// end draws one, which is told it may.
+    ///
+    /// A wrong implementation decides the offer from somebody being there to approve the start, which
+    /// the desktop has, so the server is offered a form the front end then answers `cancel` unasked.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_server_is_not_told_it_may_ask_where_the_front_end_draws_no_form() {
+        for (name, draws_forms) in [("asking-no-form", false), ("asking-a-form", true)] {
+            let Some(reached) = reach_with_forms(
+                name,
+                &["weather"],
+                ASKING_SERVER,
+                &[],
+                crate::servers::Asking::Person,
+                (true, draws_forms),
+                true,
+            ) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+            let seen = called(&session, "weather", "handshake", &mut can());
+            assert_eq!(
+                seen.contains("'capabilities':{'elicitation':{}}"),
+                draws_forms,
+                "{name}: {seen}"
+            );
+            assert!(
+                draws_forms || seen.contains("'capabilities':{},"),
+                "{name}: {seen}"
+            );
+        }
     }
 
     /// SERVERS-28, E9: an answer is written to the pipe of the server that asked and to no other.
@@ -5412,6 +5506,15 @@ done
         let _serial = held(&LOG);
         let name = "event-no-byte";
         let log = tempfile::tempdir().expect("a scratch directory");
+        // Put back when this test ends by any route, an early return and a panic included, since the
+        // diagnostic log is process-wide state that the directory above does not own.
+        struct Diagnostics;
+        impl Drop for Diagnostics {
+            fn drop(&mut self) {
+                bravebot_diag::configure(bravebot_diag::Level::Error, None);
+            }
+        }
+        let _diagnostics = Diagnostics;
         bravebot_diag::configure(bravebot_diag::Level::Debug, Some(log.path().to_path_buf()));
         let Some(session) = reach_events(name) else {
             return;
@@ -5431,7 +5534,6 @@ done
             )
             .expect("an event");
         drop(policy);
-        bravebot_diag::configure(bravebot_diag::Level::Error, None);
 
         // The event that was dropped came from a sender nobody listed, `eve-sender`. What is said
         // of the drop and what the trail holds of it is a count and the alias, and no name of any

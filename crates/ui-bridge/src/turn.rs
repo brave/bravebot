@@ -1610,6 +1610,14 @@ impl bravebot_agent::servers::Asker for BridgeConfirmer {
         true
     }
 
+    /// Never: the window has a person to approve a start and no card that draws a server's form, so
+    /// a server started here is not told it may ask (SERVERS-28, a known cost). Stated here and not
+    /// left to the default, so that drawing the form is a change to this line, beside
+    /// [`Confirmer::can_put_a_server_question`].
+    fn can_put_a_form(&self) -> bool {
+        false
+    }
+
     /// Ask whether to use a server a project requests (SERVERS-4).
     fn ask_to_start(
         &mut self,

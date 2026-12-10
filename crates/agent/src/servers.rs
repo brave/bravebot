@@ -117,6 +117,14 @@ pub trait Asker {
     /// Whether anybody is there to answer. Where nobody is, neither question is put.
     fn anybody_there(&self) -> bool;
 
+    /// Whether this asker's front end draws a server's form and reads the answer, which is what a
+    /// server approved here is told at its handshake it may ask for (SERVERS-28). Somebody being there
+    /// to approve a start is not enough: the desktop and the editor have somebody and no form card.
+    /// The default is no, so an asker written without a thought for forms offers none.
+    fn can_put_a_form(&self) -> bool {
+        false
+    }
+
     /// SERVERS-4's question about one server.
     fn ask_to_start(&mut self, question: &Question<'_>) -> Answer;
 
@@ -586,10 +594,10 @@ pub fn reach<A: Asker + ?Sized>(
         diagnostics,
         &mut notes,
         &mut hops,
-        // The servers just approved are told they may ask only where a prompt can be put: a person
-        // is at a terminal or a window, and the mode is not bypass (SERVERS-28, MODE-7). Where it
-        // is not, a server is told nothing and never asks.
-        asking == Asking::Person && asker.anybody_there(),
+        // The servers just approved are told they may ask only where a form can be put: the front end
+        // draws one for a person at it, and the mode is not bypass (SERVERS-28, MODE-7). Where it
+        // cannot, a server is told nothing and never asks.
+        asking == Asking::Person && asker.anybody_there() && asker.can_put_a_form(),
     );
     // A server of a plugin is never rewritten by a move: that would write the plugin's alias into
     // the person's `mcp.json`, where it would then shadow the plugin's server. It is left unstarted,
@@ -2638,6 +2646,11 @@ impl Question<'_> {
 
 impl<R: BufRead, W: Write> Asker for Person<R, W> {
     fn anybody_there(&self) -> bool {
+        self.present
+    }
+
+    /// The terminal draws the form wherever somebody is at it.
+    fn can_put_a_form(&self) -> bool {
         self.present
     }
 

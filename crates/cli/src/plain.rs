@@ -1722,6 +1722,12 @@ impl<R: BufRead, W: Write> bravebot_agent::servers::Asker for Attached<'_, R, W>
         true
     }
 
+    /// Where the confirmer behind it would put a server's form, which is where stdin, stdout and
+    /// standard error are all a terminal (SERVERS-28).
+    fn can_put_a_form(&self) -> bool {
+        self.0.can_put_a_server_question().is_ok()
+    }
+
     fn ask_to_start(
         &mut self,
         question: &bravebot_agent::servers::Question<'_>,

@@ -28,6 +28,12 @@ impl<B: Backend> Asker for TerminalAsker<'_, B> {
         true
     }
 
+    /// The terminal draws a server's form, which the line confirmer behind it still refuses to put
+    /// where stdin or stdout is not a terminal (SERVERS-28).
+    fn can_put_a_form(&self) -> bool {
+        true
+    }
+
     fn ask_to_start(&mut self, question: &servers::Question<'_>) -> servers::Answer {
         crate::confirm::ask_to_start(self.terminal, self.wheel_rows, question)
     }
