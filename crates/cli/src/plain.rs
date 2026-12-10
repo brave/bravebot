@@ -2384,9 +2384,11 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     /// where stdin cannot be waited on with a limit, since the form's time could not then be kept.
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
         terminal_on_both(
-            std::io::stdin().is_terminal(),
-            std::io::stdout().is_terminal(),
-            std::io::stderr().is_terminal(),
+            [
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+                std::io::stderr().is_terminal(),
+            ],
             cfg!(unix),
         )
     }
@@ -2403,9 +2405,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
 /// on, and an input a read can wait on with a limit, since the form closes after five minutes and a
 /// read that cannot be stopped would hold it open past them (SERVERS-28).
 fn terminal_on_both(
-    stdin: bool,
-    stdout: bool,
-    drawn_on: bool,
+    [stdin, stdout, drawn_on]: [bool; 3],
     can_wait_on_input: bool,
 ) -> Result<(), bravebot_core::policy::NobodyToAsk> {
     match stdin && stdout && drawn_on && can_wait_on_input {
@@ -7011,17 +7011,17 @@ mod tests {
     /// answer to a question redirected away from the person.
     #[test]
     fn a_form_is_put_only_where_both_streams_are_a_terminal_and_input_can_be_waited_on() {
-        assert_eq!(terminal_on_both(true, true, true, true), Ok(()));
-        for (stdin, stdout, drawn_on, can_wait) in [
-            (false, true, true, true),
-            (true, false, true, true),
-            (true, true, false, true),
-            (false, false, false, true),
-            (true, true, true, false),
+        assert_eq!(terminal_on_both([true, true, true], true), Ok(()));
+        for (terminals, can_wait) in [
+            ([false, true, true], true),
+            ([true, false, true], true),
+            ([true, true, false], true),
+            ([false, false, false], true),
+            ([true, true, true], false),
         ] {
             assert!(
-                terminal_on_both(stdin, stdout, drawn_on, can_wait).is_err(),
-                "{stdin} {stdout} {drawn_on} {can_wait}"
+                terminal_on_both(terminals, can_wait).is_err(),
+                "{terminals:?} {can_wait}"
             );
         }
     }
