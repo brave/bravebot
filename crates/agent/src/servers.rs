@@ -5005,6 +5005,22 @@ mod tests {
         }
     }
 
+    /// SERVERS-28: the terminal's asker offers a server a form only where somebody is at it, which is
+    /// what the handshake of a server started through it says. Rejects: a body that is always `true`,
+    /// which tells a server it may ask where nobody could answer, and one that is always `false`,
+    /// which never lets a terminal session offer a form.
+    #[test]
+    fn a_person_at_the_terminal_offers_a_form_only_where_somebody_is_present() {
+        for present in [true, false] {
+            let person = Person {
+                answers: "".as_bytes(),
+                screen: Vec::new(),
+                present,
+            };
+            assert_eq!(person.can_put_a_form(), present, "present: {present}");
+        }
+    }
+
     #[test]
     fn a_request_nobody_declared_is_reported_and_nothing_is_started_for_it() {
         let (home, project, _) = declared("cli-servers-undeclared", &["weather-mcp"]);

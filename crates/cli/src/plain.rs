@@ -1711,6 +1711,9 @@ pub struct Prompting<R: BufRead, W: Write> {
     closing_at: Option<std::time::Instant>,
     /// Whether the last read gave up because the form's time passed.
     closed_on_the_clock: bool,
+    /// Which of stdin, stdout and standard error are a terminal, where a test says so in place of
+    /// the process's own streams. None reads the streams.
+    terminals: Option<[bool; 3]>,
 }
 
 /// Puts the questions about starting a tool server in lines, to whoever attaches where nobody is at
@@ -1845,7 +1848,16 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
             ready: None,
             closing_at: None,
             closed_on_the_clock: false,
+            terminals: None,
         }
+    }
+
+    /// The same, where the three streams are a terminal as `terminals` says, for a test that cannot
+    /// give the process a terminal.
+    #[cfg(test)]
+    pub(crate) fn on_terminals(mut self, terminals: [bool; 3]) -> Self {
+        self.terminals = Some(terminals);
+        self
     }
 
     /// The same, where `ready` says whether a line is waiting within a time, so a server's form can
@@ -2394,11 +2406,13 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     /// where stdin cannot be waited on with a limit, since the form's time could not then be kept.
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {
         terminal_on_both(
-            [
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-                std::io::stderr().is_terminal(),
-            ],
+            self.terminals.unwrap_or_else(|| {
+                [
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                    std::io::stderr().is_terminal(),
+                ]
+            }),
             cfg!(unix),
         )
     }
@@ -5817,6 +5831,33 @@ mod tests {
                     "an answer that records was offered: {screen}"
                 );
             }
+        }
+    }
+
+    /// SERVERS-28: the asker a line session starts its servers through offers them a form exactly
+    /// where the confirmer behind it would put one, so a session with no terminal tells no server it
+    /// may ask. Rejects: a body that is always `true`, which offers a form nobody could answer, and
+    /// one that is always `false`, which never lets a line session at a terminal offer one.
+    #[test]
+    fn the_server_asker_in_lines_offers_a_form_only_where_its_confirmer_would_put_one() {
+        use bravebot_agent::confirm::Confirmer;
+        use bravebot_agent::servers::Asker;
+        for (terminals, offered) in [
+            ([true, true, true], cfg!(unix)),
+            ([true, false, true], false),
+        ] {
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(Vec::new())),
+                Vec::new(),
+            )
+            .on_terminals(terminals);
+            let would_put = asking.can_put_a_server_question().is_ok();
+            assert_eq!(would_put, offered, "{terminals:?}: the confirmer");
+            assert_eq!(
+                Attached(&mut asking).can_put_a_form(),
+                would_put,
+                "{terminals:?}: the asker did not follow the confirmer"
+            );
         }
     }
 
