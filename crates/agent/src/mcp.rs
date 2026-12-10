@@ -3617,6 +3617,21 @@ pub(crate) mod tests {
                 "{why}"
             );
         }
+        // The send question is read as it is: the first row sends, the second declines, and any
+        // other answer ends the form without sending what was typed.
+        for (answer, why) in [
+            (ask::Answer::Chosen(vec![2]), "a send row past the two"),
+            (ask::Answer::Chosen(vec![0, 1]), "two send rows"),
+            (ask::Answer::Chosen(Vec::new()), "no send row"),
+        ] {
+            let mut answers = fitting.to_vec();
+            answers.push(answer);
+            assert_eq!(
+                reply_for(&request, &answers),
+                ElicitationReply::Cancel,
+                "{why}"
+            );
+        }
     }
 
     /// What the handler answers to `a_form` for a call made by `caller` through `confirmer`, with the
