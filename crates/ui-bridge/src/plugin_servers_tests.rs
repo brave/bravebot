@@ -419,16 +419,19 @@ fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
 
 /// SERVERS-13, PLUGIN-9: in a session that is bypassing, the next turn after a replacing update
 /// puts no question to the window about the plugin's server, as the first start in that mode does
-/// not, and still drops the connection the earlier tree was reached over.
+/// not, drops the connection the earlier tree was reached over, and starts no replacement, since
+/// only a person's yes approves a plugin's server.
 ///
-/// Rejects: a settlement that asks as a person whatever the session's mode is.
+/// Rejects: a settlement that asks as a person whatever the session's mode is, and one that lets
+/// bypass start the replacement nobody approved.
 #[test]
 fn bypassing_the_next_turn_after_a_replacing_update_asks_nothing() {
     if !profile::in_isolated_profile() {
         return;
     }
     let mut held = holding_the_plugins_server();
-    let before = held_session(&held);
+    // The session holds the plugin's server before the update.
+    held_session(&held);
     std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
         .expect("another tree");
     let outcome = run_job(
@@ -443,14 +446,18 @@ fn bypassing_the_next_turn_after_a_replacing_update_asks_nothing() {
         the_next_turn_in(&held, &[], None, StopAt::Question, PermissionMode::Bypass);
 
     assert_eq!(asked, 0, "the window is asked in bypass: {events:?}");
+    // Bypass does not answer a plugin server's question (SERVERS-13), so the replacement nobody
+    // approved stays stopped, and the earlier connection is gone.
     assert!(
-        after.as_ref() != Some(&before),
-        "the connection the earlier tree was approved for is kept"
+        after.is_none(),
+        "a server is held after the replacement: {:?}",
+        after.map(|session| session.aliases())
     );
-    assert!(
-        events.iter().any(|event| event.name == "mcp.started"),
-        "the window is not told: {events:?}"
-    );
+    let started = events
+        .iter()
+        .find(|event| event.name == "mcp.started")
+        .expect("the window is told");
+    assert_eq!(started.data["servers"], json!([]), "{events:?}");
 }
 
 /// PLUGIN-9: after the Plugins page removed the plugin, the session's next turn drops its server
