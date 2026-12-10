@@ -4477,8 +4477,8 @@ fn find_git(directory: &Path) -> Option<PathBuf> {
             && let Some(path) = contents.trim().strip_prefix("gitdir: ")
         {
             // Only the check reads the value trimmed. The join keeps the value as the file spells
-            // it after the prefix, so a relative directory whose name begins with a space still
-            // leads to that directory, as it did before the check existed.
+            // it after the prefix, so a relative directory whose name begins with a space leads to
+            // that directory.
             if is_network_path(path.trim()) {
                 return None;
             }
@@ -6527,9 +6527,9 @@ mod tests {
     }
 
     /// SESSION-3: a relative `gitdir:` whose directory name begins with a space leads to that
-    /// directory, as it did before the network check. The value after `gitdir: ` is joined as the
-    /// file spells it, and only the check reads it trimmed. A directory with the trimmed name is
-    /// beside it holding another branch, so a join of the trimmed value reads that one instead.
+    /// directory. The value after `gitdir: ` is joined as the file spells it, and only the
+    /// network check reads it trimmed. A directory with the trimmed name sits beside it holding
+    /// another branch, so a join of the trimmed value reads that one instead.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -6558,7 +6558,9 @@ mod tests {
         );
 
         // A value whose spaces are not part of a name is still a network path read from its text.
+        // The pointer is refused by `find_git` itself, not accepted and then left without a `HEAD`.
         std::fs::write(work.join(".git"), "gitdir:  //host/share/x\n").expect(".git file");
+        assert_eq!(find_git(&work), None);
         assert_eq!(branch_of(&work), None);
 
         std::fs::remove_dir_all(&root).ok();

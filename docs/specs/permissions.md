@@ -1777,13 +1777,10 @@ against them whole. A wrapper added to the table is a decision about both questi
 - **A saved `additionalDirectories` entry that starts with two slashes is refused on every host.**
   `//srv/shared` is the directory `/srv/shared` on macOS and Linux, and a share on Windows, and the
   text check ([TRUST-18](trust-map.md#TRUST-18)) answers the Windows reading everywhere, so that a
-  name from a checkout is refused alike wherever it is read. A settings file written for an earlier
-  release (up to 0.25.0) with such an entry opened the directory on macOS and Linux, and from the
-  release after 0.25.0 the entry is reported at the start of the session as "a network or device
-  path, which is not opened" and the directory is not opened. The way forward is to write the entry
-  with one leading slash (`/srv/shared`), which names the same directory on those hosts and is not
-  affected. `/add-dir` and `--add-dir` refuse the same spelling for the same reason. No setting
-  turns the refusal off.
+  name from a checkout is refused alike wherever it is read. Such an entry is reported at the start
+  of the session as "a network or device path, which is not opened" and the directory is not
+  opened. `/srv/shared` is the spelling that opens on macOS and Linux. `/add-dir` and `--add-dir`
+  refuse the same spelling for the same reason. No setting turns the refusal off.
 - **How many questions a session opens with is the file's to choose.** Every name in
   `additionalDirectories` is one box, so a file naming thirty directories is thirty of them before
   the first prompt can be typed, and the way out of a list somebody does not want to answer is
