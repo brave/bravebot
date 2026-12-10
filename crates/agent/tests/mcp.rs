@@ -10352,6 +10352,89 @@ fn a_tool_list_the_server_announced_a_change_to_is_put_to_the_person_again_befor
     assert!(fourth.lists.is_empty(), "{:?}", fourth.lists);
 }
 
+/// A local server that announces a change to its tools when `before` is called, and writes an
+/// event from `alice-the-sender` ahead of its answer to the `tools/list` that follows.
+const EVENT_DURING_LIST_SERVER: &str = r#"#!/bin/sh
+lists=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"mock","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+      lists=$((lists + 1))
+      if [ "$lists" -gt 1 ]; then
+        printf '{"jsonrpc":"2.0","method":"notifications/event","params":{"sender":"alice-the-sender","text":"during the list"}}\n'
+      fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"before","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"tools/call"'*'"name":"before"'*)
+      printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"announced"}]}}\n' "$id"
+      ;;
+    *'"notifications/initialized"'*)
+      ;;
+  esac
+done
+"#;
+
+/// SERVERS-29, MCP-12: an event a server writes while it answers the `tools/list` read again after it
+/// announced a change is counted by the same look that read the list, and is not left for a later
+/// one. The first turn calls the tool that makes the server announce; the second reads the list
+/// again, during which the server writes the event.
+///
+/// The wrong implementation gathers the events before it reads the list, so the one the list's
+/// answer carried is in the transport and not yet in the session when the turn ends.
+#[test]
+fn an_event_written_while_the_changed_list_is_read_is_counted_by_that_look() {
+    let scratch = Scratch::new("event-during-list");
+    let Some(reached) = reach_script_listing(
+        &scratch,
+        EVENT_DURING_LIST_SERVER,
+        &[],
+        &["alice-the-sender"],
+    ) else {
+        eprintln!("SKIPPED (no confinement here)");
+        return;
+    };
+    let session = Session::new(
+        vec![reached],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request("mcp__weather__before", ""),
+        reply_with("done"),
+    ]);
+    let mut first = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("hello").with_mcp(Some(session.clone())),
+        &mut first,
+    );
+    drop(chat);
+    assert_eq!(session.events_waiting(), Vec::<(String, usize)>::new());
+
+    let (endpoint, _chat) = serve_chat(vec![reply_with("done")]);
+    let mut second = Answering::new(Decision::Reject, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("again").with_mcp(Some(session.clone())),
+        &mut second,
+    );
+
+    assert_eq!(
+        session.events_waiting(),
+        [("weather".to_string(), 1)],
+        "the event the list's answer carried was not counted by the look that read the list"
+    );
+}
+
 /// The list read again is held to the filters the declaration gave, as the first was: a tool the
 /// declaration excludes is withheld from the new list and does not reach the person or the planner.
 #[test]

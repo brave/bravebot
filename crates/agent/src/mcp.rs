@@ -1135,16 +1135,21 @@ impl Session {
         said: &mut Said<'_, R>,
     ) {
         let alias = server.alias.as_str();
+        let listed = match &mut *held(&server.connection) {
+            Connection::Stdio(stdio) => match stdio.take_tools_changed() {
+                true => Some(bravebot_mcp::listed_or_none(alias, stdio.list_tools())),
+                false => None,
+            },
+            Connection::Http(_) => None,
+        };
+        // After the list is read, so an event the server wrote while it answered that request, which
+        // the transport already holds, is taken in on this look and not left for the next one.
         for sentence in Self::gather_events(server) {
             said.notice(sentence);
         }
         Self::record_events(policy, server);
-        let listed = match &mut *held(&server.connection) {
-            Connection::Stdio(stdio) => match stdio.take_tools_changed() {
-                true => bravebot_mcp::listed_or_none(alias, stdio.list_tools()),
-                false => return,
-            },
-            Connection::Http(_) => return,
+        let Some(listed) = listed else {
+            return;
         };
         policy.record_tool_list_change(alias);
         match listed {
@@ -1517,6 +1522,7 @@ impl Session {
                     caller,
                     limit: server.elicitation_limit(),
                     told,
+                    put: false,
                 };
                 server.call_tool_asking(policy, tool, arguments, Some(&mut putting))
             }
@@ -2171,6 +2177,9 @@ struct Putting<'a, C: Confirmer> {
     /// How long the form may stay unanswered, which the front end closes it on.
     limit: Duration,
     told: &'a RefCell<Vec<Told>>,
+    /// Whether the last [`ElicitationHandler::elicit`] put a form to the person, as opposed to
+    /// answering `cancel` for a caller that cannot ask or a grant that was withdrawn.
+    put: bool,
 }
 
 impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
@@ -2179,6 +2188,7 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
         policy: &mut Policy<'_, S>,
         request: ElicitationRequest,
     ) -> ElicitationReply {
+        self.put = false;
         let fields = request.field_count();
         let nobody = match self.caller {
             Caller::Delegate => Some(NobodyToAsk::Delegate),
@@ -2198,6 +2208,7 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
             return ElicitationReply::Cancel;
         }
         policy.record_elicitation_put(self.alias, fields);
+        self.put = true;
         let asking = form(policy, &request, self.alias, self.limit);
         let answers = self.confirmer.ask_user(&asking);
         if answers
@@ -2211,6 +2222,15 @@ impl<S: Sink, C: Confirmer> ElicitationHandler<S> for Putting<'_, C> {
 
     fn unasked(&mut self, why: NobodyToAsk) {
         self.told.borrow_mut().push(Told::Unasked(why));
+    }
+
+    /// The time the form was open, which is the whole call where one was put and none where the
+    /// request was answered `cancel` without asking anybody (SERVERS-28).
+    fn open_for(&mut self, handled: Duration) -> Duration {
+        match self.put {
+            true => handled,
+            false => Duration::ZERO,
+        }
     }
 }
 
@@ -3674,6 +3694,7 @@ pub(crate) mod tests {
                 caller,
                 limit: Duration::from_secs(300),
                 told: &told,
+                put: false,
             },
             &mut policy,
             request,
@@ -3696,6 +3717,64 @@ pub(crate) mod tests {
         // An integer, a boolean, a one-of, and the question that sends.
         assert_eq!(server.numbers, [true, false, false, false]);
         assert_eq!(server.numbers.len(), form.prompts.len());
+    }
+
+    /// SERVERS-28: the time a call is not charged for is the time a form was open for a person. A
+    /// request the handler answers `cancel` without asking anybody (a delegate, a plan run, bypass, a
+    /// confirmer that cannot ask, a withdrawn grant) had none open and reports zero, and one that put
+    /// a form reports the time the call took.
+    ///
+    /// Rejects: a handler that reports the whole call for a request it cancelled unasked, which
+    /// extends the call's deadline for a form nobody saw.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn only_a_form_that_was_put_is_credited_to_the_call_as_open_time() {
+        let handled = Duration::from_secs(7);
+        for (caller, granted, can_ask, put) in [
+            (Caller::Turn, true, true, true),
+            (Caller::Turn, false, true, false),
+            (Caller::Turn, true, false, false),
+            (Caller::Delegate, true, true, false),
+            (Caller::Plan, true, true, false),
+            (Caller::Bypassing, true, true, false),
+        ] {
+            let mut confirmer = can();
+            if !can_ask {
+                confirmer.can = Err(NobodyToAsk::Headless);
+            }
+            let mut sink = RecordingSink::new();
+            let held = match granted {
+                true => {
+                    CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))])
+                }
+                false => CapabilitySet::default(),
+            };
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "put a server's question");
+            let mut policy = Policy::begin(
+                routing,
+                bravebot_core::policy::ReleasePlan::new(),
+                held,
+                &mut sink,
+            )
+            .expect("policy");
+            let told = RefCell::new(Vec::new());
+            let mut putting = Putting {
+                confirmer: &mut confirmer,
+                alias: "weather",
+                caller,
+                limit: Duration::from_secs(300),
+                told: &told,
+                put: false,
+            };
+            ElicitationHandler::elicit(&mut putting, &mut policy, a_form());
+            let open = ElicitationHandler::<RecordingSink>::open_for(&mut putting, handled);
+            let expected = if put { handled } else { Duration::ZERO };
+            assert_eq!(
+                open, expected,
+                "{caller:?}, granted {granted}, can ask {can_ask}"
+            );
+        }
     }
 
     pub(crate) fn can() -> Putting1 {
@@ -3756,6 +3835,7 @@ pub(crate) mod tests {
                 caller: Caller::Turn,
                 limit: Duration::from_secs(300),
                 told: &told,
+                put: false,
             },
             NobodyToAsk::NotAForm,
         );
