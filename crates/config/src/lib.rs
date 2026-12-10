@@ -2623,11 +2623,11 @@ impl Config {
     pub fn image_provider_for<'a>(
         &'a self,
         model: &'a str,
-    ) -> Result<(&'a provider::Provider, &'a str), ImageProviderError<'a>> {
+    ) -> Result<(&'a provider::Provider, Cow<'a, str>), ImageProviderError<'a>> {
         if let Some((file, why)) = self.model_refused(model) {
             return Err(ImageProviderError::Refused(file, why));
         }
-        let Some((provider, wire_model)) = self.provider_for(model) else {
+        let Some(route) = self.provider_for(model) else {
             let non_api_route = self.chatgpt_model(model).is_some()
                 || self.xai_model(model).is_some()
                 || model.starts_with("amazon-bedrock/")
@@ -2639,12 +2639,12 @@ impl Config {
             });
         };
         if !matches!(
-            provider.protocol(),
+            route.provider.protocol(),
             provider::Protocol::ChatCompletions | provider::Protocol::Responses
         ) {
             return Err(ImageProviderError::UnsupportedProtocol);
         }
-        Ok((provider, wire_model))
+        Ok((route.provider, route.sent))
     }
 }
 
