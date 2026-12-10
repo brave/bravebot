@@ -11819,20 +11819,25 @@ const REFUSED_SOURCE_ADVICE: &str = "Do not retry, and do not look for another w
 /// and by `permissions.readsStayInWorkspace`. A path outside the workspace is not refused for
 /// leaving it, since a stage reads one ([SANDBOX-12]); the line names the source wherever a prompt
 /// shows the line, and where none does the refusals here are what holds. A path nothing is at is
-/// judged by the nearest directory that exists.
+/// judged by its own name: a refusal of the place it names (a credential location, a `denyRead`
+/// entry, a wildcard) applies to it, and a refusal of a directory alone (the home directory, a
+/// directory above it) does not, since the file made there later is not that directory.
 ///
 /// A source that cannot be followed to where it lands (a link that loops, a directory that cannot
 /// be searched) is refused, as `Workspace::confines` refuses a destination it cannot place. So is
 /// every answer `judged_request` gives that this function does not name as one that lets the
-/// source through. A session with no home directory has no table to judge a path against, so the
-/// table is not applied; the person's `denyRead` entries that are absolute paths are, since they
-/// need no home. Only the path, the file system and the person's settings decide; no byte of a
-/// file is read.
+/// source through. A name that holds `*` or `?` and the person's `denyRead` entries are judged
+/// before the home directory is looked at, so they refuse in a session with no home as well. A
+/// session with no home directory has no table to judge a path against, so the table is not
+/// applied. Only the path, the file system and the person's settings decide; no byte of a file is
+/// read.
 ///
 /// The caller words the refusal around the name it holds: at the plan it names the source, and at
 /// the open the error already does (LABEL-3, TOOL-4).
 fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static str> {
-    use bravebot_sandbox::rules::{Reason, RequestRefusal, judged_request};
+    use bravebot_sandbox::rules::{
+        Reason, RequestRefusal, denies, judged_request, names_a_wildcard,
+    };
     const OUTSIDE: &str =
         "is outside the workspace, and permissions.readsStayInWorkspace keeps reads inside it";
     const DENIED: &str =
@@ -11855,25 +11860,34 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
         tools.workspace.state_directory(),
         tools.workspace.root(),
     );
-    let Some(judged) = crate::workspace::nearest_existing(&resolved) else {
-        return Some(UNPLACED);
-    };
+    // A name holding `*` or `?` is refused as a request's path is, with no home directory to judge
+    // the rest against. The whole landing is looked at, and not a directory it is judged by below,
+    // which has lost any name a wildcard was in.
+    if names_a_wildcard(&resolved) {
+        return Some(BROAD);
+    }
+    // The person's `denyRead` against the whole landing, where an entry that names a path not on
+    // disk keeps its spelling beneath the part that is, so it covers a source made later.
+    if denies(
+        &person,
+        &bravebot_sandbox::rules::resolved(&resolved),
+        false,
+    ) {
+        return Some(DENIED);
+    }
     match judged_request(
-        judged,
+        &resolved,
         false,
         tools.profile,
         tools.workspace.state_directory(),
         &person,
     ) {
-        Ok(_) => None,
+        // Nothing is at the path yet, and no refusal of its name applies. Judged again when it is
+        // opened, by then as the file it is.
+        Ok(_) | Err(RequestRefusal::Missing) => None,
         // No home directory: the table and the rows that are paths under the home cannot be
-        // applied, and the person's absolute entries still can.
-        Err(RequestRefusal::NoHome) => bravebot_sandbox::rules::denies(
-            &person,
-            &bravebot_sandbox::rules::resolved(judged),
-            false,
-        )
-        .then_some(DENIED),
+        // applied. The wildcard and the person's absolute entries were judged above.
+        Err(RequestRefusal::NoHome) => None,
         Err(RequestRefusal::Denied) => Some(DENIED),
         Err(
             RequestRefusal::CredentialLocation
@@ -11882,9 +11896,9 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
         Err(RequestRefusal::Wildcard | RequestRefusal::Rule(Reason::ConfinesNothing)) => {
             Some(BROAD)
         }
-        // A plan's path is absolute, and the nearest directory that exists is there: neither is
-        // reached, and a path that is not as it was a moment ago is not one to open.
-        Err(RequestRefusal::NotAbsolute | RequestRefusal::Missing) => Some(UNPLACED),
+        // A plan's path is absolute, and the landing is: not reached, and a path that is not as it
+        // was a moment ago is not one to open.
+        Err(RequestRefusal::NotAbsolute) => Some(UNPLACED),
         // Refusals of a request to write, and of a list's entry, which a read of a path does not
         // meet. Named so that a new one is a compile error here, and refused until it is read.
         Err(

@@ -486,7 +486,7 @@ pub fn judged_request(
     person: &Rules,
 ) -> Result<PathBuf, RequestRefusal> {
     let home = resolved(home.ok_or(RequestRefusal::NoHome)?);
-    if named.to_string_lossy().contains(['*', '?']) {
+    if names_a_wildcard(named) {
         return Err(RequestRefusal::Wildcard);
     }
     let mut parts = named.components();
@@ -536,6 +536,14 @@ pub fn judged_request(
         true => Err(RequestRefusal::Denied),
         false => Ok(path),
     }
+}
+
+/// Whether a name of `path` holds `*` or `?`. Only a name counts (`Component::Normal`): the root and
+/// a Windows prefix such as `\\?\C:`, which a resolved path carries and which holds a `?`, are not
+/// names. A pure function of the path: nothing is read from the file system.
+pub fn names_a_wildcard(path: &Path) -> bool {
+    path.components()
+        .any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(['*', '?'])))
 }
 
 /// Whether the person's own `denyRead` covers `path`, or `denyWrite` too where `write` is set. The
@@ -936,9 +944,7 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
 /// the root and a Windows prefix such as `\\?\C:` are not names. A pure function of the path:
 /// nothing is read from the file system.
 pub fn can_anchor_an_absolute_entry(directory: &Path) -> bool {
-    !directory.components().any(
-        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(['*', '?'])),
-    )
+    !names_a_wildcard(directory)
 }
 
 /// The paths one entry names, or why it names none.
@@ -1643,11 +1649,50 @@ mod tests {
         }
     }
 
+    /// A name of a path holds a wildcard where one of its own names holds `*` or `?`, in whichever
+    /// name it stands. The root and a Windows prefix are not names, so a resolved drive path such as
+    /// `\\?\C:\work\file`, which holds a `?` in its prefix, holds none. A request for a path holding
+    /// a wildcard is refused as one, and an ordinary path is not. The regression it rejects is only
+    /// the last name read (a wildcard in a directory would be missed). It cannot tell the check from a
+    /// scan of the whole text of the path, since the two agree on every path a unix host can build;
+    /// `a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard` is the test that does, and it
+    /// builds only on Windows.
+    #[test]
+    fn a_name_holds_a_wildcard_only_in_a_name_of_the_path() {
+        for (path, expected) in [
+            ("/", false),
+            ("/work/file.txt", false),
+            ("/work/*", true),
+            ("/work/a?b/file", true),
+            ("/*/file", true),
+            ("/work/dir/*.txt", true),
+            ("relative/a?", true),
+        ] {
+            assert_eq!(names_a_wildcard(Path::new(path)), expected, "{path}");
+        }
+        let home = fresh("wildcard-names-home");
+        let rules = Rules::none();
+        for starred in ["*", "a?b", "*/x"] {
+            assert_eq!(
+                judged_request(&home.join(starred), false, Some(&home), None, &rules),
+                Err(RequestRefusal::Wildcard),
+                "{starred}"
+            );
+        }
+    }
+
     /// A Windows prefix is not a name: `\\?\C:` holds a `?` and is not a wildcard component, and a
     /// name after it that holds one is. A path with a prefix cannot be built on another platform.
     #[cfg(windows)]
     #[test]
     fn a_windows_prefix_does_not_count_as_a_name_holding_a_wildcard() {
+        for (path, expected) in [
+            (r"\\?\C:\work\file.txt", false),
+            (r"\\?\C:\work\a?b", true),
+            (r"\\?\UNC\server\share\a*\work", true),
+        ] {
+            assert_eq!(names_a_wildcard(Path::new(path)), expected, "{path}");
+        }
         for (directory, expected) in [
             (r"\\?\C:\work", true),
             (r"\\?\C:\work\ok\sub", true),

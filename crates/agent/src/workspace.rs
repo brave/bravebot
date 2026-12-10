@@ -128,10 +128,10 @@ pub(crate) use other_names::{Aimed, OtherKeys};
 /// be read.
 #[cfg(unix)]
 type DirectoryIdentity = fn(&Path) -> Option<(u64, u64)>;
+pub(crate) use resolve::destination;
 pub use resolve::expand_home;
 #[cfg(all(test, unix))]
 pub(crate) use resolve::landing_is_not_text_for;
-pub(crate) use resolve::{destination, nearest_existing};
 use resolve::{named_home, refuse_unkeyable, written_below};
 pub use results::{
     ContextLine, FileTally, Listing, MAX_SEARCH_CONTEXT, MAX_SEARCH_FILES, Match, Matches, Page,

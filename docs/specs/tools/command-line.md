@@ -587,9 +587,15 @@ one, shows the line and so the source; a mode that asks about nothing shows it t
 refusals here are what holds. A source is judged by `judged_request` as a read is for the file
 tools, so a source under `~/.ssh` is refused where a stage may read `~/.ssh/config`
 ([SANDBOX-12](../sandboxing.md#SANDBOX-12)). A source that cannot be followed to where it lands (a
-link that loops, a directory that cannot be searched) is refused, as a destination is. A session
-with no home directory has no credential table to judge a path against, and the table is not
-applied there; the person's `denyRead` entries that are absolute paths are still applied.
+link that loops, a directory that cannot be searched) is refused, as a destination is. A source
+that nothing is at yet, because an earlier part of the line makes it, is judged by its own name: a
+refusal of the place it names (a credential location, a `denyRead` entry that names it, a name
+holding a wildcard) applies to it, a refusal of a directory alone (the home directory, a directory
+above it) does not apply to a file made in that directory, and the check is made again when the
+source is opened. A name holds a wildcard where one of its own names holds `*` or `?`, and a Windows
+prefix such as `\\?\C:` is not a name. A session with no home directory has no credential table to
+judge a path against, and the table is not applied there; a name that holds a wildcard and the
+person's `denyRead` entries that are absolute paths are still refused.
 
 A link swapped in between the check made immediately before the open and the open itself is the
 window a destination has, and is not closed here. A hard link to a credential file is judged by the
@@ -610,6 +616,9 @@ platform's rows, where a stage's profile holds the running platform's.
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_source_that_cannot_be_placed_is_refused`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_session_with_no_home_is_judged_by_the_deny_list_alone`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_the_line_makes_in_a_workspace_at_the_home_directory_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is`
+`verified-by: bravebot_sandbox::rules::a_name_holds_a_wildcard_only_in_a_name_of_the_path`
 
 Neither does an output redirection to `/dev/null`, spelled exactly so. It discards the stream: the
 route stays in the plan and at the prompt, but the path joins no write set, takes none of the write
