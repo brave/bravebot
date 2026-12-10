@@ -429,7 +429,11 @@ handshake failed is not kept, so the retry puts the question again: a yes is wri
 only for a server that started, and a start that did not reach a server leaves the file as it found
 it. A yes is also written only while the plugin's record still holds the binding it was given for, so a
 handshake that completes after a removal, or a removal and an install of the same files, writes nothing
-and the removal keeps what it withdrew. The desktop stops asking about
+and the removal keeps what it withdrew. The check of the record, the read of `mcp-approved` and the
+write of the yes are one step under a lock in the state directory that a removal and an update hold
+from the withdrawal of the plugin's approvals to the change of its record, so a removal that overlaps
+the write is ordered wholly before it (the write is refused) or wholly after it (the withdrawal takes
+the line). The desktop stops asking about
 an alias when it was reached, when the person answered no to it, or when no installed plugin carries
 it any more. A no the person gave stays given when a later question of the same turn or run is
 stopped, including a stop that arrives as the no is received, and an alias not yet answered stays
@@ -513,6 +517,8 @@ the script changed.
 `verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
 `verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
 `verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
 `verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
 `verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
 `verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
@@ -610,6 +616,8 @@ nobody saw.
 `verified-by: bravebot_agent::servers::plugin_tests::removing_a_plugin_withdraws_its_servers_answers_and_leaves_the_rest`
 `verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
 `verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
 `verified-by: bravebot_tui::plugin_command::update_is_dispatched_and_says_what_it_did_in_words`
 `verified-by: bravebot_agent::plugins::an_update_of_an_unchanged_local_source_changes_nothing_and_asks_nothing`
 `verified-by: bravebot_agent::plugins::an_update_of_a_changed_local_source_asks_once_and_a_no_changes_nothing`

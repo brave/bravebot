@@ -1538,6 +1538,135 @@ fn an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_writ
     );
 }
 
+/// PLUGIN-9, SERVERS-27: an approval the plugin's server was given before install tokens existed is
+/// keyed on the tree digest alone. It still answers for a record that has no token, whose binding
+/// is that digest, and it answers nothing for a record that has one, so the person is asked once.
+///
+/// Rejects a persisted approval digest that leaves out the token of a record that has one (the
+/// legacy line would answer for it), and one that stops answering for a record with none.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token()
+{
+    let legacy = |home: &Path| {
+        let record = crate::plugins::read_record(home, "demo").expect("record");
+        let carried = PluginServers::read(home);
+        let declaration = carried.servers()[0]
+            .declaration
+            .as_ref()
+            .expect("declaration");
+        let digest = declaration.plugin_digest(
+            "demo",
+            &crate::plugins::installed_dir(home, "demo").to_string_lossy(),
+            &record.digest,
+        );
+        let mut approvals = Approvals::read(home);
+        approvals.approve_plugin("demo", "weather", digest);
+        std::fs::write(mcp::approvals_file(home), approvals.to_text()).expect("the legacy yes");
+    };
+
+    let root = root("plugin-server-legacy-tree-approval");
+    let tokenless = install(&root, "tokenless", "demo", WEATHER);
+    let record = crate::plugins::plugins_dir(&tokenless).join("demo.record");
+    let text = std::fs::read_to_string(&record).expect("record text");
+    assert!(
+        text.contains("install = "),
+        "control: the install has a token"
+    );
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("install = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&record, without).expect("a record from before tokens");
+    assert!(
+        crate::plugins::read_record(&tokenless, "demo")
+            .expect("record")
+            .install
+            .is_empty(),
+        "control: no token"
+    );
+    legacy(&tokenless);
+    let mut asker = Asked::saying(Answer::No);
+    let answered = settled(
+        &root,
+        &tokenless,
+        "demo_weather",
+        Asking::Person,
+        &mut asker,
+    );
+    assert!(
+        asker.shown.is_empty(),
+        "the legacy yes did not answer for a record with no token: {:?}",
+        asker.shown
+    );
+    assert_eq!(answered.plans.len(), 1, "{:?}", answered.notes);
+
+    let tokened = install(&root, "tokened", "demo", WEATHER);
+    assert!(
+        !crate::plugins::read_record(&tokened, "demo")
+            .expect("record")
+            .install
+            .is_empty(),
+        "control: a token"
+    );
+    legacy(&tokened);
+    let mut asker = Asked::saying(Answer::No);
+    settled(&root, &tokened, "demo_weather", Asking::Person, &mut asker);
+    assert_eq!(
+        asker.shown.len(),
+        1,
+        "the legacy yes answered for a record that has a token"
+    );
+}
+
+/// PLUGIN-9, SERVERS-27: a removal that starts after the plugin's record was checked and before the
+/// yes is written takes the yes with it, so no approval line for the removed install remains.
+///
+/// The removal runs on another thread from the seam between the check and the read. Under the lock
+/// it waits until the yes is written and then withdraws it. Rejects a check and a write that are not
+/// under the lock the removal holds: the removal finishes first and the yes is written back.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install() {
+    let root = root("plugin-server-removal-overlaps-write");
+    let home = install(&root, "home", "demo", WEATHER);
+    let mut asker = Asked::saying(Answer::Once);
+    let (unsaved, at) = consent(&root, &home, "demo_weather", &mut asker);
+
+    let mut removal = None;
+    let elsewhere = home.clone();
+    keep_approvals_between(
+        &unsaved,
+        &["demo_weather"],
+        &at,
+        &mut Vec::new(),
+        &mut || {
+            let value = elsewhere.clone();
+            removal = Some(std::thread::spawn(move || {
+                crate::plugins::remove(&value, "demo")
+            }));
+            // Long enough for a removal that is not held back to finish before the write.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        },
+    );
+    removal
+        .expect("the removal ran")
+        .join()
+        .expect("the removal did not panic")
+        .expect("remove");
+
+    assert_eq!(
+        recorded(&home),
+        "",
+        "a line for the removed install was written back"
+    );
+    assert!(
+        crate::plugins::read_record(&home, "demo").is_none(),
+        "control: removed"
+    );
+}
+
 /// PATH-003 for the reach entry point a front end settles a replaced plugin server with: a project
 /// root whose name is not text is not recorded by answer 2 (a line of `mcp-projects` is text), and
 /// the root named by its replacement-character rendering is recorded as that directory and is not

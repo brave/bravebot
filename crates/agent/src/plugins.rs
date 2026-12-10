@@ -24,6 +24,7 @@ const PLUGINS: &str = "plugins";
 /// The suffix of the file recorded beside an installed plugin's directory. A plugin name holds no
 /// dot, so `<name>.record` is never another plugin's directory.
 const RECORD_SUFFIX: &str = ".record";
+const RECORDS_LOCK: &str = "plugins.lock";
 
 /// Why an install did not happen. Nothing is installed when one is returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1226,6 +1227,7 @@ fn commit_update(staged: &Staged, installed: &Installed, home: &Path) -> Result<
     std::fs::remove_dir_all(&partial).ok();
     std::fs::remove_dir_all(&previous).ok();
     move_staged_tree(&staged.tree, &partial)?;
+    let _ordered = lock_records(home).map_err(io_refusal)?;
     let withdrawn = bravebot_config::hooks_approved::withdraw(home, name)
         .and_then(|()| bravebot_config::mcp::withdraw_plugin(home, name));
     if let Err(error) = withdrawn {
@@ -1394,6 +1396,27 @@ fn list_in(plugins: &Path) -> Vec<Installed> {
     found
 }
 
+/// Takes the lock that orders a plugin's record and the approvals recorded for it: removal and an
+/// update hold it from the withdrawal until the record is deleted or rewritten, and a handshake
+/// that completes holds it from the check of the record to the write of its yes
+/// (`keep_approvals`). A yes is therefore written wholly before a withdrawal or wholly after the
+/// record changed, and never between the two. The lock is a `flock` on a file of its own in the
+/// state directory (a listing of the plugins directory then holds only plugins) and is released
+/// when the returned file is dropped, including when the process ends.
+pub(crate) fn lock_records(home: &Path) -> io::Result<std::fs::File> {
+    crate::home::create_directory(home)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(home.join(RECORDS_LOCK))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Deletes the plugin's directory and its record (PLUGIN-9), after withdrawing the answers
 /// recorded for its hooks in `hooks-approved`, so a later install of the same name asks again. The
 /// withdrawal comes first: a failure after it leaves a plugin that asks again, and one before it
@@ -1406,6 +1429,7 @@ pub fn remove(home: &Path, name: &str) -> Result<(), ManageRefusal> {
     if !is_present(&directory) && !is_present(&record) {
         return Err(ManageRefusal::NotInstalled(name.to_string()));
     }
+    let _ordered = lock_records(home).map_err(|error| ManageRefusal::Io(error.kind()))?;
     bravebot_config::hooks_approved::withdraw(home, name)
         .map_err(|error| ManageRefusal::Io(error.kind()))?;
     bravebot_config::mcp::withdraw_plugin(home, name)

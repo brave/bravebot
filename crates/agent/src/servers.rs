@@ -682,24 +682,36 @@ fn keep_approvals_of_started(
 
 /// [`keep_approvals_of_started`] for the aliases `started`.
 fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mut Vec<String>) {
+    keep_approvals_between(unsaved, started, home, notes, &mut || {});
+}
+
+/// [`keep_approvals`], calling `between` after the plugins' records were checked and before the file
+/// is read, so a test can run a removal there (SERVERS-27, PLUGIN-7).
+///
+/// The check of each record, the read of the file, the merge and the write are one step under the
+/// lock that removal and an update hold from their withdrawal to the change of the record
+/// ([`crate::plugins::lock_records`]). A removal is therefore either finished before the check, and
+/// the check refuses the yes, or starts after the write, and its withdrawal takes the line written.
+fn keep_approvals_between(
+    unsaved: &[Unsaved],
+    started: &[&str],
+    home: &Home,
+    notes: &mut Vec<String>,
+    between: &mut dyn FnMut(),
+) {
     let Some(directory) = home.directory.as_deref() else {
         return;
     };
-    let kept: Vec<&Unsaved> = unsaved
+    let path = mcp::approvals_file(directory);
+    let held: Vec<&Unsaved> = unsaved
         .iter()
         .filter(|held| started.contains(&held.alias.as_str()))
-        .filter(|held| !plugin_servers::replaced_since(directory, &held.plugin, &held.binding))
         .collect();
-    if kept.is_empty() {
+    if held.is_empty() {
         return;
     }
-    let mut approvals = Approvals::read(directory);
-    for held in &kept {
-        approvals.approve_plugin(&held.plugin, &held.named, held.digest);
-    }
-    let path = mcp::approvals_file(directory);
-    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
-        for held in kept {
+    let not_kept = |held: Vec<&Unsaved>, error: &std::io::Error, notes: &mut Vec<String>| {
+        for held in held {
             notes.push(t!(
                 servers_not_kept,
                 alias = held.alias.as_str(),
@@ -710,6 +722,25 @@ fn keep_approvals(unsaved: &[Unsaved], started: &[&str], home: &Home, notes: &mu
                 )
             ));
         }
+    };
+    let _ordered = match crate::plugins::lock_records(directory) {
+        Ok(lock) => lock,
+        Err(error) => return not_kept(held, &error, notes),
+    };
+    let kept: Vec<&Unsaved> = held
+        .into_iter()
+        .filter(|held| !plugin_servers::replaced_since(directory, &held.plugin, &held.binding))
+        .collect();
+    between();
+    if kept.is_empty() {
+        return;
+    }
+    let mut approvals = Approvals::read(directory);
+    for held in &kept {
+        approvals.approve_plugin(&held.plugin, &held.named, held.digest);
+    }
+    if let Err(error) = crate::home::replace(&path, approvals.to_text()) {
+        not_kept(kept, &error, notes);
     }
 }
 
