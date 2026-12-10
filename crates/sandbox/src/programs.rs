@@ -1228,7 +1228,7 @@ impl Judge {
         let Ok(resolved) = candidate.canonicalize() else {
             return false;
         };
-        is_searched(entry, &self.out, &self.held)
+        outside_the_rows(entry, &self.out, &self.held, the_account_owns_or_can_write)
             && !within_any(&resolved, &self.out)
             && !planted(&resolved, &self.held)
     }
@@ -1719,15 +1719,10 @@ fn kept_out(writable: &[PathBuf]) -> Vec<PathBuf> {
 /// started program's own lookups, so the two cannot differ on which entries are left out. A `PATH`
 /// names directories, so the check on the file a lookup resolves to has no counterpart there.
 ///
-/// The `shims` directory of a pyenv root that holds a row is not searched either
-/// ([`pyenv_shims_over_a_row`]). The root is the directory the process's `PYENV_ROOT` names, the
-/// `.pyenv` directly in the process's `HOME` where pyenv reads its root from when the variable is
-/// unset, or one named `.pyenv`.
-///
-/// An entry holding a `..` is not searched. A `..` after a part that does not exist yet is not
-/// resolved, so the entry is read by the names written in it, and a stage that may write where the
-/// part would be can make the entry lead into a directory the checks above did not recognise
-/// ([CMP-001](../../../docs/best-practices/comparisons.md#CMP-001)).
+/// An entry is searched when [`outside_the_rows`] accepts it and it is not the `shims` directory of
+/// a pyenv root a stage may write inside ([`pyenv_shims_over_a_row`]). The second question belongs
+/// to the lookup and the inherited `PATH` alone: [`Judge::outside`], which decides whether an
+/// absolute value may be run, asks only the first.
 fn is_searched(entry: &Path, out: &Rows, where_the_account_can: &Rows) -> bool {
     is_searched_with(
         entry,
@@ -1737,7 +1732,28 @@ fn is_searched(entry: &Path, out: &Rows, where_the_account_can: &Rows) -> bool {
             std::env::var_os("PYENV_ROOT").as_deref(),
             std::env::var_os("HOME").as_deref(),
         ),
+        the_account_owns_or_can_write,
     )
+}
+
+/// Whether `entry` is an absolute directory name that lies outside every row, and in none held where
+/// the account can write that the account owns or can write ([`planted`]), with `writes` answering
+/// whether the account can write a path.
+///
+/// An entry holding a `..` is not accepted. A `..` after a part that does not exist yet is not
+/// resolved, so the entry is read by the names written in it, and a stage that may write where the
+/// part would be can make the entry lead into a directory the checks here did not recognise
+/// ([CMP-001](../../../docs/best-practices/comparisons.md#CMP-001)).
+fn outside_the_rows(
+    entry: &Path,
+    out: &Rows,
+    where_the_account_can: &Rows,
+    writes: fn(&Path) -> bool,
+) -> bool {
+    entry.is_absolute()
+        && !entry.components().any(|part| part == Component::ParentDir)
+        && !within_any(entry, out)
+        && !planted_with(entry, where_the_account_can, writes)
 }
 
 /// The directories a process with this `PYENV_ROOT` and `HOME` names as pyenv's root: the variable's
@@ -1756,19 +1772,17 @@ fn pyenv_roots_named(pyenv_root: Option<&OsStr>, home: Option<&OsStr>) -> Vec<Pa
         .collect()
 }
 
-/// [`is_searched`] with the roots the process names given ([`pyenv_roots_named`]), for a test that
-/// names its own.
+/// [`is_searched`] with the roots the process names given ([`pyenv_roots_named`]) and `writes`
+/// answering whether the account can write a path, for a test that names its own.
 fn is_searched_with(
     entry: &Path,
     out: &Rows,
     where_the_account_can: &Rows,
     pyenv_roots: &[PathBuf],
+    writes: fn(&Path) -> bool,
 ) -> bool {
-    entry.is_absolute()
-        && !entry.components().any(|part| part == Component::ParentDir)
-        && !within_any(entry, out)
-        && !planted(entry, where_the_account_can)
-        && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_roots)
+    outside_the_rows(entry, out, where_the_account_can, writes)
+        && !pyenv_shims_over_a_row(entry, out, where_the_account_can, pyenv_roots, writes)
 }
 
 /// Whether `entry`, as written or as resolved, is the `shims` directory of a pyenv root that holds a
@@ -1780,21 +1794,46 @@ fn is_searched_with(
 /// a file it wrote, so a shim in such a root is not one the lookup finds. [`within_any`] and
 /// [`planted`] ask whether the entry lies inside a row and cannot see a row below the root.
 ///
-/// A root is pyenv's when `PYENV_ROOT` names it or it is called `.pyenv`, the two places
-/// [`is_version_manager_shim`] reads a pyenv shim from. An asdf root is not left out: the checked
-/// start removes `ASDF_DATA_DIR`, which an asdf shim reads and does not set.
+/// A row recorded as one a stage may write counts whole. A row held where the account can write
+/// counts only where the account owns or can write the row or something inside it, as it does for a
+/// directory a program reads ([`Judge::holds_no_row`]), in either direction: a row inside the root
+/// is walked ([`a_part_of_a_row_may_be_written`]), and so is the root when it lies inside such a
+/// row, since the row says nothing about which parts of the root the account can write.
+///
+/// A root is pyenv's when `PYENV_ROOT` names it, `HOME`'s `.pyenv` reaches it, or it is called
+/// `.pyenv`. An asdf root is not left out: the checked start removes `ASDF_DATA_DIR`, which an asdf
+/// shim reads and does not set.
 fn pyenv_shims_over_a_row(
     entry: &Path,
     out: &Rows,
     where_the_account_can: &Rows,
     pyenv_roots: &[PathBuf],
+    writes: fn(&Path) -> bool,
 ) -> bool {
     let resolved = resolve_existing(entry);
     [Some(entry), resolved.as_deref()]
         .into_iter()
         .flatten()
         .filter_map(|spelling| pyenv_root_of_shims(spelling, pyenv_roots))
-        .any(|root| a_row_lies_inside(root, out) || a_row_lies_inside(root, where_the_account_can))
+        .any(|root| a_root_holds_what_a_stage_may_write(root, out, where_the_account_can, writes))
+}
+
+/// Whether a stage may write something inside `root`: a row recorded for it lies inside, a row held
+/// where the account can write lies inside and the account can write it or something inside it, or
+/// `root` lies inside such a row and the account can write it or something inside it.
+fn a_root_holds_what_a_stage_may_write(
+    root: &Path,
+    out: &Rows,
+    where_the_account_can: &Rows,
+    writes: fn(&Path) -> bool,
+) -> bool {
+    if a_row_lies_inside(root, out) {
+        return true;
+    }
+    let walked = |row: &Path| a_part_of_a_row_may_be_written(row, writes, ROW_WALK_LIMIT);
+    let resolved = resolve_existing(root).unwrap_or_else(|| root.to_path_buf());
+    holds_any(root, &resolved, where_the_account_can, &walked)
+        || (within_any(root, where_the_account_can) && walked(root))
 }
 
 /// The pyenv root `directory` is the `shims` directory of: the directory above a directory called
@@ -1837,10 +1876,20 @@ fn names_the_directory(named: &Path, root: &Path) -> bool {
 /// read-only is still one the account owns. A directory the account owns can have its entries
 /// replaced whatever its mode, and one it can write can too.
 fn planted(candidate: &Path, where_the_account_can: &Rows) -> bool {
+    planted_with(
+        candidate,
+        where_the_account_can,
+        the_account_owns_or_can_write,
+    )
+}
+
+/// [`planted`] with `writes` answering whether the account owns or can write a path, for a lookup
+/// whose test names which paths it can.
+fn planted_with(candidate: &Path, where_the_account_can: &Rows, writes: fn(&Path) -> bool) -> bool {
     candidate
         .ancestors()
         .take_while(|above| within_any(above, where_the_account_can))
-        .any(the_account_owns_or_can_write)
+        .any(writes)
 }
 
 /// Whether the account this process runs as owns `path` or can write it.
@@ -2902,6 +2951,7 @@ mod tests {
                 &out,
                 &held,
                 &pyenv_roots_named(pyenv_root.map(Path::as_os_str), None),
+                the_account_owns_or_can_write,
             )
         };
 
@@ -2917,7 +2967,13 @@ mod tests {
         let asdf_row = base.join(".asdf").join("installs").join("python");
         let asdf_out = Rows::new(kept_out(std::slice::from_ref(&asdf_row)));
         assert!(
-            is_searched_with(&asdf_shims, &asdf_out, &held, &[]),
+            is_searched_with(
+                &asdf_shims,
+                &asdf_out,
+                &held,
+                &[],
+                the_account_owns_or_can_write
+            ),
             "an asdf root was left out"
         );
     }
@@ -2958,6 +3014,7 @@ mod tests {
                     &out,
                     &held,
                     &pyenv_roots_named(Some(pyenv_root.as_os_str()), None),
+                    the_account_owns_or_can_write,
                 )
             };
 
@@ -2989,7 +3046,8 @@ mod tests {
                     &bare.join("shims"),
                     &out,
                     &held,
-                    &pyenv_roots_named(Some(to_bare.as_os_str()), None)
+                    &pyenv_roots_named(Some(to_bare.as_os_str()), None),
+                    the_account_owns_or_can_write
                 ),
                 "{name:?}: a root that holds no row"
             );
@@ -3038,6 +3096,7 @@ mod tests {
                 &out,
                 &held,
                 &pyenv_roots_named(None, home.map(Path::as_os_str)),
+                the_account_owns_or_can_write,
             )
         };
 
@@ -3077,7 +3136,9 @@ mod tests {
         let out = Rows::new(kept_out(std::slice::from_ref(&row)));
         let held = Rows::new(Vec::new());
         let roots = pyenv_roots_named(Some(root.as_os_str()), None);
-        let searched = |entry: &Path| is_searched_with(entry, &out, &held, &roots);
+        let searched = |entry: &Path| {
+            is_searched_with(entry, &out, &held, &roots, the_account_owns_or_can_write)
+        };
 
         assert!(
             !searched(&root.join("shims")),
@@ -3145,6 +3206,195 @@ mod tests {
             Some(plainly.as_os_str())
         );
         assert!(may_be_run(Names::Program, &direct, &judge));
+    }
+
+    /// SANDBOX-30. The regression it rejects: counting a row held where the account can write as
+    /// inside a pyenv root by its place alone. Such a row is a whole directory such as `/usr`, and
+    /// only the parts of it the account can write count. A row below the root that holds nothing the
+    /// account can write leaves the `shims` directory searched, and one with a writable entry leaves
+    /// it out. A row that encloses the root counts only where a writable entry is inside the root:
+    /// an entry the account can write beside the root, in the same row, does not. A row recorded for
+    /// the stage counts whole. The answer for what the account can write is given by name, so the
+    /// host's permissions do not decide it.
+    #[cfg(unix)]
+    #[test]
+    fn a_pyenv_root_is_left_out_for_a_machine_row_only_where_the_account_can_write_inside_the_root()
+    {
+        let base = scratch_dir("programs-pyenv-machine-rows");
+        let root = base.join("tree").join(".pyenv");
+        let below = root.join("versions").join("3.14");
+        let beside = base.join("tree").join("beside");
+        std::fs::create_dir_all(&below).unwrap();
+        std::fs::create_dir_all(&beside).unwrap();
+        let shims = root.join("shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        let out = Rows::new(kept_out(&[]));
+        let only_mine = |path: &Path| path.file_name().is_some_and(|name| name == "mine");
+        let searched = |rows: &[PathBuf], writes: fn(&Path) -> bool| {
+            is_searched_with(&shims, &out, &Rows::new(rows.to_vec()), &[], writes)
+        };
+        let nothing = |_: &Path| false;
+
+        // A row below the root.
+        let inside = [below.clone()];
+        assert!(
+            searched(&inside, nothing),
+            "a machine row below the root that the account cannot write left the shims out"
+        );
+        std::fs::write(below.join("mine"), "").unwrap();
+        assert!(
+            !searched(&inside, only_mine),
+            "a writable entry in a machine row below the root was missed"
+        );
+        std::fs::remove_file(below.join("mine")).unwrap();
+
+        // A row that encloses the root.
+        let tree = [base.join("tree")];
+        std::fs::write(beside.join("mine"), "").unwrap();
+        assert!(
+            searched(&tree, only_mine),
+            "a writable entry beside the root, in the enclosing row, left the shims out"
+        );
+        std::fs::write(below.join("mine"), "").unwrap();
+        assert!(
+            !searched(&tree, only_mine),
+            "a writable entry inside the root, under an enclosing machine row, was missed"
+        );
+        std::fs::remove_file(below.join("mine")).unwrap();
+        assert!(
+            searched(&tree, nothing),
+            "an enclosing machine row the account cannot write left the shims out"
+        );
+
+        // A row recorded for the stage counts whole.
+        let recorded = Rows::new(kept_out(std::slice::from_ref(&below)));
+        assert!(
+            !is_searched_with(&shims, &recorded, &Rows::new(Vec::new()), &[], nothing),
+            "a row recorded for the stage below the root was not counted"
+        );
+    }
+
+    /// SANDBOX-30. The regression it rejects: the exclusion of a pyenv `shims` directory reaching
+    /// the judgment of an absolute value, so `may_be_run` refuses a program or a file in it only
+    /// because the root holds a row somewhere else. A value is asked whether it lies inside a row, as
+    /// for any other directory. The control is the lookup, which does not find a shim of the same
+    /// root by its name.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_value_in_a_pyenv_shims_directory_is_judged_by_where_it_lies_and_not_by_the_root()
+    {
+        let base = scratch_dir("programs-pyenv-absolute-value");
+        let root = base.join("tree").join(".pyenv");
+        let row = root.join("versions").join("3.14").join("bin");
+        std::fs::create_dir_all(&row).unwrap();
+        let shim = executable(&root.join("shims"), "git");
+        let behind = executable(&scratch_dir("programs-pyenv-absolute-value-behind"), "git");
+        let judge = Judge::given(std::slice::from_ref(&row), &[]);
+
+        assert!(may_be_run(Names::Program, &shim, &judge));
+        assert!(may_be_run(Names::File, &shim, &judge));
+        assert!(!may_be_run(Names::Program, &row, &judge));
+        let path = path_of(&[shim.parent().unwrap(), behind.parent().unwrap()]);
+        assert_eq!(
+            find_in_with(OsStr::new("git"), &path, std::slice::from_ref(&row), &[]),
+            Some(behind),
+            "the lookup found a shim in a root that holds a row"
+        );
+    }
+
+    /// SANDBOX-30, TS-004. The regression it rejects: the roots a process names reaching the check
+    /// by a path the tests do not take, so `is_searched` passes neither `PYENV_ROOT` nor `HOME` to
+    /// it and only a directory called `.pyenv` is recognised. The test binary runs again with the
+    /// variables set, and the lookup and the `PATH` a started program inherits are asked about a
+    /// root with another name: named by `PYENV_ROOT`, and reached by the `.pyenv` in `HOME`, which
+    /// is a link to it. The controls are `PYENV_ROOT` naming another directory with a `HOME` that has
+    /// no `.pyenv`, and neither variable, which leave the shim found.
+    #[cfg(unix)]
+    #[test]
+    fn the_lookup_and_the_inherited_path_read_the_pyenv_root_from_the_environment() {
+        const TEST: &str = "programs::tests::the_lookup_and_the_inherited_path_read_the_pyenv_root_from_the_environment";
+        const SHIMS: &str = "BRAVEBOT_TEST_PYENV_ENV_SHIMS";
+        const ROW: &str = "BRAVEBOT_TEST_PYENV_ENV_ROW";
+        const BEHIND: &str = "BRAVEBOT_TEST_PYENV_ENV_BEHIND";
+        const EXPECT: &str = "BRAVEBOT_TEST_PYENV_ENV_EXPECT";
+        const MARK: &str = "BRAVEBOT_TEST_PYENV_ENV_MARK";
+
+        if let Some(expect) = std::env::var_os(EXPECT) {
+            let var = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+            let (shims, row, behind) = (var(SHIMS), var(ROW), var(BEHIND));
+            std::fs::write(var(MARK), "").unwrap();
+            let path = path_of(&[&shims, &behind]);
+            let rows = std::slice::from_ref(&row);
+            let (found, inherited) = if expect == "left-out" {
+                (behind.join("git"), behind.clone().into_os_string())
+            } else {
+                (shims.join("git"), path.clone())
+            };
+            assert_eq!(
+                find_in_with(OsStr::new("git"), &path, rows, &[]),
+                Some(found),
+                "{expect:?}: the lookup"
+            );
+            assert_eq!(
+                searched_path(&path, rows, &[]),
+                Some(inherited),
+                "{expect:?}: the inherited PATH"
+            );
+            return;
+        }
+
+        let base = scratch_dir("programs-pyenv-environment");
+        let root = base.join("moved");
+        let row = root.join("versions").join("3.14").join("bin");
+        std::fs::create_dir_all(&row).unwrap();
+        let shim = executable(&root.join("shims"), "git");
+        let shims = shim.parent().unwrap().to_path_buf();
+        let behind = executable(&scratch_dir("programs-pyenv-environment-behind"), "git");
+        let linked_home = base.join("home");
+        std::fs::create_dir_all(&linked_home).unwrap();
+        std::os::unix::fs::symlink(&root, linked_home.join(".pyenv")).unwrap();
+        let bare_home = base.join("bare-home");
+        std::fs::create_dir_all(&bare_home).unwrap();
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+
+        let run = |case: &str, expect: &str, pyenv_root: Option<&Path>, home: Option<&Path>| {
+            let mark = base.join(format!("ran-{case}"));
+            let mut child = start(
+                &Resolved::own_executable().unwrap(),
+                Inherits::All,
+                SearchPath::Inherited,
+                CodeSelectors::Kept,
+            );
+            child
+                .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+                .env(SHIMS, &shims)
+                .env(ROW, &row)
+                .env(BEHIND, behind.parent().unwrap())
+                .env(EXPECT, expect)
+                .env(MARK, &mark)
+                .env_remove("PYENV_ROOT")
+                .env_remove("HOME");
+            if let Some(pyenv_root) = pyenv_root {
+                child.env("PYENV_ROOT", pyenv_root);
+            }
+            if let Some(home) = home {
+                child.env("HOME", home);
+            }
+            let output = child.output().unwrap();
+            assert!(mark.exists(), "{case}: the child did not run the test");
+            assert!(
+                output.status.success(),
+                "{case}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        run("variable", "left-out", Some(&root), None);
+        run("home", "left-out", None, Some(&linked_home));
+        run("other", "kept", Some(&other), Some(&bare_home));
+        run("neither", "kept", None, None);
     }
 
     /// SANDBOX-30: a caller searching a `PATH` of its own gets the rows a stage given the whole
