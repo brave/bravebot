@@ -18,7 +18,7 @@ guards:
       - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
-      - crates/agent/src/mcp.rs: 2
+      - crates/agent/src/mcp.rs: 3
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/tools.rs: 32
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
@@ -89,6 +89,7 @@ guards:
       - crates/agent/src/tools/message.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
+      - crates/agent/src/mcp.rs: 1
       - crates/agent/src/preamble.rs: 1
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
@@ -357,6 +358,7 @@ guards:
       - crates/core/src/policy.rs: 1
   - symbol: Policy::keep_applied
     sites:
+      - crates/agent/src/mcp.rs: 1
       - crates/agent/src/server_calls.rs: 1
       - crates/core/src/policy.rs: 2
   - symbol: Policy::carry_applied_call
