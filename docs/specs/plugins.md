@@ -495,6 +495,7 @@ the script changed.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
 
 <a id="PLUGIN-8"></a>
 ### PLUGIN-8: withdrawn, there is no marketplace

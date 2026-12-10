@@ -3075,6 +3075,7 @@ decide what runs under that name.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`

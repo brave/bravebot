@@ -208,6 +208,23 @@ fn the_next_turn_runs(
     usize,
     Option<usize>,
 ) {
+    the_next_turn_with(held, replies, watching, false)
+}
+
+/// As [`the_next_turn_runs`]. Where `stop_when_answered` is set the session has a view, and the turn
+/// is stopped as the view records the first answer, which is after the confirmer accepted it and
+/// before the settlement notes it.
+fn the_next_turn_with(
+    held: &Held,
+    replies: &[bravebot_agent::servers::Answer],
+    watching: Option<bravebot_agent::mcp::Session>,
+    stop_when_answered: bool,
+) -> (
+    Option<bravebot_agent::mcp::Session>,
+    Vec<Event>,
+    usize,
+    Option<usize>,
+) {
     let handles_at_the_question = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&handles_at_the_question);
     let (sender, said) = mpsc::channel();
@@ -221,6 +238,12 @@ fn the_next_turn_runs(
     let put = std::sync::atomic::AtomicUsize::new(0);
     let watching_any = watching.is_some();
     let emitter = Emitter::new(Box::new(move |event| {
+        if stop_when_answered
+            && event.name == "session.view.update"
+            && put.load(std::sync::atomic::Ordering::SeqCst) >= 1
+        {
+            stopping.cancel();
+        }
         if event.name == "mcp-server.request" {
             if let Some(watched) = &watching {
                 counted.store(watched.handles(), std::sync::atomic::Ordering::SeqCst);
@@ -239,6 +262,9 @@ fn the_next_turn_runs(
         Arc::new(AtomicU64::new(0)),
         cancel.clone(),
     );
+    if stop_when_answered {
+        emitter.start_view("s1", false).expect("a view");
+    }
     // A question is answered from the channel at once.
     for answer in replies {
         answers
@@ -647,6 +673,43 @@ fn a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_
     assert!(
         pending(&held).is_empty(),
         "a reached alias is still pending"
+    );
+}
+
+/// PLUGIN-9: a stop that arrives after the person's no was accepted, before the settlement notes it,
+/// does not turn the no into an unanswered question.
+///
+/// Rejects: a settlement that tells a no from a stopped wait by reading whether the turn is stopped
+/// when the answer comes back, which asks again about a server the person declined.
+#[test]
+fn a_no_accepted_just_before_the_turn_is_stopped_is_kept() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (_, events, asked, _) =
+        the_next_turn_with(&held, &[bravebot_agent::servers::Answer::No], None, true);
+
+    assert_eq!(asked, 1, "control: the question was put: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event.name == "session.view.update"),
+        "control: the view recorded the answer, so the stop came after it: {events:?}"
+    );
+    assert!(
+        pending(&held).is_empty(),
+        "an accepted no was lost when the turn was stopped just after it"
     );
 }
 

@@ -1078,6 +1078,21 @@ impl BridgeConfirmer {
         self.ask_where(kind, false, event, data)
     }
 
+    /// The person's answer to the question about starting a server, or `None` where the wait was
+    /// interrupted or nobody answered, which is not a decision. An accepted answer is returned
+    /// whether or not the turn is stopped afterwards.
+    pub(crate) fn answer_to_start(
+        &mut self,
+        question: &bravebot_agent::servers::Question<'_>,
+    ) -> Option<bravebot_agent::servers::Answer> {
+        match self.ask(Kind::McpServer, "mcp-server.request", |id| {
+            wire::mcp_server_request(id, question)
+        }) {
+            Some(Reply::McpServer(answer)) => Some(answer),
+            _ => None,
+        }
+    }
+
     /// As [`Self::ask`], for a question that only a connection that is not a device may answer
     /// where `local_only` is set: it is refused unasked where none can, checked under the same lock
     /// that registers it, and registered so that the loss of the last one refuses it.
@@ -1533,12 +1548,8 @@ impl bravebot_agent::servers::Asker for BridgeConfirmer {
         &mut self,
         question: &bravebot_agent::servers::Question<'_>,
     ) -> bravebot_agent::servers::Answer {
-        match self.ask(Kind::McpServer, "mcp-server.request", |id| {
-            wire::mcp_server_request(id, question)
-        }) {
-            Some(Reply::McpServer(answer)) => answer,
-            _ => bravebot_agent::servers::Answer::No,
-        }
+        self.answer_to_start(question)
+            .unwrap_or(bravebot_agent::servers::Answer::No)
     }
 
     /// Ask whether a server whose handshake was redirected moved there (SERVERS-11). The same
