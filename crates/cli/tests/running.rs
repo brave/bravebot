@@ -11016,6 +11016,50 @@ fn first_run_welcome_menu_handles_retry_unset_key_bedrock_without_model_and_sess
     );
 }
 
+/// IMPORT-9: a pick the model store does not read back, made after an import from the welcome list,
+/// ends the start with BACKEND-39's refusal as it does after the first import question, instead of
+/// opening the session on whatever the store ended up holding.
+///
+/// `openrouter` routes on the provider id alone, so the id the store trimmed is one it would still
+/// serve: a welcome flow that skipped the read-back would open the interface on it.
+#[cfg(unix)]
+#[test]
+fn a_welcome_import_pick_the_store_does_not_read_back_ends_the_start_instead_of_opening_on_it() {
+    let scratch = Scratch::new("cli-running-welcome-pick-not-remembered").with_file(
+        ".config/opencode/opencode.json",
+        r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {"z-ai/glm-4.6 ": {}}}}}"#,
+    );
+    let environment = [NOTHING_CONFIGURED, &[("OPENROUTER_API_KEY", "a-token")]].concat();
+
+    let (code, transcript) = in_a_terminal_stepping(
+        &scratch.path,
+        &environment,
+        &[],
+        &[
+            ("Import this from opencode?", "n\n"),
+            ("Import this from your environment?", "n\n"),
+            ("Welcome to bravebot", "jjjjj\r"),
+            ("Import this from opencode?", "y\n"),
+            ("offers these models", "1\n"),
+            ("Could not remember", ""),
+        ],
+        false,
+    );
+
+    if cfg!(target_os = "linux") {
+        assert_eq!(code, Some(3), "{transcript}");
+    }
+    assert!(
+        transcript.contains("name one of your own with the `model` key"),
+        "the refusal for a pick that did not land was not shown: {transcript}"
+    );
+    assert!(
+        !transcript.contains("\x1b[?1049h"),
+        "the session opened on the id the store trimmed: {transcript}"
+    );
+    assert!(scratch.settings().exists(), "the import was not written");
+}
+
 /// CLI-18: cancelling the interactive `auth login gateway` list stops before any key or project
 /// prompt and writes neither credentials nor settings.
 #[cfg(unix)]

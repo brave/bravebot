@@ -122,51 +122,15 @@ fn before_the_session_with_mode(
     named: Option<&str>,
     interactive: bool,
 ) -> Option<ExitCode> {
-    let model = crate::model::model_for_this_run(named, config);
-    let egress = bravebot_net::Egress::new();
-    let mut serving = bravebot_agent::backend::serving(config, &egress, &model);
-    // Asked before an import is offered, which a stored sign-in leaves out in any case, and only
-    // where no model was named: the flag outranks a recorded pick, so a pick made here would leave
-    // the model this start requests as it is. Where nothing is picked, or the pick is not the model the
-    // start reads back, the start goes on to the refusal.
-    let mut why_no_model_was_offered = None;
-    if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
-        match crate::model::ask_which_of_the_accounts_models(config, accounts) {
-            crate::model::Asked::InForce => return None,
-            // Asking for the listing removes a sign-in that has ended, so what the refusal says about
-            // the sign-in is read again, and says why the account offered no model.
-            crate::model::Asked::NothingOffered(why) => {
-                serving = bravebot_agent::backend::serving(config, &egress, &model);
-                why_no_model_was_offered = Some(why);
-            }
-            crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
-        }
-    } else if crate::model::asks_which_of_the_configured_models(&serving, named)
-        && matches!(
-            crate::model::ask_which_of_the_configured_models(config),
-            crate::model::Asked::InForce
-        )
-    {
+    let picked = ask_which_model(config, named, true);
+    if picked.in_force {
         return None;
     }
-    let (a_service_is_configured, chatgpt, xai) = match serving {
-        bravebot_agent::backend::Serving::Configured => return None,
-        bravebot_agent::backend::Serving::Refused { file, why } => {
-            return Some(fail(
-                Ending::Configuration,
-                crate::model::managed_refusal(&model, file.as_deref(), why),
-            ));
-        }
-        bravebot_agent::backend::Serving::Unconfigured { id } => {
-            return Some(fail(
-                Ending::Configuration,
-                crate::model::unconfigured_service(&model, &id),
-            ));
-        }
-        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-            return Some(fail(Ending::Configuration, crate::auth::no_bedrock_model()));
-        }
-        bravebot_agent::backend::Serving::NothingConfigured {
+    let (standing, why_no_model_was_offered) = standing(picked);
+    let (a_service_is_configured, chatgpt, xai) = match standing {
+        Standing::Configured => return None,
+        Standing::Ended(code) => return Some(code),
+        Standing::NothingConfigured {
             a_service_is_configured,
             chatgpt,
             xai,
@@ -200,6 +164,130 @@ fn before_the_session_with_mode(
             ))
         }
     }
+}
+
+/// What asking which model to use came to, and what serves the model the start requests once it has
+/// been asked.
+struct Picked {
+    /// A person picked a model and it is the one the start reads back.
+    in_force: bool,
+    /// The model the start requests, read again after any question.
+    model: String,
+    /// What serves `model`, read again after any question.
+    serving: bravebot_agent::backend::Serving,
+    /// Why the accounts offered no model, for the refusal.
+    why_no_model_was_offered: Option<String>,
+    /// The question over a configured service's models was asked and the pick it recorded is not
+    /// the model the start reads back. A provider that still routes whatever a model string trimmed
+    /// on write left in the store, such as `openrouter` matching a model's prefix alone, reads back
+    /// `Configured` on the record just the same, and is not a model to open on (IMPORT-9).
+    unconfirmed: bool,
+}
+
+/// Read what serves the model this start requests and, where nothing does, ask which model to use
+/// (BACKEND-39): of a stored account's models where `accounts` allows that question, and otherwise
+/// of a configured service's. Every start that can open a session asks through here, and ends
+/// through [`standing`].
+///
+/// The question over an account is asked only where no model was named: the flag outranks a recorded
+/// pick, so a pick made here would leave the model this start requests as it is. `accounts` is false
+/// for a start that has just written an import, since the start before the import asked it.
+fn ask_which_model(config: &Config, named: Option<&str>, accounts: bool) -> Picked {
+    let egress = bravebot_net::Egress::new();
+    let mut model = crate::model::model_for_this_run(named, config);
+    let mut serving = bravebot_agent::backend::serving(config, &egress, &model);
+    let mut why_no_model_was_offered = None;
+    let mut in_force = false;
+    let mut unconfirmed = false;
+    let account_models =
+        crate::model::asks_which_of_the_accounts_models(&serving, named).filter(|_| accounts);
+    if let Some(asked_of) = account_models {
+        match crate::model::ask_which_of_the_accounts_models(config, asked_of) {
+            crate::model::Asked::InForce => in_force = true,
+            // Asking for the listing removes a sign-in that has ended, so what the refusal says about
+            // the sign-in is read again, and says why the account offered no model.
+            crate::model::Asked::NothingOffered(why) => why_no_model_was_offered = Some(why),
+            crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
+        }
+    } else if crate::model::asks_which_of_the_configured_models(&serving, named) {
+        in_force = matches!(
+            crate::model::ask_which_of_the_configured_models(config),
+            crate::model::Asked::InForce
+        );
+        unconfirmed = !in_force;
+    }
+    // A pick records the model it chose and a listing can remove a sign-in, so both are read again.
+    if in_force || unconfirmed || why_no_model_was_offered.is_some() {
+        model = crate::model::model_for_this_run(named, config);
+        serving = bravebot_agent::backend::serving(config, &egress, &model);
+    }
+    Picked {
+        in_force,
+        model,
+        serving,
+        why_no_model_was_offered,
+        unconfirmed,
+    }
+}
+
+/// How a start goes on from what serves its model.
+enum Standing {
+    /// A service answers.
+    Configured,
+    /// The start ends here, having said why.
+    Ended(ExitCode),
+    /// No service is configured to serve the model, with what the refusal says about the accounts.
+    NothingConfigured {
+        a_service_is_configured: bool,
+        chatgpt: bravebot_agent::chatgpt::AccountFile,
+        xai: bravebot_agent::chatgpt::AccountFile,
+    },
+}
+
+/// Map what serves the model a start requests to how it goes on. Every ending that names the
+/// configuration comes from here, so no start words one of its own.
+fn standing(picked: Picked) -> (Standing, Option<String>) {
+    let model = picked.model;
+    let standing = match picked.serving {
+        // The picker's own read-back said the pick did not land, so a provider that still routes the
+        // id it left in the store is not a model to open on (IMPORT-9).
+        bravebot_agent::backend::Serving::Configured if picked.unconfirmed => {
+            Standing::Ended(fail(
+                Ending::Configuration,
+                crate::model::how_to_configure_a_model(
+                    true,
+                    bravebot_agent::chatgpt::AccountFile::NotStored,
+                    bravebot_agent::chatgpt::AccountFile::NotStored,
+                    &Looked::default(),
+                    None,
+                ),
+            ))
+        }
+        bravebot_agent::backend::Serving::Configured => Standing::Configured,
+        // An import can put a model in force that the layer refuses, the entry it wrote naming one,
+        // so the answer is read again after one (BACKEND-48).
+        bravebot_agent::backend::Serving::Refused { file, why } => Standing::Ended(fail(
+            Ending::Configuration,
+            crate::model::managed_refusal(&model, file.as_deref(), why),
+        )),
+        bravebot_agent::backend::Serving::Unconfigured { id } => Standing::Ended(fail(
+            Ending::Configuration,
+            crate::model::unconfigured_service(&model, &id),
+        )),
+        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
+            Standing::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
+        }
+        bravebot_agent::backend::Serving::NothingConfigured {
+            a_service_is_configured,
+            chatgpt,
+            xai,
+        } => Standing::NothingConfigured {
+            a_service_is_configured,
+            chatgpt,
+            xai,
+        },
+    };
+    (standing, picked.why_no_model_was_offered)
 }
 
 /// Outcome of the interactive first-run welcome flow.
@@ -364,56 +452,25 @@ fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstR
         }
     };
 
-    let model = crate::model::model_for_this_run(named, &reloaded);
-    let egress = bravebot_net::Egress::new();
-    let mut serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
-    let mut why_no_model_was_offered = None;
-
-    if let Some(accounts) = crate::model::asks_which_of_the_accounts_models(&serving, named) {
-        match crate::model::ask_which_of_the_accounts_models(&reloaded, accounts) {
-            crate::model::Asked::InForce => {
-                *config = reloaded;
-                return Some(FirstRun::Ready);
-            }
-            crate::model::Asked::NothingOffered(why) => {
-                drop(writeln!(std::io::stderr(), "{why}"));
-                serving = bravebot_agent::backend::serving(&reloaded, &egress, &model);
-                why_no_model_was_offered = Some(why);
-            }
-            crate::model::Asked::Nobody | crate::model::Asked::Declined => {}
-        }
-    } else if crate::model::asks_which_of_the_configured_models(&serving, named)
-        && matches!(
-            crate::model::ask_which_of_the_configured_models(&reloaded),
-            crate::model::Asked::InForce
-        )
-    {
+    let picked = ask_which_model(&reloaded, named, true);
+    if picked.in_force {
         *config = reloaded;
         return Some(FirstRun::Ready);
     }
-
-    match serving {
-        bravebot_agent::backend::Serving::Configured => {
+    match standing(picked) {
+        (Standing::Configured, _) => {
             *config = reloaded;
             Some(FirstRun::Ready)
         }
-        bravebot_agent::backend::Serving::Refused { file, why } => Some(FirstRun::Exit(fail(
-            Ending::Configuration,
-            crate::model::managed_refusal(&model, file.as_deref(), why),
-        ))),
-        bravebot_agent::backend::Serving::Unconfigured { id } => Some(FirstRun::Exit(fail(
-            Ending::Configuration,
-            crate::model::unconfigured_service(&model, &id),
-        ))),
-        bravebot_agent::backend::Serving::BedrockWithoutAModel => Some(FirstRun::Exit(fail(
-            Ending::Configuration,
-            crate::auth::no_bedrock_model(),
-        ))),
-        bravebot_agent::backend::Serving::NothingConfigured {
-            a_service_is_configured: true,
-            chatgpt,
-            xai,
-        } => Some(FirstRun::Exit(fail(
+        (Standing::Ended(code), _) => Some(FirstRun::Exit(code)),
+        (
+            Standing::NothingConfigured {
+                a_service_is_configured: true,
+                chatgpt,
+                xai,
+            },
+            why_no_model_was_offered,
+        ) => Some(FirstRun::Exit(fail(
             Ending::Configuration,
             crate::model::how_to_configure_a_model(
                 true,
@@ -423,10 +480,19 @@ fn settle_after_setup(config: &mut Config, named: Option<&str>) -> Option<FirstR
                 why_no_model_was_offered.as_deref(),
             ),
         ))),
-        bravebot_agent::backend::Serving::NothingConfigured {
-            a_service_is_configured: false,
-            ..
-        } => None,
+        // Back to the list, with the reason the account offered nothing said above it.
+        (
+            Standing::NothingConfigured {
+                a_service_is_configured: false,
+                ..
+            },
+            why_no_model_was_offered,
+        ) => {
+            if let Some(why) = why_no_model_was_offered {
+                drop(writeln!(std::io::stderr(), "{why}"));
+            }
+            None
+        }
     }
 }
 
@@ -570,7 +636,7 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     // by an entry whose variable is not set still ends the start naming it, and a service whose
     // roster cannot be listed, because its key is not exported, offers nothing to choose from and
     // falls through to the same check and the refusal after it.
-    let pick_not_confirmed = a_pick_the_write_left_is_not_confirmed(named, &config);
+    let picked = ask_which_model(&config, named, false);
 
     // Only the session's own model has to answer before it opens. Another entry's key can be
     // exported later, and ending here over it would refuse a service that works.
@@ -580,9 +646,8 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
     {
         return Start::Ended(ended);
     }
-    let model = crate::model::model_for_this_run(named, &config);
-    match bravebot_agent::backend::serving(&config, &bravebot_net::Egress::new(), &model) {
-        bravebot_agent::backend::Serving::NothingConfigured {
+    match standing(picked).0 {
+        Standing::NothingConfigured {
             a_service_is_configured,
             chatgpt,
             xai,
@@ -596,52 +661,9 @@ fn at_the_start(a_service_is_configured: bool, named: Option<&str>) -> Start {
                 None,
             ),
         )),
-        // An import can put a model in force that the layer refuses, the entry it wrote naming one,
-        // so the answer is read again here rather than taken from the start of this function
-        // (BACKEND-48).
-        bravebot_agent::backend::Serving::Refused { file, why } => Start::Ended(fail(
-            Ending::Configuration,
-            crate::model::managed_refusal(&model, file.as_deref(), why),
-        )),
-        bravebot_agent::backend::Serving::Unconfigured { id } => Start::Ended(fail(
-            Ending::Configuration,
-            crate::model::unconfigured_service(&model, &id),
-        )),
-        // The picker's own read-back said the pick did not land, so a provider that still routes
-        // the trimmed or otherwise mismatched id it left in the store, such as `openrouter`
-        // matching on the model string's prefix alone, is not a model to open on (IMPORT-9).
-        bravebot_agent::backend::Serving::Configured if pick_not_confirmed => Start::Ended(fail(
-            Ending::Configuration,
-            crate::model::how_to_configure_a_model(
-                true,
-                bravebot_agent::chatgpt::AccountFile::NotStored,
-                bravebot_agent::chatgpt::AccountFile::NotStored,
-                &Looked::default(),
-                None,
-            ),
-        )),
-        bravebot_agent::backend::Serving::BedrockWithoutAModel => {
-            Start::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
-        }
-        bravebot_agent::backend::Serving::Configured => Start::Serving(Box::new(config)),
+        Standing::Ended(code) => Start::Ended(code),
+        Standing::Configured => Start::Serving(Box::new(config)),
     }
-}
-
-/// Whether the picker's own read-back says the pick `at_the_start` just made did not land: a
-/// provider that still routes whatever a model string trimmed on write left in the store, such
-/// as `openrouter` matching a model's prefix alone, reads back `Configured` on the record just
-/// the same (IMPORT-9).
-fn a_pick_the_write_left_is_not_confirmed(named: Option<&str>, config: &Config) -> bool {
-    let serving_before_a_pick = bravebot_agent::backend::serving(
-        config,
-        &bravebot_net::Egress::new(),
-        &crate::model::model_for_this_run(named, config),
-    );
-    crate::model::asks_which_of_the_configured_models(&serving_before_a_pick, named)
-        && !matches!(
-            crate::model::ask_which_of_the_configured_models(config),
-            crate::model::Asked::InForce
-        )
 }
 
 /// Whether a start may put a question: all three streams are terminals, since a question goes to
