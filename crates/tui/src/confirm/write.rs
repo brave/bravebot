@@ -400,8 +400,9 @@ pub(super) fn draw_saying(
             inside.width as usize,
         ));
         // Split at line feeds only: `lines()` would drop the carriage return of a CRLF pair before
-        // it could be pictured, and the request sends it.
-        for line in outgoing.text.split_terminator('\n') {
+        // it could be pictured, and the request sends it. A final line feed is pictured on the last
+        // line, since the request sends it.
+        for line in bravebot_agent::confirm::sent_lines(&outgoing.text) {
             lines.extend(marked_rows(
                 &margin,
                 &[Span::raw(format!("  {line}"))],
@@ -1067,6 +1068,14 @@ mod tests {
             "the carriage return was not pictured: {with_cr}"
         );
         assert!(!drawn("first\nsecond").contains('\u{240d}'));
+        // A final line feed is sent too, so it is pictured on the last row and the same text
+        // without it is drawn differently.
+        let with_lf = drawn("first\nsecond\n");
+        assert!(
+            with_lf.contains("second\u{240a}"),
+            "the final line feed was not pictured: {with_lf}"
+        );
+        assert!(!drawn("first\nsecond").contains('\u{240a}'));
     }
 
     /// A text with more rows than the layout can count takes no yes. The row counts are 16-bit and

@@ -106,7 +106,9 @@ the prompt as `outgoing`, so the question shows the model and host the request g
 whole prompt sent, in the terminal, the plain and editor front ends and the desktop window, and a
 connected device is not asked it. A prompt long enough that the terminal cannot number its rows
 takes no yes, which is stated for every terminal question
-([PROMPT-1](../prompting.md#PROMPT-1)), so a prompt past that length can only be refused here. Because the write is
+([PROMPT-1](../prompting.md#PROMPT-1)), so a prompt past that length can only be refused here. A line feed that ends the prompt
+is sent, so it is drawn as `␊` at the end of the last row in every front end, and a prompt with it is not
+drawn like the same prompt without it. Because the write is
 untrusted, Ask, Accept Edits, Auto, and Accept Runs ask the person per call; Plan refuses the write
 without asking ([MODE-3](../permission-modes.md#MODE-3)); Bypass approves it unasked
 ([MODE-4](../permission-modes.md#MODE-4)). The approval is bound to the path's `Prepared` stamp and

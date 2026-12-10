@@ -1397,6 +1397,26 @@ pub fn printable_spelled_with_tab_pictured(text: &str) -> String {
     bravebot_core::invisible::spelled(printable_with_tab_pictured(text)).text
 }
 
+/// What closes the last line of a sent text that ends in a line feed, pictured as `␊`.
+pub const FINAL_LINE_FEED: char = '\u{240a}';
+
+/// The lines of a text a write's approval sends, split at line feeds only and not otherwise
+/// changed, so a front end spells and draws each as it draws the rest.
+///
+/// A carriage return before a line feed stays in its line, so `a\r\nb` does not read as `a\nb`. A
+/// final line feed ends the last line and adds no empty one, and is pictured as [`FINAL_LINE_FEED`]
+/// at the end of that line, so `a\nb\n` and `a\nb` are drawn differently as they are sent
+/// differently. A display copy: the request carries the text as it is.
+pub fn sent_lines(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text.split_terminator('\n').map(str::to_string).collect();
+    if text.ends_with('\n')
+        && let Some(last) = lines.last_mut()
+    {
+        last.push(FINAL_LINE_FEED);
+    }
+    lines
+}
+
 /// How many characters in `words` [`bravebot_core::invisible::draws_as_nothing`] holds, which are
 /// the characters [`bravebot_core::invisible::spelled`] writes out in [`printable_spelled`] and
 /// [`printable_spelled_with_tab_pictured`].

@@ -12,7 +12,9 @@
 
 #![forbid(unsafe_code)]
 
-use bravebot_agent::confirm::{hidden_in, printable, printable_spelled, shown_argument};
+use bravebot_agent::confirm::{
+    hidden_in, printable, printable_spelled, sent_lines, shown_argument,
+};
 use bravebot_agent::diff::Change;
 use bravebot_i18n::t;
 
@@ -430,23 +432,19 @@ pub fn outgoing_attribution() -> String {
 ///
 /// A display copy: the request carries the text as it is.
 pub fn outgoing_rows(text: &str) -> Vec<String> {
-    outgoing_lines(text)
-        .map(spelled_behind_the_margin_plain)
+    sent_lines(text)
+        .iter()
+        .map(|line| spelled_behind_the_margin_plain(line))
         .collect()
 }
 
-/// The lines of a text a write's approval sends, split at line feeds only. A carriage return before
-/// a line feed stays in its line, so the spelling step pictures it and `a\r\nb` does not read as
-/// `a\nb`. A final line feed ends the last line and does not add an empty one.
-fn outgoing_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split_terminator('\n')
-}
-
 /// The text a write's approval sends as the lines a front end draws in its own box: the same
-/// spelling [`outgoing_rows`] gives each line, without the margin that front end draws itself.
+/// lines and spelling [`outgoing_rows`] gives, without the margin that front end draws itself. A
+/// final line feed is pictured at the end of the last line, as [`sent_lines`] gives it.
 pub fn outgoing_display(text: &str) -> String {
-    outgoing_lines(text)
-        .map(printable_spelled)
+    sent_lines(text)
+        .iter()
+        .map(|line| printable_spelled(line))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1928,7 +1926,20 @@ mod tests {
             outgoing_display("first\r\nsecond"),
             outgoing_display("first\nsecond")
         );
-        assert_eq!(outgoing_display("one\ntwo\n"), "one\ntwo");
+        assert_eq!(outgoing_display("one\ntwo\n"), "one\ntwo\u{240a}");
+        // A prompt that ends in a line feed is sent as different bytes from one that does not, so
+        // the rows and the display copy differ, and a lone line feed is not drawn as nothing.
+        assert_ne!(outgoing_display("one\ntwo\n"), outgoing_display("one\ntwo"));
+        assert_ne!(outgoing_rows("one\ntwo\n"), outgoing_rows("one\ntwo"));
+        assert_eq!(
+            outgoing_rows("one\n"),
+            vec![format!("{QUARANTINE_BAR} one\u{240a}")]
+        );
+        assert_eq!(
+            outgoing_rows("\n"),
+            vec![format!("{QUARANTINE_BAR} \u{240a}")]
+        );
+        assert!(outgoing_rows("").is_empty());
     }
 
     #[test]

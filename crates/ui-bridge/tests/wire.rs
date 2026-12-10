@@ -956,6 +956,10 @@ fn a_write_request_carries_the_outgoing_request_spelled_for_a_person() {
     };
     assert_eq!(crlf("first\r\nsecond"), json!("first\u{240d}\nsecond"));
     assert_ne!(crlf("first\r\nsecond"), crlf("first\nsecond"));
+    // A final line feed is sent, so it is pictured and the text does not read as the same prompt
+    // without it.
+    assert_eq!(crlf("first\nsecond\n"), json!("first\nsecond\u{240a}"));
+    assert_ne!(crlf("first\nsecond\n"), crlf("first\nsecond"));
 }
 
 /// PROMPT-1: the desktop is handed the name of a write and of a credential read already spelled,
