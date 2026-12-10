@@ -3299,6 +3299,19 @@ also puts a question no mode answers and is refused where nobody can ask.
 `verified-by: bravebot_agent::mcp::a_request_that_is_not_a_form_is_told_to_the_person_with_its_reason`
 `verified-by: bravebot_mcp::stdio::a_request_that_is_not_a_form_tells_the_handler_why_nobody_was_asked`
 `verified-by: bravebot_cli::plain::a_servers_words_are_behind_the_margin_in_lines_and_sending_is_told_from_declining`
+`verified-by: bravebot_agent::mcp::only_a_form_that_was_put_is_credited_to_the_call_as_open_time`
+`verified-by: bravebot_mcp::stdio::the_time_a_handler_takes_without_a_form_open_is_charged_to_the_calls_bound`
+`verified-by: bravebot_agent::servers::a_person_at_the_terminal_offers_a_form_only_where_somebody_is_present`
+`verified-by: bravebot_cli::plain::the_server_asker_in_lines_offers_a_form_only_where_its_confirmer_would_put_one`
+`verified-by: bravebot_cli::plain::text_without_its_newline_does_not_hold_a_form_past_its_time`
+`verified-by: bravebot_cli::plain::no_time_left_does_not_look_at_the_descriptor_but_a_buffered_whole_line_is_still_taken`
+`verified-by: bravebot_tui::input::an_interrupted_wait_for_input_is_repeated_and_a_failed_one_is_not_input`
+`verified-by: bravebot_tui::ask::a_servers_form_whose_drawing_crosses_its_deadline_closes_before_a_queued_key_is_taken`
+`verified-by: bravebot_tui::ask::a_field_left_empty_reopens_empty_and_not_with_the_servers_default`
+`verified-by: bravebot_tui::ask::the_option_labels_of_a_servers_list_are_drawn_behind_the_margin`
+`verified-by: bravebot_tui::ask::delete_and_backspace_skip_a_servers_list_only_where_it_is_not_required`
+`verified-by: bravebot_tui::ask::space_and_o_do_not_open_a_free_text_row_on_a_servers_list`
+`verified-by: bravebot_tui::ask::down_stops_on_the_last_option_of_a_servers_list`
 `verified-by: bravebot_ui_bridge::answering_tests::the_desktop_and_the_editor_answer_a_servers_form_cancel_unasked`
 
 <a id="SERVERS-29"></a>
@@ -3435,6 +3448,9 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_tui::app::tests::commands_words::the_bare_event_command_says_that_nothing_waits_where_nothing_does`
 `verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
 `verified-by: bravebot_cli::plain::a_bare_event_line_lists_what_waits_and_sends_nothing`
+`verified-by: bravebot_agent::server_events::an_event_put_back_into_a_full_queue_is_dropped_and_counted`
+`verified-by: bravebot_agent::mcp::an_event_written_while_the_changed_list_is_read_is_counted_by_that_look`
+`verified-by: bravebot_tui::app::tests::commands_words::the_loop_at_rest_looks_for_events_and_asks_for_a_redraw`
 `verified-by: bravebot_cli::plain_retention_tests::the_read_a_person_asked_for_is_carried_by_the_next_prompts_task_and_by_no_later_one`
 `verified-by: bravebot_agent::mcp::the_cost_of_a_processor_request_that_completed_is_charged_though_a_later_one_failed`
 `verified-by: bravebot_ui_bridge::acp::the_editor_and_the_desktop_have_no_event_command`

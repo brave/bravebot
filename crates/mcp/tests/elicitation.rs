@@ -601,6 +601,15 @@ fn an_answer_that_does_not_fit_its_field_cannot_be_accepted() {
         with(2, Some(Answer::Number("1.5".into()))),
         AnswerError::NotANumber { field: 2 }
     );
+    // Spellings with no digit in the mantissa are not a number, so an integer field refuses them and
+    // does not send them as zero.
+    for spelling in [".", "-", "+", "-.", "e5", ".e5", "-e5", "+.e-3"] {
+        assert_eq!(
+            with(2, Some(Answer::Number(spelling.into()))),
+            AnswerError::NotANumber { field: 2 },
+            "{spelling:?}"
+        );
+    }
     assert_eq!(
         with(1, Some(Answer::Text("1".into()))),
         AnswerError::WrongKind { field: 1 }
