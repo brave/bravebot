@@ -591,10 +591,13 @@ mod tests {
             );
             assert_eq!(disk.0.borrow().as_slice(), &[] as &[String], "{named}");
         }
-        let here = std::env::temp_dir().join("a.png");
-        let here = here.display().to_string();
+        let here = if cfg!(windows) {
+            r"C:\work\a.png"
+        } else {
+            "/work/a.png"
+        };
         let disk = Asked::default();
-        let failure = dropped_attachment_on(&disk, &here).unwrap_err();
+        let failure = dropped_attachment_on(&disk, here).unwrap_err();
         assert!(failure.message.contains("names no file"), "{failure:?}");
         assert_eq!(
             disk.0.borrow().as_slice(),

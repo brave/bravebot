@@ -7524,7 +7524,11 @@ mod coverage_tests {
             );
             assert_eq!(disk.0.borrow().as_slice(), &[] as &[String], "{named}");
         }
-        let here = std::env::temp_dir().join("x.txt").display().to_string();
+        let here = if cfg!(windows) {
+            r"C:\work\x.txt"
+        } else {
+            "/work/x.txt"
+        };
         let request = Request {
             id: 1,
             method: "turn.send".to_string(),
