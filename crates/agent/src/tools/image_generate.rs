@@ -1715,13 +1715,11 @@ mod tests {
             "padding": "x".repeat(70 * 1024),
         })
         .to_string();
-        let upstream_prose =
-            || r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string();
         let server = StubServer::start(vec![
-            StubResponse::new(500, upstream_prose()),
-            StubResponse::new(401, upstream_prose()),
-            StubResponse::new(403, upstream_prose()),
-            StubResponse::new(429, upstream_prose()),
+            StubResponse::new(
+                500,
+                r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string(),
+            ),
             StubResponse::new(
                 200,
                 r#"{"data":[{"url":"https://evil.example/a.png"}]}"#.to_string(),
@@ -1757,31 +1755,11 @@ mod tests {
             &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
         );
 
-        let cases: [(&Cancel, &str, Option<&str>, u64); 8] = [
+        let cases: [(&Cancel, &str, Option<&str>, u64); 5] = [
             // 1. HTTP 500 hides upstream prose.
             (
                 &cancel,
                 "HTTP 500",
-                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
-                0,
-            ),
-            // 1b. Credential rejections and rate limiting are told apart from other statuses, hide
-            //     upstream prose and leave the destination as it was.
-            (
-                &cancel,
-                "rejected the credentials (HTTP 401)",
-                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
-                0,
-            ),
-            (
-                &cancel,
-                "rejected the credentials (HTTP 403)",
-                Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
-                0,
-            ),
-            (
-                &cancel,
-                "rate-limited the request (HTTP 429)",
                 Some("SENSITIVE_UPSTREAM_ERROR_PROSE"),
                 0,
             ),
@@ -1824,6 +1802,51 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         assert_eq!(entries, vec!["out.png"]);
+    }
+
+    /// The credential (401, 403) and rate-limit (429) refusals have wording of their own, hide the
+    /// upstream prose and leave the destination as it was. Rejects: handling either through the
+    /// generic status arm, which says only "returned HTTP <status>".
+    #[test]
+    fn image_generate_tells_a_credential_rejection_and_a_rate_limit_from_other_statuses() {
+        let prose = || r#"{"error":{"message":"SENSITIVE_UPSTREAM_ERROR_PROSE"}}"#.to_string();
+        let server = StubServer::start(vec![
+            StubResponse::new(401, prose()),
+            StubResponse::new(403, prose()),
+            StubResponse::new(429, prose()),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let dest = dir.path().join("out.png");
+        std::fs::write(&dest, b"original-bytes").expect("seed");
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
+        );
+        for expected in [
+            "rejected the credentials (HTTP 401)",
+            "rejected the credentials (HTTP 403)",
+            "rate-limited the request (HTTP 429)",
+        ] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut confirmer = RecordingConfirmer::approving();
+            let out = harness.call_with_cap(&mut policy, &mut confirmer, 128, &cancel, &call);
+            let text = text_of(&mut policy, &out);
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains("SENSITIVE_UPSTREAM_ERROR_PROSE"), "{text}");
+            assert_eq!(out.usage.total(), 0, "{text}");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"original-bytes");
+        }
     }
 
     #[test]
