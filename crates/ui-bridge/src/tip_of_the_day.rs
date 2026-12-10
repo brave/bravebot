@@ -11,6 +11,7 @@ use bravebot_config::Settings;
 use bravebot_config::tip_of_the_day::{self, Tip};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Whether Tip of the Day is enabled, today's tip, its index, and the full catalog.
 pub fn get() -> Value {
@@ -59,7 +60,12 @@ pub fn set_in(request: &Request, state: &Path) -> Result<Value, Failure> {
 }
 
 fn report(enabled: bool) -> Value {
-    let index = tip_of_the_day::today_index();
+    report_on(enabled, SystemTime::now())
+}
+
+/// The report as it stands on the UTC day containing `now`, so a test can name the day.
+fn report_on(enabled: bool, now: SystemTime) -> Value {
+    let index = tip_of_the_day::day_index(now);
     let today = tip_of_the_day::at(index);
     let tips: Vec<Value> = tip_of_the_day::all().iter().map(tip_json).collect();
     json!({
@@ -110,6 +116,36 @@ mod tests {
                 "{id} has text and no catalog entry"
             );
         }
+    }
+
+    /// The report follows the shared schedule: on a given UTC day it names the tip and index the
+    /// config catalog selects for that day, the index differs between days, and it comes back to the
+    /// same tip after a whole lap of the catalog. A report fixed to one index passes the check that
+    /// `tip` and `index` agree, and fails this.
+    #[test]
+    fn the_report_names_the_tip_the_shared_schedule_selects_for_the_day() {
+        let day = |days: u64| {
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(days * 86_400 + 3_600)
+        };
+        let count = u64::try_from(tip_of_the_day::all().len()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for days in [3, 4, 10, 10 + count] {
+            let reported = report_on(true, day(days));
+            let expected = tip_of_the_day::for_day(days);
+            assert_eq!(reported["tip"]["id"], json!(expected.id), "day {days}");
+            assert_eq!(
+                reported["index"],
+                json!(days % count),
+                "day {days} is not its remainder of the catalog"
+            );
+            seen.insert(reported["index"].as_u64().unwrap());
+        }
+        assert_eq!(seen.len(), 3, "days 3, 4 and 10 share an index");
+        assert_ne!(report_on(true, day(3))["index"], json!(0));
+        assert_eq!(
+            report_on(true, day(10))["tip"],
+            report_on(true, day(10 + count))["tip"]
+        );
     }
 
     /// A tip is reported with the copy of its own identifier, whichever position it holds in the
