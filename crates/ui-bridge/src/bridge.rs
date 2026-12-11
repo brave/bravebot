@@ -6191,7 +6191,8 @@ fn work(work: Work) {
         .sharing(Arc::clone(&state.roster))
         .holding(Arc::clone(&reports))
         .publishing(published.exchange_slot())
-        .watching_mode(permission_mode.clone());
+        .watching_mode(permission_mode.clone())
+        .measuring_usage(config.context_budget, state.spend_limit.clone());
 
     // Whether this session's answerers can draw a line asked to run with no sandbox, which decides
     // whether the planner is pointed at the `unconfined` argument (SANDBOX-29).
@@ -6529,7 +6530,12 @@ fn work(work: Work) {
 
             state.answered_by_mode |= permission_mode.has_bypassed();
             sink.write_notes();
+            let title_before = state
+                .handle
+                .as_ref()
+                .map(|handle| handle.title().to_string());
             let archived = save(&project, &mut state, turn, sink.trail());
+            announce_title_if_changed(&emitter, &session, title_before.as_deref(), &state);
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
             let rules = rules_json(&state.answers.trust);
@@ -6635,7 +6641,12 @@ fn work(work: Work) {
             );
             state.answered_by_mode |= permission_mode.has_bypassed();
             sink.write_notes();
+            let title_before = state
+                .handle
+                .as_ref()
+                .map(|handle| handle.title().to_string());
             let archived = save(&project, &mut state, turn, sink.trail());
+            announce_title_if_changed(&emitter, &session, title_before.as_deref(), &state);
             crate::reports::hold(&reports).turn_ended(&state, archived);
 
             let looked_at = held_by_looking
@@ -7099,6 +7110,36 @@ pub(crate) fn save(
     archived
 }
 
+/// Tell a front end the session's title, where `save` just gave the handle one it did not have
+/// before: the first time SESSION-4 derives it from the first prompt, or a rename.
+///
+/// `before` is the title this session reported last, read before the call to `save` that may have
+/// changed it, so a session whose title was already said is not said again unless it changed. The
+/// title is the record's own field, never read from a reply, and the event carries only that one
+/// string, for a listener to picture and send on as ACP's `session_info_update` (ACP-14).
+fn announce_title_if_changed(
+    emitter: &Emitter,
+    session: &str,
+    before: Option<&str>,
+    state: &State,
+) {
+    let Some(title) = state
+        .handle
+        .as_ref()
+        .map(bravebot_session::sessions::Handle::title)
+    else {
+        return;
+    };
+    if title.is_empty() || Some(title) == before {
+        return;
+    }
+    emitter.send(Event::new(
+        "session.title",
+        session,
+        json!({ "title": title }),
+    ));
+}
+
 /// A `/btw` line's question, pasted pictures and dropped files, as [`staged_aside`] reads them.
 type Staged = (
     Option<String>,
@@ -7489,6 +7530,68 @@ mod coverage_tests {
         keep_aside(directory, &mut state, None, 7);
 
         assert_eq!(state.tokens, u64::MAX);
+    }
+
+    /// SESSION-4, ACP-14: the title `save` derives from the first prompt is announced the first
+    /// time it is set, a later save under the same title announces nothing again, and a rename is
+    /// announced too.
+    #[test]
+    fn the_title_is_announced_once_set_and_again_on_rename() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("title-announced");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut state = State::fresh(TrustStore::new(&directory));
+        state.first_prompt = Some("fix the flaky test\nand the other one".to_string());
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&heard);
+        let emitter = Emitter::new(Box::new(move |event| sink.lock().unwrap().push(event)));
+
+        // The first save derives the title from the first prompt and announces it.
+        let before = state
+            .handle
+            .as_ref()
+            .map(|handle| handle.title().to_string());
+        save(
+            &directory,
+            &mut state,
+            0,
+            &bravebot_session::audit::Trail::default(),
+        );
+        announce_title_if_changed(&emitter, "s1", before.as_deref(), &state);
+
+        // A second save under the same title announces nothing again.
+        let before = state
+            .handle
+            .as_ref()
+            .map(|handle| handle.title().to_string());
+        save(
+            &directory,
+            &mut state,
+            1,
+            &bravebot_session::audit::Trail::default(),
+        );
+        announce_title_if_changed(&emitter, "s1", before.as_deref(), &state);
+
+        // A rename is announced too.
+        let before = state
+            .handle
+            .as_ref()
+            .map(|handle| handle.title().to_string());
+        state.handle.as_mut().unwrap().rename("a clearer name");
+        announce_title_if_changed(&emitter, "s1", before.as_deref(), &state);
+
+        let names: Vec<String> = heard
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.data["title"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, vec!["fix the flaky test", "a clearer name"]);
+
+        state.handle.as_mut().unwrap().discard_unwritten("");
     }
 
     /// A command approval revoked after a turn stays revoked when that turn is undone, though the

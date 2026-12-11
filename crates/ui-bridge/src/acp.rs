@@ -1028,6 +1028,29 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 say(&mut shared, &session, text);
             }
         }
+        // A usage update after a round (ACP-14): the tokens the driver's own conversation holds
+        // and the window BACKEND-7 holds for the model, carried as the bridge sent them, and a
+        // cost only where the bridge gave one. None of it is read from a reply.
+        "usage" => {
+            let (Some(used), Some(size)) = (data["used"].as_u64(), data["size"].as_u64()) else {
+                return;
+            };
+            let mut update = json!({ "sessionUpdate": "usage_update", "used": used, "size": size });
+            if let Some(cost) = data.get("cost") {
+                update["cost"] = cost.clone();
+            }
+            shared.notify(&session, update);
+        }
+        // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
+        // its control characters pictured as any text sent over ACP is (ACP-6).
+        "session.title" => {
+            if let Some(title) = data["title"].as_str() {
+                shared.notify(
+                    &session,
+                    json!({ "sessionUpdate": "session_info_update", "title": pictured(title) }),
+                );
+            }
+        }
         "todos" => {
             let entries: Vec<Value> = data["rows"]
                 .as_array()
@@ -2695,6 +2718,143 @@ mod tests {
             .map(|entry| entry["status"].as_str().expect("status"))
             .collect();
         assert_eq!(statuses, ["in_progress", "pending", "completed"]);
+    }
+
+    /// ACP-14: a usage update after a round carries the tokens in context and the window as the
+    /// bridge sent them, with no `cost` where the bridge gave none.
+    #[test]
+    fn a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        on_event(
+            &shared,
+            Event::new("usage", "s", json!({ "used": 4_200, "size": 128_000 })),
+        );
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["sessionUpdate"], "usage_update");
+        assert_eq!(update["used"], 4_200);
+        assert_eq!(update["size"], 128_000);
+        assert!(update.get("cost").is_none(), "{update}");
+    }
+
+    /// ACP-14: a usage update's cost crosses as the bridge sent it, which is the one place that
+    /// decides whether the session has one.
+    #[test]
+    fn a_usage_events_cost_crosses_as_the_bridge_sent_it() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "usage",
+                "s",
+                json!({ "used": 900, "size": 50_000, "cost": { "amount": 2.0, "currency": "credits" } }),
+            ),
+        );
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(
+            update["cost"],
+            json!({ "amount": 2.0, "currency": "credits" })
+        );
+    }
+
+    /// SESSION-4, ACP-14: the session's title, set from the person's first prompt, is sent as a
+    /// `session_info_update`, and again when it is renamed.
+    #[test]
+    fn a_title_is_sent_on_first_set_and_again_on_rename() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "session.title",
+                "s",
+                json!({ "title": "fix the flaky test" }),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new("session.title", "s", json!({ "title": "a clearer name" })),
+        );
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert_eq!(
+            written[0]["params"]["update"],
+            json!({
+                "sessionUpdate": "session_info_update",
+                "title": "fix the flaky test",
+            })
+        );
+        assert_eq!(
+            written[1]["params"]["update"],
+            json!({
+                "sessionUpdate": "session_info_update",
+                "title": "a clearer name",
+            })
+        );
+    }
+
+    /// ACP-6: the session's title has its control characters pictured like any other text sent
+    /// over ACP, so an escape sequence in the person's first line cannot move the editor's cursor.
+    #[test]
+    fn a_titles_control_characters_are_pictured() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "session.title",
+                "s",
+                json!({ "title": "deploy\u{1b}[2Jnow" }),
+            ),
+        );
+        let written = written.lock().unwrap();
+        let title = written[0]["params"]["update"]["title"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            title.contains("\u{241b}[2J") && !title.contains('\u{1b}'),
+            "{title}"
+        );
     }
 
     /// PROMPT-1: the title of a call in the editor is the bridge's spelling of the file it names,
