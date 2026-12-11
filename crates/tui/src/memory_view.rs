@@ -5,9 +5,9 @@
 //! the run use. A save goes through the same helper's replace, and it writes the memory file
 //! alone.
 
+use bravebot_agent::Workspace;
 use bravebot_agent::bots::Row;
 use bravebot_agent::memory::{self, Standing};
-use bravebot_agent::Workspace;
 use bravebot_core::trust::TrustStore;
 use bravebot_i18n::t;
 use ratatui::style::Style;
@@ -31,7 +31,10 @@ pub struct Shown {
 
 /// The memory file of `row` in `folder`, relative to that folder.
 pub fn relative_path(row: &Row) -> Option<String> {
-    let name = row.definition.as_deref().filter(|name| memory::is_a_slug(name))?;
+    let name = row
+        .definition
+        .as_deref()
+        .filter(|name| memory::is_a_slug(name))?;
     Some(memory::relative(name))
 }
 
@@ -113,9 +116,14 @@ pub fn save_from_editor(
         return Err(t!(bots_memory_while_running).to_string());
     }
     let saved = open(&shown.text).map_err(|failure| refusal(&shown.path, &failure.to_string()))?;
-    bravebot_ui_files::replace_memory(&shown.folder, &shown.path, &saved, Some(shown.text.as_str()))
-        .map(|_| ())
-        .map_err(|error| refusal(&shown.path, &error.to_string()))
+    bravebot_ui_files::replace_memory(
+        &shown.folder,
+        &shown.path,
+        &saved,
+        Some(shown.text.as_str()),
+    )
+    .map(|_| ())
+    .map_err(|error| refusal(&shown.path, &error.to_string()))
 }
 
 fn refusal(path: &str, reason: &str) -> String {

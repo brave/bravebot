@@ -67,7 +67,14 @@ fn drawn(state: &State) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| bots_pane::draw(frame.buffer_mut(), Rect::new(0, 0, width, height), state, true))
+        .draw(|frame| {
+            bots_pane::draw(
+                frame.buffer_mut(),
+                Rect::new(0, 0, width, height),
+                state,
+                true,
+            )
+        })
         .unwrap();
     let buffer = terminal.backend().buffer();
     (0..buffer.area.height)
@@ -112,10 +119,7 @@ fn a_memory_left_untrusted_is_inside_the_margin_and_a_kept_one_is_not() {
         !kept_screen.contains(QUARANTINE_BAR),
         "a kept memory was drawn inside the margin:\n{kept_screen}"
     );
-    assert!(
-        kept_screen.contains("notes the run wrote"),
-        "{kept_screen}"
-    );
+    assert!(kept_screen.contains("notes the run wrote"), "{kept_screen}");
     assert!(
         !kept_screen.contains('\u{7}'),
         "a control character was drawn as itself:\n{kept_screen}"
@@ -138,7 +142,12 @@ fn the_layout_with_no_session_draws_every_memory_inside_the_margin() {
     let scratch = tempfile::tempdir().unwrap();
     let folder = scratch.path().join("work");
     std::fs::create_dir_all(&folder).unwrap();
-    let mut state = state_for(&folder, "keeper", "kept looking notes", TrustStore::new(&folder));
+    let mut state = state_for(
+        &folder,
+        "keeper",
+        "kept looking notes",
+        TrustStore::new(&folder),
+    );
     state.set_session_trust(None);
     let screen = drawn(&state);
     assert!(
@@ -186,10 +195,7 @@ fn a_save_while_a_turn_runs_is_refused() {
         missing: false,
     };
     let refused = memory_view::save_from_editor(&shown, true, |_| Ok("after".into())).unwrap_err();
-    assert!(
-        refused.contains("in progress"),
-        "{refused}"
-    );
+    assert!(refused.contains("in progress"), "{refused}");
     assert_eq!(std::fs::read_to_string(&memory).unwrap(), "before");
 }
 
@@ -208,7 +214,10 @@ fn a_save_that_breaks_a_check_is_refused_by_the_helper() {
     assert!(bravebot_ui_files::replace_memory(root, path, &over, Some("before")).is_err());
     assert!(bravebot_ui_files::replace_memory(root, path, "has\0null", Some("before")).is_err());
     assert!(bravebot_ui_files::replace_memory(root, path, "after", Some("stale")).is_err());
-    assert_eq!(std::fs::read_to_string(root.to_string() + "/" + path).unwrap(), "before");
+    assert_eq!(
+        std::fs::read_to_string(root.to_string() + "/" + path).unwrap(),
+        "before"
+    );
 
     let shown = Shown {
         folder: root.into(),

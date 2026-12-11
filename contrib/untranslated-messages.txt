@@ -82,6 +82,10 @@ fr:bots-keys-form
 fr:bots-keys-in-use
 fr:bots-layout-refuses-branch-and-resume
 fr:bots-layout-refuses-manifest
+fr:bots-memory
+fr:bots-memory-empty
+fr:bots-memory-refused
+fr:bots-memory-while-running
 fr:bots-need-width
 fr:bots-no-conversations
 fr:bots-no-data-folder

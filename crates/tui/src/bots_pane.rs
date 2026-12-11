@@ -331,12 +331,14 @@ impl State {
         };
         let trust = self.map_for(&folder);
         let home = bravebot_agent::home::directory();
-        let Some(shown) = crate::memory_view::load(&row, Path::new(&folder), &trust, home.as_deref())
+        let Some(shown) =
+            crate::memory_view::load(&row, Path::new(&folder), &trust, home.as_deref())
         else {
             return;
         };
         let running = self.turn_running_for.as_deref() == Some(row.slug.as_str());
-        if let Err(refused) = crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit)
+        if let Err(refused) =
+            crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit)
         {
             self.message = Some(refused);
         }
@@ -973,7 +975,11 @@ fn draw_memory(buffer: &mut Buffer, area: Rect, state: &State) {
         }
         Some(shown) => {
             let room = height.saturating_sub(1).max(1);
-            lines.extend(crate::memory_view::lines(&shown, width).into_iter().take(room));
+            lines.extend(
+                crate::memory_view::lines(&shown, width)
+                    .into_iter()
+                    .take(room),
+            );
         }
         None => {
             lines.push(Line::from(Span::styled(
@@ -1612,9 +1618,7 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
         .filter(|_| session.a_turn_is_running())
         .map(str::to_string);
     session.bots_mut().set_turn_running_for(running);
-    let trust = session
-        .bot_slug()
-        .and_then(|_| session.memory_map());
+    let trust = session.bot_slug().and_then(|_| session.memory_map());
     session.bots_mut().set_session_trust(trust);
     match session.bots_mut().press(key) {
         Pressed::ReturnToPrompt => session.bots_mut().set_focus(Focus::Prompt),
