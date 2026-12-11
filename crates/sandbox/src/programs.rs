@@ -830,6 +830,10 @@ pub fn start(
 ///
 /// `held` is read only for [`CodeSelectors::Checked`]. The `inherits` rule reads this process's
 /// own environment.
+///
+/// On Windows a [`SearchPath::Reduced`] start then sets `NoDefaultCurrentDirectoryInExePath=1`,
+/// after the `inherits` removal and replacing any value this process holds, and a checked start
+/// runs in the root of its drive (see [`windows_exe_lookup_settings`]).
 pub fn start_against(
     program: &Resolved,
     inherits: Inherits<'_>,
@@ -852,6 +856,16 @@ pub fn start_against(
             }
         }
     }
+    let (exe_lookup_variable, checked_runs_in_the_root) = windows_exe_lookup_settings(
+        path,
+        matches!(selectors, CodeSelectors::Checked(_)),
+        cfg!(windows),
+    );
+    // Set after the `Inherits::Only` removal above, which would take it off as a name not kept,
+    // and replacing a value the person's own environment holds.
+    if let Some((name, value)) = exe_lookup_variable {
+        command.env(name, value);
+    }
     if path == SearchPath::Reduced {
         restrict_path(&mut command);
     }
@@ -866,10 +880,43 @@ pub fn start_against(
         );
         if shim {
             withhold_home_a_stage_may_write(&mut command, &held, outside_stage_writable);
+        }
+        if shim || checked_runs_in_the_root {
             run_in_the_root_of_the_drive(&mut command, program.as_path());
         }
     }
     command
+}
+
+/// The name of the variable that stops Windows searching the current directory for a bare program
+/// name, and the value that turns it on.
+const NO_DEFAULT_CURRENT_DIRECTORY_IN_EXE_PATH: (&str, &str) =
+    ("NoDefaultCurrentDirectoryInExePath", "1");
+
+/// What a start does on Windows so that a program is not found in the current directory.
+///
+/// Windows looks in the process's current directory before `PATH` when a program is named without
+/// a directory, and a stage may write that directory, so a program the stage planted would run
+/// outside confinement. Returns the variable to set on the command, and whether a checked start
+/// runs in the root of its drive (see [`run_in_the_root_of_the_drive`]).
+///
+/// - The variable is set for [`SearchPath::Reduced`] only: that start changes `PATH` and is
+///   meant to find a program only where [`find`] searched. An [`SearchPath::Inherited`] start
+///   keeps the environment it has.
+/// - The root of the drive is the working directory of a checked start, which the lookup found
+///   and does not run in a directory of the project. A kept start (the editor, a hook, the
+///   connector, a scheduled entry's destination) keeps its directory.
+/// - Neither applies off Windows, where the current directory is not searched.
+///
+/// A pure function of its arguments, so each rule is tested on every host.
+fn windows_exe_lookup_settings(
+    path: SearchPath,
+    checked: bool,
+    is_windows: bool,
+) -> (Option<(&'static str, &'static str)>, bool) {
+    let variable = (is_windows && path == SearchPath::Reduced)
+        .then_some(NO_DEFAULT_CURRENT_DIRECTORY_IN_EXE_PATH);
+    (variable, is_windows && checked)
 }
 
 /// Start `command` in the root of the filesystem `program` is on: `/`, or the root of the drive on
@@ -2432,6 +2479,209 @@ mod tests {
 
         assert!(sets_path(SearchPath::Reduced));
         assert!(!sets_path(SearchPath::Inherited));
+    }
+
+    /// SANDBOX-30. On Windows a start that reduces `PATH` also turns off the search of the current
+    /// directory, which a stage may write, for a bare program name. The regressions it rejects: a
+    /// start that sets the variable for [`SearchPath::Inherited`], which changes what a language
+    /// server finds, and one that never sets it, which leaves a planted program in the current
+    /// directory found before `PATH`. Off Windows no start sets it.
+    #[test]
+    fn the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows()
+    {
+        use super::windows_exe_lookup_settings as settings;
+        let variable = Some(("NoDefaultCurrentDirectoryInExePath", "1"));
+        for checked in [false, true] {
+            assert_eq!(
+                settings(SearchPath::Reduced, checked, true).0,
+                variable,
+                "a reduced start on windows (checked: {checked})"
+            );
+            assert_eq!(
+                settings(SearchPath::Inherited, checked, true).0,
+                None,
+                "an inherited start on windows (checked: {checked})"
+            );
+            for path in [SearchPath::Reduced, SearchPath::Inherited] {
+                assert_eq!(
+                    settings(path, checked, false).0,
+                    None,
+                    "{path:?} off windows (checked: {checked})"
+                );
+            }
+        }
+    }
+
+    /// SANDBOX-30. On Windows a checked start that is not a shim runs in the root of its drive, so
+    /// the directory a stage may write is not its working directory. The regressions it rejects: a
+    /// kept start moved to the root, which breaks an editor or a hook that runs where the person
+    /// is, a checked start left in the process's directory, and a change of directory off Windows,
+    /// where `git` and `ssh` need the one they inherit.
+    #[test]
+    fn only_a_checked_start_on_windows_runs_in_the_root_of_the_drive() {
+        use super::windows_exe_lookup_settings as settings;
+        for path in [SearchPath::Reduced, SearchPath::Inherited] {
+            assert!(settings(path, true, true).1, "checked on windows, {path:?}");
+            assert!(!settings(path, false, true).1, "kept on windows, {path:?}");
+            assert!(
+                !settings(path, true, false).1,
+                "checked off windows, {path:?}"
+            );
+            assert!(
+                !settings(path, false, false).1,
+                "kept off windows, {path:?}"
+            );
+        }
+    }
+
+    /// SANDBOX-30. What `start_against` builds on Windows. The test starts a child of the test
+    /// binary with `NoDefaultCurrentDirectoryInExePath=0` in the child's own environment, because
+    /// the `Inherits::Only` removal reads that environment. The child checks the built command: the
+    /// variable is `1` for a reduced start with `Inherits::All` and with `Inherits::Only(&[])`
+    /// (which removes every other name this process holds, so setting the variable before that
+    /// removal would leave it removed, and the value `0` replaced); an inherited start sets none;
+    /// a checked start with no directory runs in the drive root; a kept start has no directory
+    /// set. The regressions it rejects: setting the variable before the `Inherits::Only` removal,
+    /// not replacing a value the environment holds, and a checked start left in the process's
+    /// directory.
+    #[cfg(windows)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root()
+     {
+        use super::{Judge, start_against};
+        use std::ffi::OsString;
+        use std::path::Path;
+        const TEST: &str = "programs::tests::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root";
+        const CHILD: &str = "BRAVEBOT_TEST_EXE_LOOKUP_CHILD";
+        let name = "NoDefaultCurrentDirectoryInExePath";
+        if std::env::var_os(CHILD).is_none() {
+            // nosemgrep: rust.lang.security.current-exe.current-exe
+            let child =
+                std::process::Command::new(std::env::current_exe().expect("the test binary"))
+                    .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+                    .env(CHILD, "1")
+                    .env(name, "0")
+                    .output()
+                    .expect("the test binary starts");
+            let said = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success(),
+                "{said}{}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+            // A name that matches nothing runs no test and succeeds all the same.
+            assert!(
+                said.contains("running 1 test"),
+                "TEST no longer names this test, so the child ran no assertion: {said}"
+            );
+            return;
+        }
+        assert_eq!(
+            std::env::var(name).as_deref(),
+            Ok("0"),
+            "the child holds the variable the start must replace"
+        );
+        let program = Resolved::named_by_person(r"C:\Windows\System32\cmd.exe").expect("a path");
+        let judge = Judge::given(&[], &[]);
+        let built = |inherits, path, selectors| {
+            start_against(&program, inherits, path, selectors, Vec::new(), &judge)
+        };
+        let value = |command: &std::process::Command| {
+            command
+                .get_envs()
+                .find(|(held, _)| held.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.map(OsStr::to_os_string))
+        };
+
+        for inherits in [Inherits::All, Inherits::Only(&[])] {
+            let reduced = built(inherits, SearchPath::Reduced, CodeSelectors::Kept);
+            assert_eq!(value(&reduced), Some(Some(OsString::from("1"))));
+        }
+        let inherited = built(Inherits::All, SearchPath::Inherited, CodeSelectors::Kept);
+        assert_eq!(value(&inherited), None);
+
+        let kept = built(Inherits::All, SearchPath::Reduced, CodeSelectors::Kept);
+        assert_eq!(kept.get_current_dir(), None);
+        let checked = built(
+            Inherits::All,
+            SearchPath::Reduced,
+            CodeSelectors::Checked(&[]),
+        );
+        assert_eq!(checked.get_current_dir(), Some(Path::new(r"C:\")));
+    }
+
+    /// SANDBOX-30, PATH-005. A program a stand-in `caller.cmd` runs by a bare name is not taken
+    /// from the current directory by a reduced start on Windows. `helper.cmd` in the process's
+    /// current directory writes the marker `A` and the one in the only `PATH` entry writes `B`.
+    /// With the variable the start sets, only `B` appears. The control removes the variable from
+    /// the same command and `A` appears, which shows the planted helper is run when the variable
+    /// is missing. The regression it rejects: a reduced start that leaves the current directory in
+    /// the lookup. A kept start is used, since a checked one runs in the drive root.
+    #[cfg(windows)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_bare_helper_in_the_current_directory_is_not_run_by_a_reduced_start_on_windows() {
+        use super::{Judge, start_against};
+        let root = scratch_dir("programs-exe-lookup-planted");
+        let helper = |directory: &Path, marker: &str| {
+            std::fs::create_dir_all(directory).expect("a directory");
+            std::fs::write(
+                directory.join("helper.cmd"),
+                format!("@echo off\r\necho ran> \"%~dp0{marker}\"\r\nexit /b 0\r\n"),
+            )
+            .expect("a helper");
+        };
+        let (planted, on_path, caller) = (
+            root.join("planted"),
+            root.join("on-path"),
+            root.join("caller"),
+        );
+        helper(&planted, "A");
+        helper(&on_path, "B");
+        std::fs::create_dir_all(&caller).expect("a directory");
+        let caller = caller.join("caller.cmd");
+        std::fs::write(&caller, "@echo off\r\ncall helper\r\nexit /b 0\r\n").expect("a caller");
+        let program = Resolved::named_by_person(&caller).expect("a path");
+        let judge = Judge::given(&[], &[]);
+
+        let run = |with_the_variable: bool| {
+            let _ = std::fs::remove_file(planted.join("A"));
+            let _ = std::fs::remove_file(on_path.join("B"));
+            let mut command = start_against(
+                &program,
+                Inherits::All,
+                SearchPath::Reduced,
+                CodeSelectors::Kept,
+                Vec::new(),
+                &judge,
+            );
+            // The `PATH` the start reduced is this process's, so the one the helper is found on
+            // is given here, with the variable the start set left as it is.
+            command.env("PATH", &on_path).current_dir(&planted);
+            if !with_the_variable {
+                command.env_remove("NoDefaultCurrentDirectoryInExePath");
+            }
+            let output = command.output().expect("the caller starts");
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            (planted.join("A").exists(), on_path.join("B").exists())
+        };
+
+        assert_eq!(
+            run(true),
+            (false, true),
+            "with the variable only the helper on PATH runs"
+        );
+        assert_eq!(
+            run(false),
+            (true, false),
+            "without it the helper in the current directory runs first"
+        );
     }
 
     /// The lookup constructors apply the lookup: a name nothing on `PATH` holds is not a program,

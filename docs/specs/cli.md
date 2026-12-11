@@ -1192,7 +1192,8 @@ the tier variables. Where the name is set to something other than 1, it says tha
 instead, and names the machine-level file where that file is what sets it.
 
 `bravebot auth login gateway [id]` stores a key for a service this program knows an endpoint for,
-which are `openrouter`, `openai` and `anthropic`, for Google Vertex AI under the id `google-vertex`,
+which are `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`,
+`huggingface`, `zai`, `nebius` and `baseten`, for Google Vertex AI under the id `google-vertex`,
 or for the gateway whose provider block has that id, so a person holding a key for one of those
 writes no block first. Bedrock blocks are not gateways here. What is offered is the gateways the
 configuration names, then each known service no block names, then `google-vertex` where no block or

@@ -161,6 +161,9 @@ struct Open {
     /// The state's spend limit, the same shared handle, so `session.limit` sets it while a turn
     /// holds the state and that turn's next request is held to it (TURN-8).
     spend_limit: bravebot_agent::SpendLimit,
+    /// The state's pending name, the same shared handle, so `session.rename` keeps a name typed
+    /// while a turn holds the state and that turn's save writes it.
+    renaming: Arc<Mutex<Option<String>>>,
     /// The state's token total when its current turn began, which `session.limit` reports while
     /// that turn holds the state.
     tokens_at_turn: u64,
@@ -186,6 +189,7 @@ impl Open {
             // Measured against no budget until a turn starts, which reads it from the settings.
             reports: Arc::new(Mutex::new(crate::reports::Held::of(&state, 0))),
             spend_limit: state.spend_limit.clone(),
+            renaming: Arc::clone(&state.renaming),
             tokens_at_turn: state.tokens,
             account: state.account.clone(),
             standing: StandingDefinition::recorded(state.agent.clone()),
@@ -553,6 +557,7 @@ impl Bridge {
             "session.agent" => self.session_agent(request),
             "session.rewind" => self.rewind_session(request),
             "session.note" => self.note_session(request),
+            "session.rename" => self.rename_session(request),
             "session.folders.list" | "session.folders.add" | "session.folders.close" => {
                 self.folders(request)
             }
@@ -3487,6 +3492,71 @@ impl Bridge {
             Noted::Empty => "empty",
         };
         Ok(json!({ "noted": noted, "notes": notes_json(stored.notes()) }))
+    }
+
+    /// Call a chat what the person typed, as the terminal's `/rename` and its Sessions screen do.
+    ///
+    /// `{session, name}` renames a chat this bridge has open, through its own handle, and gives up
+    /// every rewind point it has (SESSION-19). `{directory, id, name}` renames a stored chat this
+    /// bridge does not have open. A record some process holds is refused, this bridge's own open
+    /// chats among them, so nothing writes over a record another writer will save again.
+    fn rename_session(&mut self, request: &Request) -> Result<Value, Failure> {
+        let name = request.string("name")?;
+        let Some(handle) = request.optional_string("session") else {
+            return rename_stored_session(request, &name);
+        };
+        self.reap(&handle);
+        let open = self
+            .open
+            .get(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        if name.trim().is_empty() {
+            return Err(Failure::bad_request("Give the chat a name."));
+        }
+        let title = bravebot_session::sessions::title_from(name.trim());
+        let renaming = Arc::clone(&open.renaming);
+        let held = Arc::clone(&open.state);
+        let pending = |name: String| {
+            *renaming
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name);
+        };
+        let mut guard = match held.try_lock() {
+            Ok(guard) => guard,
+            // A turn or a compaction holds the state. `/rename` is carried out as it is typed
+            // (CMD's mid-turn table), so the name is kept and that turn's save writes it, under
+            // whatever name was typed last. A turn may already have saved and still hold the
+            // state, so a worker also waits for the state and writes a name nothing took; a close
+            // waits for that worker, so the name is written before the chat is gone.
+            Err(std::sync::TryLockError::WouldBlock) => {
+                pending(name);
+                let state = Arc::clone(&held);
+                self.workers_of(&handle).spawn(move || {
+                    if let Ok(mut state) = state.lock() {
+                        write_pending_name(&mut state);
+                    }
+                });
+                return Ok(json!({ "renamed": "afterTurn", "title": title }));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Failure::new(
+                    ErrorCode::Internal,
+                    "session state is poisoned",
+                ));
+            }
+        };
+        let state = &mut *guard;
+        let Some(stored) = state.handle.as_mut() else {
+            // No record yet: the first turn's save makes the handle and gives it this name.
+            pending(name);
+            return Ok(json!({ "renamed": "now", "title": title }));
+        };
+        // A name kept for a save that has not happened is replaced by this one.
+        pending_name(&state.renaming);
+        stored.rename(&name);
+        // Every point holds the name the chat had before (SESSION-19), as in the terminal.
+        state.rewind.close();
+        Ok(json!({ "renamed": "now", "title": stored.title() }))
     }
 
     /// Put the session back to where it stood `steps` turns ago, on disk and in the conversation
@@ -7222,6 +7292,27 @@ fn record_turn(
     });
 }
 
+/// Take the name a rename left for the next save, if one did. Read as it stands if a holder
+/// panicked, since the slot only ever holds a whole name or none.
+fn pending_name(renaming: &Mutex<Option<String>>) -> Option<String> {
+    renaming
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+/// Rename the record with the name a rename left pending, if one did and there is a record. With
+/// no record yet the name stays, for the first save to write.
+fn write_pending_name(state: &mut State) {
+    let Some(stored) = state.handle.as_mut() else {
+        return;
+    };
+    if let Some(name) = pending_name(&state.renaming) {
+        stored.rename(&name);
+        state.rewind.close();
+    }
+}
+
 /// Write the session down, in the agent's own format.
 ///
 /// The same `Handle` the terminal uses, so a session written here is one `bravebot --resume`
@@ -7238,6 +7329,13 @@ pub(crate) fn save(
     let handle = state
         .handle
         .get_or_insert_with(|| crate::running::begin_named(named, handed_off_from, project));
+    // A name given while a turn held the state, or before there was a record. Applied before the
+    // rewind points are read below, so the record keeps none of them, the running turn's included
+    // (SESSION-19).
+    if let Some(name) = pending_name(&state.renaming) {
+        handle.rename(&name);
+        state.rewind.close();
+    }
     if let Some(service) = state.service {
         handle.set_service(service);
     }
@@ -7451,6 +7549,36 @@ fn todos_json(
         .iter()
         .map(|(turn, rows)| (turn.to_string(), rows.iter().map(wire::row).collect()))
         .collect()
+}
+
+/// `session.rename` for a stored chat this bridge does not have open, by the `directory` and `id`
+/// the list gave, as the terminal's Sessions screen renames one.
+fn rename_stored_session(request: &Request, name: &str) -> Result<Value, Failure> {
+    use bravebot_session::listing::{self, Renamed};
+    let directory = PathBuf::from(request.string("directory")?);
+    let id = request.string("id")?;
+    if name.trim().is_empty() {
+        return Err(Failure::bad_request("Give the chat a name."));
+    }
+    let roster = bravebot_session::jobs::Roster::readable();
+    let title =
+        listing::rename(&directory, &id, name, roster.as_ref()).map_err(
+            |refusal| match refusal {
+                Renamed::Refused => Failure::bad_request(format!("`{id}` is not a session name")),
+                Renamed::Missing => Failure::new(
+                    ErrorCode::NoSuchSession,
+                    format!("no session `{id}` in {}", directory.display()),
+                ),
+                Renamed::Held => Failure::bad_request(
+                    "The chat is open elsewhere. Rename it from the window or process running it.",
+                ),
+                Renamed::Failed => Failure::new(
+                    ErrorCode::Internal,
+                    format!("could not rename session `{id}`"),
+                ),
+            },
+        )?;
+    Ok(json!({ "renamed": "now", "title": title }))
 }
 
 /// The notes a person kept on a session (SESSION-36), as a front-end draws them.
@@ -8357,6 +8485,67 @@ mod coverage_tests {
                 handle.discard_unwritten("");
             }
         }
+        drop(bridge.stop_all());
+    }
+
+    /// A rename that finds the state held after the holder has saved is still written, once the
+    /// holder lets go, and the rewind points go with the old name (SESSION-19).
+    ///
+    /// The fault this rejects: a name answered `afterTurn` that no save takes, lost when the chat
+    /// closes with no later turn.
+    #[test]
+    fn a_rename_after_the_holder_saved_is_written_once_it_lets_go() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("rename-after-save");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut state = State::fresh(TrustStore::new(&directory));
+        state.handle = Some(Handle::begin(
+            &directory,
+            crate::FRONT,
+            crate::agent_build(),
+        ));
+        let workspace = Workspace::new(&directory).unwrap();
+        open_rewind_point(&mut state, &workspace, "a question");
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let session = bridge.mint(Open::opened(directory.clone(), state, true, None, false));
+        let shared = Arc::clone(&bridge.open[&session].state);
+        // Held as a turn holds it between its save and its end.
+        let held = shared.lock().unwrap();
+        let request = Request::parse(
+            &json!({"id": 1, "method": "session.rename", "params": {
+                "session": session, "name": " Late name "
+            }})
+            .to_string(),
+        )
+        .unwrap();
+
+        let renamed = bridge.dispatch(&request);
+        drop(held);
+        let renamed = renamed.unwrap();
+        assert_eq!(renamed["renamed"], "afterTurn", "{renamed}");
+        let workers = bridge.workers_of(&session);
+        assert!(crate::workers::Workers::all_end_within(
+            &[workers],
+            Duration::from_secs(10)
+        ));
+
+        let mut state = shared.lock().unwrap();
+        assert_eq!(state.handle.as_ref().unwrap().title(), "Late name");
+        assert!(
+            state.rewind.points().is_empty(),
+            "a rewind point outlived the old name"
+        );
+        assert_eq!(
+            pending_name(&state.renaming),
+            None,
+            "the name is still waiting"
+        );
+        if let Some(handle) = state.handle.as_mut() {
+            handle.discard_unwritten("");
+        }
+        drop(state);
         drop(bridge.stop_all());
     }
 

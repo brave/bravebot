@@ -237,7 +237,10 @@ asked for is opened and vouched for without being put either, and so is a direct
 ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A path outside the workspace that a tool names is
 reachable to the file tools, to `run`'s `directory` and to a redirection with no call and no
 directory opened, wherever the account can reach it and outside the refusals a granted request
-has ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). The file a reference to a listed or searched
+has ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). The source of a `<` in a `run` line is judged as a read
+by the same refusals in every mode, bypass included, so a line that reads from `~/.ssh` or from a path
+the person's `denyRead` covers is refused when it is approved or answered unasked
+([CMDLINE-5](tools/command-line.md#CMDLINE-5)). The file a reference to a listed or searched
 file stands for is opened under the same reach, so `vet_content` and `spawn_processor`
 are given the file where a call of `read_file` for its path would be. So are the three questions about a
 server a checkout asks for: whether to start it, whether to offer its list of tools, and whether to
@@ -357,6 +360,7 @@ the wrong mode everywhere else, and it is named `--dangerously-skip-permissions`
 `verified-by: bravebot_agent::servers::plugin_tests::nothing_but_a_yes_to_that_server_approves_it`
 `verified-by: bravebot_agent::turn::under_bypass_the_file_tools_reach_a_sibling_directory_with_no_request`
 `verified-by: bravebot_agent::turn::outside_bypass_a_sibling_directory_is_refused_and_no_refusal_names_request_path`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
 `verified-by: bravebot_agent::turn::under_bypass_a_reference_to_a_listed_file_beside_the_session_is_opened`
 `verified-by: bravebot_agent::turn::outside_bypass_a_reference_to_a_listed_file_beside_the_session_is_refused`
 `verified-by: bravebot_agent::turn::a_reference_made_under_bypass_is_refused_once_the_mode_leaves_bypass`

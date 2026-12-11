@@ -56,10 +56,19 @@ the end means a failed download cannot destroy a file a person approved replacin
 The URL goes through [FETCH-2](fetch-url.md#FETCH-2): a `deny` rule refuses without asking, an
 `allow` rule answers the host question, and anything else is put to a person. A URL carrying a
 value the person registered as private is put to the person whatever an `allow` rule says, and a
-`deny` rule still refuses it first ([CRED-27](../credential-protection.md#CRED-27)). Every hop is held to
-the host that was approved ([FETCH-4](fetch-url.md#FETCH-4)) and a name that resolves to a
-non-public address is refused ([FETCH-8](fetch-url.md#FETCH-8)). The request carries no `Accept`
-preference of its own, since [FETCH-7](fetch-url.md#FETCH-7) is for a page a processor reads.
+`deny` rule still refuses it first ([CRED-27](../credential-protection.md#CRED-27)). Every hop is
+held to the host that was approved ([FETCH-4](fetch-url.md#FETCH-4)): a redirect within that host
+continues, and so does a redirect to a host an `allow` rule covers, with no question for either. A
+hop a `deny` rule covers is refused without asking, as the first URL would be. A hop stopped for no
+reason but leaving the approved host, on the first attempt, is put to the person as the same
+question `fetch_url` asks, naming the host it reached and the host that was approved. A yes starts
+the transfer again from the origin with that host allowed for it alone; a further hop that attempt
+takes to another host nobody approved is refused without another question, and a no leaves the
+first hop refused. A name that resolves to a non-public address is refused
+([FETCH-8](fetch-url.md#FETCH-8)). The request carries no `Accept` preference of its own, since
+[FETCH-7](fetch-url.md#FETCH-7) is for a page a processor reads. Nothing has been written to the
+destination when a redirect is asked about, since the gate refuses the hop before any byte of the
+body arrives, so a retry is a fresh request rather than a resumption of one.
 
 The destination goes through the write gate of [WRITE-3](write-file.md#WRITE-3): the path must be
 endorsed by a person and the endorsement is single-use and bound to that path. The question is
@@ -84,6 +93,10 @@ person names, which a yes to reading pages from the host did not agree to.
 `verified-by: bravebot_agent::turn::a_download_from_a_denied_host_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::a_download_from_another_spelling_of_a_denied_host_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::a_download_redirected_to_another_host_saves_nothing`
+`verified-by: bravebot_agent::turn::a_download_redirected_to_a_denied_host_is_refused_without_asking`
+`verified-by: bravebot_agent::turn::a_download_redirected_to_another_host_is_saved_on_a_yes`
+`verified-by: bravebot_agent::turn::a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again`
+`verified-by: bravebot_agent::turn::a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes`
 `verified-by: bravebot_agent::turn::a_download_sends_no_accept_preference_of_its_own`
 `verified-by: bravebot_agent::turn::an_allow_rule_answers_a_downloads_host_and_the_destination_is_still_asked`
 `verified-by: bravebot_agent::turn::a_download_from_a_name_that_resolves_to_this_machine_fails_without_reaching_it`
