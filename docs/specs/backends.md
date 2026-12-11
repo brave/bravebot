@@ -4260,11 +4260,10 @@ A model that searches the web before it replies and is reached over chat complet
 `Config::model_refused`, but no file is named: nothing a person wrote refused it, so the reason is
 that the model searches the web before it replies. A model the layer also denies keeps its file. The
 same id reached in the Responses protocol is not refused. The check reads the model's own effective
-protocol, the one `npm` on the model moves it to where the entry names none
-([BACKEND-61](#BACKEND-61)), and not only the entry's: a model moved to chat completions by its own
-`npm` is refused for searching there though its entry answers in the Responses protocol, and a
-sibling under the same entry and the same sent id that keeps the entry's protocol is not refused
-for it. Every route above asks the one check: the
+protocol ([BACKEND-61](#BACKEND-61)), not only the entry's: a model moved to chat completions by
+its own `npm` is refused for searching there though its entry answers in the Responses protocol,
+and a sibling under the same entry and the same sent id that keeps the entry's protocol is not
+refused for it. Every route above asks the one check: the
 start, a recorded pick, the picker, a definition's `model`, the summary, advisor, plan and processor
 models, and the goal judge.
 
