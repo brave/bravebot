@@ -30,7 +30,7 @@
 //!
 //! No state directory, a file that is missing, too large, not a regular file or not this shape,
 //! and a write that fails each mean no entry, and a model with no entry opens on the default
-//! budget, as it did before this existed. Nothing here fails a session or a turn.
+//! budget. Nothing here fails a session or a turn.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -88,8 +88,7 @@ impl Store {
     /// The window kept for `model`, where it was reported within [`KEPT_FOR`] of `now`.
     ///
     /// `None` where nothing was kept, where the entry has expired, or where the file cannot be
-    /// read as this record: in each case the caller falls back to the default budget, as it did
-    /// before this existed.
+    /// read as this record: in each case the caller falls back to the default budget.
     pub fn window(&self, model: &str, now: SystemTime) -> Option<u64> {
         self.read()
             .windows

@@ -568,8 +568,7 @@ pub(super) fn ask_for_the_budget_of_the_model_in_force(session: &mut Session, co
 /// again ([BACKEND-64](../../../../docs/specs/backends.md#BACKEND-64)).
 ///
 /// `None` with no state directory, with nothing kept for `model`, or where what was kept has
-/// expired: each leaves [`Config::adopt_window`] to fall back to the default, as it did before
-/// this existed.
+/// expired: each leaves [`Config::adopt_window`] to fall back to the default.
 ///
 /// `#[cfg(not(test))]`, for the reason its one caller is.
 #[cfg(not(test))]
@@ -583,8 +582,7 @@ fn kept_window_of(model: &str) -> Option<u64> {
 ///
 /// Writes nothing where `advertised` states no window ([`bravebot_config::budget_for_window`]),
 /// with no state directory, or in an incognito session, which `home::writable` already answers
-/// `None` for (INCOG-5). A write that fails is not reported: the figure just stays unkept, as it
-/// was before this existed.
+/// `None` for (INCOG-5). A write that fails is not reported: the figure just stays unkept.
 ///
 /// `#[cfg(not(test))]`, for the reason its one caller is.
 #[cfg(not(test))]

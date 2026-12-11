@@ -5445,7 +5445,7 @@ again and compacts against it from the first frame, rather than the default, for
 less than thirty days old in either direction, the period [BACKEND-63](#BACKEND-63) already keeps a
 Bedrock refusal for and the same reasoning: a figure unconfirmed for a month is more likely to be
 stale than one confirmed yesterday. Past that the entry is treated as absent and the default stands
-in, as it did before this existed. A window set by hand (`BRAVEBOT_CONTEXT_BUDGET`) outranks a kept
+in until the listing answers. A window set by hand (`BRAVEBOT_CONTEXT_BUDGET`) outranks a kept
 one exactly as it already outranks the listing's own figure ([BACKEND-14](#BACKEND-14)): the kept
 figure and the listing's answer are both adopted through the one function that is a no-op where a
 budget was set by hand, so the kept window is a fallback for neither a settings figure nor a fresh
