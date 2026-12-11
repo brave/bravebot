@@ -227,8 +227,9 @@ impl Scheduler {
 pub const QUIET_MARKER: &str = bravebot_agent::turn::QUIET_MARKER;
 
 /// The instruction appended to the prompt of a `--quiet` entry when its one-shot run starts.
-const QUIET_INSTRUCTION: &str =
-    "\n\nIf there is nothing worth reporting, reply with exactly [SILENT].";
+fn quiet_instruction() -> String {
+    format!("\n\nIf there is nothing worth reporting, reply with exactly {QUIET_MARKER}.")
+}
 
 /// The maximum number of outcome records kept in an entry's history file.
 pub const MAX_HISTORY: usize = 20;
@@ -1365,6 +1366,26 @@ pub fn clear_entry(id: &str) -> Reply {
     clear(id)
 }
 
+/// Start entry `id` in `store` in the background if it exists, returning a receiver for its
+/// completion reply.
+///
+/// Uses the same `run_now_in` path as the command line, so a paused or overlapping firing is
+/// handled and recorded identically.
+pub fn start_entry_run_in(
+    store: &Path,
+    id: &str,
+) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
+    if entry_named(store, id).is_none() {
+        return Err(Reply::said(
+            Outcome::Argument,
+            t!(schedule_missing, id = id),
+        ));
+    }
+    let dir = store.to_path_buf();
+    let owned_id = id.to_string();
+    Ok(on_a_thread(move || run_now_in(&dir, &owned_id)))
+}
+
 /// Start entry `id` in the background if it exists, returning a receiver for its completion reply.
 ///
 /// Uses the same `run_now` path as the command line, so a paused or overlapping firing is handled
@@ -1376,13 +1397,7 @@ pub fn start_entry_run(id: &str) -> Result<std::sync::mpsc::Receiver<Reply>, Rep
             t!(schedule_missing, id = id),
         ));
     };
-    if entry_named(&store, id).is_none() {
-        return Err(Reply::said(
-            Outcome::Argument,
-            t!(schedule_missing, id = id),
-        ));
-    }
-    Ok(run_now_in_the_background(id.to_string()))
+    start_entry_run_in(&store, id)
 }
 
 /// The state directory schedules live under, for display in front ends.
@@ -1676,7 +1691,7 @@ fn run_arguments(entry: &Entry) -> Vec<String> {
     arguments.extend(entry.mode.flag().map(str::to_string));
     arguments.push("-p".to_string());
     if entry.quiet {
-        arguments.push(format!("{}{QUIET_INSTRUCTION}", entry.prompt));
+        arguments.push(format!("{}{}", entry.prompt, quiet_instruction()));
     } else {
         arguments.push(entry.prompt.clone());
     }
@@ -2035,8 +2050,9 @@ fn bound_history_lines(lines: Vec<HistoryLine>) -> Vec<HistoryLine> {
             }
         }
     }
-    // Bound total skipped records as well so an uncoalesced file cannot grow without limit.
-    let max_skips = MAX_HISTORY + 1;
+    // Bound total skipped records to `MAX_HISTORY` (dropping the oldest skips first so the latest
+    // trailing skip is always preserved) so known lines never exceed `2 * MAX_HISTORY`.
+    let max_skips = MAX_HISTORY;
     let total_skips = kept
         .iter()
         .filter(|line| {
@@ -2062,9 +2078,8 @@ fn bound_history_lines(lines: Vec<HistoryLine>) -> Vec<HistoryLine> {
             }
         });
     }
-    // Cap unparsed future-format lines so total kept lines stay bounded to at most 2 * MAX_HISTORY
-    // (plus at most one coalesced trailing skip), dropping only the oldest unknown lines and never
-    // evicting known non-skipped outcomes.
+    // Cap unparsed future-format lines so total kept lines never exceed 2 * MAX_HISTORY (40),
+    // dropping only the oldest unknown lines and never evicting known non-skipped outcomes.
     let max_total = MAX_HISTORY * 2;
     let unknown_count = kept
         .iter()
@@ -2103,20 +2118,29 @@ fn format_history_record(item: &HistoryRecord) -> String {
 /// [`MAX_HISTORY`] non-skipped outcomes, coalescing consecutive skips, and preserving unparsed
 /// lines verbatim (SCHEDULE-10).
 fn record(store: &Path, id: &str, entry: &HistoryRecord) {
-    let _guard = kept_beside(store).lock_history(id);
     let path = store.join(format!("{id}.history"));
-    let mut lines: Vec<HistoryLine> = std::fs::read_to_string(&path)
-        .ok()
-        .map(|text| {
-            text.lines()
-                .filter(|line| !line.is_empty())
-                .map(|line| match read_run(line) {
-                    Some(record) => HistoryLine::Known(record),
-                    None => HistoryLine::Unknown(line.to_string()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let Ok(_guard) = kept_beside(store).lock_history(id) else {
+        // Avoid an unlocked read-modify-write if the lock cannot be taken; fall back to a
+        // best-effort append of the single line so existing history cannot be clobbered.
+        if let Ok(mut file) = bravebot_agent::home::append_to_file(&path) {
+            ignored(writeln!(file, "{}", format_history_record(entry)));
+        }
+        return;
+    };
+    let mut lines: Vec<HistoryLine> = match std::fs::read_to_string(&path) {
+        Ok(text) => text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| match read_run(line) {
+                Some(record) => HistoryLine::Known(record),
+                None => HistoryLine::Unknown(line.to_string()),
+            })
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // Leave non-UTF-8 or transiently unreadable history files intact rather than wiping them
+        // with an empty rewrite (COMPAT-001).
+        Err(_) => return,
+    };
     // Collapse consecutive skipped firings into the latest skip so a paused schedule cannot fill
     // the history with repeated skip records.
     if entry.outcome == RunOutcome::Skipped
@@ -3121,7 +3145,12 @@ mod tests {
     const SECOND: Duration = Duration::from_secs(1);
 
     /// SCHEDULE-4, SCHEDULE-10: a `run-now` that finds the previous firing still running starts
-    /// nothing, says `schedule_skipped_running`, records a `skipped` outcome, and succeeds.
+    /// nothing, says `schedule_skipped_running`, records a `skipped` outcome with no status or
+    /// session, and succeeds. A wrong implementation that waited for the lock, started a second
+    /// run, omitted the `skipped` history record, or failed would change the outcome, the line, or
+    /// the recorded history. The test holds the entry's lock as the running firing does and runs
+    /// `run_now_in` beside it; a started run would be the test binary itself, so it would not
+    /// return this line.
     #[cfg(unix)]
     #[test]
     fn run_now_beside_a_running_firing_is_skipped_and_succeeds() {
@@ -3852,7 +3881,7 @@ mod tests {
         // `run_arguments` appends the quiet instruction only when `quiet` is true.
         let args = run_arguments(&entry);
         assert!(
-            args.last().unwrap().ends_with(QUIET_INSTRUCTION),
+            args.last().unwrap().ends_with(&quiet_instruction()),
             "{args:?}"
         );
         assert!(
@@ -3971,8 +4000,8 @@ mod tests {
 
     /// SCHEDULE-10: each entry keeps at most the newest 20 non-skipped outcome records, and reads
     /// three-field lines without outcome or duration.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
     fn outcome_history_is_bounded_to_twenty_runs_and_reads_legacy_lines() {
         let store = tempfile::tempdir().expect("a directory");
         // Seed three-field fixture lines (COMPAT-001).
@@ -4018,12 +4047,12 @@ mod tests {
     /// SCHEDULE-10, SCHEDULE-11: skipped firings never evict non-skipped outcomes or reset a
     /// failing streak, consecutive skips coalesce, skipped status is serialized as `-`, and
     /// unparsed future-format lines survive rewrites verbatim.
-    #[test]
     #[expect(
         clippy::expect_used,
         clippy::too_many_lines,
         reason = "test panics on fixture errors and checks skip retention, coalescing and unknown-line cap together"
     )]
+    #[test]
     fn skips_do_not_evict_failure_streak_and_unknown_history_lines_survive() {
         let store = tempfile::tempdir().expect("a directory");
         let path = store.path().join("1.history");
@@ -4139,12 +4168,77 @@ mod tests {
             },
             "capping unknown lines must never evict known failures"
         );
+
+        // Even with 20 non-skipped outcomes and 21 interleaved skips (leading + between + trailing)
+        // plus unknown lines, total lines stay <= 2 * MAX_HISTORY (40), all 20 non-skipped runs
+        // survive, and the trailing skip survives.
+        let mut interleaved = String::from("1 0 - future_outcome 1\n10 - - skipped 0\n");
+        for i in 1..=MAX_HISTORY as u64 {
+            interleaved.push_str(&format!("{} 0 - reported 5\n", 100 + i * 2));
+            interleaved.push_str(&format!("{} - - skipped 0\n", 101 + i * 2));
+        }
+        std::fs::write(&path, interleaved).expect("write interleaved");
+        record(
+            store.path(),
+            "1",
+            &HistoryRecord {
+                when: 999,
+                outcome: RunOutcome::Skipped,
+                status: None,
+                duration_ms: 0,
+                session: None,
+            },
+        );
+        let interleaved_raw = std::fs::read_to_string(&path).expect("interleaved history");
+        assert!(
+            interleaved_raw.lines().count() <= MAX_HISTORY * 2,
+            "total lines must never exceed 2 * MAX_HISTORY (40): got {}",
+            interleaved_raw.lines().count()
+        );
+        let interleaved_runs = read_history(store.path(), "1");
+        let non_skipped_count = interleaved_runs
+            .iter()
+            .filter(|r| r.outcome != RunOutcome::Skipped)
+            .count();
+        assert_eq!(non_skipped_count, MAX_HISTORY);
+        assert_eq!(
+            interleaved_runs.last().map(|r| (r.outcome, r.when)),
+            Some((RunOutcome::Skipped, 999)),
+            "trailing skip must survive the 40-line cap: {interleaved_runs:?}"
+        );
+    }
+
+    /// SCHEDULE-10 (COMPAT-001): a history file that cannot be read as UTF-8 is left intact rather
+    /// than wiped by an empty rewrite when `record` runs.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn record_leaves_non_utf8_history_file_intact() {
+        let store = tempfile::tempdir().expect("a directory");
+        let path = store.path().join("1.history");
+        let original = b"100 0 - reported 10\n\xff\xfe invalid utf8\n";
+        std::fs::write(&path, original).expect("seed non-utf8 history");
+        record(
+            store.path(),
+            "1",
+            &HistoryRecord {
+                when: 200,
+                outcome: RunOutcome::Reported,
+                status: Some(0),
+                duration_ms: 25,
+                session: None,
+            },
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("history bytes"),
+            original,
+            "non-UTF-8 history file must not be wiped or overwritten"
+        );
     }
 
     /// SCHEDULE-10: concurrent history writers are serialised by the per-entry history lock so
     /// overlapping writes do not drop records.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
     fn concurrent_history_writes_keep_every_record() {
         let store = tempfile::tempdir().expect("a directory");
         let dir = store.path().to_path_buf();
@@ -4250,8 +4344,8 @@ mod tests {
 
     /// SCHEDULE-10, SCHEDULE-11: the structured listing returns entries with their standing,
     /// pending question, and newest-first outcome history from the shared store.
-    #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
     fn list_entries_returns_structured_entries_with_health_and_recent_outcomes() {
         let store = tempfile::tempdir().expect("a directory");
         let text = entry_text(

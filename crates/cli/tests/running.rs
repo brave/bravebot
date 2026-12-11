@@ -5686,12 +5686,12 @@ fn a_manifest_answer_piped_onward_keeps_the_bytes_the_slot_held() {
 /// is vouched for, the same `[SILENT]` answer is trusted and sets `"silent":true`, while any other
 /// trusted text sets `"silent":false`. Ordinary runs without `BRAVEBOT_SCHEDULE_QUIET=1` never call
 /// the gate, set `"silent":false`, and emit no `quiet-marker` audit event.
-#[test]
 #[expect(
     clippy::expect_used,
     clippy::too_many_lines,
     reason = "test panics on fixture errors and checks untrusted, vouched silent, non-silent and ordinary runs together"
 )]
+#[test]
 fn a_manifest_answer_from_an_unvouched_file_is_never_marked_silent() {
     let run_case = |label: &str,
                     contents: &str,

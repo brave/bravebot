@@ -359,13 +359,15 @@ History writes are serialised by an exclusive per-entry lock (`{id}.history.lock
 firings and skips cannot drop records (a concurrent append from an older version that does not take
 this lock can be lost if it races with a rewrite). Each entry keeps at most the newest 20
 non-skipped outcome records; consecutive `skipped` records coalesce into the latest skip, and
-`skipped` records never evict non-skipped outcomes from the 20-record bound. Lines whose outcome
+`skipped` records are bounded to at most 20 (dropping the oldest skips first, preserving the latest
+skip) so they never evict non-skipped outcomes from the 20-record bound. Lines whose outcome
 word this version does not recognise are preserved verbatim across rewrites, capped so total lines
-do not exceed 40 (dropping the oldest unrecognised lines without evicting known non-skipped
-outcomes). Three-field lines (`<when> <status> <session>`) remain readable, inferring `reported`
-for status 0, `refused` for status 4, `failed` for any other status, and a duration of 0.
-`schedule history` prints each record newest first with its outcome, status, duration, session and
-tokens.
+never exceed 40 (dropping the oldest unrecognised lines without evicting known non-skipped
+outcomes). If `{id}.history` cannot be read for a reason other than not existing (such as invalid
+UTF-8), `record` leaves the existing file intact rather than overwriting it. Three-field lines
+(`<when> <status> <session>`) remain readable, inferring `reported` for status 0, `refused` for
+status 4, `failed` for any other status, and a duration of 0. `schedule history` prints each record
+newest first with its outcome, status, duration, session and tokens.
 
 **Why.** Bounding non-skipped history per entry keeps state files small and makes recent run health
 immediate in both the terminal and the desktop window without letting repeated skips erase earlier
@@ -373,6 +375,7 @@ failures or deleting records written by other versions.
 
 `verified-by: bravebot_schedule::schedule::outcome_history_is_bounded_to_twenty_runs_and_reads_legacy_lines`
 `verified-by: bravebot_schedule::schedule::skips_do_not_evict_failure_streak_and_unknown_history_lines_survive`
+`verified-by: bravebot_schedule::schedule::record_leaves_non_utf8_history_file_intact`
 `verified-by: bravebot_schedule::schedule::concurrent_history_writes_keep_every_record`
 `verified-by: bravebot_schedule::schedule::a_history_line_reads_back_and_a_bad_session_word_is_dropped`
 `verified-by: bravebot_schedule::schedule::run_now_beside_a_running_firing_is_skipped_and_succeeds`
@@ -422,5 +425,6 @@ while keeping all storage, classification and access control inside the shared R
 `verified-by: bravebot_schedule::schedule::list_entries_returns_structured_entries_with_health_and_recent_outcomes`
 `verified-by: bravebot_ui_bridge::schedules::listed_entry_pictures_text_and_carries_health_pending_and_outcomes`
 `verified-by: bravebot_ui_bridge::schedules::reply_outcomes_map_to_expected_error_codes`
+`verified-by: bravebot_ui_bridge::schedules::run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request`
 `verified-by: bravebot_ui_bridge::host_allowlist::every_schedule_method_is_denied_to_a_client_of_the_host`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, and all five outcome pills in sentence case with accessible details as escaped plain text, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`

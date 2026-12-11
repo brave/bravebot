@@ -60,8 +60,11 @@ export function Schedules(): React.JSX.Element {
   const showLoading = useDelayedFlag(loading && !list)
 
   const alive = useRef(true)
-  // Monotonic request sequence so an older list fetch or mutation response cannot overwrite a newer one.
-  const requestSeq = useRef(0)
+  // Independent sequence counters for list fetches and mutations so a `schedule.finished`-triggered
+  // refresh cannot discard a concurrent mutation's error or status notice, while a completed
+  // mutation still invalidates older in-flight fetches.
+  const fetchSeq = useRef(0)
+  const mutateSeq = useRef(0)
   // In-flight counters cleared unconditionally in `finally` so overlapping fetch + mutation calls
   // can never leave controls stuck disabled.
   const loadingCount = useRef(0)
@@ -69,14 +72,14 @@ export function Schedules(): React.JSX.Element {
   // Entries whose `schedule.finished` arrived before `schedule.run` resolved (matching `Plugins.tsx`).
   const ended = useRef(new Set<string>())
 
-  const fetchList = useCallback(async () => {
-    const seq = ++requestSeq.current
+  const fetchList = useCallback(async (clearProblem = true) => {
+    const seq = ++fetchSeq.current
     loadingCount.current += 1
     setLoading(true)
-    setProblem('')
+    if (clearProblem) setProblem('')
     try {
       const parsed = parseScheduleList(await call<unknown>('schedule.list', {}))
-      if (!alive.current || requestSeq.current !== seq) return
+      if (!alive.current || fetchSeq.current !== seq) return
       if (!parsed) {
         throw new Error('This agent answered with a schedule list this window cannot read. Rebuild or reinstall the app, then retry.')
       }
@@ -97,7 +100,7 @@ export function Schedules(): React.JSX.Element {
         return next
       })
     } catch (error) {
-      if (!alive.current || requestSeq.current !== seq) return
+      if (!alive.current || fetchSeq.current !== seq) return
       setProblem(error instanceof Error ? error.message : String(error))
     } finally {
       loadingCount.current = Math.max(0, loadingCount.current - 1)
@@ -121,7 +124,7 @@ export function Schedules(): React.JSX.Element {
       })
       const summary = finished.lines[0] ?? `Schedule ${finished.id} finished.`
       setStatus({ tone: finished.refused ? 'error' : 'success', text: summary })
-      void fetchList()
+      void fetchList(false)
     })
     return () => {
       alive.current = false
@@ -130,21 +133,23 @@ export function Schedules(): React.JSX.Element {
   }, [fetchList])
 
   const mutate = async (method: 'schedule.pause' | 'schedule.resume' | 'schedule.clear', id: string, done: string) => {
-    const seq = ++requestSeq.current
+    const seq = ++mutateSeq.current
     mutatingCount.current += 1
     setMutating(true)
     setProblem('')
     setStatus(null)
     try {
       const parsed = parseScheduleList(await call<unknown>(method, { id }))
-      if (!alive.current || requestSeq.current !== seq) return
+      if (!alive.current || mutateSeq.current !== seq) return
       if (!parsed) {
         throw new Error('This agent answered with a schedule list this window cannot read. Rebuild or reinstall the app, then retry.')
       }
+      // Invalidate any earlier in-flight list fetch so its pre-mutation snapshot cannot overwrite this result.
+      fetchSeq.current += 1
       setList(parsed)
       setStatus({ tone: 'success', text: done })
     } catch (error) {
-      if (!alive.current || requestSeq.current !== seq) return
+      if (!alive.current || mutateSeq.current !== seq) return
       setProblem(error instanceof Error ? error.message : String(error))
     } finally {
       mutatingCount.current = Math.max(0, mutatingCount.current - 1)

@@ -61,8 +61,16 @@ pub fn clear(request: &Request) -> Result<Value, Failure> {
 
 /// `schedule.run`: start entry `id` in the background and emit `schedule.finished` when it ends.
 pub fn run(request: &Request, emitter: &Emitter) -> Result<Value, Failure> {
+    run_with(request, emitter, start_entry_run)
+}
+
+fn run_with(
+    request: &Request,
+    emitter: &Emitter,
+    start: impl FnOnce(&str) -> Result<std::sync::mpsc::Receiver<Reply>, Reply>,
+) -> Result<Value, Failure> {
     let id = request.string("id")?;
-    let receiver = start_entry_run(&id).map_err(from_reply)?;
+    let receiver = start(&id).map_err(from_reply)?;
     let emitter = emitter.clone();
     let finished_id = id.clone();
     std::thread::spawn(move || {
@@ -224,5 +232,76 @@ mod tests {
             notice: None,
         });
         assert_eq!(paused.code, ErrorCode::NotAllowed);
+    }
+
+    /// SCHEDULE-12: `schedule.run` against a paused entry emits `schedule.finished` with
+    /// `refused: true` and the paused-skip sentence (and records a `skipped` history entry), while
+    /// an unknown entry id fails immediately with `BadRequest`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request() {
+        let store = tempfile::tempdir().unwrap();
+        std::fs::write(
+            store.path().join("1.entry"),
+            "cron=0 9 * * *\ndir=/work/proj\nmode=read\nscheduler=crontab\n",
+        )
+        .unwrap();
+        std::fs::write(store.path().join("1.prompt"), "check builds").unwrap();
+        std::fs::write(store.path().join("1.paused"), "").unwrap();
+
+        let (sent, received) = std::sync::mpsc::channel();
+        let emitter = Emitter::new(Box::new(move |event| {
+            drop(sent.send(event));
+        }));
+
+        let paused_request = Request {
+            id: 1,
+            method: "schedule.run".into(),
+            params: json!({ "id": "1" }),
+        };
+        let started = run_with(&paused_request, &emitter, |id| {
+            bravebot_schedule::start_entry_run_in(store.path(), id)
+        })
+        .expect("paused entry starts background check");
+        assert_eq!(started, json!({ "running": true, "id": "1" }));
+
+        let event = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("schedule.finished event emitted");
+        assert_eq!(event.name, "schedule.finished");
+        assert!(event.session.is_none());
+        assert_eq!(event.data["id"], "1");
+        assert_eq!(event.data["refused"], true);
+        assert_eq!(
+            event.data["lines"],
+            json!([printable(&bravebot_i18n::t!(
+                schedule_skipped_paused,
+                id = "1"
+            ))])
+        );
+
+        let listed = bravebot_schedule::list_entries_in(store.path());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].recent.len(), 1);
+        assert_eq!(
+            listed[0].recent[0].outcome,
+            bravebot_schedule::RunOutcome::Skipped
+        );
+
+        let missing_request = Request {
+            id: 2,
+            method: "schedule.run".into(),
+            params: json!({ "id": "99" }),
+        };
+        let err = run_with(&missing_request, &emitter, |id| {
+            bravebot_schedule::start_entry_run_in(store.path(), id)
+        })
+        .expect_err("unknown id must fail");
+        assert_eq!(err.code, ErrorCode::BadRequest);
+        assert!(
+            err.message.contains("99"),
+            "missing id error must name the id: {}",
+            err.message
+        );
     }
 }

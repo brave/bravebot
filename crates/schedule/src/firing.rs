@@ -122,19 +122,12 @@ impl Store {
     }
 
     /// Delete everything kept beside the entry `name`, so a later entry of the same name does not
-    /// inherit a pause, a question or a lock. Waits for any in-flight history writer holding
-    /// `{name}.history.lock` before removing the sidecar files.
+    /// inherit a pause, a question or a lock. `{name}.history.lock` stays beside `{name}.history`
+    /// rather than being unlinked while a concurrent history writer may be acquiring it.
     pub fn forget(&self, name: &str) {
-        let history_lock = self
-            .sidecar(name, HISTORY_LOCK)
-            .exists()
-            .then(|| self.lock_history(name).ok())
-            .flatten();
         for end in [PAUSED, PENDING, LOCK] {
             std::fs::remove_file(self.sidecar(name, end)).ok();
         }
-        std::fs::remove_file(self.sidecar(name, HISTORY_LOCK)).ok();
-        drop(history_lock);
     }
 }
 
@@ -284,7 +277,10 @@ mod tests {
         assert!(!store.is_paused("3"));
         assert_eq!(store.pending("3"), None);
         assert!(!scratch.0.join("3.lock").exists());
-        assert!(!scratch.0.join("3.history.lock").exists());
+        assert!(
+            scratch.0.join("3.history.lock").exists(),
+            "history lock stays beside kept history instead of being unlinked"
+        );
         assert!(store.is_paused("30"), "another entry keeps its mark");
     }
 

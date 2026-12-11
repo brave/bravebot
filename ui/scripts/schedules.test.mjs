@@ -9,11 +9,37 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
-import { loadComponents, loadSync } from './render-support.mjs'
+import { inPlaceModal, loadComponents, loadSync } from './render-support.mjs'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
 const { renderToStaticMarkup } = require('react-dom/server')
+
+// `react-dom/server` renders Leo's `<leo-button>` without the `disabled` attribute, so draw it as
+// a plain button to assert `isDisabled` gates on row actions.
+const plainButton = {
+  name: 'plain-leo-button',
+  setup(built) {
+    built.onResolve({ filter: /^@brave\/nala\/react\/button$/ }, () => ({ path: 'button', namespace: 'plain-leo-button' }))
+    built.onLoad({ filter: /.*/, namespace: 'plain-leo-button' }, () => ({
+      loader: 'js',
+      resolveDir: process.cwd(),
+      contents: `import { createElement } from 'react'
+        export default function Button({ className, isDisabled, onClick, children, ...rest }) {
+          return createElement('button', { className, disabled: !!isDisabled, onClick, 'data-test': rest['data-test'], 'aria-label': rest['aria-label'] }, children)
+        }`,
+    }))
+  },
+}
+
+/** The opening tag of the element carrying `data-test="<name>"`. */
+function tagged(markup, name) {
+  const found = new RegExp(`<[^>]*data-test="${name}"[^>]*>`).exec(markup)
+  assert.ok(found, `nothing is marked ${name}`)
+  return found[0]
+}
+
+const isDisabled = (tag) => /\sdisabled=""/.test(tag)
 
 const shared = loadSync('src/shared/schedule.ts')
 const sanitise = (() => {
@@ -114,8 +140,8 @@ test('parseScheduleFinished validates schedule.finished payloads', () => {
   assert.equal(shared.parseScheduleFinished({ id: '3', lines: [], refused: 'no' }), null)
 })
 
-test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clear, and accessible sentence-case outcome pills', async () => {
-  const { ScheduleRow } = await loadComponents('src/renderer/components/Schedules.tsx')
+test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clear, accessible sentence-case outcome pills, and disabled button gates', async () => {
+  const { ScheduleRow } = await loadComponents('src/renderer/components/Schedules.tsx', [plainButton, inPlaceModal])
   const noop = () => {}
 
   // Active failing + quiet + pending + all 5 outcomes + HTML-injection prompt
@@ -161,8 +187,11 @@ test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clea
   assert.ok(failingMarkup.includes('Skipped: 2m ago · not started · -'), failingMarkup)
   assert.ok(!failingMarkup.includes('<img src=x'), 'prompt must render as escaped plain text')
   assert.ok(!failingMarkup.includes('<script>x</script>'), 'pending question must render as escaped plain text')
+  assert.equal(isDisabled(tagged(failingMarkup, 'schedule-toggle-pause')), false, 'Pause is enabled when active and writable')
+  assert.equal(isDisabled(tagged(failingMarkup, 'schedule-run-now')), false, 'Run now is enabled when active, idle, and writable')
+  assert.equal(isDisabled(tagged(failingMarkup, 'schedule-clear-pending')), false, 'Clear is enabled when writable')
 
-  // Paused entry shows Paused badge, Resume button, and empty outcomes message
+  // Paused entry shows Paused badge, Resume button enabled, Run now disabled, and empty outcomes message
   const pausedMarkup = renderToStaticMarkup(React.createElement(ScheduleRow, {
     entry: entry({ id: '8', paused: true, failing: true, consecutiveFailures: 4, recent: [] }),
     busy: false, locked: false, running: false,
@@ -171,6 +200,28 @@ test('ScheduleRow renders active, paused, failing 3-strikes, quiet, pending+Clea
   assert.ok(pausedMarkup.includes('Paused'), pausedMarkup)
   assert.ok(pausedMarkup.includes('Resume'), pausedMarkup)
   assert.ok(pausedMarkup.includes('No runs recorded yet.'), pausedMarkup)
+  assert.equal(isDisabled(tagged(pausedMarkup, 'schedule-toggle-pause')), false, 'Resume stays enabled when paused')
+  assert.equal(isDisabled(tagged(pausedMarkup, 'schedule-run-now')), true, 'Run now must be disabled when entry is paused')
+
+  // Running entry disables Run now and labels it Running… while Pause stays enabled
+  const runningMarkup = renderToStaticMarkup(React.createElement(ScheduleRow, {
+    entry: entry({ id: '9', paused: false }),
+    busy: false, locked: false, running: true,
+    onTogglePause: noop, onRunNow: noop, onClearPending: noop,
+  }))
+  assert.ok(runningMarkup.includes('Running…'), runningMarkup)
+  assert.equal(isDisabled(tagged(runningMarkup, 'schedule-run-now')), true, 'Run now must be disabled while running')
+  assert.equal(isDisabled(tagged(runningMarkup, 'schedule-toggle-pause')), false, 'Pause stays enabled while running')
+
+  // Locked (non-writable state dir) disables Pause, Run now, and Clear
+  const lockedMarkup = renderToStaticMarkup(React.createElement(ScheduleRow, {
+    entry: entry({ id: '10', pending: ['Pick: Proceed?'] }),
+    busy: false, locked: true, running: false,
+    onTogglePause: noop, onRunNow: noop, onClearPending: noop,
+  }))
+  assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-toggle-pause')), true, 'Pause must be disabled when locked')
+  assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-run-now')), true, 'Run now must be disabled when locked')
+  assert.equal(isDisabled(tagged(lockedMarkup, 'schedule-clear-pending')), true, 'Clear must be disabled when locked')
 })
 
 test('SettingsView lists Schedules and main process ALLOWED set permits and sanitises all five structured schedule RPC methods', () => {
