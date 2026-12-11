@@ -1788,12 +1788,18 @@ fn run_and_report(
         }
     }
     // A run `schedule run-now` or `trigger serve` started for a stored entry has nobody to ask, and
-    // stops at the first question (SCHEDULE-2).
+    // stops at the first question (SCHEDULE-2). Only a `--quiet` scheduled firing enables the
+    // driver's `[SILENT]` trusted-read check (SCHEDULE-9).
     let scheduled = schedule::firing();
     let triggered = trigger::firing();
     if scheduled.is_some() || triggered.is_some() {
         one_shot = one_shot.stopping_at_a_question(cancel.clone());
     }
+    let mut task = task.clone();
+    if schedule::quiet_firing(scheduled.as_deref()) {
+        task.check_quiet_marker = true;
+    }
+    let task = &task;
     // Screening off the task, so the answer the tools fill a verdict in under and the answer that
     // decides whether a verdict which objects can refuse are the one value resolved above.
     // The sandbox mode off the task as well, since bypassing answers the start of a language server
@@ -1978,6 +1984,7 @@ fn run_and_report(
                     )
                     .as_deref(),
                     reply: outcome.reply_for_display(),
+                    silent: ending == Ending::Done && outcome.silent,
                     model: &outcome.model,
                     agent: outcome.addressed.as_ref().map(|addressed| addressed.name()),
                     session: session.as_deref(),

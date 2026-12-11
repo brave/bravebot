@@ -374,9 +374,14 @@ pub const DENIED: &[&str] = &[
     // sent the prompts the person queued, so a goal never gets ahead of the person.
     "session.goal.continue",
     // Lists and changes the schedule entries kept on this machine, for a line a person typed into
-    // the window's own composer (CMD-1). A client of the host is a program, and a program never
-    // types that line.
+    // the window's own composer (CMD-1) or from the window's Schedules settings page. A client of
+    // the host is a program and may not view or control scheduled runs on this machine.
     "schedule.command",
+    "schedule.list",
+    "schedule.pause",
+    "schedule.resume",
+    "schedule.clear",
+    "schedule.run",
     // Starts, lists and ends the loops of a session, for a `/loop` line a person typed into the
     // window's own composer (CMD-1). A program never types that line.
     "loop.command",

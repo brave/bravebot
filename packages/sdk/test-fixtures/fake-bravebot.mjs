@@ -25,6 +25,7 @@ const result = (reply, extra = {}) => ({
   identifier: null,
   message: null,
   reply,
+  silent: false,
   model: 'fake',
   agent: null,
   session: null,

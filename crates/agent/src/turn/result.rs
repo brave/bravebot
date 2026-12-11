@@ -266,8 +266,33 @@ impl Wakeup {
     }
 }
 
+/// The exact reply a `--quiet` scheduled run writes when there is nothing worth reporting
+/// (SCHEDULE-9).
+pub const QUIET_MARKER: &str = "[SILENT]";
+
+/// Whether `answer` is trusted and trims to [`QUIET_MARKER`], decided inside the driver through
+/// [`bravebot_core::policy::Policy::read_trusted_content`] while the policy is still open
+/// (SCHEDULE-9).
+///
+/// Checking the label before calling the gate avoids emitting a blocked-gate refusal on ordinary
+/// turns whose answer is untrusted, while every trusted answer is still read through the
+/// trusted-read gate rather than around it.
+pub(crate) fn is_silent_answer<S: bravebot_core::event::Sink>(
+    policy: &mut bravebot_core::policy::Policy<'_, S>,
+    answer: &Labelled<String>,
+) -> bool {
+    answer.label().is_trusted()
+        && policy
+            .read_trusted_content("quiet-marker", answer)
+            .is_ok_and(|text| text.trim() == QUIET_MARKER)
+}
+
 /// The result of a turn.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each boolean on Outcome is an independent turn fact (clean, premium, silent, model comparison)"
+)]
 pub struct Outcome {
     /// The assistant's reply. Untrusted, since it is model output.
     pub reply: Labelled<String>,
@@ -279,6 +304,10 @@ pub struct Outcome {
     /// this one: presenting the other would quarantine every report a delegate ever made,
     /// whatever its context had actually met.
     pub answer: Labelled<String>,
+    /// Whether [`Outcome::answer`] was trusted and trimmed to [`QUIET_MARKER`], decided through
+    /// [`bravebot_core::policy::Policy::read_trusted_content`] while the policy was still open
+    /// (SCHEDULE-9).
+    pub silent: bool,
     /// The model the server reported using.
     pub model: String,
     /// Which backend answered the last request, chosen by this program from the backend that sent

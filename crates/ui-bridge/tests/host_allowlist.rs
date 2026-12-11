@@ -113,6 +113,40 @@ fn every_plugin_method_is_denied_to_a_client_of_the_host() {
     }
 }
 
+/// SCHEDULE-8, SCHEDULE-12: only a person at the window manages scheduled runs on this machine, so
+/// every `schedule.*` method the bridge answers is denied to a client of the host and none is
+/// offered.
+#[test]
+fn every_schedule_method_is_denied_to_a_client_of_the_host() {
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bridge.rs"))
+            .expect("the bridge source");
+    let methods: Vec<String> = dispatched(&source)
+        .into_iter()
+        .filter(|method| method.starts_with("schedule."))
+        .collect();
+    for method in [
+        "schedule.command",
+        "schedule.list",
+        "schedule.pause",
+        "schedule.resume",
+        "schedule.clear",
+        "schedule.run",
+    ] {
+        assert!(
+            methods.iter().any(|m| m == method),
+            "{method} is not answered"
+        );
+    }
+    for method in &methods {
+        assert!(DENIED.contains(&method.as_str()), "{method} is not denied");
+        assert!(
+            OFFERED.iter().all(|operation| operation.method != method),
+            "{method} is offered"
+        );
+    }
+}
+
 #[test]
 fn the_scan_reads_arms_with_several_names() {
     let source = "pub fn dispatch(&mut self) {\n    match m {\n        \"a.one\" | \"a.two\" => x,\n        \"b\" => self.go(\n            \"not.an.arm\",\n        ),\n        other => Err(Failure::bad_request(format!(\"unknown method `{other}`\"))),\n    }\n";

@@ -485,3 +485,56 @@ code.connector-summary { font: var(--type-code); overflow: hidden; text-overflow
   font: var(--type-body);
   color: var(--ink-secondary);
 }
+
+/* ------------------------------------------------------------ schedules
+
+   The Schedules page of settings. Each configured schedule is a block of the card: id, cron,
+   health standing and actions on one line, its metadata table, any pending question with Clear,
+   and its recent outcome pills (up to 20 runs). */
+
+.schedules-alerts { display: flex; flex-direction: column; gap: var(--leo-spacing-m); margin-bottom: var(--leo-spacing-xl); padding: 0 var(--leo-spacing-2xl); }
+.schedules-alerts .settings-error { margin-bottom: 0; }
+.schedules-empty { margin: 0; font: var(--type-meta); color: var(--ink-secondary); }
+.schedules-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--leo-spacing-m);
+  padding: var(--leo-spacing-xl) var(--leo-spacing-2xl) 0;
+}
+.schedules-foot p { margin: 0; font: var(--type-meta); color: var(--ink-secondary); }
+.schedule-rows { margin: 0; padding: 0; list-style: none; }
+.schedule-row { gap: var(--leo-spacing-l); }
+.schedule-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--leo-spacing-m); min-width: 0; min-height: var(--hit); }
+.schedule-id { font: var(--type-title); font-variant-numeric: tabular-nums; color: var(--ink-primary); }
+.schedule-cron { font: var(--type-code); color: var(--ink-secondary); }
+.schedule-head > leo-label { flex: none; font-variant-numeric: tabular-nums; }
+.schedule-actions { display: flex; flex: none; align-items: center; gap: var(--leo-spacing-m); margin-left: auto; }
+.schedule-record code { font: var(--type-code); color: var(--ink-primary); }
+.schedule-pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--leo-spacing-m);
+  padding: var(--leo-spacing-l);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--status-warning-bg);
+}
+.schedule-pending-head {
+  display: flex;
+  align-items: center;
+  gap: var(--leo-spacing-m);
+  font: var(--type-meta-strong);
+  color: var(--status-warning-ink);
+}
+.schedule-pending-head > leo-button { margin-left: auto; }
+.schedule-pending-icon { flex: none; --leo-icon-size: var(--icon-control); --leo-icon-color: var(--status-warning); }
+.schedule-pending-lines { font: var(--type-code); color: var(--ink-primary); }
+.schedule-outcomes { display: flex; flex-direction: column; gap: var(--leo-spacing-s); }
+.schedule-outcomes-label { font: var(--type-caption-strong); color: var(--ink-secondary); }
+.schedule-outcomes-empty { font: var(--type-meta); color: var(--ink-tertiary); }
+.schedule-outcome-pills { display: flex; flex-wrap: wrap; gap: var(--leo-spacing-s); margin: 0; padding: 0; list-style: none; }
+.schedule-outcome-wrap { display: inline-flex; font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) {
+  .schedule-pending { border-color: CanvasText; }
+}

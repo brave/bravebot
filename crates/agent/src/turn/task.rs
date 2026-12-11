@@ -671,6 +671,13 @@ pub struct Task {
     /// `None` for a caller that reached none. A delegate is handed its parent's and offered the
     /// tools of the servers its spec holds, which for a kind that holds no servers is none.
     pub mcp: Option<crate::mcp::Session>,
+    /// Whether the turn checks a trusted answer against [`QUIET_MARKER`] through
+    /// `Policy::read_trusted_content` to set [`Outcome::silent`] (SCHEDULE-9).
+    ///
+    /// Off by default so ordinary interactive, desktop, delegate and non-quiet one-shot turns never
+    /// emit a `trusted-read: quiet-marker` audit event. Only the one-shot path enables this when
+    /// running a `--quiet` scheduled entry.
+    pub check_quiet_marker: bool,
     /// How much longer than they were measured the turn and each of its delegates are read as
     /// having run, in the minutes the planner is told (DELEGATE-9). Zero for every caller but a
     /// test, which has no other way to have run three minutes without waiting them out.
@@ -847,6 +854,7 @@ impl Task {
             model_outranks_a_definition: false,
             servers: Vec::new(),
             mcp: None,
+            check_quiet_marker: false,
             clocks_read_ahead: ClocksReadAhead::default(),
         }
     }

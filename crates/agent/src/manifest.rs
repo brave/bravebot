@@ -895,6 +895,7 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         cancel,
         task.model.as_deref(),
         &task.prompt,
+        task.check_quiet_marker,
         &task.permission_mode,
         &task.permissions,
         &mut attempt,
@@ -1412,6 +1413,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
     cancel: &Cancel,
     chosen_model: Option<&str>,
     task: &str,
+    check_quiet_marker: bool,
     permission_mode: &crate::LiveMode,
     permissions: &bravebot_core::permissions::Permissions,
     attempt: &mut Attempt,
@@ -1670,6 +1672,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         }
     };
 
+    let silent = check_quiet_marker && crate::turn::is_silent_answer(&mut policy, &reply);
     let trust = policy.trust();
     let programs = policy.programs().clone();
     let asked_about = policy.asked().clone();
@@ -1677,6 +1680,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
     Ok(Outcome {
         answer: reply.clone(),
         reply,
+        silent,
         attempt: Some(attempt.clone()),
         addressed: None,
         compared_the_model_itself: false,

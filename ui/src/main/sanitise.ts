@@ -135,6 +135,16 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
       : undefined
     return { session: held.session, argument: held.argument, files, pictures: held.pictures }
   }
+  // Structured schedule management from the Settings > Schedules page: only the entry id crosses.
+  if (method === 'schedule.list') return {}
+  if (
+    method === 'schedule.pause'
+    || method === 'schedule.resume'
+    || method === 'schedule.clear'
+    || method === 'schedule.run'
+  ) {
+    return { id: held.id }
+  }
   // A `/btw` question carries what was staged on its line (CMD-5) the way a turn does: pictures
   // pasted and pictures or PDFs dropped, named by the ids this process minted and composed here,
   // after whatever the window sent as `images`, `attachments` or `dropped` is gone. A text file on

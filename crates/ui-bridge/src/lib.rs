@@ -90,6 +90,7 @@ pub mod reports;
 pub mod rules;
 pub mod running;
 mod schedule_command;
+pub mod schedules;
 mod sends;
 pub mod settings;
 pub mod standing;

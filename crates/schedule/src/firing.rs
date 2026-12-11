@@ -22,10 +22,18 @@ const PENDING: &str = ".pending";
 /// same entry sees the first.
 const LOCK: &str = ".lock";
 
+/// The end of the name of the file that serialises writers updating `{id}.history`.
+const HISTORY_LOCK: &str = ".history.lock";
+
 /// The environment variable that names the stored schedule a run belongs to. `run-now` sets it for
 /// the one-shot run it starts, and a run that finds it names a stored entry stops at the first
 /// question and keeps it (SCHEDULE-2).
 pub const FIRING_VARIABLE: &str = "BRAVEBOT_SCHEDULE_ENTRY";
+
+/// The environment variable `run-now` sets to `"1"` beside [`FIRING_VARIABLE`] when the entry has
+/// `--quiet` enabled, telling the one-shot driver to evaluate the `[SILENT]` marker through
+/// `Policy::read_trusted_content` (SCHEDULE-9). Not a command-line flag, preserving SCHEDULE-6.
+pub const QUIET_VARIABLE: &str = "BRAVEBOT_SCHEDULE_QUIET";
 
 /// The longest question line a pending file holds, in characters.
 const LONGEST_QUESTION: usize = 500;
@@ -104,12 +112,29 @@ impl Store {
         }
     }
 
+    /// Take the exclusive blocking lock on `name`'s history file, serialising concurrent writers
+    /// such as a finishing run alongside a paused or overlapping skip.
+    pub fn lock_history(&self, name: &str) -> std::io::Result<std::fs::File> {
+        home::create_directory(&self.directory)?;
+        let file = home::append_to_file(&self.sidecar(name, HISTORY_LOCK))?;
+        file.lock()?;
+        Ok(file)
+    }
+
     /// Delete everything kept beside the entry `name`, so a later entry of the same name does not
-    /// inherit a pause, a question or a lock.
+    /// inherit a pause, a question or a lock. Waits for any in-flight history writer holding
+    /// `{name}.history.lock` before removing the sidecar files.
     pub fn forget(&self, name: &str) {
+        let history_lock = self
+            .sidecar(name, HISTORY_LOCK)
+            .exists()
+            .then(|| self.lock_history(name).ok())
+            .flatten();
         for end in [PAUSED, PENDING, LOCK] {
             std::fs::remove_file(self.sidecar(name, end)).ok();
         }
+        std::fs::remove_file(self.sidecar(name, HISTORY_LOCK)).ok();
+        drop(history_lock);
     }
 }
 
@@ -253,11 +278,13 @@ mod tests {
         store.mark_paused("3").expect("marks");
         record_firing(&store, "3", Some(&a_question("Which?")));
         drop(store.hold("3").expect("locks"));
+        assert!(store.lock_history("3").is_ok());
         store.mark_paused("30").expect("marks");
         store.forget("3");
         assert!(!store.is_paused("3"));
         assert_eq!(store.pending("3"), None);
         assert!(!scratch.0.join("3.lock").exists());
+        assert!(!scratch.0.join("3.history.lock").exists());
         assert!(store.is_paused("30"), "another entry keeps its mark");
     }
 
