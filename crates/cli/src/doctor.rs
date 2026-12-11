@@ -1870,15 +1870,6 @@ pub(crate) fn gateway_credential(
     }
 }
 
-/// What `doctor` says about one header a gateway block named and this build does not send.
-///
-/// Separate from the printing so the wording is testable, and a `match` over the fault rather than a
-/// field on it because `bravebot-config` holds no words a person reads: a fault added there does not
-/// compile until it has one here.
-///
-/// The name as the file wrote it, through [`progress::printable`], since a settings file can hold an
-/// escape sequence and one here would redraw the lines around it. Never the value: the header a
-/// gateway routes on is often a second credential (BACKEND-60).
 /// What `doctor` says about one provider field refused because the value held a substitution
 /// inside a longer string. The field only: the value is never said.
 pub(crate) fn refused_provider_value(field: bravebot_config::provider::ValueField) -> String {
@@ -1891,6 +1882,15 @@ pub(crate) fn refused_provider_value(field: bravebot_config::provider::ValueFiel
     t!(doctor_provider_substitution, field = field)
 }
 
+/// What `doctor` says about one header a gateway block named and this build does not send.
+///
+/// Separate from the printing so the wording is testable, and a `match` over the fault rather than a
+/// field on it because `bravebot-config` holds no words a person reads: a fault added there does not
+/// compile until it has one here.
+///
+/// The name as the file wrote it, through [`progress::printable`], since a settings file can hold an
+/// escape sequence and one here would redraw the lines around it. Never the value: the header a
+/// gateway routes on is often a second credential (BACKEND-60).
 pub(crate) fn refused_header(name: &str, fault: bravebot_config::provider::HeaderFault) -> String {
     use bravebot_config::provider::HeaderFault;
     let name = progress::printable(name);

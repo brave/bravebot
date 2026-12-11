@@ -3040,6 +3040,12 @@ mod tests {
                 "{stated}"
             );
         }
+        assert!(
+            takes(format!(
+                r#"{{"project": "{PLACEHOLDER_PROJECT}", "baseURL": "{{env:VERTEX_HOST}}"}}"#
+            )) == std::env::var("VERTEX_HOST").is_ok_and(|value| value.starts_with("https://")
+                && value.contains("aiplatform.googleapis.com"))
+        );
         assert!(takes(format!(
             r#"{{"project": "{PLACEHOLDER_PROJECT}", "baseURL": "https://europe-west4-aiplatform.googleapis.com/v1"}}"#
         )));
@@ -4799,6 +4805,9 @@ mod tests {
                 "{url} was taken for OpenRouter"
             );
         }
+        // An unset `{env:NAME}` is not OpenRouter's host. A variable that holds it is.
+        let reference = at("work", "{env:OPENROUTER_HOST}");
+        assert!(!reference.at_openrouter() || std::env::var("OPENROUTER_HOST").is_ok());
         let bare = one(r#"{"provider": {"openrouter": {"env": ["OPENROUTER_API_KEY"]}}}"#);
         assert!(bare.at_openrouter(), "the compiled-in endpoint is its own");
     }
@@ -5783,6 +5792,49 @@ mod tests {
         assert!(settings.model().is_none());
         assert!(settings.model_fault());
         assert!(!format!("{settings:?}").contains("SECRET_MODEL"));
+
+        // `{env:}`, `{file:}`, two references and a nested reference are the same refusal.
+        for written in ["{env:}", "{file:}", "{env:A}{env:B}", "{env:{NESTED}}"] {
+            let text = format!(
+                r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1", "apiKey": {written:?}}}}}}}}}"#
+            );
+            let provider = one(&text);
+            assert!(
+                provider.value_faults.contains(&ValueField::ApiKey),
+                "{written}"
+            );
+            assert!(provider.api_key.is_none(), "{written}");
+            let root: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).expect("json");
+            assert!(
+                !format!("{:?} {:?}", provider, Provider::value_faults(&root)).contains(written),
+                "{written}"
+            );
+
+            let host =
+                format!(r#"{{"provider": {{"gone": {{"options": {{"baseURL": {written:?}}}}}}}}}"#);
+            assert!(
+                Provider::all(&serde_json::from_str(&host).expect("json")).is_empty(),
+                "{written}"
+            );
+            let faults = Provider::value_faults(&serde_json::from_str(&host).expect("json"));
+            assert!(
+                faults
+                    .iter()
+                    .any(|(_, field, _)| *field == ValueField::BaseUrl),
+                "{written}"
+            );
+
+            let model = format!(
+                r#"{{"provider": {{"gw": {{"options": {{"baseURL": "https://example.invalid/v1"}}, "models": {{{written:?}: {{}}}}}}}}}}"#
+            );
+            let parsed = one(&model);
+            assert!(parsed.models.is_empty(), "{written}");
+            assert!(
+                parsed.value_faults.contains(&ValueField::Model),
+                "{written}"
+            );
+        }
     }
 
     /// A blank value, and one that is not a string, are read as not written, as a blank `apiKey` is,
