@@ -52,6 +52,8 @@ export function apply(
       case 'turn.started':
         return { ...old, running: true, phase: null, checking: null, hook: null, composing: null, thinking: '', tokens: 0,
           sandboxMode: message.data.sandbox ?? old.sandboxMode,
+          // A rename answered before this turn began left no point of it listed (SESSION-19).
+          renamedInTurn: false,
           // Each turn says the mode it begins in, so a window that missed a change is corrected here.
           permissionMode: message.data.mode ?? old.permissionMode,
           // Nothing reports the word again until the session is opened or rewound, so the one
@@ -153,11 +155,11 @@ export function apply(
           sandboxMode: message.data.sandbox ?? old.sandboxMode }
       case 'manifest.done':
         refresh()
-        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', planDropped: undefined,
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', planDropped: undefined, renamedInTurn: false,
           entries: [...old.entries, t.planReplied(message.data.reply, message.data.record)] }
       case 'manifest.error':
         refresh()
-        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, planDropped: undefined,
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, planDropped: undefined, renamedInTurn: false,
           entries: [...t.interruptPending(old.entries), t.planEnded(message.data)] }
       case 'vouch.request':
         return { ...old, entries: [...old.entries, t.askedVouch(message.data)] }
@@ -186,7 +188,9 @@ export function apply(
           entries: [...t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt), t.replied(message.data.reply, message.data.turn, message.data.address), ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           archived: message.data.archived,
-          rewind: message.data.rewind ?? [],
+          // Listed before a rename this turn answered gave them all up (SESSION-19).
+          rewind: old.renamedInTurn ? [] : message.data.rewind ?? [],
+          renamedInTurn: false,
           bot: old.bot && compacted ? { ...old.bot, grounded: false } : old.bot,
         }, true)
       }
@@ -208,7 +212,8 @@ export function apply(
           entries: [...t.interruptPending(t.number(old.entries, old.awaitingOrdinal ?? '', message.data.prompt)), { ...t.errored(`${kind}: ${detail}`), category: kind === 'cancelled' ? 'cancelled' : message.data.category, accountMessage: message.data.accountMessage, accountCommand: message.data.accountCommand, failureMessage: message.data.failureMessage, failureCodes: message.data.failureCodes, failureCause: message.data.failureCause, attempts: message.data.attempts, status: message.data.status, cutOff: message.data.cutOff, turn: message.data.turn }, ...saidOpen(message.data.openLoops, message.data.turn)],
           awaitingOrdinal: null,
           queuePaused: true,
-          rewind: message.data.rewind ?? [],
+          rewind: old.renamedInTurn ? [] : message.data.rewind ?? [],
+          renamedInTurn: false,
         }, kind === 'cancelled')
       }
       default:

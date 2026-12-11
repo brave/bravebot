@@ -90,6 +90,7 @@ const NO_GATE = {
   'plugins.add': 'a plugin source the person typed or picked, which the agent stages and lists before it installs anything, and opens no session',
   'session.folders.close': 'names a folder only to take it away from the session, which the agent refuses unless it is open there',
   'session.stats': 'reads records and opens no session; a directory it names is held to mayOpenSessionIn by a check of its own, since it may name none',
+  'session.rename': 'a rename by handle names no directory; one by directory and id is held to mayOpenSessionIn by a check of its own',
 }
 const TAKES_NO_DIRECTORY = [
   'agent.info', 'session.fork', 'session.close', 'session.mode', 'session.sandbox', 'session.limit', 'session.variant', 'session.agent', 'session.rewind',
@@ -130,6 +131,14 @@ test('every method the window may send is classified by whether it carries a dir
 test('the request handler refuses a session.stats directory the app did not offer, and lets one with no directory through', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
   const gate = /if \(method === 'session\.stats'\) \{\s*const directory = ([^\n]*)\n\s*if \(directory !== undefined && directory !== null && !mayOpenSessionIn\(directory\)\) \{\s*return \{ error/.exec(index)
+  assert.ok(gate, 'a named folder the app did not offer is answered with an error')
+  assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named')
+  assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')
+  assert.doesNotMatch(beforeGate(index, gate.index), /bridge\??\.request\(/, 'and nothing above the check forwards a request')
+})
+test('the request handler refuses a session.rename directory the app did not offer, and lets a rename by handle through', () => {
+  const index = readFileSync('src/main/index.ts', 'utf8')
+  const gate = /if \(method === 'session\.rename'\) \{\s*const directory = ([^\n]*)\n\s*if \(directory !== undefined && directory !== null && !mayOpenSessionIn\(directory\)\) \{\s*return \{ error/.exec(index)
   assert.ok(gate, 'a named folder the app did not offer is answered with an error')
   assert.equal(gate[1], GATE_ARGUMENT, 'and what it checks is the directory the window named')
   assert.ok(index.indexOf('bridge.request(method', gate.index) > gate.index, 'and the check comes before the request is forwarded')
