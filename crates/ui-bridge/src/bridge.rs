@@ -9228,11 +9228,7 @@ mod additional_directories_tests {
             r"\\.\pipe\x".to_string(),
         ];
         if cfg!(unix) {
-            let parent = project
-                .path()
-                .to_str()
-                .expect("the temporary directory path is UTF-8");
-            spellings.push(format!("/{parent}"));
+            spellings.push(format!("/{}", project.path().display()));
         }
         for named in spellings {
             let mut bridge = Bridge::new(Box::new(|_| {}));
