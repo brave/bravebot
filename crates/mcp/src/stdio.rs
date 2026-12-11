@@ -578,6 +578,10 @@ impl StdioServer {
     }
 
     /// Send a request and wait for its reply, answering what the server asks meanwhile.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the call's deadline, the failure checks and the dispatch of a line share one loop and its state"
+    )]
     fn send_request_asking<S: Sink>(
         &mut self,
         method: &str,
@@ -1487,7 +1491,9 @@ mod tests {
         struct Recording(Arc<Mutex<Vec<u8>>>);
         impl Write for Recording {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().expect("the record").extend_from_slice(buf);
+                if let Ok(mut held) = self.0.lock() {
+                    held.extend_from_slice(buf);
+                }
                 Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {

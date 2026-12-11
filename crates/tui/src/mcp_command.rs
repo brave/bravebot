@@ -2089,6 +2089,8 @@ done
                 listing,
                 digest,
             )],
+            // The session's working directory only: nothing is created in it.
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
             std::env::temp_dir(),
             None,
             false,
