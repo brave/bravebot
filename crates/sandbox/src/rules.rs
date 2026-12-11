@@ -154,6 +154,10 @@ pub enum Reason {
     /// It starts with a variable, `$HOME/x` or `%USERPROFILE%\x`. No variable is expanded, so the
     /// entry would be read as a relative path that is not the directory the person meant.
     NamesAVariable,
+    /// It spells a network path, `\\host\share\x`, which Windows connects to the host of when the
+    /// path is resolved. It is refused from its text, on every host, before the file system is
+    /// asked about it ([`names_a_network_path`]).
+    NamesANetworkPath,
     /// Another entry decides the path: a refusal at the same path, or one the managed layer wrote.
     Overridden,
 }
@@ -969,7 +973,8 @@ impl EntryRead {
 /// session prints on the way out writes a relative `--sandbox-*` entry as the path this returns, so
 /// what that line says is what the sandbox reads.
 ///
-/// The spelling is trimmed. One that starts with a variable is [`Reason::NamesAVariable`]. One
+/// The spelling is trimmed. One that starts with a variable is [`Reason::NamesAVariable`], and one
+/// that spells a network path is [`Reason::NamesANetworkPath`]. One
 /// that starts with `~` alone, or with `~/` or `~\`, is read from `home`, which is whatever the
 /// caller names: `None` is [`Reason::NoHome`], and no home directory is looked up here. An absolute
 /// one is read as it is, and any other, a name such as `~user` included, from `base`. A `..` of
@@ -980,6 +985,9 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
     let spelled = spelled.trim();
     if starts_with_a_variable(spelled) {
         return Err(Reason::NamesAVariable);
+    }
+    if names_a_network_path(spelled) {
+        return Err(Reason::NamesANetworkPath);
     }
     let (anchor, rest, absolute) = match spelled.strip_prefix('~') {
         Some("") => (home.ok_or(Reason::NoHome)?.to_path_buf(), "", true),
@@ -1092,6 +1100,50 @@ fn one(
     kept.sort();
     kept.dedup();
     Ok(kept)
+}
+
+/// Whether `spelled` names a network path: two separators, each `\` or `/`, at its start, which is
+/// a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
+/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
+/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one. The
+/// text does not say whether a drive letter is a local disk or a mapped share, so a name under a
+/// letter is judged as every other drive path is.
+///
+/// Windows connects to the host a network path names when the path is resolved or opened, and a
+/// checkout's settings file chooses the text of an entry, so an entry that is one is refused before
+/// [`resolved`] or a glob's listing asks the file system about it. It is judged from the text
+/// alone, on every host, so an entry is refused alike wherever it is read: a host that separates
+/// with `/` only reads `//x` as `/x`.
+///
+/// `bravebot_filetype::network_path::is_network_path` holds the same grammar for the readers that
+/// may depend on `bravebot-filetype`. This crate's only dependency is `bravebot-sandbox-rules`.
+pub fn names_a_network_path(spelled: &str) -> bool {
+    fn separator(c: char) -> bool {
+        c == '\\' || c == '/'
+    }
+    fn at_a_drive(text: &str) -> bool {
+        let mut chars = text.chars();
+        chars
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && chars.next().is_none_or(separator)
+    }
+    if let Some(rest) = spelled
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix(separator))
+    {
+        let verbatim_drive = rest
+            .strip_prefix('?')
+            .and_then(|tail| tail.strip_prefix(separator))
+            .is_some_and(at_a_drive);
+        return !verbatim_drive;
+    }
+    spelled
+        .strip_prefix(separator)
+        .and_then(|rest| rest.strip_prefix("??"))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 /// Whether an entry starts with a variable the way a shell (`$HOME`, `${HOME}`) or Windows
@@ -1912,6 +1964,89 @@ mod tests {
             &base,
         );
         assert!(rules.unapplied_denial().is_some());
+    }
+
+    /// SANDBOX-25, #5063: an entry that spells a network path is refused from its text, in every
+    /// list, before the file system is asked about it, because Windows connects to the host a
+    /// network path names when it resolves the path and a checkout's settings file chooses the
+    /// text. On this host `resolved` would turn `//host/share/x` into an ordinary path that is in
+    /// force, so a refusal here is the check made from the text and not an answer from the volume.
+    ///
+    /// The table is the spellings of one path that Windows reads as a share or a device: the two
+    /// separators in each mix, the verbatim and native forms of a share, a device, a share with
+    /// nothing after the host, a glob beneath a share, and white space before it. The controls are
+    /// the spellings that are drive or local paths: the verbatim and native forms of a drive, a
+    /// drive path, a path with one separator, and a name that holds two separators further in. The
+    /// regressions it rejects: a check that tests only `\\`, one that leaves the `/` spelling or
+    /// the verbatim form to the file system, one that refuses the verbatim drive form a resolved
+    /// local path is returned in, and one made after `resolved`.
+    #[test]
+    fn an_entry_that_spells_a_network_path_is_refused_in_every_list_from_its_text() {
+        let home = fresh("rules-network-home");
+        let base = fresh("rules-network-base");
+        let network = [
+            r"\\host\share\x",
+            "//host/share/x",
+            r"\/host/share\x",
+            r"/\host\share/x",
+            r"\\?\UNC\host\share\x",
+            r"//?/UNC/host/share/x",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share\x",
+            r"\\host",
+            r"\\host\share\*",
+            r"  \\host\share\x",
+        ];
+        let local = [
+            r"\\?\C:\work",
+            r"\??\C:\work",
+            r"C:\work",
+            r"C:/work",
+            "/etc/x",
+            r"\x",
+            r"a\\b",
+            "a//b",
+            "~/x",
+            "x",
+        ];
+        for list in [
+            List::AllowRead,
+            List::DenyRead,
+            List::AllowWrite,
+            List::DenyWrite,
+        ] {
+            for spelled in network {
+                assert_eq!(
+                    read_entry(spelled, Some(&home), &base),
+                    Err(Reason::NamesANetworkPath),
+                    "{spelled} read by name"
+                );
+                let rules = resolve(&only(list, spelled), Some(&home), None, &base);
+                assert_eq!(
+                    refusal_of(&rules),
+                    Some(Reason::NamesANetworkPath),
+                    "{spelled} in {list:?}"
+                );
+            }
+            for spelled in local {
+                assert_ne!(
+                    read_entry(spelled, Some(&home), &base),
+                    Err(Reason::NamesANetworkPath),
+                    "{spelled} read by name"
+                );
+                let rules = resolve(&only(list, spelled), Some(&home), None, &base);
+                assert_ne!(
+                    refusal_of(&rules),
+                    Some(Reason::NamesANetworkPath),
+                    "{spelled} in {list:?}"
+                );
+            }
+        }
+        // A refused refusal holds back nothing, so a caller starting a stage has to know.
+        for list in [List::DenyRead, List::DenyWrite] {
+            let rules = resolve(&only(list, r"\\host\share\x"), Some(&home), None, &base);
+            assert!(rules.unapplied_denial().is_some(), "{list:?}");
+        }
     }
 
     /// A glob that cannot be listed within the bound is refused whole, so a `denyRead` over a tree

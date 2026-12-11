@@ -1017,6 +1017,7 @@ sandbox-rule-state-directory = no list adds reach to the state directory, where 
 sandbox-rule-holds-credentials = on this platform a row over a directory reaches everything inside it, so no list adds a directory that holds a credential location such as ~/.ssh, ~/.aws or the state directory
 sandbox-rule-too-broad = its wildcard looked at more of the disk than a pattern may, so what it names is not known
 sandbox-rule-names-a-variable = it starts with a variable, and no variable is expanded in a path, so it would be read as a relative path under the session's directory; write the path out, or start it with ~/
+sandbox-rule-names-a-network-path = it names a network path, \\host\share, and opening a path on a host makes this machine connect to it, so it is refused from its text and never looked up
 sandbox-rule-overridden = another entry decides that path: a refusal at the same path, or one the managed file wrote
 sandbox-rule-cannot-subtract = this platform cannot hold back a path inside a directory every stage is granted, so a stage is refused instead of started with the path reachable
 # Said to the planner, as the driver's own words, where a refused denyRead or denyWrite entry came from
