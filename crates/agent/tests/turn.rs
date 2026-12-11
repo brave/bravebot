@@ -5202,21 +5202,25 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
     );
 }
 
-/// Tells a background thread the instant the turn starts waiting on its second delegate, so a
-/// test can time a hold to it rather than to a guessed duration. `delegate_waiting` is called once
-/// for the first delegate and again for the second; only the second fires the signal.
-struct SecondDelegateWaitedOn {
+/// Tells a background thread the instant the turn starts waiting on a delegate, so a test can
+/// time a hold to it rather than to a guessed duration. `delegate_waiting` is called once for the
+/// first delegate and again for the second, and each fires its own signal exactly once.
+struct DelegatesWaitedOn {
     calls: std::sync::atomic::AtomicUsize,
-    signal: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    first: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    second: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
-impl bravebot_agent::report::Reporter for SecondDelegateWaitedOn {
+impl bravebot_agent::report::Reporter for DelegatesWaitedOn {
     fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
 
     fn delegate_waiting(&mut self, _delegate: bravebot_agent::report::DelegateId) {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 1
-            && let Some(signal) = self.signal.lock().unwrap().take()
-        {
+        let signal = match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => &self.first,
+            1 => &self.second,
+            _ => return,
+        };
+        if let Some(signal) = signal.lock().unwrap().take() {
             let _ = signal.send(());
         }
     }
@@ -5229,14 +5233,19 @@ impl bravebot_agent::report::Reporter for SecondDelegateWaitedOn {
 ///
 /// The boundary is held from outside the turn, as `time_blocked_at_the_file_boundary_is_charged_
 /// to_file_wait_and_not_to_the_tool` holds it for a single call: real `RwLock` contention under
-/// test, not a fabricated figure. The first delegate's `read_file` blocks on the first hold,
-/// which is released on a fixed delay as that test's is. The second hold is not timed against a
-/// guess at how long the first delegate and the round trip after it take: it is acquired only once
-/// [`SecondDelegateWaitedOn`] reports the turn is waiting on the second delegate, which cannot
-/// happen before the first has fully ended, the planner has been asked again, and the second has
-/// been started, so the second hold is always in place before the second delegate's `write_file`
-/// can reach it. The two delegates never run at once, so the two windows cannot overlap, and each
-/// tool's figure is read from its own.
+/// test, not a fabricated figure. Neither hold is timed against a guessed duration from the turn's
+/// own start: each is acquired before the delegate it blocks can be spawned, but its fixed delay
+/// does not begin until [`DelegatesWaitedOn`] reports the turn is waiting on that delegate, which
+/// keeps the turn's own startup, the parent's planner round and `spawn_agent`'s dispatch out of the
+/// budget the delegate's call has to land inside. What is left inside the budget after that signal
+/// (the delegate's own planner round, its dispatch, and its attempt to enter the boundary) is a
+/// delay that remains: nothing outside the turn observes the instant a delegate's own call reaches
+/// the boundary, only that the turn has started waiting on it (TS-005). The second hold is in
+/// addition never acquired before [`DelegatesWaitedOn`] reports the turn waiting on the second
+/// delegate, which cannot happen before the first has fully ended, the planner has been asked
+/// again, and the second has been started, so the second hold is always in place before the
+/// second delegate's `write_file` can reach it. The two delegates never run at once, so the two
+/// windows cannot overlap, and each tool's figure is read from its own.
 #[test]
 fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in() {
     let scratch = Scratch::new("timing-file-wait-by-tool-multi-delegate");
@@ -5283,12 +5292,21 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
         bravebot_core::trust::TrustStore::new("/work"),
     );
     let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (first_waiting_tx, first_waiting_rx) = std::sync::mpsc::channel();
     let (second_tx, second_rx) = std::sync::mpsc::channel();
     let staged = {
         let authority = authority.clone();
         std::thread::spawn(move || {
             let first = authority.capture();
             held_tx.send(()).unwrap();
+            // Waits for the turn itself to say it is now waiting on the first delegate, so the
+            // fixed delay below never has to cover the turn's own startup, the parent's planner
+            // round or spawn_agent's dispatch: only the delegate's own planner round, dispatch and
+            // attempt to enter the boundary are left inside it, and nothing outside the turn
+            // signals that last part (TS-005).
+            first_waiting_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the turn never waited on the first delegate");
             std::thread::sleep(std::time::Duration::from_millis(400));
             drop(first);
             // Waits for the turn itself to say it is now waiting on the second delegate, so this
@@ -5304,9 +5322,10 @@ fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_bl
     };
     held_rx.recv().unwrap();
 
-    let mut reporter = SecondDelegateWaitedOn {
+    let mut reporter = DelegatesWaitedOn {
         calls: std::sync::atomic::AtomicUsize::new(0),
-        signal: std::sync::Mutex::new(Some(second_tx)),
+        first: std::sync::Mutex::new(Some(first_waiting_tx)),
+        second: std::sync::Mutex::new(Some(second_tx)),
     };
     let task = Task::new("ASK-ALL").with_file_authority(authority);
     let outcome = turns::run_cancellable(
