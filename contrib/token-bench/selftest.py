@@ -1226,18 +1226,34 @@ def selftest():
     # without `request` leave the detail None.
     stream = "\n".join([
         json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
-                                                  "cache_written": 900}}),
+                                                  "cache_written": 900, "cache_written_1h": 600}}),
         json.dumps({"event": "usage", "request": {"input": 20, "output": 7, "cache_read": 900,
                                                   "cache_written": 100, "delegate_depth": 1,
                                                   "since_previous_request_ms": 2500}}),
         BRAVEBOT_SAMPLE])
     brave, _ = bench.parse_bravebot(stream)
     assert brave.requests_detail == [
-        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "delegate_depth": None,
-         "since_previous_request_ms": None},
-        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "delegate_depth": 1,
-         "since_previous_request_ms": 2500},
+        {"input": 10, "output": 5, "cache_read": 0, "cache_write": 900, "cache_write_1h": 600,
+         "delegate_depth": None, "since_previous_request_ms": None},
+        {"input": 20, "output": 7, "cache_read": 900, "cache_write": 100, "cache_write_1h": 0,
+         "delegate_depth": 1, "since_previous_request_ms": 2500},
     ], brave.requests_detail
+    # The turn's one-hour write is the sum of its requests' own, since the result object's totals hold
+    # none. Only the first request wrote one, so the second's plain write stays at the five-minute rate.
+    assert brave.usage.cache_write_1h == 600, brave.usage
+    # A figure above the turn's write is cut to it, so one wrong event cannot price a token twice.
+    over = "\n".join([
+        json.dumps({"event": "usage", "request": {"input": 1, "output": 1, "cache_read": 0,
+                                                  "cache_written": 5, "cache_written_1h": 10 ** 9}}),
+        BRAVEBOT_SAMPLE])
+    assert bench.parse_bravebot(over)[0].usage.cache_write_1h == brave.usage.cache_write, over
+    # A bravebot that does not write the field is read as writing none for the one-hour lifetime.
+    older = "\n".join([
+        json.dumps({"event": "usage", "request": {"input": 10, "output": 5, "cache_read": 0,
+                                                  "cache_written": 900}}),
+        BRAVEBOT_SAMPLE])
+    assert bench.parse_bravebot(older)[0].usage.cache_write_1h == 0
+    assert bench.parse_bravebot(older)[0].requests_detail[0]["cache_write_1h"] == 0
     bare = "\n".join([json.dumps({"event": "usage", "total": 1}), BRAVEBOT_SAMPLE])
     assert bench.parse_bravebot(bare)[0].requests_detail is None
     assert bench.parse_bravebot(BRAVEBOT_SAMPLE)[0].requests_detail is None
@@ -1347,6 +1363,15 @@ def selftest():
     assert bench.Usage(fresh=100).cost(w) == 100
     assert bench.Usage(cache_read=100).cost(w) == 10 and bench.Usage(cache_write=100).cost(w) == 125
     assert bench.Usage(output=10).cost(w) == 50
+    # A one-hour write costs twice a fresh token on Anthropic and the rest of the write 1.25 times, so
+    # 100 written of which 60 are one-hour cost 40 * 1.25 + 60 * 2. A one-hour share above the write is
+    # cut to it. A weights table without `write_1h`, and OpenAI's, price every write the same.
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost(w) == 40 * 1.25 + 60 * 2.0
+    assert bench.Usage(cache_write=100, cache_write_1h=900).cost(w) == 100 * 2.0
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost({"write": 1.25, "read": 0.1, "output": 5}) == 125
+    assert bench.Usage(cache_write=100, cache_write_1h=60).cost(bench.WEIGHT_PROFILES["openai"]) == 100
+    assert (bench.Usage(cache_write=3, cache_write_1h=1) + bench.Usage(cache_write=4, cache_write_1h=2)
+            ).cache_write_1h == 3
 
     # Scoring: the cheapest solver scores 100, a pricier one proportionally less, and a contestant
     # that failed scores 0 however cheap it was.
