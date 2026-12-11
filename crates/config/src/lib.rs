@@ -5770,6 +5770,25 @@ mod tests {
             ),
             ("openai", "authorization", "Bearer placeholder-stored-key"),
             ("anthropic", "x-api-key", "placeholder-stored-key"),
+            ("deepseek", "authorization", "Bearer placeholder-stored-key"),
+            (
+                "fireworks-ai",
+                "authorization",
+                "Bearer placeholder-stored-key",
+            ),
+            (
+                "moonshotai",
+                "authorization",
+                "Bearer placeholder-stored-key",
+            ),
+            (
+                "huggingface",
+                "authorization",
+                "Bearer placeholder-stored-key",
+            ),
+            ("zai", "authorization", "Bearer placeholder-stored-key"),
+            ("nebius", "authorization", "Bearer placeholder-stored-key"),
+            ("baseten", "authorization", "Bearer placeholder-stored-key"),
         ];
         let ids: Vec<&str> = provider::known_ids().collect();
         assert_eq!(

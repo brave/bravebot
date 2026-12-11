@@ -1,5 +1,6 @@
 ## [0.25.0](https://github.com/brave/bravebot/releases/tag/v0.25.0)
 
+ - Added `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` and `baseten` as known gateway names, so a `provider` block for one of them needs no `baseURL` and `auth login gateway` offers it. A stated `baseURL` still wins. Import offers each under the variable opencode reads (`DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`, `ZHIPU_API_KEY`, `NEBIUS_API_KEY`, `BASETEN_API_KEY`). ([#2997](https://github.com/brave/bravebot/issues/2997))
  - Added sign-in to Gemini on Google Vertex AI from `bravebot auth login`: with a key through `auth login gateway`, with the Google Cloud CLI through `auth login google`, or without the CLI through an OAuth client of your own in your own Google Cloud project. `auth status google` and `auth logout google` show and remove it. ([#4682](https://github.com/brave/bravebot/issues/4682), [#4683](https://github.com/brave/bravebot/issues/4683), [#4706](https://github.com/brave/bravebot/issues/4706))
  - Added `/goal` to the desktop app, which works towards a condition, checks it after each turn, shows it in the inspector and `/status`, and sends the work back until it is met.
  - Added `/loop` and `/after` to the desktop app, with a row beside the composer for each live loop.

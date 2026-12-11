@@ -110,6 +110,33 @@ const KNOWN_ENDPOINTS: &[(&str, &str, &str)] = &[
         "https://api.anthropic.com/v1",
         "ANTHROPIC_API_KEY",
     ),
+    ("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+    (
+        "fireworks-ai",
+        "https://api.fireworks.ai/inference/v1",
+        "FIREWORKS_API_KEY",
+    ),
+    (
+        "moonshotai",
+        "https://api.moonshot.ai/v1",
+        "MOONSHOT_API_KEY",
+    ),
+    (
+        "huggingface",
+        "https://router.huggingface.co/v1",
+        "HF_TOKEN",
+    ),
+    ("zai", "https://api.z.ai/api/paas/v4", "ZHIPU_API_KEY"),
+    (
+        "nebius",
+        "https://api.tokenfactory.nebius.com/v1",
+        "NEBIUS_API_KEY",
+    ),
+    (
+        "baseten",
+        "https://inference.baseten.co/v1",
+        "BASETEN_API_KEY",
+    ),
 ];
 
 /// The id naming OpenRouter, which is reached at the endpoint compiled in for it.
@@ -4126,6 +4153,85 @@ mod tests {
             one(r#"{"provider": {"google-vertex": {}}}"#).base_url == VERTEX_EXPRESS_ENDPOINT,
             "the empty Vertex entry builds the express endpoint, so `known` has to check the table first"
         );
+    }
+
+    /// BACKEND-17: each known id is reached at the endpoint compiled in for it, and an import names
+    /// the variable opencode reads for that id. A stated `baseURL` is where the requests go, so the
+    /// table never overrides the one field that says which host to use. The literals are the
+    /// contract: reading the table back into itself would pass a row whose endpoint or variable was
+    /// swapped.
+    #[test]
+    fn each_known_id_resolves_to_its_endpoint_and_variable_and_a_stated_base_url_wins() {
+        let rows = [
+            (
+                "openrouter",
+                "https://openrouter.ai/api/v1",
+                "OPENROUTER_API_KEY",
+            ),
+            ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+            (
+                "anthropic",
+                "https://api.anthropic.com/v1",
+                "ANTHROPIC_API_KEY",
+            ),
+            ("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+            (
+                "fireworks-ai",
+                "https://api.fireworks.ai/inference/v1",
+                "FIREWORKS_API_KEY",
+            ),
+            (
+                "moonshotai",
+                "https://api.moonshot.ai/v1",
+                "MOONSHOT_API_KEY",
+            ),
+            (
+                "huggingface",
+                "https://router.huggingface.co/v1",
+                "HF_TOKEN",
+            ),
+            ("zai", "https://api.z.ai/api/paas/v4", "ZHIPU_API_KEY"),
+            (
+                "nebius",
+                "https://api.tokenfactory.nebius.com/v1",
+                "NEBIUS_API_KEY",
+            ),
+            (
+                "baseten",
+                "https://inference.baseten.co/v1",
+                "BASETEN_API_KEY",
+            ),
+        ];
+        assert_eq!(
+            known_ids().collect::<Vec<_>>(),
+            rows.map(|(id, _, _)| id),
+            "known_ids order is the table order"
+        );
+        for (id, endpoint, variable) in rows {
+            assert_eq!(known_endpoint(id), Some(endpoint), "{id}");
+            assert_eq!(known_variable(id), Some(variable), "{id}");
+            let alone = Provider::known(id).unwrap_or_else(|| panic!("{id} is not known"));
+            assert_eq!(alone.base_url, endpoint, "{id}");
+            assert!(!endpoint.ends_with('/'), "{id} compiles a trailing slash");
+            if id != "openai" && id != "anthropic" {
+                assert_eq!(alone.protocol(), Protocol::ChatCompletions, "{id}");
+                assert_eq!(
+                    alone.credential_header("placeholder-stored-key"),
+                    ("authorization", "Bearer placeholder-stored-key".to_string()),
+                    "{id}"
+                );
+            }
+
+            let stated = one(&format!(
+                r#"{{"provider": {{"{id}": {{"options": {{"baseURL": "https://proxy.example.invalid/{id}"}}}}}}}}"#
+            ));
+            assert_eq!(
+                stated.base_url,
+                format!("https://proxy.example.invalid/{id}"),
+                "{id}: a stated baseURL was ignored"
+            );
+            assert_ne!(stated.base_url, endpoint, "{id}");
+        }
     }
 
     /// A known name pointed somewhere else reaches where it was pointed. Otherwise the table would

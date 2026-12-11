@@ -36,8 +36,10 @@ its `auth.json` in `$XDG_DATA_HOME/opencode`. A checkout's `.claude/`, `opencode
 `.opencode/` are never opened: they hold whatever the repository's author wrote, and would otherwise
 decide where your key is sent.
 
-**An exported key.** `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are checked in your
-environment for whether each is set. The key is never read into anything, shown or written. A set
+**An exported key.** The variable the compiled endpoint table names for each known service is checked
+in your environment for whether it is set: `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `FIREWORKS_API_KEY`, `MOONSHOT_API_KEY`, `HF_TOKEN`,
+`ZHIPU_API_KEY`, `NEBIUS_API_KEY` and `BASETEN_API_KEY`. The key is never read into anything, shown or written. A set
 variable is offered as an entry that names it, at the address bravebot has for that service:
 
 ```
