@@ -5420,11 +5420,19 @@ file. A new spawn that looks a name up through
 
   The only Windows run recorded for the variable is the `gcloud` stand-in run under the table of
   `gcloud` variables below: a bare `helper` in the current directory ran without the variable, and
-  the one on `PATH` ran with it. The AWS CLI was not run on Windows. The tests that build the
-  commands on Windows (`a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
-  and the AWS CLI one) read the environment and working directory of the command and run no
-  program, and they were not run on Windows when they were written. CI runs them in the
-  `sandbox-windows` job.
+  the one on `PATH` ran with it. The AWS CLI was not run on Windows. Two tests of
+  `crates/sandbox/src/programs.rs` run only on Windows, and CI runs them in the `sandbox-windows`
+  job. `a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
+  starts a child of the test binary with the variable set to `0` in its environment, and the child
+  reads the environment and working directory of the commands it builds and runs no program.
+  `a_bare_helper_in_the_current_directory_is_not_run_by_a_reduced_start_on_windows` plants a
+  `helper.cmd` in the current directory and another in the only `PATH` entry, runs a stand-in
+  `caller.cmd` that calls the bare name `helper` through a reduced start, and asserts that only
+  the one on `PATH` runs, with a control that removes the variable and shows the planted one run.
+  The AWS CLI one
+  (`the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search` in
+  `crates/bedrock/src/credentials.rs`) reads the environment and working directory of the command
+  and runs no program.
 - **The variables a started program reads to choose code are withheld unless they name something
   outside every directory a stage may write.** `programs::withhold_code_selectors_with` takes each
   variable of a program's `CODE_SELECTORS` list off the environment `start` built, unless its value
