@@ -1616,6 +1616,7 @@ fn a_session_begun_from_a_record_is_given_a_directory_of_its_own() {
                 skip_permissions: true,
                 asked_for_auto: false,
                 prompts: bravebot_agent::turn::SystemPrompts::default(),
+                left_worktree: false,
             },
         )
         .unwrap_or_else(|ended| panic!("the {how} session did not begin: {ended:?}"));

@@ -31,6 +31,9 @@ pub enum Refusal {
     Held,
     /// Another process holds the record, which one process writes at a time (SESSION-38).
     HeldByAnother,
+    /// The record runs in a session worktree, which must be resumed from the command line
+    /// (WORKTREE-7).
+    Worktree { id: String, worktree: String },
 }
 
 impl Refusal {
@@ -42,6 +45,11 @@ impl Refusal {
             Self::Manifest => manifest_note().to_string(),
             Self::Held => t!(session_resume_held_by_background).to_string(),
             Self::HeldByAnother => t!(session_resume_held_by_another_process).to_string(),
+            Self::Worktree { id, worktree } => t!(
+                session_resume_worktree,
+                id = id.as_str(),
+                worktree = worktree.as_str()
+            ),
         }
     }
 }
@@ -59,6 +67,31 @@ pub fn named(project: &Path, current: &str, typed: &str) -> Result<Box<sessions:
         .map(Box::new)
         .ok_or(Refusal::NoSuchSession)
         .and_then(|record| continuable(project, record))
+}
+
+/// Like [`named`], for the startup picker (`--resume` / `--from-pr`), which is allowed to return
+/// to a record that names a worktree (WORKTREE-7).
+pub fn named_for_picker(
+    project: &Path,
+    current: &str,
+    typed: &str,
+) -> Result<Box<sessions::Record>, Refusal> {
+    if typed == current {
+        return Err(Refusal::AlreadyHere);
+    }
+    sessions::is_a_session_name(typed)
+        .then(|| sessions::load(project, typed))
+        .flatten()
+        .map(Box::new)
+        .ok_or(Refusal::NoSuchSession)
+        .and_then(|record| {
+            continuable_with(
+                record,
+                bravebot_session::jobs::is_running,
+                |id| sessions::is_open_elsewhere(project, id),
+                true,
+            )
+        })
 }
 
 /// The record, if it is one that can be carried on from: neither a manifest run nor one a running
@@ -81,14 +114,80 @@ pub fn continuable_unless(
     held: impl Fn(&str) -> bool,
     open: impl Fn(&str) -> bool,
 ) -> Result<Box<sessions::Record>, Refusal> {
+    continuable_with(record, held, open, false)
+}
+
+fn continuable_with(
+    record: Box<sessions::Record>,
+    held: impl Fn(&str) -> bool,
+    open: impl Fn(&str) -> bool,
+    allow_worktree: bool,
+) -> Result<Box<sessions::Record>, Refusal> {
     if record.manifest.is_some() {
         return Err(Refusal::Manifest);
     }
     if held(&record.id) {
         return Err(Refusal::Held);
     }
+    if !allow_worktree && let Some(worktree) = record.worktree.as_deref() {
+        return Err(Refusal::Worktree {
+            id: record.id,
+            worktree: worktree.to_string(),
+        });
+    }
     if open(&record.id) {
         return Err(Refusal::HeldByAnother);
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn worktree_record() -> Box<sessions::Record> {
+        let record: sessions::Record = serde_json::from_value(serde_json::json!({
+            "id": "2026-01-01-wt",
+            "directory": "/work",
+            "title": "wt session",
+            "started": 1,
+            "updated": 2,
+            "worktree": "w1",
+            "conversation": {
+                "messages": [],
+                "context": "trusted",
+                "references": 0,
+                "archive": [],
+                "measured": 0,
+                "asked_to_write": false,
+                "plan_mode_told": false,
+                "holds": "public",
+                "retrieval_cut": 0,
+                "left_out": 0,
+                "pinned": []
+            }
+        }))
+        .expect("record");
+        Box::new(record)
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn resume_refuses_worktree_record_for_slash_resume_but_allows_picker() {
+        let refused = continuable_unless(worktree_record(), |_| false, |_| false)
+            .expect_err("/resume must refuse worktree record");
+        assert_eq!(
+            refused,
+            Refusal::Worktree {
+                id: "2026-01-01-wt".to_string(),
+                worktree: "w1".to_string(),
+            }
+        );
+        assert!(refused.note().contains("bravebot --resume 2026-01-01-wt"));
+
+        let allowed = continuable_with(worktree_record(), |_| false, |_| false, true)
+            .expect("startup picker must allow worktree record");
+        assert_eq!(allowed.worktree.as_deref(), Some("w1"));
+    }
 }

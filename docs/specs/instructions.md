@@ -684,7 +684,9 @@ chose is the fallback that clause refuses. They are read only when the person na
 <a id="INSTR-14"></a>
 ### INSTR-14: a directory the session has worked in adds its own `AGENTS.md` and `.bravebot/skills`
 
-For each directory below the project root that a file tool has read from or written to in this
+For each directory below the project root (or, for a session working in a worktree, at the same
+relative path below the project directory rather than inside the worktree,
+[WORKTREE-5](worktrees.md#WORKTREE-5)) that a file tool has read from or written to in this
 session, and each directory above it down to the root's own children, the `AGENTS.md` in it is a
 source after the project's, and so is `.bravebot/skills` in it. Shallower directories come first and
 a deeper one last, so the most specific has the last word ([INSTR-4](#INSTR-4)). A skill of the

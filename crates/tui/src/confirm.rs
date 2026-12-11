@@ -764,13 +764,15 @@ mod tests {
             path: "/state/checkouts/work/c2".into(),
             repository: "/work/.git".into(),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
-            delegate: bravebot_core::delegate::DelegateId::nth(1),
+            delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+            name: None,
             worked_in: true,
             candidates: bravebot_agent::workspace::Candidates {
                 named: (0..40).map(|n| format!("src/{n:02}.rs")).collect(),
                 referenced: 2,
             },
             size: None,
+            left_out: Vec::new(),
         }
     }
 

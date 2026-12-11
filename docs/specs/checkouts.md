@@ -58,9 +58,10 @@ one is asked for, how the driver makes it without starting git, what the delegat
 how its work comes back into the person's tree, and when it is removed.
 
 A **checkout** here is a detached linked worktree of the session's repository, holding the tree of
-the commit the repository has checked out (HEAD), which the driver makes for one delegate. Other
+the commit the repository has checked out (HEAD), which the driver makes for one delegate or, under
+[worktrees.md](worktrees.md), for the session itself. Other
 specs use the word for the person's own clone of a project. Here that is always called the
-working directory, and a checkout is always one a delegate was given.
+working directory, and a checkout is one a delegate or a worktree session was given.
 
 Part of this file is built. It is a design, written to be agreed before the work starts, and each
 clause says how much of it is built. A spawn can ask for a checkout ([CHECKOUT-1](#CHECKOUT-1)),
@@ -561,7 +562,8 @@ A delegate in a checkout works in a workspace whose root is the checkout. The di
 parent had opened beside its working directory, and the session's own directory, stay reachable
 as they were, and so does the rule holding the file tools to the workspace
 ([PERM-16](permissions.md#PERM-16)). The working directory is not reachable from it, and the
-checkout is reachable from no run but that delegate and the delegates it starts. Where the
+checkout is reachable from no run but that delegate (or, for a session worktree, the session
+itself, [WORKTREE-5](worktrees.md#WORKTREE-5)) and the delegates it starts. Where the
 permission mode reaches a path outside the workspace for the delegate
 ([PATHREQ-7](tools/request-path.md#PATHREQ-7)), the working directory and every checkout the session
 made are left out of that reach, and the delegate's programs are given no write row for either
@@ -863,7 +865,9 @@ printed.
 `apply_checkout` takes two routing fields: `checkout`, the number of a checkout the session keeps
 ([CHECKOUT-5](#CHECKOUT-5)), and an optional `paths`, a subset of that checkout's candidates.
 Without `paths` it takes every candidate. A number the session keeps no checkout for, or a path that
-is not a candidate, is refused.
+is not a candidate, is refused. Both `apply_checkout` and `/checkouts apply` also refuse the
+session's own active worktree ([WORKTREE-9](worktrees.md#WORKTREE-9)), since the working directory
+they write into is that worktree itself.
 
 Each path is a write of the checkout file's bytes to the same path in the working directory,
 through the gate a `write_file` with `contents_ref` takes ([tools/write-file.md](tools/write-file.md)).
@@ -956,7 +960,8 @@ it ends, with its `worktrees/<id>/` entry and its rules, save those
 driver wrote.
 
 Any other checkout is kept, in a session that keeps no record only until the session ends
-([CHECKOUT-6](#CHECKOUT-6)). The session record holds its path, its commit, its number, the number
+([CHECKOUT-6](#CHECKOUT-6)). A session's own worktree is kept past the session whatever was done in
+it ([WORKTREE-8](worktrees.md#WORKTREE-8)). The session record holds its path, its commit, its number, the number
 of the delegate given it, and the paths the driver recorded a file effect on in it
 ([SESSION-3](sessions.md#SESSION-3)), so a resume has the candidates
 [CHECKOUT-13](#CHECKOUT-13) names. Leaving the session names each one kept
@@ -1043,15 +1048,20 @@ stays until a person deletes it and runs `git worktree prune`.
 
 `--resume` brings back the checkouts the record kept, with their rules. A fork carries neither the
 checkouts nor the rules copied for them ([SESSION-18](sessions.md#SESSION-18)), so no two records
-list one directory. `/cd` is refused
+list one directory (apart from `/clear` or `/handoff` in a worktree session, which leave two
+records one after the other while holding the worktree's lock, [WORKTREE-9](worktrees.md#WORKTREE-9)). `/cd` is refused
 while the session keeps a checkout, and names it, since the record that lists it would move with
 the session ([SESSION-13](sessions.md#SESSION-13)) and the checkout would stay keyed under the
-directory it left.
+directory it left; for a session worktree the refusal says to leave the session and start another,
+since `/checkouts remove` cannot remove the active worktree ([WORKTREE-9](worktrees.md#WORKTREE-9)).
 
 On Unix a session takes a lock on a checkout's directory as it creates it, before anything is
 written there, and holds it for as long as the session runs. Opening a session removes a directory
-under its workspace's key in `checkouts/` that no session record for that workspace lists and no
-running session holds, with its `worktrees/<id>/` entry. As [TRUST-25](trust-map.md#TRUST-25)'s
+under its workspace's key in `checkouts/` (the project directory's key for a worktree session) that
+no session record for that workspace lists and no
+running session holds, with its `worktrees/<id>/` entry. The opening sweep takes only delegate
+`c<number>` directories and never removes a session worktree (`w<number>`,
+[WORKTREE-8](worktrees.md#WORKTREE-8)). As [TRUST-25](trust-map.md#TRUST-25)'s
 sweep does, it takes only what is this account's, and judges a link there as a link rather than as
 what it points at. On Windows nothing is removed, and `/checkouts` names a checkout no record lists
 and leaves it to the person.
@@ -1217,8 +1227,11 @@ The answer to the spawn says it is not offered `lsp`.
 ### CHECKOUT-21: `/status` lists the session's checkouts
 
 Each checkout the session made and has not removed is a line of its own, with its number, its
-path, its commit and the number of the delegate given it, as the session's own directory has one
-([TRUST-14](trust-map.md#TRUST-14)). A checkout carries rules, so it is in the rules in force as
+path, its commit and (for a delegate's checkout) the number of the delegate given it, as the
+session's own directory has one
+([TRUST-14](trust-map.md#TRUST-14)). A session's own worktree is listed with its optional name and
+no delegate number ([WORKTREE-2](worktrees.md#WORKTREE-2)), and stays listed across `/clear` and
+`/handoff` ([WORKTREE-9](worktrees.md#WORKTREE-9)). A checkout carries rules, so it is in the rules in force as
 well ([TRUST-12](trust-map.md#TRUST-12)).
 
 Built. The lines follow the session's own directory, oldest checkout first, and show the first ten

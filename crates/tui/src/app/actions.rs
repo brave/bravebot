@@ -312,7 +312,7 @@ impl Held<'_> {
             );
         }
         // After the move, so the session picked up again is picked up where it went.
-        (changed == Changed::Left).then(|| left_behind(self.stored))
+        (changed == Changed::Left).then(|| left_behind(self.stored, self.workspace))
     }
 
     /// How the session ends, where `/bg` handed it to a background process.
@@ -324,7 +324,13 @@ impl Held<'_> {
             bravebot_config::sandbox::in_force().mode,
             bravebot_core::incognito::engaged(),
         ) {
-            Ok(ended) => Some(ended),
+            Ok(ended) => {
+                // Release the foreground worktree lock after the record is written and before
+                // handing over to the background process so its resume never races into Locked
+                // (WORKTREE-9).
+                release_worktree_for_background(self.workspace);
+                Some(ended)
+            }
             Err(refused) => {
                 self.session.note(refused);
                 None
@@ -355,15 +361,19 @@ impl Held<'_> {
         switch: &mut Option<Switch>,
         typed: &str,
     ) -> Option<Ended> {
-        let record =
-            record_to_resume(self.session, self.workspace.root(), self.stored.id(), typed)?;
+        let record = record_to_resume(
+            self.session,
+            self.workspace.project_root(),
+            self.stored.id(),
+            typed,
+        )?;
         *switch = Some(switch_session(
             self.session,
             self.workspace,
             servers,
             record,
         ));
-        Some(left_behind(self.stored))
+        Some(left_behind(self.stored, self.workspace))
     }
 
     pub(super) fn status(&mut self, config: &Config) {
@@ -552,14 +562,16 @@ impl Held<'_> {
     /// asks the map for `trust_key(".")` unrooted, which is what this does, so the project a
     /// listing names is the project a turn would.
     fn workspace_trusted(&self) -> bool {
-        self.workspace.is_trusted_in(&self.recorded_trust())
+        self.workspace
+            .sources()
+            .is_trusted_in(&self.recorded_trust())
     }
 
     /// The session's map with the record of untrusted memories applied, as a turn starts from it.
     fn recorded_trust(&self) -> TrustStore {
         bravebot_agent::memory::with_recorded(
             &self.answers.trust,
-            self.workspace,
+            self.workspace.sources(),
             bravebot_agent::home::directory().as_deref(),
         )
     }
@@ -815,15 +827,18 @@ impl Held<'_> {
         // Where this map came from decides nothing further: a directory a settings file
         // named was opened by an answer the cleared session's user gave, and it closed
         // with that session rather than carrying into this one.
-        let Some((fresh, whence)) = opening_trust(
+        let Some((mut fresh, whence)) = opening_trust(
             terminal,
             self.session,
-            self.workspace.root(),
+            self.workspace.project_root(),
             Beginning::New,
             self.stored.id(),
         ) else {
-            return Some(left_behind(self.stored));
+            return Some(left_behind(self.stored, self.workspace));
         };
+        if let Some(worktree) = self.workspace.session_worktree() {
+            clear_worktree_trust(&mut fresh, &self.answers.trust, worktree.key());
+        }
         self.answers.trust = fresh;
         // And the rules a new session opens with, for the root it is in: the grants the
         // cleared session installed were answered by its user, and the files may have
@@ -831,12 +846,12 @@ impl Held<'_> {
         // nothing is asked twice.
         if !self.answers.rules.read_for(
             self.session,
-            self.workspace.root(),
+            self.workspace.project_root(),
             whence,
             self.stored.id(),
             |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
         ) {
-            return Some(left_behind(self.stored));
+            return Some(left_behind(self.stored, self.workspace));
         }
         self.answers.forget_what_was_agreed();
         // And a new directory, since nothing in the old one outlives the session that
@@ -1097,5 +1112,154 @@ impl Held<'_> {
         self.save(line);
         self.stored.append_audit(self.session.turns, &events);
         Ok(())
+    }
+}
+
+/// Release the foreground worktree entry and its directory lock after writing the record and
+/// before handing off to `/bg` so the background process's resume never races into `Locked`
+/// (WORKTREE-9).
+pub(crate) fn release_worktree_for_background(workspace: &mut Workspace) {
+    if workspace.session_worktree().is_some() {
+        *workspace = workspace.leave_session_worktree();
+    }
+    workspace.forget_session_checkouts();
+}
+
+/// Copy opening project trust rules into `worktree_key` for `/clear` and `/handoff` while
+/// preserving every distrust rule recorded for files inside the worktree during the previous
+/// conversation so a previously distrusted worktree file never becomes trusted (WORKTREE-9).
+pub(crate) fn clear_worktree_trust(
+    fresh: &mut bravebot_core::trust::TrustStore,
+    previous: &bravebot_core::trust::TrustStore,
+    worktree_key: &str,
+) {
+    fresh.copy_beneath("", worktree_key);
+    let prefix = worktree_key.trim_end_matches('/');
+    let mut kept = previous.clone();
+    kept.withdraw_beneath(worktree_key);
+    for (path, decision) in kept.rules() {
+        if decision == Some(bravebot_core::Integrity::Untrusted)
+            && (path == prefix
+                || path
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/')))
+        {
+            fresh.distrust(path);
+        }
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+mod worktree_action_tests {
+    use super::*;
+    use bravebot_agent::workspace::Workspace;
+    use bravebot_core::Integrity;
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::permissions::Permissions;
+
+    /// WORKTREE-9: `/clear` inside a worktree copies the opening project trust rules into the
+    /// worktree AND preserves any distrust rule recorded on a worktree file from the prior
+    /// conversation.
+    #[test]
+    fn clear_worktree_trust_preserves_distrust_rules_on_worktree_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        let wt_path = dir.path().join("state/checkouts/key/w1");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::create_dir_all(&wt_path).expect("wt");
+
+        let mut previous = bravebot_agent::workspace::trust_store(&project);
+        previous.trust(".");
+        let wt_key = wt_path.to_string_lossy().to_string();
+        previous.copy_beneath("", &wt_key);
+        let dirty_file = format!("{wt_key}/written_untrusted.rs");
+        let clean_file = format!("{wt_key}/README.md");
+        previous.distrust(&dirty_file);
+        assert_eq!(
+            previous.integrity_of(&dirty_file),
+            Some(Integrity::Untrusted)
+        );
+
+        let mut fresh = bravebot_agent::workspace::trust_store(&project);
+        fresh.trust(".");
+        clear_worktree_trust(&mut fresh, &previous, &wt_key);
+
+        assert_eq!(
+            fresh.integrity_of(&dirty_file),
+            Some(Integrity::Untrusted),
+            "distrusted file in worktree must stay untrusted after /clear"
+        );
+        assert_eq!(
+            fresh.integrity_of(&clean_file),
+            Some(Integrity::Trusted),
+            "ordinary worktree file should inherit opening project trust"
+        );
+    }
+
+    /// WORKTREE-9: `/bg` releases the foreground worktree directory lock before handover so a
+    /// subsequent `restore_session_worktree` in the background process succeeds immediately.
+    #[test]
+    fn background_handover_releases_worktree_lock_before_resume() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&state).expect("state");
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(repo.join("README.md"), "hi\n").expect("write");
+        run_git(&["add", "README.md"]);
+        run_git(&["commit", "-m", "init"]);
+
+        let base = Workspace::new(&repo).expect("workspace");
+        let mut trust = bravebot_agent::workspace::trust_store(&repo);
+        trust.trust(".");
+        let mut sink = RecordingSink::new();
+        let mut wt = base
+            .make_session_worktree(
+                &state,
+                &mut trust,
+                &Permissions::new(),
+                Some("bg".into()),
+                &mut sink,
+            )
+            .expect("make worktree");
+        let kept = wt.session_checkouts()[0].clone();
+
+        // While foreground holds the worktree, another session's restore is refused as Locked.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let res = base.restore_session_worktree(&state, &kept);
+            assert!(
+                matches!(
+                    res,
+                    Err(bravebot_agent::workspace::WorktreeRestoreError::Locked { .. })
+                ),
+                "expected Locked while foreground holds worktree: {res:?}"
+            );
+        }
+
+        // `/bg` releases the foreground worktree lock before handover.
+        release_worktree_for_background(&mut wt);
+        assert!(wt.session_worktree().is_none());
+
+        // Now the background process's restore succeeds cleanly.
+        let resumed = base
+            .restore_session_worktree(&state, &kept)
+            .expect("background restore must succeed once foreground releases lock");
+        assert!(resumed.session_worktree().is_some());
     }
 }

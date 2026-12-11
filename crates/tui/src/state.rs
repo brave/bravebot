@@ -619,6 +619,8 @@ pub struct Session {
     /// `None` at rest, on the same footing as the delegate view: it takes every key while it is
     /// open, and the box is not drawn.
     sessions_screen: Option<crate::sessions_screen::SessionsScreen>,
+    /// Whether the Sessions screen was opened by `--resume` / `--from-pr` at startup (WORKTREE-7).
+    sessions_screen_from_picker: bool,
     /// The tasks the person hid in the Sessions screen, which stay hidden while this session lasts.
     sessions_screen_hidden: std::collections::HashSet<String>,
     /// What the Sessions screen was asked for over a running turn, and the person answered `y` to
@@ -1486,6 +1488,7 @@ impl Session {
             last_request: None,
             watching: None,
             sessions_screen: None,
+            sessions_screen_from_picker: false,
             sessions_screen_hidden: std::collections::HashSet::new(),
             after_the_turn: None,
             outputs: Vec::new(),
@@ -4196,13 +4199,30 @@ impl Session {
         }
         for checkout in checkouts {
             let id = checkout.id.as_str();
-            self.note(t!(
-                checkouts_listed,
-                id = id,
-                path = checkout.path.display().to_string(),
-                commit = checkout.commit.get(..10).unwrap_or(&checkout.commit),
-                delegate = checkout.delegate.to_string()
-            ));
+            let path = checkout.path.display().to_string();
+            let commit = checkout.commit.get(..10).unwrap_or(&checkout.commit);
+            self.note(match (&checkout.delegate, &checkout.name) {
+                (Some(delegate), _) => t!(
+                    checkouts_listed,
+                    id = id,
+                    path = path,
+                    commit = commit,
+                    delegate = delegate.to_string()
+                ),
+                (None, Some(name)) => t!(
+                    checkouts_listed_worktree_named,
+                    id = id,
+                    name = name.as_str(),
+                    path = path,
+                    commit = commit
+                ),
+                (None, None) => t!(
+                    checkouts_listed_worktree,
+                    id = id,
+                    path = path,
+                    commit = commit
+                ),
+            });
             self.note(match checkout.size {
                 Some(size) if size.whole => t!(checkouts_size, id = id, size = on_disk(&size)),
                 Some(size) => t!(checkouts_size_partial, id = id, size = on_disk(&size)),

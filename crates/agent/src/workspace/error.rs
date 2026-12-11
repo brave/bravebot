@@ -112,6 +112,9 @@ pub enum WorkspaceError {
     /// The working directory was not changed because the session keeps the checkouts carried, by
     /// their numbers (CHECKOUT-16).
     KeepsCheckouts { ids: Vec<String> },
+    /// The working directory was not changed because this session runs in a session worktree
+    /// (WORKTREE-9).
+    InSessionWorktree { id: String, name: Option<String> },
 }
 
 impl WorkspaceError {
@@ -346,6 +349,16 @@ impl WorkspaceError {
                     ids.join(", "),
                 )
             }
+            Self::InSessionWorktree { id, name } => {
+                let label = match name {
+                    Some(name) => format!("{name} ({id})"),
+                    None => id.clone(),
+                };
+                format!(
+                    "this session is working in worktree {label}; leave the session and start \
+                     another to work in a different directory"
+                )
+            }
         }
     }
 
@@ -378,7 +391,10 @@ impl WorkspaceError {
 
     fn carried_path(&self) -> &str {
         match self {
-            Self::Denied(_) | Self::Pattern { .. } | Self::KeepsCheckouts { .. } => "",
+            Self::Denied(_)
+            | Self::Pattern { .. }
+            | Self::KeepsCheckouts { .. }
+            | Self::InSessionWorktree { .. } => "",
             Self::Escapes { path, .. }
             | Self::Invalid { path, .. }
             | Self::Io { path, .. }

@@ -1204,7 +1204,9 @@ vouched for, the planner reads the project's files and writes from them. In one 
 of a project file returns a reference and not the lines ([READ-1](tools/read-file.md#READ-1)), and
 the prompt tells the planner to ask the person with `ask_user` and write from their answers. The
 write is `write_file`, so it is shown and asked about like any other write, and a file written under
-this name is read from the next turn on ([INSTR-7](instructions.md#INSTR-7)).
+this name is read from the next turn on ([INSTR-7](instructions.md#INSTR-7)), except in a session
+worktree where `/init` writes into the worktree and nothing in a worktree is read as a source
+([WORKTREE-5](worktrees.md#WORKTREE-5), [WORKTREE-9](worktrees.md#WORKTREE-9)).
 
 **Why.** A guide drafted from bytes nobody vouched for would be a standing instruction file built from
 untrusted content, and the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
@@ -1297,8 +1299,12 @@ Only the id is read from the line, and it is checked for the shape of a session'
 reaches a path, so one that climbs out of the sessions directory reads nothing. The line is never a
 prompt, and none of it is sent. Escape or Ctrl-C in the list stays in the session. The command is
 refused, with a line that does not repeat the id typed, for an id that names no record, for the
-session already open, for a manifest run ([SESSION-10](sessions.md#SESSION-10)), and for a record
-a running background session holds ([BG-9](background-sessions.md#BG-9)). An id that names no record
+session already open, for a manifest run ([SESSION-10](sessions.md#SESSION-10)), for a record
+that names a session worktree (telling the person to start `bravebot --resume <id>`,
+[WORKTREE-7](worktrees.md#WORKTREE-7)), and for a record
+a running background session holds ([BG-9](background-sessions.md#BG-9)). When `/resume` leaves a
+worktree session for a record with no worktree, the next session works in the project directory and
+says so ([WORKTREE-9](worktrees.md#WORKTREE-9)). An id that names no record
 gets the one line `no session with that id in this directory`, whether or not the directory holds
 another session. Typed during a turn it waits for the turn to end (CMD-8).
 

@@ -1,26 +1,39 @@
 ---
 id: WORKTREE
 title: A worktree of its own for a session
-status: proposed
+status: normative
 governs:
-  - crates/agent/src/git.rs
+  - crates/agent/src/confine.rs
+  - crates/agent/src/delegate.rs
   - crates/agent/src/git/checkout.rs
-  - crates/agent/src/turn/prompts.rs
+  - crates/agent/src/preamble.rs
+  - crates/agent/src/tools.rs
+  - crates/agent/src/turn.rs
+  - crates/agent/src/turn/round_steps.rs
+  - crates/agent/src/turn/setup.rs
   - crates/agent/src/workspace.rs
+  - crates/agent/src/workspace/checkouts.rs
+  - crates/agent/src/workspace/error.rs
+  - crates/agent/src/workspace/reach.rs
   - crates/cli/src/continued.rs
-  - crates/cli/src/main.rs
-  - crates/cli/src/invocation.rs
   - crates/cli/src/flags.rs
+  - crates/cli/src/main.rs
+  - crates/cli/src/plain.rs
+  - crates/cli/src/usage.rs
   - crates/session/src/sessions.rs
   - crates/tui/src/app.rs
+  - crates/tui/src/app/actions.rs
   - crates/tui/src/app/directories.rs
   - crates/tui/src/app/opening.rs
+  - crates/tui/src/app/session_commands.rs
+  - crates/tui/src/app/sessions_screen.rs
   - crates/tui/src/checkouts_command.rs
   - crates/tui/src/resume.rs
+  - crates/tui/src/state.rs
   - crates/tui/src/status.rs
   - crates/ui-bridge/src/bridge.rs
 documented-by:
-  - none (gap: a page on starting a session in a worktree, resuming it and removing it, owed until the design is built)
+  - none (gap: user guide page for --worktree not yet written)
 ---
 
 ## Scope
@@ -30,9 +43,8 @@ programs run in a tree of their own and the person's working directory stays as 
 asks for one, what the driver makes, what the session may do in it, how a resume returns to it and
 what becomes of it when the session ends.
 
-Nothing here is built. The mechanism is [checkouts.md](checkouts.md), whose writer, location and
-labelling a worktree reuses. A clause in this spec reads `verified-by: none` until the work it
-describes lands.
+The mechanism is [checkouts.md](checkouts.md), whose writer, location and labelling a worktree
+reuses.
 
 A **worktree** here is a checkout, as checkouts.md defines one, that the driver makes for the session
 itself and that is the session's working directory. Every other checkout is one a delegate was given.
@@ -43,17 +55,6 @@ What a checkout is, how it is written and what its files are labelled is
 [checkouts.md](checkouts.md). What a record keeps and how a session is found again is
 [sessions.md](sessions.md). The flags that start a session are in [cli.md](cli.md). The rule that
 untrusted content never reaches the driver or the planner is [AGENTS.md](../../agents/AGENTS.md).
-
-## What exists today
-
-A person who wants a session on a second branch makes the worktree with git and starts bravebot in
-it. Nothing in bravebot makes, names, resumes into or removes that worktree. A session started in one
-works in a repository that [GIT-8](tools/read-git.md#GIT-8) declines, so `read_git` answers nothing
-there and no delegate can be given a checkout of it.
-
-A delegate can be given a checkout ([CHECKOUT-1](checkouts.md#CHECKOUT-1)). A session cannot.
-[BG-14](background-sessions.md#BG-14) proposes that a background session work in one without being
-asked.
 
 ## Clauses
 
@@ -101,7 +102,10 @@ from the first word of a task. `--worktree doctor` would start a session named `
 would edit the tree the person asked it to leave alone, which is what the flag is written to prevent
 ([CHECKOUT-2](checkouts.md#CHECKOUT-2)).
 
-`verified-by: none`
+`verified-by: bravebot_cli::main::worktree_flag_refuses_non_terminal_and_invalid_combinations`
+`verified-by: bravebot_cli::main::worktree_flag_order_composes_with_issue_and_agent_and_refuses_non_repo_pre_terminal`
+`verified-by: bravebot_tui::app::opening::open_session_worktree_refuses_before_first_turn_when_trust_declined`
+`verified-by: bravebot_agent::workspace::session_worktree_refuses_when_project_is_untrusted`
 
 <a id="WORKTREE-2"></a>
 ### WORKTREE-2: a name is a label of ASCII letters, digits, `.`, `_` and `-`, and decides no path
@@ -128,7 +132,9 @@ into a path the driver removes.
 the transcript, so it holds nothing either would read as syntax, and nothing that looks like another
 letter or reads in the other direction.
 
-`verified-by: none`
+`verified-by: bravebot_cli::flags::take_worktree_parses_bare_and_named_without_consuming_next_word`
+`verified-by: bravebot_agent::workspace::checkouts::worktree_name_validation_and_sanitization`
+`verified-by: bravebot_tui::status::status_and_checkouts_show_session_worktree_without_delegate_number`
 
 <a id="WORKTREE-3"></a>
 ### WORKTREE-3: `--worktree` is refused where a delegate's checkout would be, and where a checkout would not be kept
@@ -157,7 +163,8 @@ that names none of them ([CHECKOUT-4](checkouts.md#CHECKOUT-4)).
 with `apply_checkout` before the session ends. A session's work has no such step, so a temporary
 worktree would delete what the person did in it at the moment they leave.
 
-`verified-by: none`
+`verified-by: bravebot_cli::main::worktree_flag_refuses_incognito_missing_state_and_read_only_sandbox`
+`verified-by: bravebot_cli::main::worktree_flag_order_composes_with_issue_and_agent_and_refuses_non_repo_pre_terminal`
 
 <a id="WORKTREE-4"></a>
 ### WORKTREE-4: a worktree is written, placed, labelled and ruled as a checkout is
@@ -197,7 +204,10 @@ In the worktree the same file has another full path, which no rule names unless 
 **Why no branch.** A branch is a ref in the person's repository. The driver writes nothing there
 beyond the worktree's entry. The person, or a line they approve, makes a branch with git.
 
-`verified-by: none`
+`verified-by: bravebot_agent::workspace::session_worktree_uses_w_ids_distinct_from_c_and_copies_trust_rules`
+`verified-by: bravebot_agent::confine::tests::a_session_worktree_under_the_state_directory_is_admitted_while_the_rest_stays_refused`
+`verified-by: bravebot_agent::confine::a_confined_run_in_a_session_worktree_writes_there_and_cannot_read_the_rest_of_the_state_directory`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_session_worktree_inherits_copied_rules_and_project_style`
 
 <a id="WORKTREE-5"></a>
 ### WORKTREE-5: the session works in the worktree as a delegate works in its checkout, and reads its sources from the project directory
@@ -236,7 +246,11 @@ there.
 **Why the planner is told.** It reads HEAD's files with nothing else to say they are not the file the
 person was just editing, and a stash is one stack for every worktree of the repository.
 
-`verified-by: none`
+`verified-by: bravebot_agent::workspace::session_worktree_reads_project_sources_and_refuses_nested_checkout`
+`verified-by: bravebot_agent::preamble::session_worktree_preamble_names_worktree_and_shared_stash_warning`
+`verified-by: bravebot_agent::preamble::session_worktree_preamble_filters_untrusted_left_out_paths_and_survives_resume`
+`verified-by: bravebot_tui::app::opening::note_worktree_started_filters_hostile_left_out_paths_and_escapes`
+`verified-by: bravebot_agent::turn::a_delegate_in_a_session_worktree_inherits_copied_rules_and_project_style`
 
 <a id="WORKTREE-6"></a>
 ### WORKTREE-6: the record is kept under the project directory and names the worktree
@@ -261,7 +275,7 @@ person who knew the worktree's path.
 directory the resume starts in. A rule vouching for `src/a.rs` in the worktree would become one vouching
 for the person's own `src/a.rs`, a file nobody vouched for.
 
-`verified-by: none`
+`verified-by: bravebot_session::sessions::session_record_persists_worktree_under_project_and_sanitizes_name`
 
 <a id="WORKTREE-7"></a>
 ### WORKTREE-7: a resume returns to the worktree, and is refused where it cannot
@@ -302,7 +316,11 @@ sign. That is the outcome [WORKTREE-1](#WORKTREE-1) refuses at the start.
 **Why `--fork` is the way out.** It is the person's choice to leave the worktree, made with the
 conversation's id, and the copy it makes is a new session that says where it works.
 
-`verified-by: none`
+`verified-by: bravebot_agent::workspace::restore_session_worktree_verifies_claims_and_unix_lock`
+`verified-by: bravebot_tui::resume::resume_refuses_worktree_record_for_slash_resume_but_allows_picker`
+`verified-by: bravebot_cli::continued::one_shot_continue_refuses_worktree_record`
+`verified-by: bravebot_ui_bridge::bridge::bridge_refuses_opening_worktree_record`
+`verified-by: bravebot_session::sessions::fork_drops_worktree_and_its_trust_rules`
 
 <a id="WORKTREE-8"></a>
 ### WORKTREE-8: a worktree is kept until the person removes it, and the sweep never takes one
@@ -329,7 +347,8 @@ remove their work.
 it is a fact about the store, and a record can be deleted, lost, or rewritten by a front end that does
 not list checkouts.
 
-`verified-by: none`
+`verified-by: bravebot_agent::workspace::sweep_never_removes_session_worktrees`
+`verified-by: bravebot_cli::main::kept_worktree_notice_warns_about_detached_head`
 
 <a id="WORKTREE-9"></a>
 ### WORKTREE-9: a command that begins another session works where this says, and `/cd`, `/branch` and an apply to the worktree itself are refused
@@ -376,18 +395,23 @@ list it, which are the reasons [CHECKOUT-16](checkouts.md#CHECKOUT-16) and
 [SESSION-31](sessions.md#SESSION-31) refuse them for any checkout. An apply writes to the working
 directory, which is the worktree itself.
 
-`verified-by: none`
+`verified-by: bravebot_agent::workspace::session_worktree_refuses_change_root_remove_and_apply`
+`verified-by: bravebot_tui::app::opening::clear_session_stays_in_worktree_and_switch_session_leaves_it`
+`verified-by: bravebot_tui::app::actions::clear_worktree_trust_preserves_distrust_rules_on_worktree_files`
+`verified-by: bravebot_tui::app::actions::background_handover_releases_worktree_lock_before_resume`
+`verified-by: bravebot_tui::app::session_commands::branch_session_refuses_in_worktree`
 
 <a id="WORKTREE-10"></a>
 ### WORKTREE-10: `--worktree` composes with no other way of starting a session
 
 `--worktree` composes with the flags that apply to every way of starting a session, which are taken
-out of the line before the way of starting is chosen, such as `--settings`, `--agent`, `--safe`,
+out of the line before the way of starting is chosen, such as `--settings`, `--agent`, `--issue`,
+`--pr`, `--auto`, `--safe`,
 `--locked`, `--vet`, `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-and-sandbox`, except `--incognito` and `--sandbox read-only`,
 which [WORKTREE-3](#WORKTREE-3) refuses. It is refused, naming the other word,
 wherever it stands on the line, with `--resume` and
 `-r`, `--continue` and `-c`, `--fork` and `-f`, `--from-pr`, `--bg`, `--plain`, `-i` and
-`--interactive`, `-p` and `--print`, any option that belongs to a one-shot run (`--model`,
+`--interactive`, `-p` and `--print`, `--accept-edits`, any option that belongs to a one-shot run (`--model`,
 `--effort`, `--mode`, `--file`, `--add-dir`, `--json` and the rest of that list), any subcommand, and
 a task given as words. A session started by `--resume` returns to the worktree its record names
 ([WORKTREE-7](#WORKTREE-7)) and is not given another.
@@ -396,79 +420,11 @@ a task given as words. A session started by `--resume` returns to the worktree i
 a record, a process the supervisor owns, a session in lines, a one-shot run. Giving each a worktree is
 a decision about that path, and none is made here.
 
-`verified-by: none`
-
-## What this changes in other specs
-
-None of the following is true of a build that has no session worktrees. Each is an edit to that spec
-made in the change that builds this one.
-
-- **[checkouts.md](checkouts.md).** The definition of a checkout in its Scope says a delegate is given
-  it. A worktree is a checkout the session is given. [CHECKOUT-7](checkouts.md#CHECKOUT-7) says a
-  checkout is reachable from no run but its delegate and the delegates that one starts, and gains the
-  session. [CHECKOUT-14](checkouts.md#CHECKOUT-14) writes to the working directory and refuses the
-  worktree the session works in. [CHECKOUT-15](checkouts.md#CHECKOUT-15) ends a checkout with its
-  delegate, and a worktree is kept past the session. [CHECKOUT-16](checkouts.md#CHECKOUT-16) keys a
-  checkout under the working directory and its sweep and restore read that key. For a worktree they
-  read the project directory's, and the sweep takes none. Its `/cd` refusal says to remove the checkout
-  with `/checkouts remove`, which cannot remove the worktree the session works in, so the refusal for a
-  worktree says something else. [CHECKOUT-21](checkouts.md#CHECKOUT-21) lists a checkout with the number of the delegate given it,
-  which a worktree does not have, and says the session `/clear` begins lists none of the checkouts
-  made before it, which does not hold for the worktree. [CHECKOUT-16](checkouts.md#CHECKOUT-16) says
-  a fork leaves no two records listing one directory, and a `/clear` or `/handoff` in a worktree
-  session leaves two, one after the other.
-- **[sessions.md](sessions.md).** [SESSION-1](sessions.md#SESSION-1) keys a session by the directory
-  it ran in, which for a session in a worktree is the project directory.
-  [SESSION-3](sessions.md#SESSION-3) gains the field that says which checkout the session works in.
-  [SESSION-8](sessions.md#SESSION-8) names a kept worktree, which it says nothing yet builds, names
-  one where no record was written, and prints no directory for the move into one.
-  [SESSION-13](sessions.md#SESSION-13) and [SESSION-30](sessions.md#SESSION-30) leave a worktree where
-  it is. [SESSION-31](sessions.md#SESSION-31)
-  refuses `/branch` while the session keeps a checkout and tells the person to remove it with
-  `/checkouts remove`, which cannot remove the worktree the session works in, so the refusal for a
-  worktree says something else.
-- **[tools/read-git.md](tools/read-git.md).** [GIT-8](tools/read-git.md#GIT-8) opens a linked worktree
-  only at the root of a checkout a delegate was started in, and gains the session's.
-- **[commands.md](commands.md).** [CMD-14](commands.md#CMD-14) has `/resume` start the next session in
-  the same process as `--resume` does, and refuses a record that names a worktree.
-  [CMD-13](commands.md#CMD-13) says a file `/init` writes is read from the next turn on, which does not
-  hold for one written in a worktree.
-- **[incognito.md](incognito.md).** `--incognito` is refused with `--worktree`.
-- **[sandboxing.md](sandboxing.md).** [SANDBOX-18](sandboxing.md#SANDBOX-18) refuses a confined stage
-  whose session directory is inside the state directory, which is where the worktree is. Which way
-  that is resolved is open, under Not decided.
-- **[instructions.md](instructions.md).** [INSTR-14](instructions.md#INSTR-14) reads a directory the
-  session has worked in below the project root, and reads it in the project directory for a worktree.
-- **[trust-map.md](trust-map.md).** [TRUST-7](trust-map.md#TRUST-7) starts a session whose startup
-  question was declined, and a declined question here ends the session before its first turn.
-  [TRUST-6](trust-map.md#TRUST-6) records a rule inside the project relative to it, and a worktree's
-  rules are recorded in full. It has `/clear` ask the startup question again, and a worktree session
-  that asks copies the answer's rules to the worktree again.
-- **[state-directory.md](state-directory.md).** The list of what `checkouts/` holds gains the
-  worktrees, and says a session's worktree is kept past its session.
-- **[cli.md](cli.md).** A clause for the flag, and the usage text. [CLI-25](cli.md#CLI-25) refuses a
-  task given with a record that names a worktree.
-- **[background-sessions.md](background-sessions.md).** [BG-14](background-sessions.md#BG-14) gives a
-  background session a checkout of its own. The mechanism is the one here, and the two do not share a
-  flag. A background session falls back to the working directory outside a repository, and no one
-  asked for its checkout. [WORKTREE-3](#WORKTREE-3) refuses instead, because the person asked for this
-  one. A background session's checkout takes retention, record placement and the sweep from this
-  spec. [BG-2](background-sessions.md#BG-2) starts the process `/bg` makes in the working directory
-  the foreground ran in. For a worktree session that process starts in the project directory, where the
-  record is kept, and returns to the worktree ([WORKTREE-9](#WORKTREE-9)).
+`verified-by: bravebot_cli::main::worktree_flag_refuses_non_terminal_and_invalid_combinations`
+`verified-by: bravebot_cli::main::worktree_flag_order_composes_with_issue_and_agent_and_refuses_non_repo_pre_terminal`
 
 ## Not decided
 
-- **How a program the session runs is confined.** The sandbox refuses a confined stage whose session
-  directory lies inside the state directory, because `~/.bravebot` is a credential location
-  ([SANDBOX-18](sandboxing.md#SANDBOX-18)), and [WORKTREE-4](#WORKTREE-4) makes the worktree there. As
-  specified, a confined `run` in a worktree session is refused. Three answers exist:
-  a worktree is a session directory the sandbox admits while the rest of `~/.bravebot` stays refused,
-  the worktree is made somewhere else, or the session's stages are rooted at the project directory.
-  Rooted at the worktree the stage is refused. Rooted at the project directory it can write the
-  person's tree and not the worktree, the opposite of the Scope. Each answer changes a clause in
-  sandboxing.md, and the second changes [WORKTREE-4](#WORKTREE-4)'s placement, so none is taken here
-  and the design cannot be built until one is.
 - **`/worktree [name]`.** Moving a live session into a worktree changes the root under a trust map, the
   permission anchors, the language servers, the hooks, the definition memory and the lines already
   queued. `/cd` re-spells the map for a new root ([TRUST-13](trust-map.md#TRUST-13)) and does none of

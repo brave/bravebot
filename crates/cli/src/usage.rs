@@ -19,6 +19,7 @@ pub(crate) fn print_help() {
     println!("{}", t!(cli_usage_heading));
     for (form, description) in [
         ("bravebot", t!(cli_usage_interactive)),
+        ("bravebot --worktree[=<name>]", t!(cli_usage_worktree)),
         ("bravebot -i \"<prompt>\"", t!(cli_usage_interactive_prompt)),
         ("bravebot --handle-uri <link>", t!(cli_usage_handle_uri)),
         ("bravebot --plain", t!(cli_usage_plain)),
@@ -98,6 +99,10 @@ pub(crate) fn print_help() {
         (
             "bravebot permissions check <call>",
             t!(cli_usage_permissions),
+        ),
+        (
+            "bravebot reclaim [--clean] [--kind <kind>] [--path <dir>] [--json]",
+            t!(cli_usage_reclaim),
         ),
         (
             "bravebot completion <bash|zsh|fish>",
@@ -186,6 +191,7 @@ pub(crate) fn print_help() {
         ("--effort <level>", t!(cli_option_effort)),
         ("-p, --print", t!(cli_option_print)),
         ("-i, --interactive <prompt>", t!(cli_option_interactive)),
+        ("--worktree[=<name>]", t!(cli_option_worktree)),
         ("--trace", t!(cli_option_trace)),
         ("--json", t!(cli_option_json)),
         ("--json-stream", t!(cli_option_json_stream)),

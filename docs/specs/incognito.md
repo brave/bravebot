@@ -34,7 +34,9 @@ sign-in and the xAI sign-in, which a session rewrites when it replaces an access
 untrusted.
 
 Neither does it write the diagnostic log ([diagnostic-log.md](diagnostic-log.md)): there is no
-directory to write one into.
+directory to write one into. `--incognito` is refused with `--worktree`
+([WORKTREE-3](worktrees.md#WORKTREE-3)), because a session worktree is written into the state
+directory and kept past the session.
 
 The boundary here is the directory this process owns. It is not confinement:
 [sandboxing.md](sandboxing.md) is the operating-system boundary, it applies to subprocesses running

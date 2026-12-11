@@ -6362,9 +6362,12 @@ fn a_kept_checkout() -> bravebot_agent::workspace::SessionCheckout {
         id: "c1".into(),
         path: "/state/checkouts/project/c1".into(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
-        delegate: bravebot_core::delegate::DelegateId::nth(2)
-            .child(1)
-            .unwrap(),
+        delegate: Some(
+            bravebot_core::delegate::DelegateId::nth(2)
+                .child(1)
+                .unwrap(),
+        ),
+        name: None,
         worked_in: true,
         candidates: bravebot_agent::workspace::Candidates {
             named: ["src/new.rs".to_string()].into(),
@@ -6375,6 +6378,7 @@ fn a_kept_checkout() -> bravebot_agent::workspace::SessionCheckout {
             bytes: 4096,
             whole: false,
         }),
+        left_out: Vec::new(),
     }
 }
 

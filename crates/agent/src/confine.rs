@@ -129,6 +129,10 @@ pub struct Confinement {
     /// A directory is a row in `roots` only while its name leads to the directory recorded, and
     /// each stage is refused as it starts once the name leads to a link or a file (SANDBOX-18).
     roots_made: Vec<ScratchDirectory>,
+    /// The active session worktree directory (`<state>/checkouts/<project-key>/w<n>`) that this
+    /// session works in, admitted as a read/write session directory while the rest of the state
+    /// directory stays refused (SANDBOX-18, WORKTREE-4).
+    admitted_worktree: Option<PathBuf>,
     /// The directories the session opened or added and has since left or closed
     /// ([`Confinement::with_left_directories`]). They are no row of any stage now, but a stage wrote
     /// in them while they were open, and closing one does not remove what was written (SANDBOX-20).
@@ -387,6 +391,7 @@ impl Confinement {
             },
             roots,
             roots_made: Vec::new(),
+            admitted_worktree: None,
             left: Vec::new(),
             scratch,
             scratch_made: None,
@@ -534,6 +539,18 @@ impl Confinement {
             )
             .is_none()
         });
+        self
+    }
+
+    /// Admit the active session worktree (`<state>/checkouts/<project-key>/w<n>`) as a session
+    /// directory while keeping the rest of the state directory refused (SANDBOX-18, WORKTREE-4).
+    ///
+    /// Only this exact directory under `<state>/checkouts/` is exempted from the state directory
+    /// credential check; the state directory itself, its settings/keys/sessions, other checkouts,
+    /// and every other credential location stay refused.
+    #[must_use]
+    pub fn with_admitted_worktree(mut self, worktree: Option<&Path>) -> Self {
+        self.admitted_worktree = worktree.map(canonical);
         self
     }
 
@@ -2576,11 +2593,12 @@ impl Confinement {
     /// directory is dropped by [`Confinement::with_session_directories`], so this judges where
     /// each one leads now.
     fn root_reaching_credentials(&self) -> Option<(&Path, PathBuf)> {
-        reaching_credentials(
+        reaching_credentials_allowing(
             self.prelude,
             self.home.as_deref(),
             self.state(),
             self.roots.iter(),
+            self.admitted_worktree.as_deref(),
         )
     }
 
@@ -3700,6 +3718,18 @@ pub(crate) fn reaching_credentials<'a>(
     moved: Option<&Path>,
     directories: impl Iterator<Item = &'a PathBuf>,
 ) -> Option<(&'a Path, PathBuf)> {
+    reaching_credentials_allowing(prelude, home, moved, directories, None)
+}
+
+/// Like [`reaching_credentials`], admitting one specific driver-created session worktree beneath
+/// `<state>/checkouts/` against the state-directory credential location alone (SANDBOX-18).
+fn reaching_credentials_allowing<'a>(
+    prelude: Prelude,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+    directories: impl Iterator<Item = &'a PathBuf>,
+    admitted_worktree: Option<&Path>,
+) -> Option<(&'a Path, PathBuf)> {
     // The locations under the home need one to name them; `/Library/Keychains` does not.
     let mut locations = home
         .map(|home| credential_locations(prelude, home, moved))
@@ -3709,6 +3739,48 @@ pub(crate) fn reaching_credentials<'a>(
             bravebot_sandbox::base::MACOS_SYSTEM_KEYCHAINS,
         ));
     }
+    let state_dirs: Vec<PathBuf> = home
+        .map(|home| {
+            let mut dirs = vec![home.join(bravebot_sandbox::base::STATE_DIRECTORY)];
+            if let Some(moved_dir) = bravebot_sandbox::base::moved_state_directory(home, moved) {
+                dirs.push(moved_dir);
+            }
+            dirs
+        })
+        .unwrap_or_default();
+    let fold_case = matches!(prelude, Prelude::Windows | Prelude::MacOs);
+    let same_path = |a: &Path, b: &Path| match fold_case {
+        true => overlaps(a, b) && a.components().count() == b.components().count(),
+        false => a == b,
+    };
+    let is_session_worktree_under_checkouts = |root: &Path, state_dir: &Path| {
+        let Some(id) = root.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        if !crate::git::checkout::is_worktree_id(id) {
+            return false;
+        }
+        let Some(project_key_dir) = root.parent() else {
+            return false;
+        };
+        if !matches!(
+            project_key_dir.components().next_back(),
+            Some(std::path::Component::Normal(_))
+        ) {
+            return false;
+        }
+        let Some(grandparent) = project_key_dir.parent() else {
+            return false;
+        };
+        let resolved_state = canonical(state_dir);
+        [state_dir, &resolved_state].into_iter().any(|base| {
+            let checkouts = base.join("checkouts");
+            let checkouts_resolved = canonical(&checkouts);
+            [checkouts, checkouts_resolved]
+                .into_iter()
+                .any(|dir| same_path(grandparent, &dir))
+        })
+    };
     let reaches = |root: &Path, candidate: &Path| match prelude {
         Prelude::Windows => overlaps(root, candidate),
         Prelude::MacOs => {
@@ -3718,6 +3790,13 @@ pub(crate) fn reaching_credentials<'a>(
     };
     directories.into_iter().find_map(|root| {
         locations.iter().find_map(|location| {
+            if let Some(admitted) = admitted_worktree
+                && same_path(root, admitted)
+                && state_dirs.iter().any(|s| s == location)
+                && is_session_worktree_under_checkouts(root, location)
+            {
+                return None;
+            }
             let resolved = canonical(location);
             [location, &resolved]
                 .into_iter()

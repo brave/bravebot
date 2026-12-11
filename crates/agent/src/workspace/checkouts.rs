@@ -20,16 +20,54 @@ pub(super) struct WorkingWrites {
     pub(super) last: std::collections::BTreeMap<String, u64>,
 }
 
-/// A checkout the session made and has not removed, as the driver recorded it (CHECKOUT-21).
+/// Maximum length in bytes of a session worktree's user-chosen name (WORKTREE-2).
+pub const MAX_WORKTREE_NAME_LEN: usize = 64;
+
+/// Whether `name` is a valid session worktree name (WORKTREE-2): 1 to 64 ASCII bytes, starting
+/// with a letter or digit, containing only ASCII letters, digits, `.`, `_` and `-`.
+pub fn worktree_name_valid(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_WORKTREE_NAME_LEN
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Keep `name` only when it satisfies [`worktree_name_valid`], otherwise drop it (WORKTREE-2).
+pub fn sanitize_worktree_name(name: Option<&str>) -> Option<String> {
+    name.filter(|s| worktree_name_valid(s)).map(str::to_owned)
+}
+
+/// Why a resumed session's worktree could not be restored (WORKTREE-7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeRestoreError {
+    /// The worktree's directory or its repository `worktrees/<id>` entry is gone.
+    Missing { id: String, name: Option<String> },
+    /// The stored worktree entry did not pass the claim checks.
+    Invalid {
+        id: String,
+        name: Option<String>,
+        why: &'static str,
+    },
+    /// Another live session holds the lock on the worktree directory.
+    Locked { id: String, name: Option<String> },
+}
+
+/// A checkout the session made and has not removed, as the driver recorded it (CHECKOUT-21,
+/// WORKTREE-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionCheckout {
-    /// Its number, `c1` and on.
+    /// Its number, `c1` and on for delegate checkouts, or `w1` and on for a session worktree.
     pub id: String,
     pub path: PathBuf,
     /// The commit it holds, in full.
     pub commit: String,
-    /// The delegate it was made for.
-    pub delegate: bravebot_core::delegate::DelegateId,
+    /// The delegate it was made for, or `None` when it is the session's own worktree.
+    pub delegate: Option<bravebot_core::delegate::DelegateId>,
+    /// The optional display name given to `--worktree=<name>` (WORKTREE-2).
+    pub name: Option<String>,
     /// Whether the driver recorded a file effect in it or a program started in it (CHECKOUT-15).
     pub worked_in: bool,
     pub candidates: Candidates,
@@ -37,10 +75,20 @@ pub struct SessionCheckout {
     /// the driver wrote there, never what `<checkout>/.git` names (CHECKOUT-12).
     pub repository: PathBuf,
     /// What it took on disk when its delegate ended (CHECKOUT-15). `None` while that delegate
-    /// runs.
+    /// runs, or for a session worktree.
     pub size: Option<crate::git::checkout::Size>,
     /// Whether its files were brought back into the working directory (OPEN-1).
     pub applied: bool,
+    /// Relative paths left out of the checkout when it was made because a deny rule covered them
+    /// (CHECKOUT-5, WORKTREE-5).
+    pub left_out: Vec<String>,
+}
+
+impl SessionCheckout {
+    /// Whether this entry is the session's own worktree rather than a delegate's checkout.
+    pub fn is_session_worktree(&self) -> bool {
+        self.delegate.is_none()
+    }
 }
 
 /// What the driver recorded doing in a checkout. One record for the delegate's workspace and the
@@ -60,7 +108,8 @@ pub(super) struct Made {
     pub(super) path: PathBuf,
     pub(super) key: String,
     pub(super) commit: String,
-    pub(super) delegate: bravebot_core::delegate::DelegateId,
+    pub(super) delegate: Option<bravebot_core::delegate::DelegateId>,
+    pub(super) name: Option<String>,
     /// The repository it was made from, recorded so `/cd` does not change which one removes it.
     pub(super) git_dir: PathBuf,
     pub(super) record: Arc<Record>,
@@ -68,6 +117,8 @@ pub(super) struct Made {
     pub(super) after: u64,
     /// The lock on its directory, held for as long as the session keeps it (CHECKOUT-16).
     pub(super) _claim: Option<Arc<std::fs::File>>,
+    /// Relative paths left out when the checkout was created because a deny rule covered them.
+    pub(super) left_out: Vec<String>,
 }
 
 impl Made {
@@ -77,11 +128,13 @@ impl Made {
             path: self.path.clone(),
             commit: self.commit.clone(),
             delegate: self.delegate,
+            name: self.name.clone(),
             worked_in: self.record.worked_in.load(Ordering::SeqCst),
             candidates: locked(&self.record.written).clone(),
             repository: self.git_dir.clone(),
             size: *locked(&self.record.size),
             applied: self.record.applied.load(Ordering::SeqCst),
+            left_out: self.left_out.clone(),
         }
     }
 
@@ -273,10 +326,20 @@ impl CheckoutInfo {
         &self.made.commit
     }
 
-    /// The delegate the driver made it for, which is the one that starts in it. A delegate that
-    /// shares it, one its own delegate started inside it, is a different one.
-    pub fn made_for(&self) -> bravebot_core::delegate::DelegateId {
+    /// The delegate the driver made it for, which is the one that starts in it. `None` when this
+    /// is the session's own worktree rather than a delegate's checkout.
+    pub fn made_for(&self) -> Option<bravebot_core::delegate::DelegateId> {
         self.made.delegate
+    }
+
+    /// Whether this checkout is the session's own worktree (WORKTREE-4).
+    pub fn is_session_worktree(&self) -> bool {
+        self.made.delegate.is_none()
+    }
+
+    /// The display name given to `--worktree=<name>`, if any (WORKTREE-2).
+    pub fn name(&self) -> Option<&str> {
+        self.made.name.as_deref()
     }
 
     /// The working directory it was made from.
@@ -427,9 +490,39 @@ impl CheckoutOverlap {
 }
 
 impl Workspace {
-    /// The checkout this workspace is the root of, where it is a delegate's (CHECKOUT-7).
+    /// The checkout this workspace is the root of, whether a delegate's or the session's own
+    /// worktree (CHECKOUT-7, WORKTREE-4).
     pub fn checkout(&self) -> Option<&CheckoutInfo> {
         self.checkout.as_deref()
+    }
+
+    /// The session's own worktree, where the session was started with `--worktree` or resumed into
+    /// one (WORKTREE-4, WORKTREE-7).
+    pub fn session_worktree(&self) -> Option<&CheckoutInfo> {
+        self.checkout().filter(|info| info.is_session_worktree())
+    }
+
+    /// The project directory: the workspace root itself, or the working directory a worktree was
+    /// made from (WORKTREE-6).
+    pub fn project_root(&self) -> &Path {
+        self.sources().root()
+    }
+
+    /// Leave the session worktree and return the project directory workspace, dropping the
+    /// worktree entry (and its directory lock once the old workspace is dropped) while leaving
+    /// the worktree on disk (WORKTREE-9).
+    pub fn leave_session_worktree(&self) -> Workspace {
+        if let Some(worktree) = self.session_worktree() {
+            let id = worktree.id();
+            locked(&self.kept.session_checkouts).retain(|made| made.id != id);
+        }
+        self.sources().clone()
+    }
+
+    /// Forget delegate checkouts while keeping the session's own worktree and its lock, for
+    /// `/clear` and `/handoff` inside a worktree session (WORKTREE-9).
+    pub fn forget_delegate_checkouts(&self) {
+        locked(&self.kept.session_checkouts).retain(|made| made.delegate.is_none());
     }
 
     pub(crate) fn checkout_handle(&self) -> Option<Arc<CheckoutInfo>> {
@@ -479,9 +572,10 @@ impl Workspace {
         trust: &mut bravebot_core::trust::TrustStore,
     ) -> Result<(), Unremoved> {
         let made = self.session_checkout(id).ok_or(Unremoved::NoSuch)?;
-        if std::iter::once(self.root.clone())
-            .chain(self.added_directories())
-            .any(|open| open.starts_with(&made.path))
+        if made.delegate.is_none()
+            || std::iter::once(self.root.clone())
+                .chain(self.added_directories())
+                .any(|open| open.starts_with(&made.path))
         {
             return Err(Unremoved::WorkedFrom);
         }
@@ -528,15 +622,180 @@ impl Workspace {
     /// map. A write to the working directory after the resume reads as one made since the
     /// checkout (CHECKOUT-14): the writes before it are not known, and saying too much is the safe
     /// way to be wrong.
+    /// Restore a resumed session's worktree, treating the record as a claim (WORKTREE-7).
+    ///
+    /// Verifies the worktree id (`w<number>`), canonical path under `state/checkouts/<project-key>`,
+    /// plain directory (not a symlink), plain `.git/worktrees/<id>` entry (not a symlink), full
+    /// commit object id, and (on Unix) acquires the exclusive directory lock so no two live
+    /// sessions share one worktree.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "claim validation checks (id, path, directory, git entry, commit, Unix lock) and workspace assembly stay sequential in one place"
+    )]
+    pub fn restore_session_worktree(
+        &self,
+        state: &Path,
+        kept: &SessionCheckout,
+    ) -> Result<Workspace, WorktreeRestoreError> {
+        let name = sanitize_worktree_name(kept.name.as_deref());
+        if !crate::git::checkout::is_worktree_id(&kept.id) {
+            return Err(WorktreeRestoreError::Invalid {
+                id: kept.id.clone(),
+                name,
+                why: "the recorded worktree id is not a worktree number",
+            });
+        }
+        let whole_id = matches!(kept.commit.len(), 40 | 64)
+            && kept.commit.bytes().all(|b| b.is_ascii_hexdigit());
+        if !whole_id {
+            return Err(WorktreeRestoreError::Invalid {
+                id: kept.id.clone(),
+                name,
+                why: "the recorded commit is not a full object id",
+            });
+        }
+        let project = self.project_root();
+        let Ok(canonical_state) = state.canonicalize() else {
+            return Err(WorktreeRestoreError::Invalid {
+                id: kept.id.clone(),
+                name,
+                why: "the state directory could not be resolved",
+            });
+        };
+        let expected = canonical_state
+            .join("checkouts")
+            .join(crate::home::key_for(project))
+            .join(&kept.id);
+        if kept.path != expected {
+            return Err(WorktreeRestoreError::Invalid {
+                id: kept.id.clone(),
+                name,
+                why: "the recorded path is not under this project's checkouts directory",
+            });
+        }
+        match std::fs::symlink_metadata(&kept.path) {
+            Ok(found) if found.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the worktree path is not a plain directory",
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(WorktreeRestoreError::Missing {
+                    id: kept.id.clone(),
+                    name,
+                });
+            }
+            Err(_) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the worktree directory could not be read",
+                });
+            }
+        }
+        let git_dir = project.join(".git");
+        let worktree_entry = git_dir.join("worktrees").join(&kept.id);
+        match std::fs::symlink_metadata(&worktree_entry) {
+            Ok(found) if found.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the repository worktree entry is not a plain directory",
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(WorktreeRestoreError::Missing {
+                    id: kept.id.clone(),
+                    name,
+                });
+            }
+            Err(_) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the repository worktree entry could not be read",
+                });
+            }
+        }
+        let claim = match crate::git::checkout::reclaim_checked(&kept.path) {
+            Ok(claim) => claim,
+            Err(crate::git::checkout::ReclaimError::Locked) => {
+                return Err(WorktreeRestoreError::Locked {
+                    id: kept.id.clone(),
+                    name,
+                });
+            }
+            Err(crate::git::checkout::ReclaimError::Unreadable) => {
+                return Err(WorktreeRestoreError::Invalid {
+                    id: kept.id.clone(),
+                    name,
+                    why: "the worktree directory could not be opened",
+                });
+            }
+        };
+
+        let source = self.sources().clone();
+        let record = Record {
+            worked_in: AtomicBool::new(kept.worked_in),
+            written: Mutex::new(kept.candidates.clone()),
+            size: Mutex::new(kept.size),
+            applied: AtomicBool::new(kept.applied),
+        };
+        let entry = Made {
+            id: kept.id.clone(),
+            path: kept.path.clone(),
+            key: source.trust_key(&kept.path.to_string_lossy()),
+            commit: kept.commit.clone(),
+            delegate: None,
+            name,
+            git_dir,
+            record: Arc::new(record),
+            after: 0,
+            _claim: claim,
+            left_out: kept.left_out.clone(),
+        };
+        {
+            let mut held = locked(&source.kept.session_checkouts);
+            held.retain(|made| made.id != entry.id);
+            held.push(entry.clone());
+        }
+        if let Ok(mut listed) = source.kept.checkouts.lock()
+            && !listed.contains(&kept.path)
+        {
+            listed.push(kept.path.clone());
+        }
+
+        let mut worktree = source.clone();
+        worktree.root_made = super::ScratchDirectory::observed(kept.path.clone());
+        worktree.root = kept.path.clone();
+        worktree.backups = Arc::new(Mutex::new(Vec::new()));
+        worktree.rewind = Arc::default();
+        worktree.memories = None;
+        worktree.checkout = Some(Arc::new(CheckoutInfo {
+            made: entry,
+            left_out: kept.left_out.clone(),
+            source,
+            carried: std::sync::OnceLock::new(),
+        }));
+        Ok(worktree)
+    }
+
     pub fn restore_session_checkouts(&self, state: &Path, kept: &[SessionCheckout]) -> Vec<String> {
-        let directory = state.canonicalize().ok().map(|state| {
-            state
-                .join("checkouts")
-                .join(crate::home::key_for(&self.root))
-        });
-        let git_dir = self.root.join(".git");
+        let project = self.project_root();
+        let directory = state
+            .canonicalize()
+            .ok()
+            .map(|state| state.join("checkouts").join(crate::home::key_for(project)));
+        let git_dir = project.join(".git");
         let mut unplaced = Vec::new();
         for one in kept {
+            if one.is_session_worktree() {
+                continue;
+            }
             let number = one
                 .id
                 .strip_prefix('c')
@@ -575,13 +834,15 @@ impl Workspace {
             held.push(Made {
                 id: one.id.clone(),
                 path: one.path.clone(),
-                key: self.trust_key(&one.path.to_string_lossy()),
+                key: self.sources().trust_key(&one.path.to_string_lossy()),
                 commit: one.commit.clone(),
                 delegate: one.delegate,
+                name: sanitize_worktree_name(one.name.as_deref()),
                 git_dir: git_dir.clone(),
                 record: Arc::new(record),
                 after: 0,
                 _claim: crate::git::checkout::reclaim(&one.path),
+                left_out: one.left_out.clone(),
             });
             if let Ok(mut listed) = self.kept.checkouts.lock() {
                 listed.push(one.path.clone());
@@ -600,10 +861,9 @@ impl Workspace {
         let Ok(state) = state.canonicalize() else {
             return Vec::new();
         };
-        let directory = state
-            .join("checkouts")
-            .join(crate::home::key_for(&self.root));
-        crate::git::checkout::sweep(&self.root.join(".git"), &directory, listed)
+        let project = self.project_root();
+        let directory = state.join("checkouts").join(crate::home::key_for(project));
+        crate::git::checkout::sweep(&project.join(".git"), &directory, listed)
     }
 
     /// The checkouts under this working directory's key in `state`'s `checkouts/` that `listed`
@@ -617,9 +877,8 @@ impl Workspace {
         let Ok(state) = state.canonicalize() else {
             return Vec::new();
         };
-        let directory = state
-            .join("checkouts")
-            .join(crate::home::key_for(&self.root));
+        let project = self.project_root();
+        let directory = state.join("checkouts").join(crate::home::key_for(project));
         let kept: Vec<String> = self.session_checkouts().into_iter().map(|c| c.id).collect();
         crate::git::checkout::unlisted(&directory, &|id| listed(id) || kept.iter().any(|k| k == id))
     }
@@ -789,5 +1048,37 @@ mod tests {
             entries_naming_a_missing_checkout(git.path(), &directory),
             Vec::<String>::new()
         );
+    }
+}
+
+#[cfg(test)]
+mod worktree_name_tests {
+    use super::{MAX_WORKTREE_NAME_LEN, sanitize_worktree_name, worktree_name_valid};
+
+    #[test]
+    fn worktree_name_validation_and_sanitization() {
+        assert!(worktree_name_valid("fix-123"));
+        assert!(worktree_name_valid("0_release.v1"));
+        assert!(worktree_name_valid(&"a".repeat(MAX_WORKTREE_NAME_LEN)));
+
+        for bad in [
+            "",
+            "-leading-dash",
+            ".leading-dot",
+            "_leading_underscore",
+            "has space",
+            "has/slash",
+            "has\\backslash",
+            "café",
+            &"a".repeat(MAX_WORKTREE_NAME_LEN + 1),
+        ] {
+            assert!(!worktree_name_valid(bad), "expected invalid: {bad:?}");
+            assert_eq!(sanitize_worktree_name(Some(bad)), None);
+        }
+        assert_eq!(
+            sanitize_worktree_name(Some("feature_1.2-rc")),
+            Some("feature_1.2-rc".to_string())
+        );
+        assert_eq!(sanitize_worktree_name(None), None);
     }
 }

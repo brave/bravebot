@@ -179,6 +179,9 @@ pub(super) fn offered_tools<S: Sink>(
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
         }
+        if workspace.checkout().is_some() {
+            offered.retain(|tool| tool.function.name != "lsp");
+        }
         return Ok((addressed, offered));
     };
     if let Some(inherited) = &task.inherited {

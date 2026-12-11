@@ -37,11 +37,15 @@ pub(super) fn remove_checkout(
         session.note_refused(t!(checkouts_no_such, id = id));
         return;
     };
+    let path = listed.path.display().to_string();
+    if listed.is_session_worktree() {
+        session.note_refused(t!(checkouts_worked_from, id = id, path = &path));
+        return;
+    }
     if listed.worked_in && ask(&listed) != crate::confirm::Answer::Approve {
         session.note_refused(t!(checkouts_kept, id = id));
         return;
     }
-    let path = listed.path.display().to_string();
     match remove(id) {
         Ok(()) => session.note_done(t!(checkouts_removed, id = id, path = &path)),
         Err(Unremoved::NoSuch) => session.note_refused(t!(checkouts_no_such, id = id)),

@@ -73711,7 +73711,10 @@ fn the_session_lists_the_checkout_a_delegate_kept_and_the_rule_copied_for_it() {
     assert_eq!(listed[0].id, "c2");
     assert_eq!(listed[0].path, kept);
     assert_eq!(listed[0].commit, head.trim());
-    assert_eq!(listed[0].delegate.to_string(), "d2");
+    assert_eq!(
+        listed[0].delegate.map(|d| d.to_string()).as_deref(),
+        Some("d2")
+    );
     let rule_for = |path: &std::path::Path| {
         let key = bravebot_agent::workspace::key_of(path);
         outcome
@@ -73738,14 +73741,17 @@ fn the_session_lists_the_checkout_a_delegate_kept_and_the_rule_copied_for_it() {
         &received,
         "SECOND-TURN-KEEPS",
     );
-    let listed: Vec<(String, String)> = workspace
+    let listed: Vec<(String, Option<String>)> = workspace
         .session_checkouts()
         .into_iter()
-        .map(|one| (one.id, one.delegate.to_string()))
+        .map(|one| (one.id, one.delegate.map(|d| d.to_string())))
         .collect();
     assert_eq!(
         listed,
-        [("c2".into(), "d2".into()), ("c3".into(), "d1".into())],
+        [
+            ("c2".into(), Some("d2".into())),
+            ("c3".into(), Some("d1".into()))
+        ],
         "a later turn's checkout is not listed after the first"
     );
 }
@@ -125208,4 +125214,128 @@ fn an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_mod
     assert!(told[0].contains("did not approve"), "{}", told[0]);
     assert!(asked[1].is_empty(), "a person was asked with the tool off");
     assert!(told[1].contains("no such tool"), "{}", told[1]);
+}
+
+/// WORKTREE-4, WORKTREE-5: a delegate spawned inside a session worktree inherits absolute
+/// permission deny rules copied from the project directory, and a project output style resolves
+/// against the project directory under the unrooted file authority while the turn runs in the
+/// worktree.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "end-to-end turn fixture sets up repo, worktree, mock model, and style assertions"
+)]
+#[test]
+fn a_delegate_in_a_session_worktree_inherits_copied_rules_and_project_style() {
+    let scratch = Scratch::new("wt-delegate-turn-rules");
+    let home = Scratch::new("wt-delegate-turn-home");
+    repository::commit_files(
+        &scratch.path,
+        &[
+            ("README.md", "hello\n"),
+            ("secrets/key.pem", "WORKTREE-SECRET-BYTES\n"),
+            (
+                ".bravebot/styles/terse.md",
+                "---\nname: terse\ndescription: short\n---\nSTYLE-MARKER-FROM-PROJECT\n",
+            ),
+        ],
+        "first",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let rule = format!("Read(/{}/secrets/key.pem)", workspace.root().display());
+    let permissions = rules(&[&rule], &[], &[]);
+    let mut setup_sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(
+            &home.path,
+            &mut trust,
+            &permissions,
+            Some("feat".to_string()),
+            &mut setup_sink,
+        )
+        .expect("session worktree");
+    // Project directory holds the style file on disk; worktree has a distinct decoy file to prove
+    // sources come from the project directory under the unrooted authority, never the worktree.
+    std::fs::create_dir_all(workspace.root().join(".bravebot/styles")).expect("project styles");
+    std::fs::write(
+        workspace.root().join(".bravebot/styles/terse.md"),
+        "STYLE-MARKER-FROM-PROJECT\n",
+    )
+    .expect("project style");
+    std::fs::create_dir_all(wt.root().join(".bravebot/styles")).expect("wt styles");
+    std::fs::write(
+        wt.root().join(".bravebot/styles/terse.md"),
+        "STYLE-MARKER-FROM-WORKTREE\n",
+    )
+    .expect("wt style");
+    // Drop a file at the denied path in the worktree so the delegate read would succeed if the
+    // copied absolute deny rule were missing.
+    std::fs::create_dir_all(wt.root().join("secrets")).expect("secrets dir");
+    std::fs::write(wt.root().join("secrets/key.pem"), "WORKTREE-SECRET-BYTES\n")
+        .expect("write secret in worktree");
+    let read_the_key = format!(
+        r#"{{"path":{:?}}}"#,
+        wt.root().join("secrets/key.pem").display().to_string()
+    );
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "SPAWN-IN-WORKTREE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELEGATE-READ-WORKTREE-SECRET"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELEGATE-READ-WORKTREE-SECRET",
+            vec![
+                tool_request("read_file", &read_the_key),
+                reply_with("tried"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = RecordingConfirmer::approving();
+    let picked_style = bravebot_agent::styles::Style {
+        name: std::borrow::Cow::Owned("terse".to_string()),
+        words: std::borrow::Cow::Owned("STALE-BODY".to_string()),
+        origin: bravebot_agent::styles::Origin::Project,
+    };
+    let task = Task::new("SPAWN-IN-WORKTREE")
+        .with_home(Some(home.path.clone()))
+        .with_permissions(permissions)
+        .with_style(Some(picked_style));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &wt,
+        &task,
+        &mut confirmer,
+        &mut sink,
+        trust,
+    )
+    .expect("turn runs in worktree");
+
+    let asked = every_request(&received);
+    let body_all = asked.join("\n");
+    assert!(
+        !body_all.contains("WORKTREE-SECRET-BYTES"),
+        "delegate inside worktree read a file denied by copied absolute rule: {body_all}"
+    );
+    assert!(
+        body_all.contains("STYLE-MARKER-FROM-PROJECT"),
+        "project output style was not resolved from project directory under unrooted authority: {body_all}"
+    );
+    assert!(
+        !body_all.contains("STYLE-MARKER-FROM-WORKTREE"),
+        "worktree style file must never be read as a source: {body_all}"
+    );
 }

@@ -1261,10 +1261,12 @@ fn kept_checkout(worked_in: bool) -> bravebot_agent::workspace::SessionCheckout 
         path: "/state/checkouts/work/c2".into(),
         repository: "/work/.git".into(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
-        delegate: bravebot_core::delegate::DelegateId::nth(1),
+        delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+        name: None,
         worked_in,
         candidates: Default::default(),
         size: None,
+        left_out: Vec::new(),
     }
 }
 
@@ -1896,6 +1898,7 @@ fn begun_from_a_switch(switch: Switch) -> Begun {
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            left_worktree: switch.left_worktree,
         },
     )
     .unwrap_or_else(|ended| panic!("the next session did not begin: {ended:?}"))

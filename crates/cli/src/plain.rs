@@ -610,11 +610,12 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     if let Some(record) = resumed.as_ref() {
         workspace.restore_touched(&record.touched);
     }
+    let project_root = workspace.project_root().to_path_buf();
     // The record is held from here for as long as the session runs, before anything is asked or
     // any server is reached: a session started again for a record a terminal holds is refused,
     // since two processes would write one record (SESSION-38).
     let kept = match id {
-        Some(id) => match Kept::opening(workspace.root(), id, resumed.as_ref()) {
+        Some(id) => match Kept::opening(&project_root, id, resumed.as_ref()) {
             Ok(mut kept) => {
                 kept.answered_by_mode = mode == PermissionMode::Bypass;
                 Some(kept)
@@ -629,17 +630,17 @@ fn resume_and_vouch<R: BufRead, W: Write>(
         settings.retention(),
         bravebot_session::retention::InUse {
             session: id,
-            workspace: Some(workspace.root()),
+            workspace: Some(&project_root),
         },
     );
     let Some(trust) = resumed
         .as_ref()
-        .and_then(|record| record.trust_map(workspace.root()))
+        .and_then(|record| record.trust_map(&project_root))
         .or_else(|| {
             opening_trust(
                 asking,
                 mode,
-                workspace.root(),
+                &project_root,
                 |root| bravebot_agent::trusted::honoured(home, profile, root),
                 |root| bravebot_agent::trusted::record_to_keep(home, profile, root),
                 id.unwrap_or_default(),
@@ -648,6 +649,68 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     else {
         return Err(ExitCode::SUCCESS);
     };
+    // When resuming a worktree record (for example `/bg` from a worktree session), move the
+    // workspace into the worktree before the first turn, refusing if it cannot qualify or is
+    // locked (WORKTREE-7, WORKTREE-9).
+    if let Some(record) = resumed.as_ref()
+        && let Some(wt_id) = record.worktree.as_deref()
+    {
+        use bravebot_agent::workspace::WorktreeRestoreError;
+        let Some(state) = home else {
+            return Err(fail(
+                Ending::Failed,
+                t!(worktree_resume_no_state, id = wt_id),
+            ));
+        };
+        let Some(wt_entry) = record.worktree_checkout(&project_root) else {
+            return Err(fail(
+                Ending::Failed,
+                t!(
+                    worktree_resume_invalid,
+                    worktree = wt_id,
+                    why = "the record holds no valid worktree entry"
+                ),
+            ));
+        };
+        let format_label = |id: &str, name: Option<&str>| match name {
+            Some(name) => format!("{name} ({id})"),
+            None => id.to_string(),
+        };
+        match workspace.restore_session_worktree(state, &wt_entry) {
+            Ok(wt_workspace) => {
+                *workspace = wt_workspace;
+            }
+            Err(WorktreeRestoreError::Missing { id, name }) => {
+                return Err(fail(
+                    Ending::Failed,
+                    t!(
+                        worktree_resume_missing,
+                        worktree = format_label(&id, name.as_deref()),
+                        session_id = record.id.as_str()
+                    ),
+                ));
+            }
+            Err(WorktreeRestoreError::Locked { id, name }) => {
+                return Err(fail(
+                    Ending::Failed,
+                    t!(
+                        worktree_resume_locked,
+                        worktree = format_label(&id, name.as_deref())
+                    ),
+                ));
+            }
+            Err(WorktreeRestoreError::Invalid { id, name, why }) => {
+                return Err(fail(
+                    Ending::Failed,
+                    t!(
+                        worktree_resume_invalid,
+                        worktree = format_label(&id, name.as_deref()),
+                        why = why
+                    ),
+                ));
+            }
+        }
+    }
     if let Some(record) = resumed.as_ref().filter(|record| record.turns > 0) {
         asking.say(&t!(
             cli_plain_resumed,

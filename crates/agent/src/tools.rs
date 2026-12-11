@@ -840,6 +840,7 @@ impl<'a> Tools<'a> {
         let confinement =
             crate::confine::Confinement::here(roots, self.workspace.scratch_made(), self.profile)?
                 .with_session_directories(&recorded)
+                .with_admitted_worktree(self.workspace.session_worktree().map(|wt| wt.path()))
                 .with_left_directories(&self.workspace.left_directories())
                 .with_network(bravebot_config::run_network())
                 .with_hosts(hosts)
@@ -7748,15 +7749,26 @@ fn apply_checkout<S: Sink, C: Confirmer>(
         Ok(id) => id,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
-    let Some(kept) = workspace
+    let kept = match workspace
         .session_checkouts()
         .into_iter()
         .find(|kept| kept.id == id)
-    else {
-        return Produced::problem(format!(
-            "error: the session keeps no checkout {id}. Use the number a delegate's report gave \
-             for one it kept."
-        ));
+    {
+        Some(kept) if !kept.is_session_worktree() => kept,
+        other => {
+            let message = if other.is_some() {
+                format!(
+                    "error: {id} is the worktree this session works in, so it cannot be applied \
+                     into itself."
+                )
+            } else {
+                format!(
+                    "error: the session keeps no checkout {id}. Use the number a delegate's \
+                     report gave for one it kept."
+                )
+            };
+            return Produced::problem(message);
+        }
     };
 
     let given: Option<Vec<String>> = match arguments.get("paths") {
@@ -7910,6 +7922,11 @@ pub(crate) fn apply_kept_checkout<S: Sink, C: Confirmer>(
     else {
         return Err(format!("the session keeps no checkout {id}"));
     };
+    if kept.is_session_worktree() {
+        return Err(format!(
+            "{id} is the worktree this session works in, so it cannot be applied into itself"
+        ));
+    }
     let given = (!paths.is_empty()).then_some(paths.as_slice());
     let offered = offered(policy, tools.workspace, &kept, given, tools.beside);
     let paths = match paths.is_empty() {

@@ -221,6 +221,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         server_children_may_run: false,
         trust_answered_by_mode: false,
         checkouts: Vec::new(),
+        worktree: None,
         touched: Default::default(),
         references: Vec::new(),
         agent: None,

@@ -1868,7 +1868,8 @@ A turn after piped input (CLI-3) is therefore given no byte the first turn was n
 
 The flags are refused with the status for an argument (CLI-6), before anything is sent, when no id
 follows `--resume`, when the id or the directory's latest session names no record, when the record
-is a manifest run ([SESSION-10](sessions.md#SESSION-10)) or a session a background process is
+is a manifest run ([SESSION-10](sessions.md#SESSION-10)), when the record names a session worktree
+([WORKTREE-7](worktrees.md#WORKTREE-7)), or a session a background process is
 running ([BG-9](background-sessions.md#BG-9)), and with `--mode manifest`. A continued run works
 under the definition the record names, and a `--agent` given with the flag names one in place of it
 (CLI-17). The result object names the definition in `agent`, and the record names it for the next
@@ -3049,7 +3050,7 @@ The `bravebot-acp` program stays, because the tests of the loop start it.
 `verified-by: bravebot_cli::acp::acp_treats_an_option_never_offered_as_a_refusal`
 `verified-by: bravebot_cli::acp::acp_ending_its_input_with_a_question_waiting_writes_nothing_and_exits`
 `verified-by: bravebot_cli::acp::acp_waits_for_the_end_of_an_open_session_before_it_exits`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
 
 <a id="CLI-40"></a>
 ### CLI-40: `--issue <url>` and `--pr <url>` give the session the command line opens its links
@@ -3187,7 +3188,7 @@ program named at `add`, and nothing is sent back to a run.
 `verified-by: bravebot_schedule::calendar::a_day_and_a_weekday_that_are_both_restricted_run_on_either`
 `verified-by: bravebot_schedule::calendar::a_plist_for_more_times_than_the_limit_is_refused`
 `verified-by: bravebot_schedule::calendar::a_service_quotes_the_program_and_doubles_what_systemd_would_expand`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
 
 <a id="CLI-43"></a>
 ### CLI-43: `trigger` registers a prompt for an event and runs it when a signed delivery arrives
@@ -3209,4 +3210,25 @@ do or what it is told.
 `verified-by: bravebot_cli::trigger::add_takes_the_prompt_after_double_dash_and_no_payload_filter`
 `verified-by: bravebot_cli::running::trigger_add_prints_the_secret_once_and_list_and_remove_keep_to_it`
 `verified-by: bravebot_cli::running::a_signed_delivery_starts_the_prompt_and_the_planner_never_sees_the_body`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
+
+<a id="CLI-44"></a>
+### CLI-44: `--worktree` and `--worktree=<name>` start a fresh interactive session in its own worktree
+
+`bravebot --worktree` and `bravebot --worktree=<name>` open a fresh interactive session in a linked
+git worktree created by the driver under the state directory ([worktrees.md](worktrees.md)). Usage
+lists the flag beside the other session-starting flags. The optional name is accepted only in the
+`=` form, never consuming a following word ([WORKTREE-1](worktrees.md#WORKTREE-1),
+[WORKTREE-2](worktrees.md#WORKTREE-2)), and is extracted before `--agent`, `--issue`/`--pr`, and
+`--system-prompt` read the first remaining argument so those flags compose cleanly with it.
+
+The flag is refused with exit status 2 before taking the terminal when stdin or stdout is not a
+terminal, when the directory is not a repository root or is itself a linked worktree or holds the
+checkouts directory, under `--incognito`, with no state directory, under `--sandbox read-only`, or
+when combined with any other session-starting flag, one-shot option, subcommand, or task
+([WORKTREE-3](worktrees.md#WORKTREE-3), [WORKTREE-10](worktrees.md#WORKTREE-10)).
+
+`verified-by: bravebot_cli::flags::take_worktree_parses_bare_and_named_without_consuming_next_word`
+`verified-by: bravebot_cli::main::worktree_flag_refuses_non_terminal_and_invalid_combinations`
+`verified-by: bravebot_cli::main::worktree_flag_refuses_incognito_missing_state_and_read_only_sandbox`
+`verified-by: bravebot_cli::main::worktree_flag_order_composes_with_issue_and_agent_and_refuses_non_repo_pre_terminal`

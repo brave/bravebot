@@ -63,9 +63,11 @@ is recorded as a session of one turn, and carrying one on with a task is
 <a id="SESSION-1"></a>
 ### SESSION-1: a session belongs to the directory it ran in
 
-Records live under one directory per working directory, so the list worth seeing when resuming in
-one project is not the list from another. Each session is two files: the record, holding what the
-Sessions screen shows and what a resume needs, and the trail, appended a turn at a time.
+Records live under one directory per working directory (for a session working in a worktree,
+under its project directory, [WORKTREE-6](worktrees.md#WORKTREE-6)), so the list worth seeing when
+resuming in one project is not the list from another. Each session is two files: the record,
+holding what the Sessions screen shows and what a resume needs, and the trail, appended a turn at a
+time.
 
 A session is named by a version 4 UUID, and the two files are named after it. Random rather than
 counted or clocked, so two sessions cannot collide however many are running, and opaque because the
@@ -161,9 +163,12 @@ screen says nothing matches rather than starting a session.
 What the record says about each individual turn is SESSION-23.
 
 The record also holds the checkouts a session's delegates were given and it keeps
-([CHECKOUT-15](checkouts.md#CHECKOUT-15)): each one's path, its commit, its number, the number of
-the delegate given it, the paths the driver recorded a file effect on in it and what it took on
-disk. A record written before they were kept reads as having none.
+([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and any session worktree the session works in
+([WORKTREE-6](worktrees.md#WORKTREE-6)): each one's path, its commit, its number, the number of
+the delegate given it (omitted for a session worktree), its optional worktree name, the paths left
+out by deny rules, the paths the driver recorded a file effect on in it, what it took on disk, and
+the record's `worktree` field naming the active worktree id. A record written before they were kept
+reads as having none.
 
 The record also holds the names of the files the file tools reached and of the rules the session was
 told, which a resume restores so the nested instructions and path-scoped rules the earlier turns
@@ -325,9 +330,12 @@ writing.
 
 Leaving prints the command that resumes this session, and the id is the one that fetches it. It is
 printed after the terminal is handed back, so it stays on the screen the person is left looking at
-rather than going with the interface. A session that never wrote a record prints nothing.
-[CHECKOUT-15](checkouts.md#CHECKOUT-15), which nothing yet builds, also names each checkout the
-session keeps.
+rather than going with the interface. A session that never wrote a record prints nothing, unless it
+worked in a session worktree, which is always named on exit with its path and detached-HEAD warning
+([WORKTREE-8](worktrees.md#WORKTREE-8)). A worktree session prints no directory for the move into
+the worktree because its record is kept under the project directory
+([WORKTREE-7](worktrees.md#WORKTREE-7)). [CHECKOUT-15](checkouts.md#CHECKOUT-15) also names each
+delegate checkout the session keeps when that part is built.
 
 A session that changed its working directory says where it went, because an id is looked up under
 the directory the command is run in and the shell reading this line never moved. Where the session
@@ -718,7 +726,9 @@ harness's own overhead.
 ### SESSION-13: a session that changes directory is recorded where it moved to
 
 `/cd` moves the record with the working directory, and the session is written there straight away
-rather than at the end of the next turn. What was already written stays where it was written: those
+rather than at the end of the next turn. `/cd` is refused inside a session worktree
+([WORKTREE-9](worktrees.md#WORKTREE-9)), leaving the worktree where it is. What was already written
+stays where it was written: those
 turns happened in that directory and are still worth resuming there. A session with nothing written
 yet writes nothing, as it does anywhere else, and its destination moves all the same: whatever it
 writes later is written where it is working by then.
@@ -1625,8 +1635,9 @@ The desktop app can delete a session from disk with `session.delete`, which take
 and `id` that `session.list` gave. It removes the record, the trail beside it, the index of what the session said
 ([SESSION-33](#SESSION-33)) and the lock beside it where no process holds it ([SESSION-38](#SESSION-38)),
 and nothing else: not another session in the same project, not a
-session in another project, and not anything a bot keeps in its memory. Deleting is keyed on those two strings alone. Nothing read out of a record
-decides whether or what to delete.
+session in another project, not any session worktree the record named
+([WORKTREE-8](worktrees.md#WORKTREE-8)), and not anything a bot keeps in its memory. Deleting is
+keyed on those two strings alone. Nothing read out of a record decides whether or what to delete.
 
 The id has to be shaped like a session's name, letters, digits, `-` and `_` in one path segment,
 or the request is refused as a bad request before any path is built from it. An id that names no
@@ -1691,7 +1702,9 @@ has ended, where records are not written (an incognito session), for a manifest 
 [SESSION-18](#SESSION-18) refuses to fork, and while the session keeps a checkout. A fork carries
 none ([CHECKOUT-16](checkouts.md#CHECKOUT-16)), so a session carrying on in the copy would go on
 working in a checkout its record does not list; the refusal names each by its id and says to remove
-it with `/checkouts remove`. Typed during a turn it waits for the turn to end
+it with `/checkouts remove` (or, for a session worktree, says to leave the session and start
+another, since `/checkouts remove` cannot remove the active worktree,
+[WORKTREE-9](worktrees.md#WORKTREE-9)). Typed during a turn it waits for the turn to end
 ([CMD-8](commands.md#CMD-8)), since the copy is made from the record the turn is still to write.
 
 The copy holds what `--resume` of it would. The trust map, the programs vouched for and the rules

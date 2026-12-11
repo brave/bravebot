@@ -5994,10 +5994,12 @@ fn the_checkouts_report_names_what_was_done_in_each() {
         path: "/state/checkouts/work/c1".into(),
         repository: "/work/.git".into(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
-        delegate: bravebot_core::delegate::DelegateId::nth(1),
+        delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+        name: None,
         worked_in: false,
         candidates: Candidates::default(),
         size: None,
+        left_out: Vec::new(),
     };
     let written = SessionCheckout {
         applied: false,
@@ -6071,10 +6073,12 @@ fn the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed() {
         path: format!("/state/checkouts/work/{id}").into(),
         repository: "/work/.git".into(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
-        delegate: bravebot_core::delegate::DelegateId::nth(1),
+        delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+        name: None,
         worked_in: false,
         candidates: Default::default(),
         size,
+        left_out: Vec::new(),
     };
     let checkouts = [
         checkout(

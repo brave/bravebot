@@ -7089,3 +7089,51 @@ schedule-nothing-to-clear = Schedule { $id } has no question to clear.
 schedule-stopped-at-question = schedule { $id } stopped at a question. Run bravebot schedule pending to read it.
 schedule-skipped-paused = schedule { $id } is paused, so this firing was skipped.
 schedule-skipped-running = schedule { $id } is still running from the last firing, so this firing was skipped.
+
+session-resume-worktree = Session { $id } runs in worktree { $worktree }. Leave this session and start bravebot --resume { $id } to return to it.
+session-branch-in-worktree = This session works in worktree { $worktree }. Leave the session and start another to branch it.
+
+checkouts-listed-worktree = { $id }  worktree  { $commit }  { $path }
+checkouts-listed-worktree-named = { $id } ({ $name })  worktree  { $commit }  { $path }
+
+status-worktree = Worktree
+status-worktree-note = { $id }, at { $commit }
+status-worktree-note-named = { $name } ({ $id }), at { $commit }
+
+worktree-needs-trust = No worktree was made because the project directory was not trusted.
+worktree-needs-state-dir = No worktree was made because there is no state directory to keep it in.
+worktree-started = Working in linked git worktree { $worktree } at { $path } (commit { $commit }). Uncommitted changes from the project directory are absent. This worktree shares the repository's refs and stash with the project directory: a git fetch updates the project directory's remote-tracking refs, and do not use git stash here.
+worktree-started-left-out = Paths left out because a deny rule covers them: { $paths }
+worktree-resumed = Returned to worktree { $worktree } at { $path }.
+worktree-left-for-project = Left the worktree; this session now works in the project directory ({ $path }).
+worktree-resume-no-state = Could not resume worktree { $id }: there is no state directory.
+worktree-resume-missing = Could not resume worktree { $worktree }: the worktree directory or git entry is gone. Run bravebot --fork { $session_id } to carry the conversation into the project directory.
+worktree-resume-locked = Could not resume worktree { $worktree }: another running session holds its lock.
+worktree-resume-invalid = Could not resume worktree { $worktree }: { $why }.
+
+cli-worktree-invalid-name = --worktree name must be 1 to 64 ASCII characters, start with a letter or digit, and contain only letters, digits, '.', '_' and '-'.
+cli-worktree-not-with = --worktree cannot be combined with { $what }.
+cli-worktree-refuses-incognito = --worktree cannot be used with --incognito, because a worktree is written into the state directory.
+cli-worktree-refuses-read-only = --worktree cannot be used under a read-only sandbox, because a worktree is for editing.
+cli-worktree-needs-terminal = --worktree requires an interactive terminal.
+cli-worktree-not-a-repo = --worktree requires the current directory to be the root of a git repository.
+cli-worktree-in-linked-worktree = --worktree cannot be started inside a linked git worktree.
+cli-worktree-overlaps-checkouts = --worktree cannot be started in a directory that holds the checkouts directory.
+cli-worktree-cannot-continue-with-task = Session { $id } runs in worktree { $worktree } and cannot be continued with a task. Resume it without a task instead.
+cli-worktree-kept-on-exit = Worktree { $worktree } kept at { $path }. It is a git worktree of this project (manage with git worktree list / remove). Its HEAD is detached; create a branch before removing it or commits made in it will be lost to garbage collection.
+cli-fork-leaves-worktree = Forked session starts in the project directory with no worktree.
+
+cli-usage-worktree = Start an interactive session in its own linked git worktree
+cli-usage-reclaim = Scan or clean provably-safe stale target caches and temporary directories
+cli-option-worktree = Start an interactive session in a new linked git worktree (optional name)
+
+cli-reclaim-kind-invalid = --kind must be one of: all, targets, tmp
+cli-reclaim-path-missing = --path requires a directory path
+cli-reclaim-unknown-option = Unknown reclaim option: { $option }. Expected: [--clean] [--kind targets|tmp|all] [--path <dir>] [--json]
+cli-reclaim-nothing = Nothing reclaimable found.
+cli-reclaim-scan-heading = Reclaimable ({ $count } items, { $size }):
+cli-reclaim-dry-run-hint = Dry run: nothing was removed. Re-run with --clean to delete these items.
+cli-reclaim-kept-heading = Kept ({ $count } items):
+cli-reclaim-failed-heading = Failed to remove ({ $count } items):
+cli-reclaim-removed-none = Removed 0 items.
+cli-reclaim-clean-heading = Removed { $count } items, freed { $size }:

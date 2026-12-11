@@ -39,6 +39,24 @@ impl std::ops::Deref for Continuing {
     }
 }
 
+fn check_continuable_record(directory: &Path, record: &Record) -> Result<(), String> {
+    if record.manifest.is_some() {
+        return Err(bravebot_tui::resume::manifest_note().to_string());
+    }
+    if let Some(wt_id) = record.worktree.as_deref() {
+        let label = record
+            .worktree_checkout(directory)
+            .and_then(|wt| wt.name)
+            .map_or_else(|| wt_id.to_string(), |name| format!("{name} ({wt_id})"));
+        return Err(t!(
+            cli_worktree_cannot_continue_with_task,
+            worktree = label,
+            id = record.id.as_str()
+        ));
+    }
+    Ok(())
+}
+
 /// The record a run was asked to continue, held, or why nothing can be.
 ///
 /// Refused rather than answered by starting a fresh conversation: a script that asked to carry on
@@ -54,9 +72,7 @@ pub fn find(directory: &Path, asked: &Resume) -> Result<Continuing, String> {
     };
     let record = bravebot_session::sessions::load(directory, &id)
         .ok_or_else(|| t!(cli_no_such_session, id = id.as_str()))?;
-    if record.manifest.is_some() {
-        return Err(bravebot_tui::resume::manifest_note().to_string());
-    }
+    check_continuable_record(directory, &record)?;
     if crate::background::is_running(&record.id) {
         return Err(crate::background::held_by_a_background_session(&record.id));
     }
@@ -248,5 +264,87 @@ pub fn keep(
             }
             id
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn one_shot_continue_refuses_worktree_record() {
+        let dir =
+            std::env::temp_dir().join(format!("bravebot-continued-wt-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let mut handle = Handle::begin(&dir, Front::Terminal, bravebot_stamp::BUILD);
+        handle.set_worktree(Some("w1".to_string()));
+        let mut record = bravebot_session::sessions::Record {
+            id: "sess-wt".into(),
+            directory: dir.display().to_string(),
+            branch: None,
+            issue: None,
+            pull_request: None,
+            handed_off_from: None,
+            title: "wt".into(),
+            started: 1,
+            updated: 2,
+            revision: 0,
+            turns: 1,
+            tokens: 0,
+            split: Default::default(),
+            model: None,
+            service: None,
+            effort: None,
+            spend: BTreeMap::new(),
+            timing: BTreeMap::new(),
+            todos: BTreeMap::new(),
+            trust: None,
+            confined_lines_in: None,
+            programs: Vec::new(),
+            directories: Vec::new(),
+            directory_identities: Vec::new(),
+            build: None,
+            front: None,
+            conversation: bravebot_agent::conversation::Conversation::new().snapshot(),
+            history: None,
+            asides: Vec::new(),
+            notes: Vec::new(),
+            injected_facts: Default::default(),
+            work: Default::default(),
+            written: Vec::new(),
+            manifest: None,
+            rewind: Vec::new(),
+            server_children_may_run: false,
+            trust_answered_by_mode: false,
+            checkouts: vec![bravebot_session::sessions::StoredCheckout {
+                id: "w1".into(),
+                path: dir.join("w1").display().to_string(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                delegate: None,
+                name: Some("hotfix".into()),
+                worked_in: false,
+                written: Vec::new(),
+                referenced: 0,
+                size: None,
+                applied: false,
+                left_out: Vec::new(),
+            }],
+            worktree: Some("w1".into()),
+            touched: Default::default(),
+            references: Vec::new(),
+            agent: None,
+            skill_mode: None,
+        };
+        let err = check_continuable_record(&dir, &record)
+            .expect_err("one-shot continue must refuse worktree record");
+        assert!(err.contains("hotfix (w1)"), "{err}");
+        assert!(err.contains("without a task"), "{err}");
+
+        // Without a worktree, it is allowed.
+        record.worktree = None;
+        assert!(check_continuable_record(&dir, &record).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

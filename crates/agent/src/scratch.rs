@@ -670,6 +670,44 @@ fn abandoned(path: &Path, owner: u32) -> Option<std::fs::File> {
     (found.uid() == owner && found.mode() & 0o7777 == CLAIMED).then_some(directory)
 }
 
+/// Directories where bravebot creates temporary scratch directories for this account.
+pub fn reclaim_places() -> Vec<PathBuf> {
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let root = std::env::temp_dir();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = rustix::process::geteuid().as_raw();
+        let mut places = Vec::new();
+        let account_dir = root.join(format!("bravebot-{owner}"));
+        if let Ok(file) = opened(&account_dir)
+            && file.metadata().is_ok_and(|meta| meta.uid() == owner)
+        {
+            places.push(account_dir);
+        }
+        places.push(root);
+        places
+    }
+    #[cfg(not(unix))]
+    {
+        vec![root]
+    }
+}
+
+/// Lock an abandoned bravebot scratch directory at `path` if owned by this account and unlocked.
+///
+/// Returns `Some(file)` on Unix while the exclusive lock is held. On non-Unix platforms returns
+/// `None` (callers rely on age and name checks without flock).
+#[cfg(unix)]
+pub fn claim_abandoned(path: &Path) -> Option<std::fs::File> {
+    abandoned(path, rustix::process::geteuid().as_raw())
+}
+
+#[cfg(not(unix))]
+pub fn claim_abandoned(_path: &Path) -> Option<std::fs::File> {
+    None
+}
+
 /// The kind of directory a session is given.
 const SESSION: &str = "session";
 
@@ -683,7 +721,6 @@ const CHECKOUTS: &str = "checkouts";
 ///
 /// None is a word a build before the lock gave its directories, so a session of one of those
 /// still running is never taken for a leftover of this one's.
-#[cfg(unix)]
 const KINDS: [&str; 3] = [SESSION, SERVER, CHECKOUTS];
 
 /// A name for a directory nothing has taken.
@@ -703,9 +740,13 @@ fn reserved_name(root: &Path, kind: &str) -> PathBuf {
     ))
 }
 
+/// Whether `name` is a bravebot-owned temporary directory name created by [`SessionScratch`].
+pub fn is_reclaimable_name(name: &std::ffi::OsStr) -> bool {
+    is_reserved(name)
+}
+
 /// Whether `name` is exactly one [`reserved_name`] gives, rather than one that merely starts the
 /// same way, which a person or a test may have used for a directory of their own.
-#[cfg(unix)]
 fn is_reserved(name: &std::ffi::OsStr) -> bool {
     let Some(rest) = name
         .to_str()

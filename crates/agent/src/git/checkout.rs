@@ -641,11 +641,21 @@ fn create_claimed(target: &Path) -> Result<Option<std::fs::File>, Refused> {
     Ok(None)
 }
 
-/// Take the lock on a checkout's directory a resume brought back, so a session opening beside this
-/// one does not take it for a leftover. `None` where the directory is not one this account's
-/// session made, or on Windows.
+/// Why [`reclaim_checked`] did not acquire a lock on a checkout directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReclaimError {
+    /// Another live session holds the exclusive lock on the directory.
+    Locked,
+    /// The directory could not be opened as a plain directory without following symlinks.
+    Unreadable,
+}
+
+/// Take the lock on a checkout's directory a resume brought back, distinguishing a lock held by
+/// another live session from an unreadable directory. Always `Ok(None)` on Windows.
 #[cfg(unix)]
-pub fn reclaim(target: &Path) -> Option<std::sync::Arc<std::fs::File>> {
+pub fn reclaim_checked(
+    target: &Path,
+) -> Result<Option<std::sync::Arc<std::fs::File>>, ReclaimError> {
     use rustix::fs::{FlockOperation, Mode, OFlags};
     let directory = std::fs::File::from(
         rustix::fs::open(
@@ -657,15 +667,67 @@ pub fn reclaim(target: &Path) -> Option<std::sync::Arc<std::fs::File>> {
                 | OFlags::NONBLOCK,
             Mode::empty(),
         )
-        .ok()?,
+        .map_err(|_| ReclaimError::Unreadable)?,
     );
-    rustix::fs::flock(&directory, FlockOperation::NonBlockingLockExclusive).ok()?;
-    Some(std::sync::Arc::new(directory))
+    match rustix::fs::flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(std::sync::Arc::new(directory))),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(ReclaimError::Locked),
+        Err(_) => Err(ReclaimError::Unreadable),
+    }
 }
 
 #[cfg(not(unix))]
-pub fn reclaim(_target: &Path) -> Option<std::sync::Arc<std::fs::File>> {
-    None
+pub fn reclaim_checked(
+    _target: &Path,
+) -> Result<Option<std::sync::Arc<std::fs::File>>, ReclaimError> {
+    Ok(None)
+}
+
+/// Take the lock on a checkout's directory a resume brought back, so a session opening beside this
+/// one does not take it for a leftover. `None` where the directory is not one this account's
+/// session made, or on Windows.
+pub fn reclaim(target: &Path) -> Option<std::sync::Arc<std::fs::File>> {
+    reclaim_checked(target).ok().flatten()
+}
+
+/// Whether `id` is a session worktree number (`w1`, `w2`, ...).
+pub fn is_worktree_id(id: &str) -> bool {
+    worktree_number(id).is_some()
+}
+
+/// The number in a session worktree id (`w1` -> `1`).
+pub fn worktree_number(id: &str) -> Option<u64> {
+    id.strip_prefix('w')
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u64>().ok())
+}
+
+/// Whether `id` is a delegate checkout number (`c1`, `c2`, ...) or session worktree number
+/// (`w1`, `w2`, ...).
+pub fn is_checkout_id(id: &str) -> bool {
+    is_worktree_id(id)
+        || id
+            .strip_prefix('c')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The next free session worktree number across `checkouts_dir` and `git_dir/worktrees`.
+///
+/// Scans both directories so keeping many worktrees never exhausts a fixed retry count
+/// ([WORKTREE-4](../../../../docs/specs/worktrees.md#WORKTREE-4)).
+pub fn next_worktree_number(checkouts_dir: &Path, git_dir: &Path) -> u64 {
+    let mut highest = 0u64;
+    for dir in [checkouts_dir.to_path_buf(), git_dir.join("worktrees")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Some(number) = entry.file_name().to_str().and_then(worktree_number) {
+                highest = highest.max(number);
+            }
+        }
+    }
+    highest.saturating_add(1)
 }
 
 /// Remove each directory under `directory`, a workspace's `checkouts/<key>`, that is a checkout

@@ -1326,6 +1326,7 @@ fn a_resumed_session_starts_in_the_style_the_settings_name_and_not_the_earlier_p
             record: switch.record.clone(),
             workspace: switch.workspace.clone(),
             sandbox: switch.sandbox.clone(),
+            left_worktree: switch.left_worktree,
         });
 
         assert_eq!(

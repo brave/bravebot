@@ -346,10 +346,11 @@ Configuration git reads without changing what history means is read, whatever it
 quoting, line endings and continued lines.
 
 [CHECKOUT-12](../checkouts.md#CHECKOUT-12) opens one kind of linked worktree: a delegate's
-checkout, found from the driver's own record of it and never from its `.git` file.
+checkout or a session's own worktree ([WORKTREE-5](../worktrees.md#WORKTREE-5)), found from the
+driver's own record of it and never from its `.git` file.
 
 The description of read_git says that it declines the `.git` file a linked worktree or a submodule
-has, except at the root of a checkout the delegate was started in. A planner working in a linked
+has, except at the root of a checkout a delegate or worktree session was started in. A planner working in a linked
 worktree then goes to `run` first, or learns that no tool on its list reads that history where it
 holds none.
 

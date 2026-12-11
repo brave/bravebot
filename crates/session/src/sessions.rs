@@ -689,6 +689,10 @@ pub struct Record {
     /// Empty for a record written before this was kept, and for a session that kept none.
     #[serde(default)]
     pub checkouts: Vec<StoredCheckout>,
+    /// The worktree id (`w1` and on) this session runs in, when started with `--worktree`
+    /// (WORKTREE-6). Its details live in [`Record::checkouts`] under the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     /// The definition the person named with `--agent` when the session began (CLI-17).
     ///
     /// Only the name, written by the driver from the person's own command line. A resume works
@@ -797,13 +801,18 @@ impl StoredReference {
 /// to check against the disk, not as an answer ([`Workspace::restore_session_checkouts`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredCheckout {
-    /// Its number, `c1` and on.
+    /// Its number, `c1` and on for delegate checkouts, or `w1` and on for a session worktree.
     pub id: String,
     pub path: String,
     /// The commit it holds, in full.
     pub commit: String,
-    /// The delegate it was made for, as [`bravebot_core::delegate::DelegateId`] spells it.
-    pub delegate: String,
+    /// The delegate it was made for, as [`bravebot_core::delegate::DelegateId`] spells it, or
+    /// omitted for a session worktree (WORKTREE-6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate: Option<String>,
+    /// The optional display name given to `--worktree=<name>` (WORKTREE-2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Whether the driver recorded a file effect in it or a program started in it.
     pub worked_in: bool,
     /// The names the planner typed for files it wrote there.
@@ -819,6 +828,9 @@ pub struct StoredCheckout {
     /// record that does not say.
     #[serde(default)]
     pub applied: bool,
+    /// Relative paths left out of the checkout because a deny rule covered them (WORKTREE-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// [`bravebot_agent::git::checkout::Size`] as it is written down.
@@ -834,7 +846,8 @@ impl StoredCheckout {
             id: checkout.id.clone(),
             path: checkout.path.display().to_string(),
             commit: checkout.commit.clone(),
-            delegate: checkout.delegate.to_string(),
+            delegate: checkout.delegate.map(|delegate| delegate.to_string()),
+            name: checkout.name.clone(),
             worked_in: checkout.worked_in,
             written: checkout.candidates.named.iter().cloned().collect(),
             referenced: checkout.candidates.referenced,
@@ -843,16 +856,26 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: checkout.applied,
+            left_out: checkout.left_out.clone(),
         }
     }
 
-    /// The checkout this describes, or nothing where its delegate's number is not one.
+    /// The checkout this describes, or nothing where its delegate's number is missing or invalid
+    /// for a non-worktree checkout.
     fn read(&self, repository: &Path) -> Option<bravebot_agent::workspace::SessionCheckout> {
+        let delegate = match self.delegate.as_deref() {
+            Some(text) if !text.is_empty() => {
+                Some(bravebot_core::delegate::DelegateId::parse(text)?)
+            }
+            _ if bravebot_agent::git::checkout::is_worktree_id(&self.id) => None,
+            _ => return None,
+        };
         Some(bravebot_agent::workspace::SessionCheckout {
             id: self.id.clone(),
             path: PathBuf::from(&self.path),
             commit: self.commit.clone(),
-            delegate: bravebot_core::delegate::DelegateId::parse(&self.delegate)?,
+            delegate,
+            name: bravebot_agent::workspace::sanitize_worktree_name(self.name.as_deref()),
             worked_in: self.worked_in,
             candidates: bravebot_agent::workspace::Candidates {
                 named: self.written.iter().cloned().collect(),
@@ -864,6 +887,7 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: self.applied,
+            left_out: self.left_out.clone(),
         })
     }
 }
@@ -1788,10 +1812,11 @@ fn vouched_for(trust: &TrustStore, path: &Path, backslash_separates: bool) -> bo
         ))
 }
 
-/// A fork carries no checkout and none of the rules copied for them, so no two records list one
-/// directory (CHECKOUT-16). A rule that distrusts a path stays, as it does when a checkout is
-/// removed.
+/// A fork carries no checkout, no session worktree, and none of the rules copied for them, so
+/// no two records list one directory (CHECKOUT-16, WORKTREE-7). A rule that distrusts a path
+/// stays, as it does when a checkout is removed.
 fn drop_checkouts(record: &mut Record) {
+    record.worktree = None;
     let kept = std::mem::take(&mut record.checkouts);
     let Some(rules) = record.trust.as_ref().filter(|_| !kept.is_empty()) else {
         return;
@@ -2348,6 +2373,20 @@ impl Record {
             .collect()
     }
 
+    /// The session worktree entry referenced by [`Record::worktree`], if present and well-formed
+    /// (WORKTREE-6, WORKTREE-7).
+    pub fn worktree_checkout(
+        &self,
+        root: &Path,
+    ) -> Option<bravebot_agent::workspace::SessionCheckout> {
+        let id = self.worktree.as_deref()?;
+        self.checkouts
+            .iter()
+            .find(|checkout| checkout.id == id)
+            .and_then(|checkout| checkout.read(root))
+            .filter(bravebot_agent::workspace::SessionCheckout::is_session_worktree)
+    }
+
     /// Take back the checkouts this session kept into the workspace of the one resuming it, and
     /// say which could not be taken back (CHECKOUT-16).
     ///
@@ -2729,6 +2768,8 @@ pub struct Handle {
     /// save so a state directory that is out of reach for one session does not erase them for the
     /// next (CHECKOUT-16).
     unplaced: Vec<StoredCheckout>,
+    /// The worktree id (`w1` and on) this session runs in, if any (WORKTREE-6).
+    worktree: Option<String>,
     /// The lock on the record, held for as long as this session writes it ([SESSION-38]).
     ///
     /// Taken when a record is resumed and at the first write of a session that began here. `None`
@@ -2892,6 +2933,7 @@ impl Handle {
             build: build.to_string(),
             front,
             unplaced: Vec::new(),
+            worktree: None,
             claim: None,
             revision: 0,
         }
@@ -2977,9 +3019,20 @@ impl Handle {
             // restores them says which it took back, so one that restores none does not write
             // them away (CHECKOUT-16).
             unplaced: record.checkouts.clone(),
+            worktree: record.worktree.clone(),
             claim: None,
             revision: record.revision,
         }
+    }
+
+    /// Record the session worktree id (`w1` and on) on this handle (WORKTREE-6).
+    pub fn set_worktree(&mut self, id: Option<String>) {
+        self.worktree = id;
+    }
+
+    /// The session worktree id this handle carries, if any.
+    pub fn worktree(&self) -> Option<&str> {
+        self.worktree.as_deref()
     }
 
     /// Continue this session in `project`, once the working directory has moved there.
@@ -3028,6 +3081,9 @@ impl Handle {
     /// cannot be written, which an incognito session never does; and for a manifest run, which
     /// [`fork`] refuses.
     pub fn branch_off(&mut self, name: &str) -> Result<Resumable, Unbranched> {
+        if self.worktree.is_some() {
+            return Err(Unbranched::Refused);
+        }
         let Some(original) = self.to_resume() else {
             return Err(Unbranched::NothingWritten);
         };
@@ -3434,6 +3490,12 @@ impl Handle {
                         .cloned(),
                 )
                 .collect(),
+            worktree: standing
+                .checkouts
+                .iter()
+                .find(|checkout| checkout.is_session_worktree())
+                .map(|checkout| checkout.id.clone())
+                .or_else(|| self.worktree.clone()),
             agent: self.agent.clone(),
             skill_mode: self.skill_mode.clone(),
             touched: match standing.touched {
@@ -3772,9 +3834,89 @@ pub fn sweep_unlisted_checkouts(workspace: &Workspace) {
 /// holds. Nothing is removed where a record of the project cannot be read, since that record might
 /// list any of them.
 pub fn sweep_unlisted_checkouts_in(workspace: &Workspace, state: &Path) {
-    if let Some(listed) = listed_checkouts(workspace.root()) {
+    if let Some(listed) = listed_checkouts(workspace.project_root()) {
         workspace.sweep_checkouts(state, &|id| listed.contains(id));
     }
+}
+
+/// Checkout ids referenced by currently open (locked) session records under
+/// `sessions_root/<project_key>`.
+///
+/// Fails closed (returns `None`) if `sessions_root` is not a readable directory or if any live
+/// session record under `project_key` cannot be read, so callers keep items when in doubt.
+pub(crate) fn live_session_checkouts(
+    sessions_root: &Path,
+    project_key: &str,
+) -> Option<std::collections::HashSet<String>> {
+    if !std::fs::symlink_metadata(sessions_root).is_ok_and(|meta| meta.file_type().is_dir()) {
+        return None;
+    }
+    let dir = sessions_root.join(project_key);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(std::collections::HashSet::new());
+        }
+        Err(_) => return None,
+    };
+    let mut held = std::collections::HashSet::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return None;
+        };
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        if !is_a_session_name(id) {
+            continue;
+        }
+        if !is_held_in(&dir, id) {
+            continue;
+        }
+        let record = read(&entry.path())?;
+        if let Some(wt) = record.worktree {
+            held.insert(wt);
+        }
+        for checkout in record.checkouts {
+            held.insert(checkout.id);
+        }
+    }
+    Some(held)
+}
+
+/// Whether any live (locked) session record exists for `project` under `sessions_root`,
+/// adopting an earlier key if needed.
+///
+/// Fails closed (returns `None`) if `sessions_root` is not a readable directory or if the
+/// project's session directory cannot be listed.
+pub(crate) fn has_live_session_in_project(sessions_root: &Path, project: &Path) -> Option<bool> {
+    if !std::fs::symlink_metadata(sessions_root).is_ok_and(|meta| meta.file_type().is_dir()) {
+        return None;
+    }
+    bravebot_agent::home::adopt_earlier_key(sessions_root, project, "");
+    let dir = sessions_root.join(key_for(project));
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return None;
+        };
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        if !is_a_session_name(id) {
+            continue;
+        }
+        if is_held_in(&dir, id) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// What `/checkouts` names beside the ones this session keeps: the checkouts no record lists, where
@@ -3796,7 +3938,7 @@ pub fn checkouts_no_record_lists(workspace: &Workspace) -> Vec<(String, std::pat
     let Some(state) = bravebot_agent::home::directory() else {
         return Vec::new();
     };
-    let Some(listed) = listed_checkouts(workspace.root()) else {
+    let Some(listed) = listed_checkouts(workspace.project_root()) else {
         return Vec::new();
     };
     workspace.unlisted_checkouts(&state, &|id| listed.contains(id))
@@ -9165,6 +9307,7 @@ mod tests {
             manifest: None,
             rewind: Vec::new(),
             checkouts: Vec::new(),
+            worktree: None,
             touched: Default::default(),
             references: Vec::new(),
             agent: None,
@@ -12005,5 +12148,84 @@ mod tests {
         assert_eq!(from_spent.cache_misses.cause_not_determined, 1);
         let cut = from_spent.within(10);
         assert_eq!(cut.cache_misses.cause_not_determined, 1);
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn session_record_persists_worktree_under_project_and_sanitizes_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).expect("project");
+        let wt_path = dir.path().join("state/checkouts/key/w1");
+        let kept = bravebot_agent::workspace::SessionCheckout {
+            id: "w1".into(),
+            path: wt_path.clone(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            delegate: None,
+            name: Some("feature-x".into()),
+            worked_in: false,
+            candidates: Default::default(),
+            repository: project.join(".git"),
+            size: None,
+            applied: false,
+            left_out: vec![".env".into()],
+        };
+        let stored = StoredCheckout::of(&kept);
+        assert_eq!(stored.delegate, None);
+        assert_eq!(stored.name.as_deref(), Some("feature-x"));
+        assert_eq!(stored.left_out, vec![".env".to_string()]);
+
+        // Valid stored name round-trips without a delegate number.
+        let read_back = stored.read(&project).expect("valid worktree entry");
+        assert!(read_back.is_session_worktree());
+        assert_eq!(read_back.name.as_deref(), Some("feature-x"));
+        assert_eq!(read_back.left_out, vec![".env".to_string()]);
+
+        // Invalid stored name is ignored (WORKTREE-2) without refusing the record.
+        let mut bad = stored.clone();
+        bad.name = Some("../escape".into());
+        let sanitized = bad.read(&project).expect("sanitized worktree entry");
+        assert_eq!(sanitized.name, None);
+    }
+
+    #[test]
+    fn fork_drops_worktree_and_its_trust_rules() {
+        let mut record = a_record();
+        let wt_path = "/state/checkouts/key/w1";
+        record.worktree = Some("w1".to_string());
+        record.checkouts = vec![StoredCheckout {
+            id: "w1".into(),
+            path: wt_path.into(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            delegate: None,
+            name: Some("feat".into()),
+            worked_in: false,
+            written: Vec::new(),
+            referenced: 0,
+            size: None,
+            applied: false,
+            left_out: Vec::new(),
+        }];
+        let mut trust = bravebot_agent::workspace::trust_store(Path::new(&record.directory));
+        trust.trust(".");
+        trust.trust(wt_path);
+        trust.distrust(&format!("{wt_path}/secret.env"));
+        record.trust = Some(stored_rules(&trust));
+
+        drop_checkouts(&mut record);
+        assert_eq!(record.worktree, None);
+        assert!(record.checkouts.is_empty());
+        let restored = restored_rules(
+            Path::new(&record.directory),
+            record.trust.as_deref().unwrap_or(&[]),
+        );
+        assert!(!restored.is_trusted(wt_path));
+        assert!(
+            restored.rules().any(|(path, integrity)| {
+                path.ends_with("secret.env")
+                    && integrity == Some(bravebot_core::label::Integrity::Untrusted)
+            }),
+            "distrust rules under dropped worktree must stay"
+        );
     }
 }

@@ -11444,3 +11444,113 @@ fn a_failed_line_with_no_such_toolchain_step_opens_with_the_confinement() {
     let said = confinement(&["/work/project"]).profile(&[&gh]);
     assert!(said.starts_with("Confinement:"), "Windows: {said}");
 }
+
+/// SANDBOX-18, WORKTREE-4: the active session worktree directory beneath `<state>/checkouts/` is
+/// admitted as a read/write session directory on every platform while the rest of `~/.bravebot`
+/// (settings, keys, other checkouts, and an unadmitted path inside `~/.bravebot/checkouts/`) stays
+/// refused.
+#[test]
+fn a_session_worktree_under_the_state_directory_is_admitted_while_the_rest_stays_refused() {
+    for prelude in [Prelude::Linux, Prelude::MacOs, Prelude::Windows] {
+        let home = match prelude {
+            Prelude::Windows => PathBuf::from(r"C:\Users\a-person"),
+            _ => PathBuf::from(HOME),
+        };
+        let state = home.join(".bravebot");
+        let worktree = state.join("checkouts").join("proj-key").join("w1");
+        let sibling = state.join("checkouts").join("proj-key").join("w2");
+        let tmp = match prelude {
+            Prelude::Windows => PathBuf::from(r"C:\Temp"),
+            _ => PathBuf::from("/tmp"),
+        };
+
+        // 1. Without admitting it, a session directory inside `~/.bravebot/checkouts/` is refused.
+        let unadmitted = Confinement::new(
+            prelude,
+            tmp.clone(),
+            Some(&home),
+            vec![worktree.clone()],
+            None,
+        );
+        assert!(
+            unadmitted.directory_refusal().is_some(),
+            "{prelude:?}: unadmitted path inside ~/.bravebot must be refused"
+        );
+
+        // 2. Admitting the active session worktree allows it as a session root.
+        let admitted = Confinement::new(
+            prelude,
+            tmp.clone(),
+            Some(&home),
+            vec![worktree.clone()],
+            None,
+        )
+        .with_admitted_worktree(Some(&worktree));
+        assert!(
+            admitted.directory_refusal().is_none(),
+            "{prelude:?}: admitted session worktree must pass: {:?}",
+            admitted.directory_refusal()
+        );
+        let step = step("/bin/cat", &["f"]);
+        let policy = admitted.policy(&step, &worktree, &[]);
+        assert!(
+            policy.writable.iter().any(|row| row.path == worktree),
+            "{prelude:?}: worktree must have a write row"
+        );
+        assert!(
+            policy.readable.contains(&worktree),
+            "{prelude:?}: worktree must have a read row"
+        );
+        if prelude != Prelude::Windows {
+            assert!(
+                policy.unreadable.contains(&state),
+                "{prelude:?}: ~/.bravebot as a whole must stay denied"
+            );
+        }
+
+        // 3. Admitting `w1` never admits `~/.bravebot` itself or a sibling checkout `w2`.
+        let sibling_root = Confinement::new(
+            prelude,
+            tmp.clone(),
+            Some(&home),
+            vec![sibling.clone()],
+            None,
+        )
+        .with_admitted_worktree(Some(&worktree));
+        assert!(
+            sibling_root.directory_refusal().is_some(),
+            "{prelude:?}: sibling checkout must stay refused"
+        );
+        let state_root =
+            Confinement::new(prelude, tmp.clone(), Some(&home), vec![state.clone()], None)
+                .with_admitted_worktree(Some(&state));
+        assert!(
+            state_root.directory_refusal().is_some(),
+            "{prelude:?}: state directory itself can never be admitted"
+        );
+
+        // 4. Only exact `checkouts/<key>/w<n>` depth is admitted; project-key directories,
+        // delegate checkout ids (`c1`), shallow `checkouts/w1`, and nested subdirectories stay
+        // refused even if passed to `with_admitted_worktree`.
+        for invalid in [
+            state.join("checkouts").join("proj-key"),
+            state.join("checkouts").join("proj-key").join("c1"),
+            state.join("checkouts").join("w1"),
+            worktree.join("nested"),
+        ] {
+            let attempt = Confinement::new(
+                prelude,
+                tmp.clone(),
+                Some(&home),
+                vec![invalid.clone()],
+                None,
+            )
+            .with_admitted_worktree(Some(&invalid));
+            assert!(
+                attempt.directory_refusal().is_some(),
+                "{prelude:?}: non-worktree path {} must stay refused",
+                invalid.display()
+            );
+        }
+    }
+}
