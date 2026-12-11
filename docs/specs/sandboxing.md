@@ -727,6 +727,16 @@ everything beneath it:
 | macOS, also | `~/Library/Keychains` and `/Library/Keychains`; the browser profiles under `~/Library/Application Support` (`BraveSoftware`, `Google/Chrome`, `Google/Chrome Beta`, `Google/Chrome Canary`, `Google/Chrome Dev`, `Chromium`, `Firefox`, `Microsoft Edge`, `Microsoft Edge Beta`, `Microsoft Edge Dev`, `Microsoft Edge Canary`, `Arc`, `Vivaldi`), `~/Library/Cookies` and `~/Library/Safari`; `~/Library/Messages`, `~/Library/Mail` and `~/Library/Thunderbird`; 1Password's group container `~/Library/Group Containers/2BUA8C4S2C.com.1password`; under `~/Library/Application Support` also `Slack`, `discord`, `Signal`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `Claude`, `Insomnia`, `Bruno`, `Postman` and `sops/age`; and `~/Library/DBeaverData` |
 | Linux, also | `~/.local/share/keyrings`, `~/.local/share/kwalletd` and the X display's cookie `~/.Xauthority` (a cookie `XAUTHORITY` names elsewhere is not covered); the browser profiles `~/.config/BraveSoftware`, `~/.config/google-chrome`, `~/.config/google-chrome-beta`, `~/.config/google-chrome-unstable`, `~/.config/chromium`, `~/.config/microsoft-edge`, `~/.config/microsoft-edge-beta`, `~/.config/microsoft-edge-dev`, `~/.config/vivaldi`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/snap/chromium` and `~/snap/brave`, and every Flatpak application's data, `~/.var/app`; `~/.thunderbird`; under `~/.config` also `Slack`, `discord`, `Signal`, `1Password`, `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `JetBrains`, `Insomnia`, `Bruno` and `Postman`; and `~/.local/share/DBeaverData` |
 
+**A `<` source is held to the stricter judgement of a granted request.** This process opens the
+source of a `<` on a `run` line, outside any profile, so the table above would not hold it back.
+The source is judged as a read by `bravebot_sandbox::rules::judged_request`, which reads the same
+rows. A stage may read `~/.ssh/config`, `~/.ssh/known_hosts` and the public keys, and a source may
+not: that judgement refuses everything under `~/.ssh`, as it does a request. A source at or inside
+a row, or under `~/.ssh`, is refused when the line is compiled and again when it is opened, in every
+permission mode and with or without `unconfined` ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+
 Beside the program's own directories, the cloud and container tools' directories and the private
 keys, a row is another application's data (a browser's, a mail or chat client's, a password
 manager's, an editor's, a database or API client's, a VPN client's, a CI runner's or another
@@ -3804,6 +3814,13 @@ test in `bravebot-agent` holds the copy to `canonical_key`. A glob in `allowRead
 since an allowance that names more adds reach the
 person did not write.
 
+`denyRead` also refuses the source of a `<` on a `run` line, which this process opens outside the
+profile: the source is judged as a read by `bravebot_sandbox::rules::judged_request` against the
+resolved lists, when the line is compiled and again when it is opened, so a link an earlier part
+of the line left is judged where it leads ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_path_the_person_denies_reading_is_refused`
+
 A relative entry is read from a directory, and a name in that directory is a name and not a
 pattern, whatever characters it holds, so a `*` or `?` in it is a character. The same path written
 out as an absolute entry has no such directory, so the `*` or `?` is a wildcard there: a write list
@@ -4474,6 +4491,12 @@ none to add to.
   of the line left ([CMDLINE-5](tools/command-line.md#CMDLINE-5)), and the file tools stay confined
   ([TRUST-10](trust-map.md#TRUST-10)). Under `off` the same holds for every line, since the mode has
   no profile to remove and so cannot accept this request.
+- **A `<` source is still refused where the table or `denyRead` covers it.** This process opens it in
+  place of a stage, and the person's yes to a line, confined or not, is not a yes to the driver
+  reading a credential location or a path the person denied reading. The source is judged as a read
+  before the person is asked and again when it is opened ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+  `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+  `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
 - **The planner is told, where the session accepts it.** A write the file tools refuse for leaving
   the workspace, a redirection refused for the same reason, and a `request_path` for writing that
   is refused unasked each name this argument as the route, and say the person is asked. A refused

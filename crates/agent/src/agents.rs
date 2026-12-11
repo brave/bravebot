@@ -1285,6 +1285,10 @@ fn definition_files(root: &Path) -> Vec<String> {
 /// A name that is not UTF-8 is never turned into one that is: the file under the lossy spelling is
 /// another file, or none. It is counted so that a caller can say so (PATH-002).
 pub(crate) fn markdown_files(root: &Path) -> (Vec<String>, usize) {
+    // Not listed where the root is, or leads to, a network path: on Windows the listing connects.
+    if crate::workspace::leads_to_a_network_path(root) {
+        return (Vec::new(), 0);
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return (Vec::new(), 0);
     };
@@ -1292,7 +1296,11 @@ pub(crate) fn markdown_files(root: &Path) -> (Vec<String>, usize) {
     let mut not_text = 0;
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if !name.as_encoded_bytes().ends_with(b".md") || !entry.path().is_file() {
+        let file = entry.path();
+        if !name.as_encoded_bytes().ends_with(b".md")
+            || crate::workspace::leads_to_a_network_path(&file)
+            || !file.is_file()
+        {
             continue;
         }
         match name.into_string() {
@@ -1606,6 +1614,42 @@ pub fn servers_of(home: &Path, name: &str) -> Result<ServerChoice, RedefineRefus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
+    /// A definitions directory and a definition file are not read through a link whose target is a
+    /// network path. The target is `//<a real directory>`, which a Unix host reads as that
+    /// directory, so a loader that follows the link before reading its target lists the file and one
+    /// that reads the target first lists nothing. The same layout with a local target is listed, so
+    /// the refusal is the target's.
+    #[cfg(unix)]
+    #[test]
+    fn a_definition_reached_through_a_link_to_a_network_path_is_not_listed() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("a.md"), "x").unwrap();
+
+        let plain_root = base.path().join("plain");
+        let doubled_root = base.path().join("doubled");
+        std::os::unix::fs::symlink(&real, &plain_root).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled_root).unwrap();
+        assert_eq!(markdown_files(&plain_root).0, vec!["a.md"]);
+        assert!(markdown_files(&doubled_root).0.is_empty());
+
+        let files = base.path().join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::os::unix::fs::symlink(real.join("a.md"), files.join("ok.md")).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real.join("a.md")), files.join("bad.md")).unwrap();
+        assert_eq!(markdown_files(&files).0, vec!["ok.md"]);
+    }
 
     fn definition_of(text: &str) -> Definition {
         match read_definition(text, "test") {

@@ -1524,6 +1524,18 @@ the key nor a file would send somebody looking for a fault in the program. An ab
 for leaving the workspace names the key too, and offers a call that reads the drop and not `/add-dir`,
 which the same key refuses. A call that writes, edits, lists or searches is offered neither.
 
+**A `<` source in a `run` line.** This process opens the source of a `<` itself, in place of the
+stage, so the key holds it as it holds the file tools: a source outside the workspace and the
+directories opened beside it is refused, when the line is compiled and again immediately before the
+open, so a link an earlier part of the line left is judged where it leads. The refusal names the key
+and offers no `/add-dir`, which the key refuses as well. It holds in every permission mode and for a
+line run with `unconfined`, with the sandbox `off`, and by a delegate. The session's own scratch
+directory is not refused for leaving the workspace, as for the file tools, since the test of where a
+path lands counts it ([TRUST-16](trust-map.md#TRUST-16)); the other refusals of a source still apply
+to it. Where the key does not hold,
+such a source is not refused for leaving the workspace ([CMDLINE-5](tools/command-line.md#CMDLINE-5)).
+A program the line starts is not held by the key ([known cost below](#known-costs)).
+
 **What it does not refuse.** The directory the session was given for itself stays reachable: nobody
 was asked for it, no rule opened it, and a session whose own directory went unreachable would fail
 every read and write it makes there ([TRUST-16](trust-map.md#TRUST-16)). `/cd` into the working
@@ -1555,6 +1567,7 @@ which is [PERM-13](#PERM-13)'s reasoning about a question that changes nothing.
 `verified-by: bravebot_ui_bridge::workspace::a_turn_is_held_inside_the_project_where_its_settings_ask_for_it`
 `verified-by: bravebot_ui_bridge::bridge::session_new_refuses_a_directory_while_reads_stay_in_the_workspace`
 `verified-by: bravebot_cli::running::add_dir_is_refused_where_a_layer_keeps_reads_in_the_workspace`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_outside_the_workspace_is_refused_where_reads_stay_inside`
 
 <a id="PERM-17"></a>
 ### PERM-17: `bypassUnreachable` makes the mode that asks about nothing unreachable, and refuses the flag
@@ -1914,10 +1927,12 @@ against them whole. A wrapper added to the table is a decision about both questi
   directories for each file that has more than one name, which a repository of hard-linked objects
   pays once per object, and a walk that cannot finish would leave out a hard-linked instructions
   file the person wants read.
-- **`readsStayInWorkspace` does not confine a program a `run` starts.** It governs the file tools, as
-  the path rules do, and the known cost above about a path rule not reaching a program's own file
-  access holds here word for word: `run cat ~/.ssh/id_rsa` is judged against the `Bash` rules and the
-  run prompt. [sandboxing.md](sandboxing.md) is what confines a process.
+- **`readsStayInWorkspace` does not confine a program a `run` starts.** It governs the file tools and
+  the `<` source this process opens for a line ([PERM-16](#PERM-16)), as the path rules do, and the
+  known cost above about a path rule not reaching a program's own file access holds for a program
+  word for word: `run cat ~/.ssh/id_rsa` is judged against the `Bash` rules and the run prompt, while
+  `run cat < ~/notes.txt` is refused where the key holds, because this process opens the source.
+  [sandboxing.md](sandboxing.md) is what confines a process.
 - **Neither key can be written by a turn, and neither can be lifted by one.** That is the point, and
   it is also the cost: a person who confines a session and then wants a sibling checkout open has to
   edit a file and start again, with no way to say yes once. A prompt would be the way to say yes once,
