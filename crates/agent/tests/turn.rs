@@ -115771,6 +115771,140 @@ fn a_deny_rule_on_a_line_of_stages_names_the_first_stage_the_matched_names_make_
     }
 }
 
+/// The request bodies of a turn in a workspace whose directory holds the files `names` (bytes
+/// that need not be UTF-8), where the planner writes `command` under the `deny` command rules,
+/// and how many runs the person was asked about. `None` where the directory's file system refuses
+/// a name that is not UTF-8, with a line saying so. Any other failure to create the name fails
+/// the test. The person declines each run, so nothing runs whatever the line is.
+#[cfg(target_os = "linux")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bodies_of_a_line_over_raw_names(
+    tag: &str,
+    names: &[&[u8]],
+    deny: &[&str],
+    command: &str,
+) -> Option<(Vec<String>, usize)> {
+    use std::os::unix::ffi::OsStrExt;
+
+    // `EILSEQ`: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
+    let eilseq = rustix::io::Errno::ILSEQ.raw_os_error();
+    let scratch = Scratch::new(tag);
+    for name in names {
+        match std::fs::write(
+            scratch.path.join(std::ffi::OsStr::from_bytes(name)),
+            "one\n",
+        ) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::InvalidInput
+                    || error.kind() == std::io::ErrorKind::InvalidFilename
+                    || error.raw_os_error() == Some(eilseq) =>
+            {
+                eprintln!(
+                    "skipped: {} does not accept a name that is not UTF-8: {error}",
+                    scratch.path.display()
+                );
+                return None;
+            }
+            Err(error) => {
+                panic!("the name could not be created for a reason other than its bytes: {error}")
+            }
+        }
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", &json!({ "command": command }).to_string()),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut person = AskedAboutRuns::answering(bravebot_agent::RunDecision::reject());
+    let seen = person.seen.clone();
+
+    let task = Task::new("work with the files")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(deny, &[], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut person,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+    )
+    .expect("turn runs");
+    let asked = seen.lock().expect("the confirmer's record").len();
+    Some((received.try_iter().collect(), asked))
+}
+
+/// A glob that matches a file whose name is not UTF-8, next to the file named with its lossy
+/// rendering, refuses the line the same way with and without a deny rule: the line does not run,
+/// the person is asked about nothing, and the refusal told to the planner holds neither name nor
+/// the replacement character (PATH-002, PATH-003, CMDLINE-4). A line whose pattern matches only
+/// the name that is text reaches the prompt, so the zero above is the refusal's.
+///
+/// Faults it rejects: a lossy rendering of the names, which merges the two into one operand and
+/// puts a run to the person (asked once, no refusal); a refusal shown to the person only; and a
+/// refusal that spells a name or the replacement character to the planner.
+///
+/// Linux only: the file system of macOS cannot hold the first name.
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_glob_matching_a_name_that_is_not_utf8_refuses_the_line_before_anyone_is_asked() {
+    const REFUSAL: &str = "matches a file name that is not valid UTF-8";
+    const AT_THE_PROMPT: &str = "the user did not approve running this";
+    let both: [&[u8]; 2] = [b"tool-\xff", "tool-\u{FFFD}".as_bytes()];
+
+    for (tag, deny) in [
+        ("glob-not-text-no-rule", &[][..]),
+        ("glob-not-text-deny-rule", &["Bash(cat *.pem)"][..]),
+    ] {
+        let Some((bodies, asked)) = bodies_of_a_line_over_raw_names(tag, &both, deny, "cat tool-*")
+        else {
+            return;
+        };
+        let last = bodies.last().expect("the round after the refusal");
+        assert!(
+            last.contains(REFUSAL),
+            "{tag}: the planner was not told the line was refused for a name that is not text: {last}"
+        );
+        assert!(
+            !last.contains(AT_THE_PROMPT),
+            "{tag}: a refused line was also told as declined at the prompt: {last}"
+        );
+        assert_eq!(asked, 0, "{tag}: a refused line was put to the person");
+        assert!(
+            !bodies.iter().any(|body| body.contains('\u{FFFD}')),
+            "{tag}: the replacement-character rendering of a name reached the planner: {bodies:?}"
+        );
+    }
+
+    // The control: the lookalike alone is a name that is text, and the line reaches the prompt.
+    let Some((bodies, asked)) = bodies_of_a_line_over_raw_names(
+        "glob-not-text-control",
+        &["tool-\u{FFFD}".as_bytes()],
+        &[],
+        "cat tool-*",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        asked, 1,
+        "the line over a name that is text was not put to the person"
+    );
+    assert!(
+        bodies
+            .last()
+            .expect("the round after the call")
+            .contains(AT_THE_PROMPT),
+        "the control line did not reach the run prompt: {bodies:?}"
+    );
+}
+
 /// A job started from a line with a pattern is accounted for in the planner's words when it ends.
 #[cfg(unix)]
 #[test]

@@ -1677,9 +1677,10 @@ arrives at all.
   it, a reason outside the closed set, or a different sentence chosen from the entry for any other
   purpose is a violation and not covered here.
 
-- **Whether a `run` line is refused for standing for too many names, or for reading too many
-  directories, is not one of the twelve, and is one bit per call about a directory nobody vouched
-  for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4) bounds a word at 100 arguments and a walk at
+- **Whether a `run` line is refused for standing for too many names, for reading too many
+  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the twelve,
+  and is one bit per call about a directory nobody vouched for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4)
+  bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
   and the number of directories it read with the second, and a line past either is refused. The
   refusal states the cap, which is a constant, and states no count taken from the directory's
@@ -1697,6 +1698,16 @@ arrives at all.
   than a pattern may, which is the entry above this one. The refusal carries no name, no
   count and no fact about which pattern matched. A change that spells the count, or a name, or
   chooses the sentence from either, is a violation of shape 1 or 3 and is not covered here.
+  A name that is not valid UTF-8 cannot be an operand and is not rendered lossily into one, so a
+  pattern that would match it, or a directory with such a name that the walk would enter, refuses
+  the line with one fixed sentence. The walk compares the pattern with the entry's lossy
+  rendering to decide that the pattern reaches it, and keeps neither the rendering nor any part
+  of the name. A planner that writes patterns learns from one call whether some name that is not
+  UTF-8 matches the pattern, which is the same kind of bit as whether a count passes the bound.
+  The bit is bounded by the calls the planner makes, and the sentence is the
+  same for every name and every count. A change that spells the name, its rendering or a count,
+  or chooses the sentence from any of them, is a violation of shape 1 or 3 and is not covered
+  here.
 
 - **Whether a checkout is refused for an entry under a path nobody vouched for is one bit per call
   about that path.** [CHECKOUT-4](checkouts.md#CHECKOUT-4) refuses a checkout with one fixed

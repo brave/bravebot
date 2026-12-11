@@ -287,6 +287,14 @@ pub enum Reason {
     TooManyMatched { cap: usize },
     /// A walk that read more directories than the ceiling allows.
     TooDeep { cap: usize },
+    /// A pattern that would have produced, or descended into, a name that is not valid UTF-8.
+    /// An operand is text end to end, and a lossy rendering of such a name is a name another file
+    /// can hold, so the line is refused and nothing is dropped or substituted. It carries no name
+    /// and no count, because it is read from a directory nobody may have vouched for and the
+    /// sentence reaches the planner ([CMDLINE-4]).
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    NameNotText,
     /// A `~` where this user has no home directory.
     NoHome,
     /// A program word standing for more or less than one thing, or for whatever a pattern matches.
@@ -370,6 +378,13 @@ fn write_too_deep(f: &mut fmt::Formatter<'_>, cap: usize) -> fmt::Result {
     )
 }
 
+/// The sentence for a pattern that matches a file name that is not valid UTF-8.
+fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(
+        "matches a file name that is not valid UTF-8, and a plan holds names as text, so no operand could stand for that file. Write a pattern that does not match it",
+    )
+}
+
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -437,6 +452,7 @@ impl fmt::Display for Reason {
             Self::TooMany { found, cap } => write_too_many(f, *found, *cap),
             Self::TooManyMatched { cap } => write_too_many_matched(f, *cap),
             Self::TooDeep { cap } => write_too_deep(f, *cap),
+            Self::NameNotText => write_name_not_text(f),
             Self::NoHome => f.write_str("this user has no home directory to stand for"),
             Self::NotOneProgram => f.write_str(
                 "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does",
@@ -2115,6 +2131,16 @@ fn parts(pieces: &[Piece]) -> Vec<Part> {
 /// Iterative rather than recursive, so a `**` over a deep tree cannot exhaust the stack. Symlinks
 /// are stepped over the way the tree walk steps over them, which also settles what a cycle does.
 fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
+    walk_listing(directory, pieces, &entries)
+}
+
+/// [`walk`], reading each directory through `list`, so that a test can give the walk names that
+/// a file system of this host cannot hold.
+fn walk_listing(
+    directory: &Path,
+    pieces: &[Piece],
+    list: &dyn Fn(&Path) -> Vec<Entry>,
+) -> Result<Vec<String>, Reason> {
     let absolute = matches!(pieces.first(), Some(Piece::Text(text)) if text.starts_with('/'));
     let parts = parts(pieces);
     let base: PathBuf = if absolute {
@@ -2154,14 +2180,20 @@ fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
                 // `**` stands for no directories as readily as for several, so the rest of the
                 // pattern is tried here as well as below.
                 pending.push((relative.clone(), index + 1));
-                for (name, is_dir) in entries(&base.join(&relative)) {
-                    if !is_dir
-                        || name.starts_with('.')
-                        || bravebot_filetype::is_ignored_directory(&name)
-                    {
-                        continue;
+                for Entry { name, is_dir } in list(&base.join(&relative)) {
+                    let skipped = |name: &str| {
+                        !is_dir
+                            || name.starts_with('.')
+                            || bravebot_filetype::is_ignored_directory(name)
+                    };
+                    match name {
+                        Name::Text(name) if skipped(&name) => {}
+                        Name::Text(name) => pending.push((extend(&relative, &name), index)),
+                        // The walk would descend into a directory it cannot spell. Skipping it
+                        // would leave out files the pattern stands for, and the line is refused.
+                        Name::NotText(shown) if skipped(&shown) => {}
+                        Name::NotText(_) => return Err(Reason::NameNotText),
                     }
-                    pending.push((extend(&relative, &name), index));
                 }
             }
             Part::Pattern(part) => {
@@ -2172,11 +2204,17 @@ fn walk(directory: &Path, pieces: &[Piece]) -> Result<Vec<String>, Reason> {
                     });
                 }
                 let last = index + 1 == parts.len();
-                for (name, is_dir) in entries(&base.join(&relative)) {
-                    if !matches_name(part, &name) || (!last && !is_dir) {
+                for Entry { name, is_dir } in list(&base.join(&relative)) {
+                    let (Name::Text(text) | Name::NotText(text)) = &name;
+                    if !matches_name(part, text) || (!last && !is_dir) {
                         continue;
                     }
-                    pending.push((extend(&relative, &name), index + 1));
+                    match name {
+                        Name::Text(name) => pending.push((extend(&relative, &name), index + 1)),
+                        // The rendering decided that the pattern reaches this entry, and nothing
+                        // of it is kept: no operand is made from it, and it is not dropped.
+                        Name::NotText(_) => return Err(Reason::NameNotText),
+                    }
                 }
             }
         }
@@ -2198,11 +2236,29 @@ fn extend(relative: &str, name: &str) -> String {
     }
 }
 
-/// The names in `directory`, each with whether it is a directory.
+/// A directory entry's name.
+enum Name {
+    /// A name that is valid UTF-8, exactly as it is on disk.
+    Text(String),
+    /// A name that is not valid UTF-8. The string is its lossy rendering and is only ever compared
+    /// with a pattern to decide a refusal. It is never kept as an operand, because another file
+    /// can be named with it ([PATH-001]).
+    ///
+    /// [PATH-001]: ../../../docs/best-practices/paths.md
+    NotText(String),
+}
+
+/// One entry of a directory.
+struct Entry {
+    name: Name,
+    is_dir: bool,
+}
+
+/// The entries in `directory`.
 ///
-/// A symlink is neither, and is left out: following one would reach outside the tree being
-/// walked, and a link to an ancestor would make the walk endless.
-fn entries(directory: &Path) -> Vec<(String, bool)> {
+/// A symlink is neither a file nor a directory here, and is left out: following one would reach
+/// outside the tree being walked, and a link to an ancestor would make the walk endless.
+fn entries(directory: &Path) -> Vec<Entry> {
     let Ok(reading) = std::fs::read_dir(directory) else {
         return Vec::new();
     };
@@ -2214,12 +2270,20 @@ fn entries(directory: &Path) -> Vec<(String, bool)> {
         if kind.is_symlink() {
             continue;
         }
-        out.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            kind.is_dir(),
-        ));
+        out.push(Entry {
+            name: name_of(entry.file_name()),
+            is_dir: kind.is_dir(),
+        });
     }
     out
+}
+
+/// `name` as the walk holds it: its text where it is UTF-8, and otherwise marked as not text.
+fn name_of(name: std::ffi::OsString) -> Name {
+    match name.into_string() {
+        Ok(text) => Name::Text(text),
+        Err(bytes) => Name::NotText(bytes.to_string_lossy().into_owned()),
+    }
 }
 
 /// Whether one directory entry's name matches one part of a pattern.
@@ -4179,6 +4243,276 @@ mod tests {
             }
         );
         assert_eq!(numbers_in(&refusal.reason.to_string()), ["4096"]);
+    }
+
+    /// A scratch tree whose entries are named by `names`, bytes that need not be UTF-8. A file
+    /// name ending in `/` makes a directory with a file `x` in it. `None` where the directory's
+    /// file system refuses a name that is not UTF-8 (a strict casefold directory answers `EINVAL`
+    /// and some file systems `EILSEQ`), with a line saying so. Any other failure to create the
+    /// name fails the test.
+    #[cfg(target_os = "linux")]
+    fn tree_of_raw_names(tag: &str, names: &[&[u8]]) -> Option<Tree> {
+        use std::os::unix::ffi::OsStrExt;
+
+        // `EILSEQ`: the name has an illegal byte sequence. `std` gives it no `ErrorKind`.
+        let eilseq = rustix::io::Errno::ILSEQ.raw_os_error();
+        let tree = Tree::new(tag);
+        for name in names {
+            let (name, directory) = match name.strip_suffix(b"/") {
+                Some(name) => (name, true),
+                None => (*name, false),
+            };
+            let path = tree.root.join(std::ffi::OsStr::from_bytes(name));
+            let made = if directory {
+                std::fs::create_dir(&path).and_then(|()| std::fs::write(path.join("x"), b"x"))
+            } else {
+                std::fs::write(&path, b"x")
+            };
+            match made {
+                Ok(()) => {}
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::InvalidInput
+                        || error.kind() == std::io::ErrorKind::InvalidFilename
+                        || error.raw_os_error() == Some(eilseq) =>
+                {
+                    eprintln!(
+                        "skipped: {} does not accept a name that is not UTF-8: {error}",
+                        tree.root.display()
+                    );
+                    return None;
+                }
+                Err(error) => panic!(
+                    "the name could not be created for a reason other than its bytes: {error}"
+                ),
+            }
+        }
+        Some(tree)
+    }
+
+    /// A file named with bytes that are not UTF-8 and a file named with their replacement-character
+    /// rendering are two files, and a pattern matching both is not one operand. The word is
+    /// refused, since no operand can spell the first file, and what runs is never the lookalike
+    /// or nothing in its place ([PATH-002], [PATH-003]).
+    ///
+    /// The wrong implementation renders each name lossily: both become `tool-\u{FFFD}`, the sorted
+    /// list drops one as a duplicate, and `cat` is handed one name that is not the first file. Another
+    /// wrong implementation skips the name it cannot render, which hands `cat` the lookalike and
+    /// says nothing of the first file.
+    ///
+    /// [PATH-002]: ../../../docs/best-practices/paths.md
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pattern_matching_a_name_that_is_not_text_and_its_lookalike_is_refused() {
+        let Some(tree) =
+            tree_of_raw_names("not-text-both", &[b"tool-\xff", "tool-\u{FFFD}".as_bytes()])
+        else {
+            return;
+        };
+        assert_eq!(
+            expansion_refused("echo tool-*", 1, &tree.root).reason,
+            Reason::NameNotText
+        );
+        // Without the lookalike the name that is not text is refused as well, so the refusal does
+        // not depend on the lookalike being there to collide with it.
+        let alone = tree_of_raw_names("not-text-alone", &[b"tool-\xff"]).expect("as above");
+        assert_eq!(
+            expansion_refused("echo tool-*", 1, &alone.root).reason,
+            Reason::NameNotText
+        );
+        // The lookalike alone is a name that is text, and expands as itself.
+        let lookalike = tree_of_raw_names("not-text-lookalike", &["tool-\u{FFFD}".as_bytes()])
+            .expect("as above");
+        assert_eq!(
+            expanded("echo tool-*", 1, &lookalike.root),
+            ["tool-\u{FFFD}"]
+        );
+    }
+
+    /// A refusal for a name that is not text is told to the planner and holds no name, no
+    /// replacement character and no number ([CMDLINE-4]). The word's own spelling, which the
+    /// planner wrote, is the only part of the line the refusal shows.
+    ///
+    /// The wrong implementation spells the name it found, or how many names it found.
+    ///
+    /// [CMDLINE-4]: ../../../docs/specs/tools/command-line.md
+    #[test]
+    fn the_refusal_of_a_name_that_is_not_text_spells_no_name_and_no_count() {
+        let said = Reason::NameNotText.to_string();
+        assert!(!said.contains('\u{FFFD}'), "{said}");
+        assert!(numbers_in(&said.replace("UTF-8", "")).is_empty(), "{said}");
+        assert!(said.contains("not valid UTF-8"), "{said}");
+    }
+
+    /// An entry that is not text and that no part of the pattern reaches does not refuse the line,
+    /// so a directory holding one still expands the patterns that stay clear of it. A name
+    /// beginning with a dot is reached only by a pattern that writes the dot.
+    ///
+    /// The wrong implementation refuses every line whose directory holds a name that is not text.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_does_not_refuse_a_pattern_that_does_not_match_it() {
+        let Some(tree) = tree_of_raw_names(
+            "not-text-unmatched",
+            &[b"tool-\xff", b".dot-\xff", b"a.txt"],
+        ) else {
+            return;
+        };
+        assert_eq!(expanded("echo a*", 1, &tree.root), ["a.txt"]);
+        assert_eq!(expanded("echo *.txt", 1, &tree.root), ["a.txt"]);
+    }
+
+    /// `*` reaches the name that is not text, and a word with no pattern in it reads no directory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_is_reached_by_a_star_and_not_by_a_literal() {
+        let Some(tree) = tree_of_raw_names("not-text-star", &[b"tool-\xff", b"a.txt"]) else {
+            return;
+        };
+        assert_eq!(
+            expansion_refused("echo *", 1, &tree.root).reason,
+            Reason::NameNotText
+        );
+        assert_eq!(expanded("echo a.txt", 1, &tree.root), ["a.txt"]);
+    }
+
+    /// A directory the walk would go into is held to the same rule as the last part of the
+    /// pattern. Skipping one whose name is not text leaves out the files under it, which the
+    /// pattern stands for. A directory that `**` does not enter anyway (its name begins with a
+    /// dot) is skipped as it is for any other name.
+    ///
+    /// The wrong implementation refuses only a last part, so `*/x` and `**/x` pass over the
+    /// directory and hand the program a list with its files missing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_that_is_not_text_is_refused_where_the_walk_would_enter_it() {
+        let Some(tree) = tree_of_raw_names("not-text-directory", &[b"dir-\xff/", b"ok/"]) else {
+            return;
+        };
+        for line in ["echo */x", "echo **/x"] {
+            assert_eq!(
+                expansion_refused(line, 1, &tree.root).reason,
+                Reason::NameNotText,
+                "{line}"
+            );
+        }
+        // The first part of this pattern does not match `dir-\xff`, so the directory is not read.
+        assert_eq!(expanded("echo ok*/x", 1, &tree.root), ["ok/x"]);
+
+        let hidden = tree_of_raw_names("not-text-hidden-directory", &[b".dir-\xff/", b"ok/"])
+            .expect("as above");
+        assert_eq!(expanded("echo **/x", 1, &hidden.root), ["ok/x"]);
+    }
+
+    /// The in-memory half of the test above, which runs where the file system cannot hold the
+    /// name ([PATH-003]). A name that is not UTF-8 and the name its replacement-character rendering
+    /// spells are held as different things, and only the second is text an operand may carry.
+    ///
+    /// The wrong implementation renders both with a lossy conversion, which makes them the same
+    /// text.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_is_not_held_as_its_lossy_lookalike() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let invalid = name_of(std::ffi::OsString::from_vec(b"tool-\xff".to_vec()));
+        let lookalike = name_of(std::ffi::OsString::from("tool-\u{FFFD}"));
+        assert!(matches!(&invalid, Name::NotText(shown) if shown == "tool-\u{FFFD}"));
+        assert!(matches!(&lookalike, Name::Text(text) if text == "tool-\u{FFFD}"));
+    }
+
+    /// The walk over a directory that holds a name that is not UTF-8 and its lossy lookalike,
+    /// listed in memory so that it runs where the file system cannot hold the first name
+    /// ([PATH-003]). It is the walk-level half of the on-disk tests above.
+    ///
+    /// Faults it rejects: a listing that renders each name lossily (the two names become one
+    /// operand after the sort and the dedup, and nothing is refused), a walk that skips the name
+    /// it cannot spell (the lookalike alone is returned), and one that refuses every line whose
+    /// directory holds such a name. A directory that is not text is refused where the walk would
+    /// enter it, and left alone where `**` does not enter it.
+    ///
+    /// [PATH-003]: ../../../docs/best-practices/paths.md
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_refuses_a_name_that_is_not_text_and_does_not_merge_it_with_its_lookalike() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let listing = |_: &Path| {
+            let named = |bytes: &[u8], is_dir: bool| Entry {
+                name: name_of(std::ffi::OsString::from_vec(bytes.to_vec())),
+                is_dir,
+            };
+            vec![
+                named(b"tool-\xff", false),
+                named("tool-\u{FFFD}".as_bytes(), false),
+                named(b"a.txt", false),
+                named(b"dir-\xff", true),
+                named(b".dot-\xff", true),
+            ]
+        };
+        let walked = |line: &str| {
+            let word = nth_word(line, 1);
+            walk_listing(Path::new("/nowhere"), &word.pieces, &listing)
+        };
+
+        assert_eq!(walked("echo tool-*"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo *"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo */x"), Err(Reason::NameNotText));
+        assert_eq!(walked("echo **/x"), Err(Reason::NameNotText));
+        // Nothing the pattern reaches is a name that is not text.
+        assert_eq!(walked("echo a*"), Ok(vec!["a.txt".to_string()]));
+        assert_eq!(walked("echo *.txt"), Ok(vec!["a.txt".to_string()]));
+        // A name that begins with a dot is reached only by a pattern that writes the dot.
+        assert_eq!(walked("echo .dot*"), Err(Reason::NameNotText));
+
+        // The lookalike alone is a name that is text, and is one operand of its own.
+        let lookalike_only = |_: &Path| {
+            vec![Entry {
+                name: name_of(std::ffi::OsString::from("tool-\u{FFFD}")),
+                is_dir: false,
+            }]
+        };
+        let word = nth_word("echo tool-*", 1);
+        assert_eq!(
+            walk_listing(Path::new("/nowhere"), &word.pieces, &lookalike_only),
+            Ok(vec!["tool-\u{FFFD}".to_string()])
+        );
+    }
+
+    /// A directory whose name is not text and begins with a dot, or is an ignored name, is one
+    /// `**` does not enter whatever its name is, so it refuses nothing and the files beside it
+    /// are found. The wrong implementation refuses on the name before asking whether the walk
+    /// would enter the directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_directory_that_is_not_text_is_stepped_over_by_a_tree_pattern() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let listing = |directory: &Path| {
+            if directory.ends_with("ok") {
+                return vec![Entry {
+                    name: name_of(std::ffi::OsString::from("x")),
+                    is_dir: false,
+                }];
+            }
+            vec![
+                Entry {
+                    name: name_of(std::ffi::OsString::from_vec(b".dir-\xff".to_vec())),
+                    is_dir: true,
+                },
+                Entry {
+                    name: name_of(std::ffi::OsString::from("ok")),
+                    is_dir: true,
+                },
+            ]
+        };
+        let word = nth_word("echo **/x*", 1);
+        assert_eq!(
+            walk_listing(Path::new("/nowhere"), &word.pieces, &listing),
+            Ok(vec!["ok/x".to_string()])
+        );
     }
 
     /// The same names a listing steps over, so that one idea of what the tree contains serves
