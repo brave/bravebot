@@ -274,6 +274,16 @@ or a submodule. It never opens the `.git` file: the `gitdir:` line it holds is t
 content, and a change that read it, or named the directory it points to, would be a violation of
 shape 1.
 
+Whether the way to a path goes through a link whose target is a network path
+(`bravebot_filetype::network_path::reaches_a_network_path`, used by `destination`, the skill, agent
+and instruction-file loaders and the `@` list) decides one thing: whether the link is followed. It
+is a branch on the text of a link's target, which a checkout wrote, taken before any call follows
+the link. Its only effect is that a call does not happen, because on Windows a call on a share
+connects to the host it names. The target is read with `read_link`, no byte of a file is read, no
+part of the target reaches the planner, a sentence or a label, and no label is built or changed. A
+change that put part of a target in a sentence, or chose from it anything but whether to follow,
+would be a violation of shape 1.
+
 `Workspace::landing` answering `NotText` for a name that lands on a name that is not UTF-8, and the
 `hard_links()` arm that answers `None`, decide from file-system metadata (link status and whether a
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
