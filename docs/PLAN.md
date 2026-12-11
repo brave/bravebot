@@ -126,12 +126,11 @@ The slice differs from its text in these places:
 - A layout's claim is consulted last in `claimed_by_a_mode`, so a picker, a delegate view, the
   scroller or a history search that is open keeps its keys. Tests pin this through `handle_key` and
   `handle_key_while_working`. Esc no longer stops a turn while the panes hold focus.
-- The pane draws the rows in the order the module returns them, which is file order, and marks no
-  archived row. [BOT-3](specs/bots.md#BOT-3) and [BOT-17](specs/bots.md#BOT-17) say the layout lists
-  archived bots after the bots in use, most recently archived first. That order depends on each
-  row's `retired` field in a file any process can write, so the slice does not apply it. The owner
-  decided on 2026-10-27 to draw as the module returns and to record the gap. The design pull request
-  settles the sentence or the pane changes.
+- The pane lists the bots in use in the order the module returns them, which is file order, and
+  then the archived rows, most recently archived first, and marks no archived row
+  ([BOT-3](specs/bots.md#BOT-3), [BOT-17](specs/bots.md#BOT-17)). The owner decided on 2026-10-27
+  to draw file order and record the gap, because that order reads each row's `retired` field. The
+  pane applies the order those clauses state.
 - The text of the empty line, "No bots yet. Make one in the desktop app, and it is listed here.", and
   of the line about width are the slice's own wording, since BOT-17 fixes only what each says.
 
@@ -315,8 +314,8 @@ one field to a row, prefilled from the row. On 2026-11-06 the user decided that 
 clears the stored model. Absent means later turns use the configured default. A field that is empty
 after its blank characters are trimmed is sent as clearing the model. Any other text is sent as
 typed, in one `edit` with the name and the purpose, and the module refuses a bad one. A make passes
-no model and no avatar. The list stays in the order the module returns, which is file order, and an
-archived row has no mark.
+no model and no avatar. The list keeps the bots in use in file order and the archived rows after
+them, most recently archived first, and an archived row has no mark.
 
 A paste into an open form that is drawn lands in the active field whole. It is not folded to a
 marker, and control characters stay in the saved string. They are drawn as pictures. Below 100
@@ -421,9 +420,10 @@ the list. `/bg` is refused. A cleared bot session writes no definition name. A f
 the home directory, and the home directory opened beside the session, blocks the turn. The home
 directory itself does not. A home whose spelling is not the canonical root is still the spelling
 `works_in` sees and the spelling a finished turn records, when that spelling is the same directory
-and has no trailing slash or dot segment. A workspace root that is a `\\?\` drive path is given
-and remembered in the ordinary spelling, because that prefix is not an absolute path to the module.
-A `\\?\UNC` path, and a drive path too long for the ordinary spelling, are not rewritten.
+and has no trailing slash or dot segment. A workspace root spelled `\\?\C:\...` at any length is
+given and remembered as `C:\...`, because that prefix is not an absolute path to the module. A
+root spelled `\\?\UNC\server\share\...` is given and remembered as `\\server\share\...`. Any other
+spelling is kept.
 A failed open returns to the list with the refusal, and the process stays up. `migrate` runs after
 the startup question is accepted. `ensure_home` still runs before that question, because the session
 has to move into a directory. `Handle::begin` writes no record. The prompt ordinal is the last
@@ -847,9 +847,6 @@ Questions slice 1 raised for the owner:
 
 Questions slice 2b raised for the owner:
 
-- The order and mark of archived rows in the bots list, described above under the differences of slice
-  2b. The pane draws file order with no mark until the design says how archived rows are placed
-  without an order that depends on the file's `retired` values.
 - MCP server startup and its approval question happen at launch for `--layout bots`, as the previous
   deviation says. Whether BOT-9 or the startup changes is not decided.
 - `/layout bots` then `/layout default` drops the record of the session left before the new one, so the

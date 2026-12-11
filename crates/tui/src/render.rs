@@ -1159,7 +1159,7 @@ fn queued_prompts(
         return Vec::new();
     };
     let mut recorded = Vec::new();
-    for place in 0..queue_shown(session, width, room).drawn {
+    for place in 0..queue_shown(session, width, columns, room).drawn {
         let top = first + 2 * place;
         let Some(rows) = usize::from(offered_height)
             .checked_sub(top)

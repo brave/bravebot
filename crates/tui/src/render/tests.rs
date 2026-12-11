@@ -8562,6 +8562,40 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
     assert!(rows[1].ends_with("Put it live (project)"), "{rows:?}");
 }
 
+/// The last row is the one that says how many prompts are not drawn, or the mark that offers to
+/// send now. Leaving the note out of the budget draws one row past the room, and that row is the
+/// one cut.
+#[test]
+fn a_queue_under_a_narrow_bots_session_keeps_the_row_that_says_more_are_waiting() {
+    let mut session = Session::new("none").in_layout(crate::layout::Layout::Bots);
+    session.type_char('a');
+    session.submit();
+    session.ctrl_enter_arrives = true;
+    for line in ["one", "two", "three", "four"] {
+        for character in line.chars() {
+            session.type_char(character);
+        }
+        assert!(session.queue(), "{line} was not queued");
+    }
+
+    let width = 80;
+    let columns = 80;
+    let room = 8;
+    let lines = lines_beneath_the_box(&session, width, room, &session.offered(), columns);
+    let (fitted, _) = fit_to_room(&session, width, columns, &session.offered(), lines, room);
+    let text: String = fitted
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+        .collect();
+
+    assert!(text.contains("wider terminal"), "{text}");
+    assert!(text.contains("and 1 more waiting"), "{text}");
+    assert!(
+        !text.contains("four"),
+        "the fourth prompt was drawn and the row that says more are waiting was cut: {text}"
+    );
+}
+
 /// The first row of the box after its border and prompt, one cell to an entry with the colour
 /// it is drawn in.
 fn input_cells_at(session: &Session, width: u16, height: u16) -> Vec<(String, Color)> {

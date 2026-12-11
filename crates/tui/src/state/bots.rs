@@ -150,6 +150,7 @@ impl Session {
                     .shown_exactly(prompt)
                     .unwrap_or_else(|| self.folded(prompt));
                 self.set_input(returning);
+                self.return_what_the_turn_took();
             }
         }
         self.note(why);

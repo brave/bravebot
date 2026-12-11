@@ -1411,6 +1411,30 @@ mod tests {
         }
     }
 
+    /// A file that does not parse is a refusal, not an empty list. An empty list says the folder
+    /// is not one of the three and that no carry-over is owed, so the turn is refused for the
+    /// wrong reason and a migration the row still owes is skipped.
+    #[test]
+    fn an_unreadable_bots_file_refuses_the_folder_gate_and_the_carry_over_check() {
+        let scratch = Scratch::new("unreadable-gates");
+        std::fs::create_dir_all(scratch.home()).unwrap();
+        let text = "{ not json";
+        std::fs::write(scratch.home().join("bots.json"), text).unwrap();
+
+        let carry = owes_carry_over_in(&scratch.home(), &scratch.data(), "keep", "/work");
+        let works = works_in_in(
+            &scratch.home(),
+            &scratch.data(),
+            "keep",
+            Path::new("/work"),
+            &[],
+        );
+
+        assert!(matches!(carry, Err(Refused::Unreadable(_))), "{carry:?}");
+        assert!(matches!(works, Err(Refused::Unreadable(_))), "{works:?}");
+        assert_eq!(scratch.bots_text().as_deref(), Some(text));
+    }
+
     #[test]
     fn a_row_the_read_drops_is_removed_by_the_write() {
         let scratch = Scratch::new("dropped");

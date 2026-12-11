@@ -1338,6 +1338,20 @@ mod tests {
                         .all(|entry| entry.speaker != crate::state::Speaker::User),
                     "the refused prompt stayed in the transcript"
                 );
+                assert!(
+                    session.sent_pasted().is_empty(),
+                    "the picture stayed on the refused turn"
+                );
+                assert!(
+                    session.submit().is_some(),
+                    "the next enter did not send the prompt"
+                );
+                assert_eq!(
+                    session.sent_pasted().len(),
+                    1,
+                    "the picture did not come back"
+                );
+                assert_eq!(session.sent_pasted()[0].bytes, b"pixels");
             }
         }
     }
@@ -1374,9 +1388,17 @@ mod tests {
         let run_settings = RunSettings::from_settings(&settings);
         let mut config = config();
 
-        let prompt = "remember this";
-        session.paste_text(prompt);
-        session.submit().expect("the line was sent");
+        let mut prompt = "remember this".to_string();
+        session.paste_text(&prompt);
+        if matches!(taken, Taken::Queue(_)) {
+            session.attach(crate::clipboard::Image {
+                media_type: "image/png",
+                bytes: b"pixels".to_vec(),
+            });
+            prompt.push_str("[Image #1]");
+        }
+        let sent = session.submit().expect("the line was sent");
+        assert_eq!(sent, prompt);
         assert_eq!(session.status, crate::state::Status::Working);
         take_the_box_or_the_queue(&mut session, taken);
 
@@ -1391,10 +1413,10 @@ mod tests {
             run_settings: &run_settings,
         };
         assert!(
-            !held.address_the_bot_before_the_turn(&mut config, prompt),
+            !held.address_the_bot_before_the_turn(&mut config, &prompt),
             "the turn was sent"
         );
-        the_refusal_left_the_session_idle(held.session, prompt, needle, taken);
+        the_refusal_left_the_session_idle(held.session, &prompt, needle, taken);
     }
 
     #[test]
@@ -1407,15 +1429,15 @@ mod tests {
         refused_before_the_turn(Some("no-such-keeper"), "there is no definition called");
     }
 
-    /// A draft typed after the prompt was sent is the line in the box. A refusal leaves that draft
-    /// and does not record the turn as stopped.
+    /// Overwriting the draft would lose the line the person typed after sending the prompt.
     #[test]
     fn a_draft_in_the_box_is_kept_when_a_bot_turn_is_refused() {
         refused(None, "does not resolve", &Taken::Draft("keep this draft"));
     }
 
-    /// A line already waiting stays in the queue. The refused prompt returns to the empty box, and
-    /// the turn is not recorded as stopped.
+    /// Putting the refused prompt on the queue would send it again as soon as the session is idle.
+    /// A picture left on the refused turn would leave its marker in the box naming nothing, and
+    /// the next send would drop the picture.
     #[test]
     fn a_queued_line_is_kept_when_a_bot_turn_is_refused_and_the_prompt_returns() {
         refused(None, "does not resolve", &Taken::Queue("waiting line"));

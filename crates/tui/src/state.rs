@@ -39,7 +39,7 @@ mod targets;
 mod vi;
 mod watching;
 
-use attachments::{previews_restaged, put_back_to_names, put_back_to_words};
+use attachments::{put_back_to_names, put_back_to_words};
 use editing::Kill;
 use entry::JOB_ROW_LINES;
 pub use names::NamesFrom;
@@ -3114,18 +3114,7 @@ impl Session {
             .shown_exactly(&prompt)
             .unwrap_or_else(|| self.folded(&prompt));
         self.set_input(returning);
-        // The pictures come back with the words. A line that returned without them would return
-        // carrying markers that name nothing, and the user has no way to tell.
-        // The thumbnails were cleared when the line was sent, so they are made again from the
-        // staged pictures, or the line would name pictures it draws nothing for.
-        let restaged = previews_restaged(&self.sent_pasted, &self.sent);
-        self.previews.extend(restaged);
-        // A stashed draft can still name attachments staged while this turn ran.
-        self.attached.append(&mut self.sent);
-        self.pasted.append(&mut self.sent_pasted);
-        // Discarded rather than kept: the prompt is going back into the box as though it had never
-        // been sent, so a plan for a turn that is being un-sent has nothing to describe.
-        self.forget_todos();
+        self.return_what_the_turn_took();
         true
     }
 

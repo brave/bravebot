@@ -125,8 +125,8 @@ pub(super) fn stashed_lines(session: &Session, width: u16) -> Vec<Line<'static>>
 /// A queue too long for [`MAX_QUEUE_ROWS`] or for `room` draws its oldest prompts and then one row
 /// saying how many more wait ([`queue_shown`]). The offer to send now moves to that row, because the
 /// last prompt's mark is not drawn.
-fn queued_lines(session: &Session, width: u16, room: usize) -> Vec<Line<'static>> {
-    let shown = queue_shown(session, width, room);
+fn queued_lines(session: &Session, width: u16, columns: u16, room: usize) -> Vec<Line<'static>> {
+    let shown = queue_shown(session, width, columns, room);
     let mut lines = Vec::new();
     for (at, waiting) in session.queued.iter().enumerate().take(shown.drawn) {
         lines.push(queued_prompt_row(session, width, at, &waiting.prompt));
@@ -268,13 +268,15 @@ pub(super) struct QueueShown {
 
 /// What of the queue is drawn in `room` rows beneath the box, `width` columns wide.
 ///
-/// The queue takes at most [`MAX_QUEUE_ROWS`] and no more than `room` leaves after what is attached
-/// and put away above it. The whole queue is drawn where it fits. Otherwise the oldest prompts are
-/// drawn, so the key that takes everything back and the word that clears everything stay on screen,
-/// and the last row says how many are left out.
-pub(super) fn queue_shown(session: &Session, width: u16, room: usize) -> QueueShown {
+/// The budget is what `room` leaves after the width note, what is attached, and what is put away,
+/// and at most [`MAX_QUEUE_ROWS`]. The whole queue is drawn where it fits. Otherwise the oldest
+/// prompts are drawn, so the key that takes everything back and the word that clears everything
+/// stay on screen, and the last row says how many are left out.
+pub(super) fn queue_shown(session: &Session, width: u16, columns: u16, room: usize) -> QueueShown {
     let count = session.queued.len();
-    let before = attached_lines(session, width).len() + stashed_lines(session, width).len();
+    let before = width_note(session, columns) as usize
+        + attached_lines(session, width).len()
+        + stashed_lines(session, width).len();
     let budget = room.saturating_sub(before).min(MAX_QUEUE_ROWS);
     if 2 * count <= budget {
         return QueueShown {
@@ -406,7 +408,7 @@ pub(super) fn lines_beneath_the_box(
     // Then waiting prompts, which describe something already done. Below the line they are no
     // part of, and still above what is offered, since a line the person believes they have sent
     // has to be visible without hunting for it.
-    lines.extend(queued_lines(session, width, room));
+    lines.extend(queued_lines(session, width, columns, room));
     lines.extend(match offered {
         crate::state::Offered::Nothing => Vec::new(),
         crate::state::Offered::Slash { commands, skills } => {
@@ -442,7 +444,7 @@ fn offered_lines(
     let before = width_note(session, columns) as usize
         + attached_lines(session, width).len()
         + stashed_lines(session, width).len()
-        + queued_lines(session, width, room).len();
+        + queued_lines(session, width, columns, room).len();
     Some(before..before + items)
 }
 
