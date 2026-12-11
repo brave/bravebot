@@ -189,7 +189,10 @@ branch or on a push to `main`. It runs in two places:
 
 A change to a contract, a mutation or a survivor is therefore first checked by Verus on the next
 nightly run, up to a day after it merges. To check one before merging, run `make check-verus` here,
-or dispatch the `CI` or `Verus nightly` workflow on the branch. The `Proof weakened` workflow below
+or dispatch the `CI` or `Verus nightly` workflow on the branch. A failing dispatch on a branch opens
+no issue: read the result on that run's page. The issue is filed only for a run of `main`. A tag
+cut from a commit that fails the check fails its `Verus` job, whether or not the issue is open or the
+failure is already fixed on `main`. The `Proof weakened` workflow below
 runs on every pull request and needs no Verus run.
 
 Both jobs install the release `VERUS_VERSION` names with `make verus-install`, which refuses a

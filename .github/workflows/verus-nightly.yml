@@ -135,7 +135,8 @@ jobs:
           workflow are the candidates, and a change under \`crates/core/\`, \`crates/sandbox-rules/\` or
           \`verify/\` is the likeliest.
 
-          A release tag runs the same check in \`ci.yml\`. The tagged commit has to pass it, whether or not
-          this issue is open, and a release pipeline run does not wait for it.
+          A release tag runs the same check in \`ci.yml\`. Its job fails when the tagged commit fails the
+          check, whether or not this issue is open or the failure is already fixed on \`main\`, and a
+          release pipeline run does not wait for it.
           Close this issue when a run of the workflow passes.
           EOF
