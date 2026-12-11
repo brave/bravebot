@@ -180,7 +180,7 @@ interface Props {
   /** The composer's text, owned by `App` so the Send menu item can be grey when it is empty. */
   draft: string
   onDraft: (draft: string) => void
-  onModel: (model: string) => void
+  onModel: (model: string, scope: 'every' | 'conversation') => void
   onMode: (mode: PermissionMode) => void
   onSandbox: (mode: SandboxMode) => void
   onSubmit: () => void

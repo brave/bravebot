@@ -706,6 +706,57 @@ pub fn model_picks(
     }
 }
 
+/// The global recorded pick, ranked against `settings` by [`model`] and checked against what
+/// `config` serves, as [`model_picks`] ranks it for the terminal, so no front end ranks it
+/// differently ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). A front end that knows
+/// the project reads [`model_picks`], where the project's own pick decides over this one.
+pub fn pick_in_force(
+    config: &bravebot_config::Config,
+    settings: &bravebot_config::Settings,
+) -> bravebot_agent::backend::Pick {
+    pick_of(config, settings, load_model())
+}
+
+/// [`pick_in_force`] for a pick already read, so a caller that also reports the recorded name ranks
+/// the same reading it reports, rather than one a concurrent write may have changed.
+pub fn pick_of(
+    config: &bravebot_config::Config,
+    settings: &bravebot_config::Settings,
+    recorded: Option<String>,
+) -> bravebot_agent::backend::Pick {
+    model_picks(config, None, recorded, settings).into_deciding()
+}
+
+/// The sentence saying a recorded pick was set aside or refused, or `None` where it is absent or in
+/// force ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11),
+/// [BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+///
+/// The one choice of sentence and arguments every front end gives. The recorded name and the reason
+/// come from a file and a configuration, so each front end passes how it draws them where it shows
+/// them: `name` for the name, `reason` for the reason, which may run over several lines.
+pub fn pick_said(
+    pick: &bravebot_agent::backend::Pick,
+    name: impl Fn(&str) -> String,
+    reason: impl Fn(&str) -> String,
+) -> Option<String> {
+    use bravebot_agent::backend::Pick;
+    match pick {
+        Pick::SetAside(recorded) => Some(bravebot_i18n::t!(
+            session_model_pick_set_aside,
+            model = name(recorded)
+        )),
+        Pick::Refused {
+            recorded,
+            reason: why,
+        } => Some(bravebot_i18n::t!(
+            session_model_pick_refused,
+            model = name(recorded),
+            reason = reason(why)
+        )),
+        Pick::Absent | Pick::InForce(_) => None,
+    }
+}
+
 /// The level in force, given the pick that was recorded and the settings in force.
 ///
 /// Ranked as [`model`] is: a checkout's file, or the one `--settings` named, answers over the pick,
@@ -1534,6 +1585,64 @@ and this?
             blank.model(),
             None,
             "a blank key named a model in the merged settings"
+        );
+    }
+
+    /// BACKEND-11: the recorded pick is in force where the settings do not outrank it, and absent
+    /// where the file `--settings` named names a model. Recorded as the configured default, so what serves it
+    /// is the same whatever the machine running the test has configured.
+    ///
+    /// The fault it rejects: a pick read without ranking it against the settings, or not read.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a scratch directory left by no earlier run needs no cleaning"
+    )]
+    #[test]
+    fn pick_in_force_is_the_record_unless_the_settings_outrank_it() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let config = bravebot_config::Config::from_lookup(|key| {
+            match key {
+                bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key"),
+                bravebot_config::env_var::KEY_ID => Some("test-key-id"),
+                bravebot_config::env_var::ENDPOINT => Some("https://ai-chat.bsg.brave.com"),
+                _ => None,
+            }
+            .map(str::to_string)
+        })
+        .expect("configured");
+        save_model(&config.default_model);
+
+        let own = layered("pick-in-force-own", r#"{"model": "mine"}"#, "{}");
+        assert_eq!(
+            pick_in_force(&config, &own),
+            bravebot_agent::backend::Pick::InForce(config.model_named(&config.default_model)),
+            "the person's own file outranked the pick"
+        );
+
+        // The file `--settings` named is the one layer whose model outranks the pick, a checkout's
+        // being refused the key. Read with no writable roots, so it is never withheld.
+        let root = crate::testutil::scratch_dir("bravebot-store-pick-in-force-named");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).expect("scratch home");
+        std::fs::write(root.join("named.json"), r#"{"model": "its"}"#).expect("named layer");
+        let named = bravebot_config::Settings::layered_reaching(
+            Some(root.join("home")),
+            None,
+            Some(&root.join("named.json")),
+            &[],
+            true,
+        );
+        assert!(
+            named.model_outranks_a_pick(),
+            "the named file's model was not read"
+        );
+        assert_eq!(
+            pick_in_force(&config, &named),
+            bravebot_agent::backend::Pick::Absent,
+            "the pick outranked the named file's model"
         );
     }
 

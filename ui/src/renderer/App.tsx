@@ -12,6 +12,7 @@ import type {
   RenamedSession,
   BackgroundedSession,
   StoppedBackground,
+  ModelRecorded,
   OpenedSession,
   PermissionMode,
   SandboxMode,
@@ -39,7 +40,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { UsagePingNotice } from './components/UsagePingNotice'
 import { CrashReportsNotice } from './components/CrashReportsNotice'
 import { bannerShown, parseUpdateStatus, type UpdateStatus } from '../shared/update'
-import { pickModel, pickedModel, rememberPickedModel, reopenedModel } from './models'
+import { earlierPickedModel, pickModel, reopenedModel } from './models'
 import { canSend, canStart } from './can-send'
 import { planPrefill } from '../shared/manifest'
 import { useCommandRouter, usePublishedQueue, usePublishedState } from './commands'
@@ -205,11 +206,6 @@ export function App(): React.JSX.Element {
     const folded = foldedIn(current.staging, text)
     setConversation(liveKey(current), { draft: text, folded: folded.length > 0 ? folded : undefined })
   }, [])
-  useEffect(() => {
-    // Only a pick: a default the backend supplied is not the person's choice, and storing it
-    // would keep requesting that model after the settings that named it stopped applying.
-    if (live?.summary.id) rememberPickedModel(live.summary.directory, live.summary.id, live)
-  }, [live?.summary.id, live?.summary.directory, live?.model, live?.modelPicked])
   const [forks, setForks] = useState<Fork[]>([])
   const { bots, botsRef, readBots, saveBot, removeBot } = useBots({ openedLives, updateSession, setLive, setProblem })
   // Chats whose queued prompt is on its way to the bridge. The queue waits on it, and so does the
@@ -359,11 +355,12 @@ export function App(): React.JSX.Element {
         id: summary.id,
       })
       if (bot) setConversation(conversationKey(summary.directory, summary.id), { botSlug: bot.slug })
-      const picked = bot ? null : pickedModel(summary.directory, summary.id)
+      // A pick an earlier build stored for this conversation alone, which it reopens on (COMPAT-001).
+      const earlier = bot ? null : earlierPickedModel(summary.directory, summary.id)
       setLive(newLive({
         handle: opened.session,
         staging: restaged(undefined, conversationPreferences(conversationKey(summary.directory, summary.id)).folded),
-        ...reopenedModel(bot?.model, picked, opened.model),
+        ...reopenedModel(bot?.model, earlier, opened.model),
         summary: {
           id: summary.id,
           title: opened.record.title,
@@ -400,7 +397,9 @@ export function App(): React.JSX.Element {
         context: opened.context,
         rewind: opened.rewind ?? [],
       }))
-      const notes = [opened.branchNote, opened.buildNote, opened.frontNote].filter(Boolean) as string[]
+      // A bot's own model, or a pick stored for this conversation, outranks the recorded pick, so a
+      // recorded pick set aside says nothing about that chat.
+      const notes = [opened.branchNote, opened.buildNote, opened.frontNote, bot?.model || earlier ? null : opened.modelSetAside].filter(Boolean) as string[]
       setProblem(notes.length ? notes.join(' · ') : null)
     } catch (error) {
       setProblem(String(error))
@@ -422,6 +421,7 @@ export function App(): React.JSX.Element {
         session: string
         branch: string | null
         model: string | null
+        modelSetAside?: string | null
         shownDirectory: string
       }>('session.new', {
         directory: chosen,
@@ -452,7 +452,9 @@ export function App(): React.JSX.Element {
         bot: bot ? { slug: bot.slug, grounded: false } : null,
         archived: 0,
       }))
-      setProblem(null)
+      // Why the model `/model` recorded was set aside for the configured one (BACKEND-11). A bot's
+      // own model is not the recorded pick, so nothing was set aside for it.
+      setProblem(bot?.model ? null : made.modelSetAside ?? null)
       return made.session
     } catch (error) {
       setProblem(String(error))
@@ -530,7 +532,13 @@ export function App(): React.JSX.Element {
       ? 'failed'
       : 'open'
 
-  const chooseModel = useCallback(async (model: string) => {
+  /**
+   * A bot's pick is saved with the bot. Any other pick applies to the open conversation, and with
+   * scope `every` is also recorded where `/model` records it, so new chats here and in the terminal
+   * open on it (BACKEND-11). Where recording fails the problem is shown and the conversation keeps
+   * the pick, as the terminal keeps a pick it could not write.
+   */
+  const chooseModel = useCallback(async (model: string, scope: 'every' | 'conversation' = 'conversation') => {
     const current = liveRef.current
     if (!current || current.running) return
     try {
@@ -540,6 +548,10 @@ export function App(): React.JSX.Element {
         await readBots()
       }
       setLive((old) => old?.handle === current.handle && !old.running ? pickModel(old, model) : old)
+    } catch (error) { setProblem(String(error)); return }
+    if (current.bot || scope !== 'every') return
+    try {
+      await call<ModelRecorded>('model.set', { session: current.handle, model })
     } catch (error) { setProblem(String(error)) }
   }, [readBots])
 
@@ -750,9 +762,12 @@ export function App(): React.JSX.Element {
   const status = useCallback(async () => {
     const session = liveRef.current?.handle
     if (!session) return
+    // The model the chat's next turn sends, so the report names that one, including a pick made for
+    // this chat alone, rather than whatever is recorded for new chats now.
+    const model = liveRef.current?.model ?? undefined
     try {
       const [report, loops] = await Promise.all([
-        call<StatusReport>('session.report.status', { session }),
+        call<StatusReport>('session.report.status', { session, model }),
         call<LoopList>('loops.list', { session }),
       ])
       setNotice(statusNotice(report, loops.loops))
@@ -981,7 +996,6 @@ export function App(): React.JSX.Element {
         setLive(newLive({
           handle: forked.session,
           model: live.model,
-          modelPicked: live.modelPicked,
           summary: {
             id: forked.id,
             // What a fork is called is decided by the agent from the history it kept, and it
@@ -1417,7 +1431,7 @@ export function App(): React.JSX.Element {
         attention={attention}
         draft={draft}
         onDraft={setDraft}
-        onModel={(model) => void chooseModel(model)}
+        onModel={(model, scope) => void chooseModel(model, scope)}
         onMode={(mode) => void chooseMode(mode)}
         onSandbox={(mode) => void chooseSandbox(mode)}
         onSubmit={submitOrHandOff}

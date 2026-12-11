@@ -7,7 +7,7 @@ import { setExperience, useExperience } from '../experience'
 import { rememberCatalogue } from '../context-window'
 import { afterPick, effortNote } from '../effort-report'
 import { useDelayedFlag, useFocusReturn } from '../hooks'
-import { Alert, Button, ButtonMenu, Hr, Icon, Input, type IconName } from '../nala'
+import { Alert, Button, ButtonMenu, Hr, Icon, Input, Toggle, type IconName } from '../nala'
 import { IconButton } from './IconButton'
 import { ModelWarnings } from './ModelWarnings'
 import { Skeleton } from './Skeleton'
@@ -43,6 +43,14 @@ const RAIL_KEY = 'bravebot.model-picker-rail'
 const lastRail = (): string => { try { return localStorage.getItem(RAIL_KEY) || ALL } catch { return ALL } }
 const keepRail = (key: string) => { try { localStorage.setItem(RAIL_KEY, key) } catch { /* the next open starts on All */ } }
 
+/**
+ * The open chats whose "Use for new chats" switch the person turned off, by the handle the bridge
+ * minted when the chat was opened. Outside the component because the composer keys the picker by
+ * session, so moving to another chat and back mounts a new picker; a chat opened again gets a new
+ * handle and so starts with the switch on (BACKEND-11).
+ */
+const chatOnly = new Set<string>()
+
 /** Where the keyboard is: the service rail, the model list, or the Reasoning column. */
 type Zone = 'rail' | 'models' | 'effort'
 
@@ -63,6 +71,8 @@ const searchable = (row: ModelOption) =>
  * Choosing a model or a level keeps the menu open, so both can be chosen in one visit; Enter on a
  * model chooses it and closes. The level is the machine's, recorded where `/effort` records it, so
  * it applies to every conversation, and a checkout whose settings name one outranks it there.
+ * A conversation's model is recorded the same way, where `/model` records it, unless "Use for new
+ * chats" is off (BACKEND-11).
  *
  * The keyboard stays in the search field. ArrowUp and ArrowDown move within the zone the
  * highlight is in, and with the field empty ArrowLeft and ArrowRight move between the rail, the
@@ -75,9 +85,25 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
   /** Text and caret only, for the control that sits inside the composer. */
   compact?: boolean
   disabled: boolean
-  onChoose: (model: string) => void
+  /**
+   * `every` records the pick where `/model` records it, so new chats here and in the terminal open
+   * on it; `conversation` keeps it to this conversation, as `/model session` does (BACKEND-11). A
+   * bot's pick is saved with the bot and is always `conversation`.
+   */
+  onChoose: (model: string, scope: 'every' | 'conversation') => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  /**
+   * Whether a pick here is also recorded for new chats. Kept where the person left it while this
+   * chat is open, across moving to another chat and back ([`chatOnly`]), and on for any other chat.
+   */
+  const [forNewChats, setForNewChatsState] = useState(() => !(session && chatOnly.has(session)))
+  const setForNewChats = (on: boolean) => {
+    setForNewChatsState(on)
+    if (!session) return
+    if (on) chatOnly.delete(session)
+    else chatOnly.add(session)
+  }
   const preferences = useExperience()
   const [catalogue, setCatalogue] = useState<ModelCatalogue | null>(null)
   const [loading, setLoading] = useState(false)
@@ -246,7 +272,7 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
 
   const choose = (row: ModelOption, then: 'stay' | 'close') => {
     setExperience('recentModels', [row.id, ...preferences.recentModels.filter((id) => id !== row.id)].slice(0, 8))
-    onChoose(row.id)
+    onChoose(row.id, scope === 'conversation' && forNewChats ? 'every' : 'conversation')
     if (then === 'close') close()
   }
 
@@ -451,7 +477,27 @@ export function ModelPicker({ model, disabled, onChoose, scope = 'conversation',
           This ChatGPT conversation keeps the level it began with, {effortLabel(effort?.sessionBegan)}. {effortLabel(levelForNew)} applies to new conversations and to other models.
         </p>}
         <Hr />
-        <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message.' : 'Applies to the next message in this conversation.'} The reasoning level applies to every conversation. Brave Bot uses text and tools; pricing is not supplied by this catalogue.</p>
+        {/* One left text edge with the search field. A sentence in `model-foot-more` is dropped
+            where the window is short, so the lists keep their rows at the minimum window. */}
+        <div className="model-foot">
+          {scope === 'conversation' && <div className="model-new-chats" data-test="model-new-chats">
+            <div className="model-new-chats-row">
+              <span aria-hidden="true" onClick={() => setForNewChats(!forNewChats)}>Use for new chats</span>
+              <Toggle size="small" checked={forNewChats} aria-label="Use for new chats" data-test="model-new-chats-toggle"
+                onChange={({ checked }) => setForNewChats(checked)} />
+            </div>
+            {/* Only the file the window was started with may name a model (BACKEND-11), so the note
+                names that file and not the folder. A conversation-only pick records nothing, so
+                there is nothing for the file to outrank. */}
+            {catalogue?.outranked && forNewChats && <p className="model-new-chats-note" data-test="model-new-chats-note">
+              The settings file this window uses names a model, so new chats open on that one.<span className="model-foot-more"> Your pick still applies here and is saved.</span>
+            </p>}
+          </div>}
+          <p className="model-footnote">{scope === 'bot' ? 'Saved with this bot. Applies to its next message. The reasoning level applies to every chat.'
+            : forNewChats ? 'The reasoning level applies to every chat.'
+              : <>The model applies to this chat only; the reasoning level applies to every chat.<span className="model-foot-more"> The switch stays off for this chat and is on in other chats.</span></>}
+            <span className="model-foot-more"> Brave Bot uses text and tools; pricing is not supplied by this catalogue.</span></p>
+        </div>
       </div>
     </ButtonMenu>
   </div>

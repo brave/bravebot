@@ -531,7 +531,25 @@ impl Bridge {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let config =
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
-                Ok(crate::models::list(&config))
+                let mut listed = crate::models::list(&config);
+                crate::models::report_pick(
+                    &mut listed,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                );
+                Ok(listed)
+            }
+            "model.set" => {
+                let directory = request.optional_string("directory").map(PathBuf::from);
+                let config =
+                    crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
+                crate::models::record(
+                    request,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                )
             }
             "session.list" => self.list(request),
             "background.list" => Ok(crate::background::list(
@@ -1239,17 +1257,18 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        // The definition's own model is what its turns ask for, so it goes before the session's.
+        // The definition's own model is what its turns ask for, so it goes before the rest. Then
+        // the model the window's chat is on, which its next turn sends, so a pick made for that chat
+        // alone, or a pick recorded elsewhere since it opened, does not part the two; then the
+        // session's, and a session that names none reports the model a turn would be asked on
+        // (BACKEND-11).
         let model = open
             .standing
             .model()
             .map(str::to_string)
+            .or_else(|| request.optional_string("model"))
             .or_else(|| open.model.clone())
-            .or_else(|| {
-                crate::settings::config(Some(&open.project), self.settings.as_deref())
-                    .ok()
-                    .map(|config| config.default_model)
-            });
+            .or_else(|| self.model_in_force(&open.project).0);
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
@@ -1415,6 +1434,21 @@ impl Bridge {
         ))
     }
 
+    /// The model a turn naming none would be asked on in `directory`, and the sentence saying a
+    /// recorded pick was set aside where it was: the pick recorded with `/model` (the one recorded
+    /// for `directory` with `/model project` where it has one) where the settings
+    /// do not outrank it and something serves it, and otherwise the configured model
+    /// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). No model where the configuration
+    /// does not load.
+    fn model_in_force(&self, directory: &Path) -> (Option<String>, Option<String>) {
+        let Ok(config) = crate::settings::config(Some(directory), self.settings.as_deref()) else {
+            return (None, None);
+        };
+        let settings = crate::settings::layers(Some(directory), self.settings.as_deref());
+        let (model, set_aside) = crate::models::in_force(&config, &settings, Some(directory));
+        (model.or(Some(config.default_model)), set_aside)
+    }
+
     /// Everything a front-end needs to draw a session it did not watch happen.
     fn recount(
         &self,
@@ -1432,9 +1466,11 @@ impl Bridge {
 
         let todos = todos_json(&record.todo_rows());
 
+        let (model, set_aside) = self.model_in_force(directory);
         json!({
             "session": handle,
-            "model": crate::settings::config(Some(directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "record": {
                 "id": record.id,
                 "directory": record.directory,
@@ -1571,10 +1607,12 @@ impl Bridge {
         // A kept yes answered the trust question, and the person who gave it is here (TRUST-23).
         self.settle_questions(&handle, bravebot_agent::opening::Whence::Asked);
 
+        let (model, set_aside) = self.model_in_force(&directory);
         let mut made = json!({
             "session": handle,
             "settingsRules": rules,
-            "model": crate::settings::config(Some(&directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "directory": directory.display().to_string(),
             "branch": branch,
             "autoVetting": auto_vetting,

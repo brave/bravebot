@@ -109,7 +109,7 @@ export interface ComposerProps {
   /** Alt-Enter while a turn runs: hold the line for after it, as a turn of its own. */
   onQueue: () => void
   onCancel: () => void
-  onModel: (model: string) => void
+  onModel: (model: string, scope: 'every' | 'conversation') => void
   /** Absent where no session exists to hold a mode, as on a bot's first page. */
   permissionMode?: PermissionMode
   onMode?: (mode: PermissionMode) => void

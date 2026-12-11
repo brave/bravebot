@@ -57,7 +57,7 @@ import { botFolders, isBotModel, isServerSelection, type Bot } from '../shared/b
 import { isSessionId, parseForkResult } from '../shared/forks'
 import { conversationKey } from '../shared/experience'
 import { rootForSession, forgetRoot, list, noteRoot, noteAnsweredFolders, open as openInApp, preview, search, chooseAttachments, chooseFolder, attachmentPaths } from './files'
-import { heldSessions, sanitised } from './sanitise'
+import { heldSessions, modelSetParams, sanitised } from './sanitise'
 import { SIGN_IN_ORIGINS, SignIn, opensExternally } from './sign-in'
 import {
   closeSignInWindow, handleSignInWindow, showSignInWindow, updateSignInWindow,
@@ -774,6 +774,8 @@ const ALLOWED = new Set([
   'hooks.inspect',
   'effort.get',
   'effort.set',
+  // Records a model pick where `/model` records it, for every later session (BACKEND-11).
+  'model.set',
   'language.get',
   'language.set',
   // The usage ping switch, kept in the file `/config` keeps.
@@ -922,6 +924,10 @@ if (primary) app.whenReady().then(() => {
           ? await bridge.request(method, typeof session === 'string'
             ? { directory: rootForSession(session), session }
             : { directory: rootForSession('') })
+        // A recorded pick is outranked by settings naming a model (BACKEND-11), so the bridge ranks
+        // it against the folder the session works in, which the window names by session alone.
+        : method === 'model.set'
+          ? await bridge.request(method, modelSetParams(params, rootForSession))
         : method === 'language.get'
           // The system's languages answer only where nothing else names one (LOCALE-8), and are
           // read here, since the window cannot ask the system and the bridge has no other way to.

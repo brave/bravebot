@@ -24,7 +24,7 @@
   max-height: var(--model-room, 70vh);
   box-sizing: border-box;
 }
-.model-search-row, .model-notices, .model-popover > leo-hr, .model-kept-note, .model-footnote { flex: none; }
+.model-search-row, .model-notices, .model-popover > leo-hr, .model-kept-note { flex: none; }
 .model-search-row { display: flex; align-items: center; gap: var(--leo-spacing-m); padding: var(--leo-spacing-m); }
 .model-search-row .model-search { flex: 1; min-width: 0; }
 .model-search-row leo-button { flex: none; flex-grow: 0; }
@@ -121,14 +121,26 @@
 .model-effort-note { cursor: default; margin: 0; padding: var(--leo-spacing-s) var(--leo-spacing-l); font: var(--type-caption); color: var(--ink-tertiary); text-wrap: pretty; }
 .model-kept-note { padding: var(--leo-spacing-m) var(--leo-spacing-l); border-top: 1px solid var(--border-subtle); }
 
-.model-footnote {
-  margin: 0;
+/* The foot on the app ground, on the search field's left edge: in a conversation, the "Use for new
+   chats" label with its switch at the right and any note under it in secondary ink, then the
+   footnote in tertiary ink. */
+.model-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--leo-spacing-m);
   padding: var(--leo-spacing-m);
   background: var(--surface-app);
-  font: var(--type-caption);
-  color: var(--ink-tertiary);
-  text-align: center;
-  text-wrap: pretty;
+}
+.model-new-chats { display: flex; flex-direction: column; }
+.model-new-chats-row { display: flex; align-items: center; justify-content: space-between; gap: var(--leo-spacing-m); min-height: var(--hit); font: var(--type-meta); color: var(--ink-primary); }
+.model-new-chats-note { cursor: default; margin: 0; font: var(--type-caption); color: var(--ink-secondary); text-wrap: pretty; }
+.model-footnote { margin: 0; font: var(--type-caption); color: var(--ink-tertiary); text-wrap: pretty; }
+
+/* A short window keeps the switch and one caption line, so the lists keep their rows. */
+@media (max-height: 720px) {
+  .model-foot-more { display: none; }
+  .model-new-chats:has(.model-new-chats-note) + .model-footnote { display: none; }
 }
 
 .model-skeleton { padding: 0 var(--leo-spacing-s) var(--leo-spacing-s); }

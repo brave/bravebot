@@ -81,6 +81,8 @@ let rows: SessionSummary[] = SESSIONS()
 let bots: Bot[] = BOTS()
 let experience: Experience = parseExperience(null)
 let effort: EffortLevel | null = null
+// The model `model.set` recorded, or null for the configured one.
+let picked: string | null = null
 // The diagnostic log level the settings report states, changed by Log detail (DIAG-11).
 let logLevel: LogLevel = 'error'
 /** The level every playground session began with, which a model of the ChatGPT account is sent (CHATGPT-10). */
@@ -347,7 +349,7 @@ const REPLIES = new Set(['confirm', 'run', 'output', 'vouch', 'vet', 'fetch', 's
 function opened(session: Held, record: SessionSummary | undefined): OpenedSession {
   const everything = session.id === IDS.everything
   return {
-    session: session.handle, model: 'sample/fast', said: session.said, context: 'trusted', contextTokens: everything ? 64_000 : 8_000,
+    session: session.handle, model: picked ?? 'sample/fast', modelSetAside: null, said: session.said, context: 'trusted', contextTokens: everything ? 64_000 : 8_000,
     record: {
       id: session.id ?? '', directory: session.directory, branch: record?.branch ?? 'main', title: session.title, started: Math.floor(Date.now() / 1000) - 86400,
       updated: record?.updated ?? 0, turns: session.prompts, tokens: 48_000, build: 'playground', front: 'desktop',
@@ -393,7 +395,12 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
     case 'update.status': return ok({ check: 'on', running: '0.19.0', newer: false, checked: null })
     case 'session.list': return ok({ sessions: rows })
     case 'background.list': return ok({ groups: playground.background })
-    case 'models.list': return ok(MODELS)
+    case 'models.list': return ok({ ...MODELS, recorded: picked, inForce: picked, outranked: false })
+    // A pick recorded as `/model` records it, which a new chat then opens on (BACKEND-11).
+    case 'model.set':
+      if (typeof params.model !== 'string' || !params.model.trim()) return failed('bad_request', 'model.set needs a model')
+      picked = params.model
+      return ok({ recorded: picked, inForce: picked, outranked: false })
     case 'effort.get': return ok({ recorded: effort, inForce: effort, outranked: false, overriddenByProject: false, ...(typeof params.session === 'string' ? { sessionBegan } : {}) })
     case 'effort.set': effort = (params.level as EffortLevel | null | undefined) ?? null; return ok({ recorded: effort })
     case 'mentions.named': return ok({ files: [] })
@@ -416,7 +423,7 @@ async function request(method: string, params: Record<string, unknown> = {}): Pr
       const directory = String(params.directory)
       const made = hold(directory, null, [])
       return ok({
-        session: made.handle, directory, branch: 'main', model: 'sample/fast', shownDirectory: directory, keeping: `${directory}/.bravebot/trust.json`,
+        session: made.handle, directory, branch: 'main', model: picked ?? 'sample/fast', modelSetAside: null, shownDirectory: directory, keeping: `${directory}/.bravebot/trust.json`,
         shownKeeping: `${directory}/.bravebot/trust.json`, confinedLines: 'It also lets commands you approve run with this folder as their working directory.',
         autoVetting: false, permissionMode: 'ask', sandboxMode: 'workspace-write', settingsRules: null,
       })

@@ -451,6 +451,23 @@ the one the service answered with, so a resumed session opens on the project or 
 and not on a session-only one, and `/clear`, `/handoff` and `/branch` keep a session-only pick for
 the session that made it.
 
+The desktop app reads and records the same pick. Its model picker, in a conversation, records a
+pick through the bridge's `model.set`, which writes it as `/model` does, so a later terminal session
+and a later desktop conversation both open on it. In a project with a `/model project` pick, the
+window ranks that pick over the global one as the terminal does, and `model.set` records the
+project's pick there. Turning the picker's "Use for new chats" off is
+`/model session`: the pick is put in force for the open conversation and recorded nowhere. The
+switch stays where the person left it while that conversation is open, and is on in any other. A
+conversation-only pick is not kept per conversation, so a reopened conversation opens on the
+recorded pick, as a resumed session does, unless a bot's definition names a model. A pick found
+under the `bravebot.picked-model:` localStorage key for a conversation is read for that conversation
+alone, and is never written nor taken for the pick for new chats. `session.new` opens a conversation on the model
+in force by this ranking, a turn, a draft's rewrite and a manifest run that name no model ask for
+it, and the window's `/status` names the model the conversation's next turn sends. Where a pick
+nothing serves was set aside, the window says so with the sentence the terminal prints. A pick this
+machine's managed settings refuse is not recorded, and a client of the host cannot record one.
+`models.list` and `model.set` rank the pick from the one reading of the record they report.
+
 **Why.** A build made with a default model bakes it in, so this value ranked like the rest of the file would
 lose on every binary made that way: the key would parse, `doctor` would report it, and nothing
 would change outside a source build.
@@ -481,6 +498,7 @@ and the pick is the later of the two.
 `verified-by: bravebot_config::settings::a_named_file_spelling_the_model_blank_displaces_the_home_key_and_names_nothing`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_provider_block_is_not_obeyed`
 `verified-by: bravebot_session::store::a_checkouts_model_cannot_displace_the_saved_pick_and_the_home_file_does_not`
+`verified-by: bravebot_session::store::pick_in_force_is_the_record_unless_the_settings_outrank_it`
 `verified-by: bravebot_tui::persist::a_recorded_model_answers_over_a_checkouts_file_and_the_persons_own`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_recorded_model_ignoring_a_checkouts`
 `verified-by: bravebot_cli::running::a_run_asks_for_the_model_picked_for_its_project_and_other_projects_for_the_global_one`
@@ -499,6 +517,29 @@ and the pick is the later of the two.
 `verified-by: bravebot_tui::app::tests::backends_models::the_list_the_model_command_opens_marks_the_model_in_force_and_a_row_picked_is_put_in_force`
 `verified-by: bravebot_tui::app::tests::backends_effort::the_refusal_of_a_level_is_asked_of_the_model_in_force_and_its_answer_is_returned`
 `verified-by: bravebot_tui::app::tests::backends_models::the_inputs_the_roster_lists_are_those_of_the_model_in_force_which_is_the_default_unpicked`
+`verified-by: bravebot_ui_bridge::model_pick::a_pick_the_terminal_recorded_opens_a_new_window_chat`
+`verified-by: bravebot_ui_bridge::model_pick::a_named_settings_files_model_outranks_the_windows_record_and_a_checkouts_does_not`
+`verified-by: bravebot_ui_bridge::model_pick::a_recorded_pick_nothing_serves_is_set_aside_in_the_window`
+`verified-by: bravebot_ui_bridge::model_pick::a_model_the_window_records_is_the_file_model_writes`
+`verified-by: bravebot_ui_bridge::model_pick::a_refused_or_malformed_pick_is_not_recorded`
+`verified-by: bravebot_ui_bridge::models::the_window_does_not_record_a_model_this_machine_refuses`
+`verified-by: bravebot_ui_bridge::account_session_tests::a_desktop_turn_naming_no_model_asks_for_the_recorded_pick`
+`verified-by: bravebot_ui_bridge::models::a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one`
+`verified-by: bravebot_ui_bridge::models::a_recorded_pick_the_machine_denies_is_refused_with_the_terminals_sentence`
+`verified-by: bravebot_ui_bridge::models::a_projects_own_pick_decides_in_the_window_as_in_the_terminal`
+`verified-by: bravebot_ui_bridge::account_session_tests::a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside`
+`verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_naming_no_model_names_the_recorded_pick`
+`verified-by: bravebot_ui_bridge::model_pick::a_pick_that_could_not_be_saved_is_reported_and_not_claimed`
+`verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_names_the_model_the_window_says_it_is_on`
+`verified-by: bravebot_ui_bridge::allowlist::recording_a_model_pick_is_denied_to_a_client_of_the_host`
+`verified-by: none`
+
+The bridge's part of this clause is pinned by the Rust tests above. What the desktop renderer does
+with those answers (the model a reopened conversation shows, the pick under a conversation's
+`bravebot.picked-model:` localStorage key, the "Use for new chats" switch, the notice when a pick cannot be saved, and the model
+`/status` is asked about) runs only in the renderer, which no Rust test observes, so that part is
+`none`. `ui/scripts/picked-model.test.mjs` and `ui/scripts/drive-models.mjs` exercise it, and
+`make check-ui` runs them.
 
 <a id="BACKEND-12"></a>
 ### BACKEND-12: a tier word names a model some reachable service serves
@@ -4216,6 +4257,7 @@ as an `.envrc` that exports the tier variables in one checkout only.
 `verified-by: bravebot_agent::backend::a_pick_is_set_aside_only_for_a_default_that_is_served`
 `verified-by: bravebot_agent::backend::a_pick_refused_for_a_bedrock_account_with_no_model_gives_way_to_a_served_default`
 `verified-by: bravebot_tui::persist::a_picked_tier_is_recorded_as_its_word_and_follows_the_variable`
+`verified-by: bravebot_ui_bridge::model_pick::a_tier_the_window_records_is_written_as_its_word`
 `verified-by: bravebot_tui::persist::a_pick_nothing_serves_is_set_aside_and_named`
 `verified-by: bravebot_cli::running::a_recorded_pick_nothing_serves_is_set_aside_for_the_configured_model`
 `verified-by: bravebot_cli::running::a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_account`
