@@ -169,7 +169,8 @@ The listing shows what the reader found, not what you hoped for:
 A yes copies the plugin to `~/.bravebot/plugins/<name>/` and writes a record beside it, at
 `~/.bravebot/plugins/<name>.record`. The record holds the source, for a git source the ref you asked
 for and the commit it resolved to, the version, whether the
-plugin is enabled and the SHA-256 of the copied tree. `/plugin list` reads that record, prints the
+plugin is enabled and the SHA-256 of the copied tree, and a token that is new at each install and
+each update that replaces the plugin. `/plugin list` reads that record, prints the
 commit of a git source, and starts no program. A new plugin is enabled. The install itself writes
 nothing about a hook or a server: no line goes to `~/.bravebot/hooks-approved` or
 `~/.bravebot/mcp-approved`.

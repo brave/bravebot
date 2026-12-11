@@ -195,6 +195,11 @@ be made to read without waiting is not read, and one whose write wait cannot be 
 to. The sender is told the process did not answer and that it is not known whether the message was
 queued.
 
+The receiving process reads the secret, the word `message` and the three lines after it under one
+deadline of five seconds from the connection, so a sender that stops part of the way through, or
+sends a byte at a time, is closed at that time with no answer and nothing queued
+([BG-15](background-sessions.md#BG-15)).
+
 **Why.** Starting a session is a thing only a person does. A message that could start one would give a
 planner the power the roster reserves to a typed line. A roster that held a message would hold the
 planner's words in a place the list is drawn from.
@@ -204,6 +209,7 @@ planner's words in a place the list is drawn from.
 `verified-by: bravebot_cli::host::a_process_that_accepts_a_message_and_says_nothing_is_not_reached_at_the_deadline`
 `verified-by: bravebot_cli::host::a_process_that_sends_a_byte_at_a_time_is_not_reached_at_the_same_deadline`
 `verified-by: bravebot_cli::host::a_stream_that_cannot_be_made_to_return_at_once_is_not_read_and_is_not_reached`
+`verified-by: bravebot_cli::host::a_client_that_sends_a_byte_at_a_time_or_none_is_let_go_at_the_same_deadline`
 `verified-by: bravebot_cli::host::a_name_finds_one_live_session_other_than_the_sender_and_says_why_it_found_none`
 `verified-by: bravebot_agent::turn::an_approved_message_is_delivered_queued_and_drawn_and_the_planner_is_not_told_it_was_read`
 

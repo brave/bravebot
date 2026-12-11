@@ -558,17 +558,18 @@ fn a_click_on_the_panels_model_or_effort_row_opens_that_picker() {
 }
 
 /// MOUSE-11, MOUSE-29. A click on the panel's effort row asks for the picker that records
-/// the pick for every session, at rest and while a turn runs, also when the level in force is
-/// one chosen for this session only: the click stands for the bare `/effort`, which has no
-/// scope to carry over. The faults it rejects are a click that opens the picker in the scope of
-/// the level in force, so a person who clicks to change a recorded level finds the pick will
-/// record nothing, and a click that opens the picker in the scope that records nothing.
+/// the pick for every session, at rest and while a turn runs: the click stands for the bare
+/// `/effort`, which has no scope to carry over. Where a level chosen for this session only is in
+/// force, the bare `/effort` is refused as the typed word is, naming the command that clears it, and
+/// opens no picker. The faults it rejects are a click that opens the picker in the scope of the
+/// level in force, so a person who clicks to change a recorded level finds the pick will record
+/// nothing, and a click that opens the picker in the scope that records nothing.
 #[test]
-fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_in_force() {
+fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_unless_a_session_level_is_set() {
     use crate::model_prompt::Scope;
     use bravebot_aichat::protocol::Effort;
     let (mut session, _) = panel_with_a_model();
-    session.choose_effort_for_this_session(Some(Effort::Max));
+    session.choose_effort(Some(Effort::High));
     let buffer = drawn(&mut session);
     let (row, column) = find_on(&buffer, "effort");
     let action = click(&mut session, row, column);
@@ -581,13 +582,9 @@ fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_i
         the_scope_of_the_open_effort_picker(&session),
         Scope::EverySession
     );
-    assert!(
-        session.effort_is_for_this_session(),
-        "opening the picker changed the level in force"
-    );
 
     let (mut working, _) = panel_of_command_rows(true);
-    working.choose_effort_for_this_session(Some(Effort::Max));
+    working.choose_effort(Some(Effort::Max));
     let buffer = drawn(&mut working);
     let (row, column) = find_cell(&buffer, &t!(panel_effort, level = "max"));
     beside_a_turn(|beside| clicked_during_a_turn(&mut working, row, column + 1, beside));
@@ -596,6 +593,22 @@ fn a_click_on_the_panels_effort_row_opens_the_every_session_picker_whatever_is_i
         Scope::EverySession
     );
     assert!(working.queued.is_empty(), "the click waited");
+
+    // Under a level chosen for this session only the click is refused as the bare word is, and
+    // leaves that level in force.
+    let (mut held, _) = panel_with_a_model();
+    held.choose_effort_for_this_session(Some(Effort::Max));
+    let buffer = drawn(&mut held);
+    let (row, column) = find_on(&buffer, "effort");
+    assert_eq!(click(&mut held, row, column), Action::Redraw);
+    assert!(
+        held.picking().is_none(),
+        "the refused click opened a picker"
+    );
+    assert!(
+        held.effort_is_for_this_session(),
+        "the refused click changed the level in force"
+    );
 }
 
 /// MOUSE-11. A click on the panel's sandbox row opens the same list a bare `/sandbox` opens,
@@ -1966,6 +1979,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
     let mut session = Session::new("none");
     a_model_picker_open_in(&mut session, &config, Scope::EverySession);
     handle_key(&mut session, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisProject);
+    handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::ThisSession);
     handle_key(&mut session, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&session), Scope::EverySession);
@@ -1975,6 +1990,8 @@ fn tab_in_an_open_model_picker_switches_the_scope_at_rest_and_under_a_turn() {
 
     let mut working = a_turn_running_on("first");
     a_model_picker_open_in(&mut working, &config, Scope::EverySession);
+    handle_key_while_working(&mut working, key(KeyCode::Tab));
+    assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisProject);
     handle_key_while_working(&mut working, key(KeyCode::Tab));
     assert_eq!(the_scope_of_the_open_picker(&working), Scope::ThisSession);
     assert!(working.input().is_empty(), "Tab edited the line");

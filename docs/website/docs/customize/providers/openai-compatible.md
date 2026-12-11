@@ -32,7 +32,7 @@ was, and the conversation budget stays where it was too.
 | the key under `provider` | | the gateway's id, which is also what a picker row names it by |
 | the entry | `name` | something friendlier to show than the id |
 | | `env` | variable names that may hold the bearer token, tried in order |
-| | `models` | the models to offer, keyed by the name the gateway knows each by |
+| | `models` | the models to offer, keyed by the name written after the gateway id. An entry may set `modelID`, or else `id`, as the id a request sends, and `name` as the picker label; otherwise the key is sent and shown |
 | | `whitelist` | model ids; of a fetched roster, only these are offered |
 | | `blacklist` | model ids; of a fetched roster, these are not offered |
 | `options` | `baseURL` | where requests go |
@@ -53,8 +53,13 @@ rather than refused. opencode's `cost`, `modality` and `package` fields do nothi
 
 ### Where the requests go
 
-**A gateway bravebot already knows an endpoint for needs no `baseURL`.** [`openrouter`](openrouter.md)
-and [`openai`](openai.md) are the names it knows today. Any other id needs one written down, and an entry with neither a known name
+**A gateway bravebot already knows an endpoint for needs no `baseURL`.** The names it knows, in
+order, are [`openrouter`](openrouter.md) at `https://openrouter.ai/api/v1`,
+[`openai`](openai.md) at `https://api.openai.com/v1`, `anthropic` at `https://api.anthropic.com/v1`,
+`deepseek` at `https://api.deepseek.com`, `fireworks-ai` at `https://api.fireworks.ai/inference/v1`,
+`moonshotai` at `https://api.moonshot.ai/v1`, `huggingface` at `https://router.huggingface.co/v1`,
+`zai` at `https://api.z.ai/api/paas/v4`, `nebius` at `https://api.tokenfactory.nebius.com/v1` and
+`baseten` at `https://inference.baseten.co/v1`. Any other id needs one written down, and an entry with neither a known name
 nor a stated endpoint configures no service. A stated `baseURL` always wins, so a known name stays
 usable against a proxy or a private deployment. A port is read as digits that fit in 65535 after the host; a `:` followed by anything else, such as `https://gw.example.com:/v1` or `:abc`, leaves the entry out of the gateways, and `bravebot doctor` names it by its id and by the text written where the port belongs, without the rest of the address. A `BRAVE_AI_CHAT_ENDPOINT` written the same way fails the configuration with an error that names that text. A known name supplies the endpoint and no credential:
 the block still says where its credential lives, as [below](#the-credential). What is different at
@@ -159,9 +164,13 @@ bravebot auth login gateway openrouter
 ```
 
 asks for the key with nothing shown as you type it, and keeps it in `~/.bravebot/gateway-keys.json`,
-readable only by your account, under the block's id. `openrouter`, `openai` and `anthropic` need no
+readable only by your account, under the block's id. A known name (`openrouter`, `openai`,
+`anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`, `huggingface`, `zai`, `nebius` and
+`baseten`) needs no
 block first: for one that no block names, the sign-in adds an entry that holds no field. [Signing
-in](../signing-in.md#gateway) has the details. Or keep the token in a file of your own and name the
+in](../signing-in.md#gateway) has the details. Z.AI's own tools also read `ZAI_API_KEY`. Import
+offers only `ZHIPU_API_KEY`, which is the variable opencode reads; name `ZAI_API_KEY` in `env`
+yourself if that is the one you export. Or keep the token in a file of your own and name the
 file in `options.keyFile`:
 
 ```json
@@ -245,8 +254,8 @@ requests carry no `authorization` header and its roster is asked for without one
 as needing none rather than as missing one. A dummy `apiKey` would just teach people to write fake
 credentials into a file they paste into issues.
 
-**One exception: a known name with no `baseURL` of its own.** A block for `openai`, `openrouter` or
-`anthropic` that states no `baseURL` is reached at a service that refuses every request without a key,
+**One exception: a known name with no `baseURL` of its own.** A block for one of the names
+[above](#where-the-requests-go) that states no `baseURL` is reached at a service that refuses every request without a key,
 so naming no credential there means one is missing. `bravebot auth status` says it is not signed in,
 `doctor` says none was found, and the request is refused with the remedy named. A block that states
 its own `baseURL`, such as a local service reached under a known name, keeps the reading above. So
@@ -271,7 +280,8 @@ Ollama wants no API key, so its block names none:
 
 A model written `ollama/<name>` while no `provider` block is named `ollama` is refused before any
 request is sent, with a message naming the block to add. The same holds for the other ids bravebot
-recognises: `openrouter`, `openai`, `anthropic`, `lmstudio`, `llama-server`, `google-vertex`,
+recognises: `openrouter`, `openai`, `anthropic`, `deepseek`, `fireworks-ai`, `moonshotai`,
+`huggingface`, `zai`, `nebius`, `baseten`, `lmstudio`, `llama-server`, `google-vertex`,
 `cloudflare-workers-ai`, `cloudflare-ai-gateway` and `amazon-bedrock`.
 
 `baseURL` is written down because `ollama` is not one of the names an endpoint is
@@ -324,8 +334,9 @@ openrouter/z-ai/glm-4.6
 ```
 
 The name is split once, at the first slash, because most gateway names contain one. The id picks the
-service and only the remainder is sent, the id being bravebot's own filing that no gateway has heard
-of. A bare name your block lists still finds its gateway, so a choice already recorded by `/model`
+service and the remainder is sent, unless the entry for that key sets `modelID` or `id`, in which case
+that value is sent. The gateway id is bravebot's own filing that no gateway has heard of. A remainder
+that is not a configured key is sent unchanged. A bare name your block lists still finds its gateway, so a choice already recorded by `/model`
 keeps working.
 
 ### The context window

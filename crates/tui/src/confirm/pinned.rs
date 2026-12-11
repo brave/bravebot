@@ -187,6 +187,10 @@ pub(super) fn draw(
     let body = wrapped(question.body);
     let footer = wrapped(question.below);
     let rest = rows_in(&body, inside.width);
+    // The row counts are `u16`, and a count that reached the largest value is a saturated one: the
+    // rows past it cannot be scrolled to or marked seen, so a yes would approve text nobody could
+    // read. Such a question takes no yes, and can only be refused.
+    let reviewable = rest < u16::MAX && decided_by < u16::MAX;
     let decided_by = decided_by.min(rest);
     let laid = Pinned::new(
         inside,
@@ -225,18 +229,28 @@ pub(super) fn draw(
         decided_by,
         shown.filter(|row| !unpainted.contains(row)),
     );
-    let answerable =
-        laid.whole && body_rows > 0 && body_rows >= question.needed.min(rest) && unseen == 0;
+    let answerable = laid.whole
+        && body_rows > 0
+        && body_rows >= question.needed.min(rest)
+        && unseen == 0
+        && reviewable;
 
-    let hint = match unseen {
-        0 => Line::styled(
-            scroll_hint(laid.furthest - offset),
-            Style::default().fg(theme::brand_primary()),
-        ),
-        _ => Line::styled(
-            format!("   {}", t!(prompt_unseen, count = usize::from(unseen))),
+    let hint = if !reviewable {
+        Line::styled(
+            format!("   {}", t!(prompt_too_long_to_approve)),
             Style::default().fg(theme::running()),
-        ),
+        )
+    } else {
+        match unseen {
+            0 => Line::styled(
+                scroll_hint(laid.furthest - offset),
+                Style::default().fg(theme::brand_primary()),
+            ),
+            _ => Line::styled(
+                format!("   {}", t!(prompt_unseen, count = usize::from(unseen))),
+                Style::default().fg(theme::running()),
+            ),
+        }
     };
     laid.render(
         frame,

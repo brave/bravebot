@@ -1340,6 +1340,12 @@ pub(super) fn with_session_advisor(task: Task, session: &Session) -> Task {
     task.with_advisor(session.advisor().map(str::to_string))
 }
 
+/// The image model `/image-model` chose, carried on the turn so `image_generate` follows the
+/// session override (or `Some("")` for `/image-model off`).
+pub(super) fn with_session_image_model(task: Task, session: &Session) -> Task {
+    task.with_image_model(session.image_model().map(str::to_string))
+}
+
 /// Carry the attachments owned by the submitted line into its turn request.
 ///
 /// Drops precede pastes, as they do in the model request. The session has already
@@ -1575,6 +1581,7 @@ pub(super) fn the_turn_task(
     task = with_mcp_prompt(task, session, prompt, wrote);
     task = with_submitted_attachments(task, session);
     task = with_session_advisor(task, session);
+    task = with_session_image_model(task, session);
     task = with_session_style(task, session);
     task = with_own_repository(task, session);
     task = with_session_skill_mode(task, session);

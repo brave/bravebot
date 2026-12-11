@@ -279,7 +279,8 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
 }
 
 /// What `dispatch` answers when a delegate of `kind_name` calls `name`, how many questions were
-/// put to the confirmer, and how many `delegate_tools` denials the trail holds.
+/// put to the confirmer, how many `delegate_tools` denials the trail holds, and whether the
+/// call changed `written.txt`, which holds "a" before the call.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn called_by_a_delegate(
     name: &str,
@@ -287,8 +288,9 @@ fn called_by_a_delegate(
     confined_to: Option<&[&str]>,
     may_delegate: bool,
     in_checkout: bool,
-) -> (String, usize, usize) {
+) -> (String, usize, usize, bool) {
     let scratch = Scratch::new("delegate-refusal-cases");
+    std::fs::write(scratch.path.join("written.txt"), "a").expect("seed");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(kind(kind_name).capabilities()));
     let confined: Option<&'static [String]> = confined_to.map(|names| {
@@ -299,7 +301,14 @@ fn called_by_a_delegate(
         "id": "a",
         "function": {
             "name": name,
-            "arguments": serde_json::json!({ "why": "test" }).to_string()
+            "arguments": serde_json::json!({
+                "why": "test",
+                "path": "written.txt",
+                "contents": "written",
+                "old_text": "a",
+                "new_text": "b"
+            })
+            .to_string()
         }
     }))
     .expect("a call");
@@ -346,7 +355,11 @@ fn called_by_a_delegate(
             )
         })
         .count();
-    (said, confirmer.asked, denials)
+    let changed = std::fs::read_to_string(scratch.path.join("written.txt"))
+        .ok()
+        .as_deref()
+        != Some("a");
+    (said, confirmer.asked, denials, changed)
 }
 
 /// DELEGATE-35. Each way a delegate can name a tool its kind may not call is refused through
@@ -390,7 +403,21 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         false,
     ));
     cases.push(case("run", "worker", Some(&["read_file"]), true, false));
-
+    // A worker holds the write capability, so only its `tools:` line keeps `write_file` from it.
+    cases.push(case(
+        "write_file",
+        "worker",
+        Some(&["read_file"]),
+        true,
+        false,
+    ));
+    cases.push(case(
+        "edit_file",
+        "worker",
+        Some(&["read_file"]),
+        true,
+        false,
+    ));
     for Case {
         name,
         kind: kind_name,
@@ -399,7 +426,7 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         in_checkout,
     } in cases
     {
-        let (said, asked, denials) =
+        let (said, asked, denials, changed) =
             called_by_a_delegate(name, kind_name, confined_to, may_delegate, in_checkout);
         assert_eq!(
             said,
@@ -411,5 +438,6 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         );
         assert_eq!(asked, 0, "{name}: the refusal came after a question");
         assert_eq!(denials, 1, "{name}: one denial belongs on the trail");
+        assert!(!changed, "{name}: the refused call changed the file");
     }
 }

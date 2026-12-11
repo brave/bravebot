@@ -171,6 +171,9 @@ const RETENTION_KEY: &str = "retentionDays";
 /// reads both spell it here.
 pub(crate) const CRASH_REPORTS_KEY: &str = "crashReports";
 
+/// The top-level key naming the model used by `image_generate`.
+pub(crate) const IMAGE_MODEL_KEY: &str = "imageModel";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -222,6 +225,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The model it names is sent the whole conversation, which makes it a destination, and a
     // checkout cannot choose one.
     ("advisorModel", Entitled::OwnOrNamed),
+    // The model it names is sent image generation prompts, which makes it a destination, and a
+    // checkout cannot choose one.
+    (IMAGE_MODEL_KEY, Entitled::OwnOrNamed),
     // The model it names is sent the whole conversation once the primary fails, which makes it a
     // destination, and a checkout cannot choose one.
     ("fallbackModel", Entitled::OwnOrNamed),
@@ -615,6 +621,7 @@ const READ_KEYS: &[&str] = &[
     "env",
     "fallbackModel",
     crate::git_identities::BLOCK,
+    IMAGE_MODEL_KEY,
     "keybindings",
     "language",
     "limit",
@@ -776,6 +783,11 @@ pub struct Settings {
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
     advisor_model: Option<String>,
+    /// What the top-level `imageModel` key named, if it named anything.
+    ///
+    /// The name as the file spelled it, resolved against configured providers when `image_generate`
+    /// is called.
+    image_model: Option<String>,
     /// What the top-level `fallbackModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -975,6 +987,11 @@ pub struct Settings {
     /// back from a stage and it lies inside a directory a stage may write. See
     /// [`Settings::layered_reaching`].
     named_withheld: Option<PathBuf>,
+    /// The `imageModel` the named file states, where the file was read as a layer that is entitled
+    /// to state it: the one the loader admitted, which a file too large or not a regular file is
+    /// not. Read off the same layer the settings are, so a front end that has to say a saved choice
+    /// is outranked by the named file decides it from this and not from a second read of the path.
+    named_image_model: Option<String>,
     /// The layers that named a key of [`HOME_ONLY`] and were not obeyed, weakest first, by key, for
     /// `doctor`.
     ///
@@ -1413,6 +1430,9 @@ pub fn local_settings_file(checkout: &Path) -> PathBuf {
 struct LayerFacts {
     /// The named file, read and withheld from granting. See [`Settings::layered_reaching`].
     named_withheld: Option<PathBuf>,
+    /// The named layer's `imageModel`, where the layer is entitled to state it. See
+    /// [`Settings::named_image_model`].
+    named_image_model: Option<String>,
     /// The file that last set each environment name, and the files that overrode an earlier one.
     winner: BTreeMap<String, PathBuf>,
     contested: BTreeMap<String, PathBuf>,
@@ -2140,6 +2160,19 @@ impl Settings {
             // repository answer for whoever cloned it.
             let granting = own || named_here;
             facts.home_only(&mut root, &path, own, named_here);
+            // After `home_only`, which leaves the key only in a layer entitled to state it. The home
+            // file is not the named layer, so only the file the command line named is recorded.
+            if named_file_here && !own {
+                facts.named_image_model = word(&root.root, IMAGE_MODEL_KEY);
+                // A blank or non-string value names no model, so it is absence as everywhere else
+                // `word` reads a key, and does not displace the home file's choice in the merge.
+                // Without this the merge lets the key override while the record above says the file
+                // names nothing, and a saved choice would be inherited in a process a restart with
+                // the same arguments reads differently.
+                if facts.named_image_model.is_none() {
+                    root.root.remove(IMAGE_MODEL_KEY);
+                }
+            }
             facts.narrow_only(&mut root, &mut merged, &path, own, named_here);
             facts.retention(&root, &path, own);
             facts.vetting_and_narrowing(&root, &path, own);
@@ -2172,6 +2205,7 @@ impl Settings {
         settings.layers = found;
         settings.named_file = named_path.map(|named| std::path::absolute(&named).unwrap_or(named));
         settings.named_withheld = facts.named_withheld.take();
+        settings.named_image_model = facts.named_image_model.take();
         facts.apply(&mut settings);
         // `merged` goes here, and clears what every layer stated as it does: the settings hold what
         // they keep of it by now, so the rest is a spare copy of a gateway token.
@@ -2223,6 +2257,7 @@ impl Settings {
         settings.permissions = permission_lists(root);
         settings.model = word(root, "model");
         settings.advisor_model = word(root, "advisorModel");
+        settings.image_model = word(root, IMAGE_MODEL_KEY);
         settings.fallback_model = word(root, "fallbackModel");
         settings.summary_model = word(root, "summaryModel");
         settings.plan_model = word(root, "planModel");
@@ -2381,6 +2416,14 @@ impl Settings {
     /// [`Settings::model`] is.
     pub fn advisor_model(&self) -> Option<&str> {
         self.advisor_model.as_deref()
+    }
+
+    /// The model the settings in force name for image generation, if they name one.
+    ///
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn image_model(&self) -> Option<&str> {
+        self.image_model.as_deref()
     }
 
     /// The model the settings in force name for a turn to move to when its own keeps failing.
@@ -3100,6 +3143,7 @@ impl Settings {
             && self.references_unread.is_empty()
             && self.network_ignored.is_empty()
             && self.advisor_model.is_none()
+            && self.image_model.is_none()
             && self.fallback_model.is_none()
             && self.summary_model.is_none()
             && self.plan_model.is_none()
@@ -3285,6 +3329,13 @@ impl Settings {
         self.named_withheld.as_deref()
     }
 
+    /// The `imageModel` the file named with `--settings` states, where the loader admitted that
+    /// file as a layer. `None` where none was named, the file was not admitted (unreadable, too
+    /// large, not a regular file, or withheld) or it names no image model.
+    pub fn named_image_model(&self) -> Option<&str> {
+        self.named_image_model.as_deref()
+    }
+
     /// The names of [`crate::env_var::NETWORK`] a layer entitled to state them stated, with their
     /// values, for the process to hand to `bravebot-net` before it resolves the transport.
     ///
@@ -3366,6 +3417,7 @@ impl Settings {
             .then_some("model")
             .into_iter()
             .chain(self.advisor_model.is_some().then_some("advisorModel"))
+            .chain(self.image_model.is_some().then_some(IMAGE_MODEL_KEY))
             .chain(self.fallback_model.is_some().then_some("fallbackModel"))
             .chain(self.summary_model.is_some().then_some("summaryModel"))
             .chain(self.plan_model.is_some().then_some("planModel"))
@@ -5949,6 +6001,7 @@ mod tests {
             r#"{"references": {"docs": "/tmp"}}"#,
             r#"{"references": {"bad alias!": "/tmp"}}"#,
             r#"{"advisorModel": "a"}"#,
+            r#"{"imageModel": "a"}"#,
             r#"{"fallbackModel": "a"}"#,
             r#"{"summaryModel": "a"}"#,
             r#"{"planModel": "a"}"#,
@@ -11705,6 +11758,7 @@ mod tests {
         ("model", false, false),
         ("provider", false, false),
         ("advisorModel", false, false),
+        ("imageModel", false, false),
         ("fallbackModel", false, false),
         ("summaryModel", false, false),
         ("planModel", false, false),
@@ -14094,6 +14148,118 @@ mod tests {
             .read();
         assert_eq!(named.advisor_model(), Some("named-advisor"));
         assert_eq!(named.not_obeyed("advisorModel").count(), 0);
+    }
+
+    #[test]
+    fn a_project_or_local_layer_cannot_name_an_image_model() {
+        let settings = Layers::new("image-model-checkout")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .project(r#"{"imageModel": "project/image"}"#)
+            .local(r#"{"imageModel": "local/image"}"#)
+            .read();
+        assert_eq!(settings.image_model(), Some("openai/gpt-image-1"));
+        assert_eq!(settings.not_obeyed("imageModel").count(), 2);
+
+        let only_project = Layers::new("image-model-project-only")
+            .project(r#"{"imageModel": "project/image"}"#)
+            .read();
+        assert_eq!(only_project.image_model(), None);
+        assert_eq!(only_project.not_obeyed("imageModel").count(), 1);
+    }
+
+    /// The named layer's image model is what the loader admitted of the named file: reported where
+    /// the file is read and names one, and none for a file the loader ignores.
+    #[test]
+    fn the_named_layers_image_model_is_what_the_loader_admitted_of_it() {
+        // Reported where the named file is read and names one, whatever the home file says.
+        let named = Layers::new("image-model-named-reported")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .named(r#"{"imageModel": "openai/dall-e-3"}"#)
+            .read();
+        assert_eq!(named.named_image_model(), Some("openai/dall-e-3"));
+        assert_eq!(named.image_model(), Some("openai/dall-e-3"));
+
+        // No named file, and a home file alone, report none.
+        let home_only = Layers::new("image-model-named-none")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .read();
+        assert_eq!(home_only.named_image_model(), None);
+
+        // A named file over the size the loader reads is not a layer, so it outranks nothing: it
+        // is valid JSON that names an image model, and the loader ignores it.
+        let padding = "x".repeat(usize::try_from(MAX_BYTES + 1).unwrap_or(usize::MAX));
+        let too_large = Layers::new("image-model-named-too-large")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .named(&format!(
+                r#"{{"imageModel": "openai/dall-e-3", "padding": "{padding}"}}"#
+            ))
+            .read();
+        assert_eq!(too_large.image_model(), Some("openai/gpt-image-1"));
+        assert_eq!(
+            too_large.named_image_model(),
+            None,
+            "a named file the loader ignored was reported as the named layer"
+        );
+    }
+
+    /// A blank or non-string `imageModel` in the named file is absence, as it is in any layer, so a
+    /// restart with the same arguments reads the home file's model and the loader reports no named
+    /// layer model.
+    #[test]
+    fn a_named_file_that_states_no_usable_image_model_leaves_the_home_choice_in_force() {
+        // The same answer a restart reads: a blank or non-string value is absence, so it neither
+        // overrides the home file's model nor is reported as the named layer's.
+        for (name, stated) in [
+            ("blank", r#"{"imageModel": ""}"#),
+            ("spaces", r#"{"imageModel": "   "}"#),
+            ("null", r#"{"imageModel": null}"#),
+            ("number", r#"{"imageModel": 5}"#),
+        ] {
+            let settings = Layers::new(&format!("image-model-named-unusable-{name}"))
+                .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+                .named(stated)
+                .read();
+            assert_eq!(
+                settings.image_model(),
+                Some("openai/gpt-image-1"),
+                "a named file stating {stated} displaced the home file's image model"
+            );
+            assert_eq!(
+                settings.named_image_model(),
+                None,
+                "a named file stating {stated} was reported as naming a model"
+            );
+        }
+    }
+
+    /// A project or local file is never the named layer, so it cannot be reported as one.
+    #[test]
+    fn a_checkouts_layer_is_never_the_named_layers_image_model() {
+        let settings = Layers::new("image-model-named-checkout")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .project(r#"{"imageModel": "project/image"}"#)
+            .local(r#"{"imageModel": "local/image"}"#)
+            .read();
+        assert_eq!(settings.named_image_model(), None);
+        assert_eq!(settings.image_model(), Some("openai/gpt-image-1"));
+    }
+
+    /// The file `--settings` named is the person's own act, so it may name an image model and wins
+    /// over the home file.
+    #[test]
+    fn the_home_and_the_named_file_may_name_an_image_model() {
+        let home = Layers::new("image-model-home")
+            .global(r#"{"imageModel": "  openai/gpt-image-1 "}"#)
+            .read();
+        assert_eq!(home.image_model(), Some("openai/gpt-image-1"));
+        assert_eq!(home.not_obeyed("imageModel").count(), 0);
+
+        let named = Layers::new("image-model-named")
+            .global(r#"{"imageModel": "openai/gpt-image-1"}"#)
+            .named(r#"{"imageModel": "openai/dall-e-3"}"#)
+            .read();
+        assert_eq!(named.image_model(), Some("openai/dall-e-3"));
+        assert_eq!(named.not_obeyed("imageModel").count(), 0);
     }
 
     /// The reason to report an override at all: somebody seeing a value they did not set has three

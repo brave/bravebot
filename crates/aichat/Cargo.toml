@@ -15,6 +15,7 @@ workspace = true
 fake-embeddings = []
 
 [dependencies]
+base64 = { workspace = true }
 bravebot-config = { path = "../config" }
 bravebot-core = { path = "../core" }
 bravebot-diag = { path = "../diag" }

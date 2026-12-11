@@ -264,6 +264,7 @@ pub const DENIED: &[&str] = &[
     "session.import",
     "session.rewind",
     "session.note",
+    "session.rename",
     // Open another directory beside the workspace and vouch for it, or close one (TRUST-9). The
     // window adds one only through its main process's own folder picker.
     "session.folders.list",

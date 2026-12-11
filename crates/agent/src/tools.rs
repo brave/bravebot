@@ -44,10 +44,12 @@ use serde_json::{Value, json};
 use crate::lsp::LanguageServers;
 use crate::workspace::{Listing, Page, Paging, Workspace};
 
+mod image_generate;
 mod link;
 mod message;
 mod recall;
 mod web_search;
+use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
 use web_search::web_search;
@@ -58,10 +60,10 @@ use offered::checkouts_share_refs;
 use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
-    for_planner, offer_advisor, offer_message_session, offer_propose_plan, offer_propose_rule,
-    offer_recall, offer_remember, offer_set_link, offer_tool_loader, offer_web_search,
-    state_confinement, state_read_output_answer, state_vet_content_answer, state_watching_route,
-    state_what_is_beside, state_what_is_held, state_withheld_variables,
+    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
+    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_tool_loader,
+    offer_web_search, state_confinement, state_read_output_answer, state_vet_content_answer,
+    state_watching_route, state_what_is_beside, state_what_is_held, state_withheld_variables,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -637,6 +639,9 @@ pub struct Tools<'a> {
     /// this turn was not offered is answered the way any other unknown name is rather than
     /// quietly working.
     pub advising: Option<crate::advisor::Advising<'a>>,
+    /// The configured image model for `image_generate`, or `None` when no image model is
+    /// configured (or on a delegate's turn).
+    pub image_model: Option<&'a str>,
     /// What the auto mode's classifier is given of the session, or `None` where it is not to be
     /// consulted: another mode, a delegate, or a session the person has typed nothing to (AUTO-3).
     ///
@@ -790,6 +795,18 @@ impl<'a> Tools<'a> {
         }
     }
 
+    /// The person's four filesystem lists ([SANDBOX-25]), or the ones a unit test set for this
+    /// thread. Read by the confinement a stage starts under and by the judgement of a `<` source,
+    /// so the two cannot differ in what they hold back.
+    ///
+    /// [SANDBOX-25]: bravebot_sandbox::rules::Lists
+    fn filesystem_lists() -> bravebot_sandbox::rules::Lists {
+        let lists = bravebot_config::sandbox_filesystem();
+        #[cfg(all(test, unix))]
+        let lists = scripted_filesystem::held().unwrap_or(lists);
+        lists
+    }
+
     /// Whether this call's programs are held to a profile at all: the turn confines them and the
     /// sandbox mode is not `off`.
     fn confines_programs(&self) -> bool {
@@ -819,9 +836,7 @@ impl<'a> Tools<'a> {
         let scripted = scripted_hosts::held();
         #[cfg(all(test, unix))]
         let hosts = scripted.as_ref().or(hosts);
-        let lists = bravebot_config::sandbox_filesystem();
-        #[cfg(all(test, unix))]
-        let lists = scripted_filesystem::held().unwrap_or(lists);
+        let lists = Self::filesystem_lists();
         let confinement =
             crate::confine::Confinement::here(roots, self.workspace.scratch_made(), self.profile)?
                 .with_session_directories(&recorded)
@@ -2493,7 +2508,7 @@ pub(crate) fn keeps_links(keeps: bool) -> bool {
 pub(crate) fn writes_a_file(name: &str) -> bool {
     matches!(
         strip_namespace(name),
-        "write_file" | "edit_file" | "apply_checkout" | "download_url"
+        "write_file" | "edit_file" | "apply_checkout" | "download_url" | "image_generate"
     )
 }
 
@@ -2563,7 +2578,9 @@ pub(crate) fn strip_namespace(name: &str) -> &str {
 /// new. `None` for a tool with no single argument naming a target.
 fn target_key(tool: &str) -> Option<&'static str> {
     match tool {
-        "read_file" | "write_file" | "edit_file" | "download_url" => Some("path"),
+        "read_file" | "write_file" | "edit_file" | "download_url" | "image_generate" => {
+            Some("path")
+        }
         "apply_checkout" => Some("checkout"),
         "list_files" => Some("directory"),
         "search" => Some("pattern"),
@@ -3314,6 +3331,7 @@ pub(crate) fn read_ahead<S: Sink>(
 const READ_THOUGH_UNDECLARED: &[(&str, &str)] = &[
     ("watch_file", "path_ref"),
     ("download_url", "path_ref"),
+    ("image_generate", "path_ref"),
     ("fetch_url", "read"),
     ("web_search", "read"),
     ("spawn_processor", "read"),
@@ -3565,7 +3583,10 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
-                && !matches!(strip_namespace(&name), "write_file" | "edit_file")
+                && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
+                    && !delegate
+                        .capabilities
+                        .contains(&bravebot_core::capability::Capability::FileWrite))
                 && !delegate_may_call(
                     &name,
                     delegate.capabilities,
@@ -3582,8 +3603,10 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // A delegate is offered the parent's whole list, so a name its kind may not call is
         // refused here, before anything runs and before anyone is asked. Decided from the held
         // capabilities, the tools line, the delegate's place and the tool's name alone.
-        // The write tools keep their own refusal below (DELEGATE-31), which tells the delegate to
-        // put the content in its report.
+        // The write tools of a delegate that holds no write capability keep their own refusal
+        // below (DELEGATE-31), which tells the delegate to put the content in its report. One
+        // that holds it and whose `tools:` line leaves the tool out is refused here, with the
+        // denial recorded.
         refused if refused_to_delegate.is_some() => {
             let kind = refused_to_delegate.unwrap_or_default();
             policy.refuse_tool_outside_a_delegate(kind);
@@ -3630,6 +3653,12 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // Refused before the tool is reached, so nothing runs and nobody is asked about a call
         // that would have done something other than what the planner meant.
         _ if undeclared.is_some() => Produced::problem(undeclared.clone().unwrap_or_default()),
+        // Offered only when an image model is configured and never to a delegate: refuse as an
+        // unknown tool before plan-mode or read-only-sandbox checks so unconfigured turns do not
+        // report a write-mode refusal for a tool that is not offered.
+        "image_generate" if tools.image_model.is_none() || tools.delegated => {
+            Produced::problem("error: no such tool 'image_generate'")
+        }
         // A mode that refuses writes refuses them whether or not anybody would have been asked,
         // which is what makes it a statement about the turn rather than an answer given on the
         // person's behalf. Checked before the tool runs, so nothing is read and no path resolved.
@@ -3758,6 +3787,15 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         },
         // The same refusal for the same reason, and a write on top of it.
         "download_url" if !tools.delegated => download_url(policy, tools, confirmer, &arguments),
+        // Offered only when an image model is configured and never to a delegate; the earlier arm
+        // already refused calls where `tools.image_model.is_none() || tools.delegated`.
+        "image_generate" => image_generate(
+            policy,
+            tools,
+            confirmer,
+            tools.image_model.unwrap_or_default(),
+            &arguments,
+        ),
         // Offered only where a variable or a key file offered a key when the turn started, and never
         // to a delegate: a call to it from anywhere else is answered as an unknown name is. Refused
         // here as well as absent from the list. The list the turn settled decides it, and the
@@ -7457,6 +7495,7 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
                 may_always: standing.may_always,
                 record: standing.record.clone(),
                 may_edit,
+                outgoing: None,
             };
 
             // Read as the question is put, because a person can change the mode while they decide
@@ -7665,6 +7704,7 @@ fn write_a_picture<S: Sink, C: Confirmer>(
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let mode = tools.permission_mode.get();
     let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
@@ -8656,6 +8696,7 @@ fn edit_file<S: Sink, C: Confirmer>(
             may_always: standing.may_always,
             record: standing.record.clone(),
             may_edit: false,
+            outgoing: None,
         };
 
         let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
@@ -11082,6 +11123,7 @@ pub(crate) const TOOLS_NAMING_A_PATH: &[(&str, &str, bool)] = &[
     ("write_file", "path", true),
     ("edit_file", "path", true),
     ("download_url", "path", true),
+    ("image_generate", "path", true),
     ("list_files", "directory", false),
     ("repo_map", "directory", false),
     ("search", "directory", false),
@@ -11337,6 +11379,12 @@ fn request_path<S: Sink, C: Confirmer>(
         Err(RequestRefusal::Wildcard) => {
             return Produced::problem(
                 "error: 'path' names one path and takes no pattern; nothing was asked.",
+            );
+        }
+        Err(RequestRefusal::NetworkPath) => {
+            return Produced::problem(
+                "refused: 'path' names a share on another machine or a device, which cannot be \
+                 lent to a program; nothing was asked. Name a path on this machine.",
             );
         }
         Err(refusal) => {
@@ -11830,9 +11878,17 @@ fn check_the_plan_before_asking<S: Sink>(
             // The rules are asked under the landing-based name, and the refusal says the name
             // under the directory as typed (LABEL-3, TOOL-4).
             let shown = told(path);
-            if let Err(refusal) =
+            // A `<` source is first held to the places no stage of this line is let read and the
+            // file tools refuse (SANDBOX-12, SANDBOX-25, PATHREQ-7). The run opens it itself,
+            // outside any profile.
+            let held_out = match purpose {
+                Purpose::Read => refused_source(tools, path)
+                    .map_or(Ok(()), |reason| Err(refusal_of_source(&shown, reason))),
+                Purpose::Effect => Ok(()),
+            };
+            if let Err(refusal) = held_out.and_then(|()| {
                 refuse_redirection_target_by_rules(policy, tools.workspace, purpose, path, &shown)
-            {
+            }) {
                 return Err(Box::new(Produced::problem(refusal)));
             }
         }
@@ -11886,6 +11942,125 @@ struct Checked {
     /// Each redirection destination with where it lands and whether it is protected, for the
     /// question put to the person.
     destinations: Vec<crate::confirm::RunDestination>,
+}
+
+/// What is said after a refused `<` source, so the planner does not look for another way to it.
+const REFUSED_SOURCE_ADVICE: &str = "Do not retry, and do not look for another way to the same \
+     file: work without it, or say in your reply what you needed it for";
+
+/// Why a `<` source is refused because of where it lands, or `None` where it may be opened.
+///
+/// The run opens the source itself, so the profile that holds a stage out of the credential table
+/// and the person's `denyRead` never sees it (SANDBOX-12, SANDBOX-25). It is judged as a read by
+/// the judgement a granted request and the file tools' reach outside the workspace use
+/// ([`bravebot_sandbox::rules::judged_request`], PATHREQ-3, PATHREQ-7), where the file lands now,
+/// and by `permissions.readsStayInWorkspace`. A path outside the workspace is not refused for
+/// leaving it, since a stage reads one ([SANDBOX-12]); the line names the source wherever a prompt
+/// shows the line, and where none does the refusals here are what holds. A path nothing is at is
+/// judged by its own name: a refusal of the place it names (a credential location, a `denyRead`
+/// entry, a wildcard) applies to it, and a refusal of a directory alone (the home directory, a
+/// directory above it) does not, since the file made there later is not that directory.
+///
+/// A source that cannot be followed to where it lands (a link that loops, a directory that cannot
+/// be searched) is refused, as `Workspace::confines` refuses a destination it cannot place. So is
+/// every answer `judged_request` gives that this function does not name as one that lets the
+/// source through. A name that holds `*` or `?` and the person's `denyRead` entries are judged
+/// before the home directory is looked at, so they refuse in a session with no home as well. A
+/// session with no home directory has no table to judge a path against, so the table is not
+/// applied. Only the path, the file system and the person's settings decide; no byte of a file is
+/// read.
+///
+/// The caller words the refusal around the name it holds: at the plan it names the source, and at
+/// the open the error already does (LABEL-3, TOOL-4).
+fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static str> {
+    use bravebot_sandbox::rules::{
+        Reason, RequestRefusal, denies, judged_request, names_a_wildcard,
+    };
+    const OUTSIDE: &str =
+        "is outside the workspace, and permissions.readsStayInWorkspace keeps reads inside it";
+    const DENIED: &str =
+        "is covered by the user's own sandbox deny list, which no command line reads";
+    const CREDENTIALS: &str =
+        "is at or inside a place that holds credentials, which no command line reads";
+    const BROAD: &str = "is a place no command line reads: a filesystem root, the home directory \
+         or a directory above it, or a path holding a wildcard";
+    const UNPLACED: &str = "cannot be followed to where it lands (a link that loops, or a \
+         directory that cannot be searched), so no command line reads it";
+    const NETWORK: &str =
+        "names a share on another machine or a device, which no command line reads";
+    let Some(resolved) = crate::workspace::destination(path) else {
+        return Some(UNPLACED);
+    };
+    if tools.workspace.reads_stay_inside() && !tools.workspace.lands_in_reach(&resolved) {
+        return Some(OUTSIDE);
+    }
+    let person = bravebot_sandbox::rules::resolve(
+        &Tools::filesystem_lists(),
+        tools.profile,
+        tools.workspace.state_directory(),
+        tools.workspace.root(),
+    );
+    // A name holding `*` or `?` is refused as a request's path is, with no home directory to judge
+    // the rest against. The whole landing is looked at, and not a directory it is judged by below,
+    // which has lost any name a wildcard was in.
+    if names_a_wildcard(&resolved) {
+        return Some(BROAD);
+    }
+    // The person's `denyRead` against the whole landing, where an entry that names a path not on
+    // disk keeps its spelling beneath the part that is, so it covers a source made later.
+    if denies(
+        &person,
+        &bravebot_sandbox::rules::resolved(&resolved),
+        false,
+    ) {
+        return Some(DENIED);
+    }
+    match judged_request(
+        &resolved,
+        false,
+        tools.profile,
+        tools.workspace.state_directory(),
+        &person,
+    ) {
+        // Nothing is at the path yet, and no refusal of its name applies. Judged again when it is
+        // opened, by then as the file it is.
+        Ok(_) | Err(RequestRefusal::Missing) => None,
+        // No home directory: the table and the rows that are paths under the home cannot be
+        // applied. The wildcard and the person's absolute entries were judged above.
+        Err(RequestRefusal::NoHome) => None,
+        Err(RequestRefusal::Denied) => Some(DENIED),
+        Err(
+            RequestRefusal::CredentialLocation
+            | RequestRefusal::Rule(Reason::PrivateKey | Reason::StateDirectory),
+        ) => Some(CREDENTIALS),
+        Err(RequestRefusal::Wildcard | RequestRefusal::Rule(Reason::ConfinesNothing)) => {
+            Some(BROAD)
+        }
+        // A plan's path is absolute, and the landing is: not reached, and a path that is not as it
+        // was a moment ago is not one to open.
+        Err(RequestRefusal::NotAbsolute) => Some(UNPLACED),
+        // A share or a device: refused from its text, as a request for the path is.
+        Err(RequestRefusal::NetworkPath) => Some(NETWORK),
+        // Refusals of a request to write, and of a list's entry, which a read of a path does not
+        // meet. Named so that a new one is a compile error here, and refused until it is read.
+        Err(
+            RequestRefusal::PersistenceLocation
+            | RequestRefusal::Rule(
+                Reason::NoHome
+                | Reason::Climbs
+                | Reason::GlobOnAWrite
+                | Reason::HoldsCredentials
+                | Reason::TooBroad
+                | Reason::NamesAVariable
+                | Reason::Overridden,
+            ),
+        ) => Some(BROAD),
+    }
+}
+
+/// The refusal of a `<` source at the plan, which names the source as the planner typed it.
+fn refusal_of_source(shown: &str, reason: &str) -> String {
+    format!("refused: {shown} {reason}. {REFUSED_SOURCE_ADVICE}")
 }
 
 /// Ask the rules written in advance about a redirection's file, as the plan names it and under the
@@ -13780,6 +13955,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                             .to_string(),
                     });
                 }
+                // And the places no stage is let read, for the reason the stores are read again
+                // here: the link an earlier part of the line left leads where the check before the
+                // line could not see (SANDBOX-12, SANDBOX-25, PATHREQ-7).
+                if let Some(reason) = refused_source(tools, path) {
+                    return Err(crate::exec::ExecError::Redirection {
+                        path: target,
+                        detail: format!("refused: it {reason}. {REFUSED_SOURCE_ADVICE}"),
+                    });
+                }
                 // And the rules written in advance, asked about the file the source lands on now,
                 // as for a destination: a `Read` deny rule covers the file and not the name the
                 // line was approved under (CMDLINE-5, PERM-7).
@@ -14374,25 +14558,27 @@ fn fetch_url<S: Sink, C: Confirmer>(
     }
 }
 
-/// Put a host a fetch was redirected to to the person, and on a yes send the request again with
-/// that host allowed for it alone (FETCH-4). `None` for a no, which leaves the refusal the gate gave.
+/// Put a host a redirect led to, to the person, as the host it reached and the host that was
+/// approved (FETCH-4, DOWNLOAD-2), and on a yes return the one-use authorization for the retry
+/// that host is allowed for alone. `None` for a no, which leaves the refusal the gate gave.
 ///
 /// The host is a server's own bytes, so it is drawn and decides nothing until the person says the
-/// fetch may go there: the answer is bound to the host as it was drawn, spent once, and gone when
-/// the request reports back. Nothing about the answer reaches the planner, whose sentence is the
-/// same on both (FETCH-6).
-fn fetch_followed_to<S: Sink, C: Confirmer>(
+/// request may go there: the answer is bound to the host as it was drawn, spent once, and gone
+/// when the request reports back. Shared by `fetch_url` and `download_url`, since asking and
+/// authorising are the same for both; each calls the egress crate itself, because one reads the
+/// whole body and the other streams it to a file.
+fn redirect_approved<S: Sink, C: Confirmer>(
     policy: &mut Policy<'_, S>,
-    tools: &mut Tools<'_>,
     confirmer: &mut C,
+    tool: &'static str,
+    display_release_reason: &str,
     url: &str,
     approved: &str,
     hop: &Labelled<String>,
-    request: bravebot_net::Request,
-) -> Option<Result<bravebot_net::Response, bravebot_net::EgressError>> {
-    let shown = policy.render_in_place("fetch_url", hop, |host| host);
+) -> Option<Label> {
+    let shown = policy.render_in_place(tool, hop, |host| host);
     let host = {
-        let proof = policy.authorise_display_release("where a fetch was redirected to");
+        let proof = policy.authorise_display_release(display_release_reason);
         shown.declassify(&proof)
     };
     let question = crate::confirm::FetchRequest {
@@ -14404,7 +14590,7 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
         private_value: policy.fetch_names_a_private_value(url),
     };
     if confirmer.confirm_fetch(&question) == Decision::Reject {
-        policy.refuse_unapproved_fetch("fetch_url");
+        policy.refuse_unapproved_fetch(tool);
         return None;
     }
 
@@ -14414,6 +14600,31 @@ fn fetch_followed_to<S: Sink, C: Confirmer>(
     if let Some(spent) = bravebot_core::ambient::at_host(&host) {
         policy.record_ambient(&[spent]);
     }
+    Some(label)
+}
+
+/// Put a host a fetch was redirected to to the person, and on a yes send the request again with
+/// that host allowed for it alone (FETCH-4). `None` for a no, which leaves the refusal the gate gave.
+///
+/// Nothing about the answer reaches the planner, whose sentence is the same on both (FETCH-6).
+fn fetch_followed_to<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    confirmer: &mut C,
+    url: &str,
+    approved: &str,
+    hop: &Labelled<String>,
+    request: bravebot_net::Request,
+) -> Option<Result<bravebot_net::Response, bravebot_net::EgressError>> {
+    let label = redirect_approved(
+        policy,
+        confirmer,
+        "fetch_url",
+        "where a fetch was redirected to",
+        url,
+        approved,
+        hop,
+    )?;
     let followed = tools
         .chat
         .egress
@@ -14451,6 +14662,39 @@ fn shown_content_type(raw: Option<&str>) -> String {
             .take(LONGEST)
             .collect(),
     }
+}
+
+/// Put a host a download was redirected to to the person, and on a yes start the transfer again
+/// from the origin with that host allowed for it alone (FETCH-4, DOWNLOAD-2). `None` for a no,
+/// which leaves the refusal the gate gave.
+///
+/// The gate refuses a redirect hop before any byte of the body arrives, so nothing has been
+/// written to the destination yet, and the retry is a fresh request rather than a resumption of
+/// one.
+fn download_followed_to<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    confirmer: &mut C,
+    url: &str,
+    approved: &str,
+    hop: &Labelled<String>,
+    request: bravebot_net::Request,
+) -> Option<Result<bravebot_net::Streamed<'static>, bravebot_net::EgressError>> {
+    let label = redirect_approved(
+        policy,
+        confirmer,
+        "download_url",
+        "where a download was redirected to",
+        url,
+        approved,
+        hop,
+    )?;
+    let followed = tools
+        .chat
+        .egress
+        .fetch_streaming(policy, request, label, Some(tools.cancel));
+    policy.fetch_finished();
+    Some(followed)
 }
 
 /// Save what a URL serves to a file, which neither the driver nor the planner reads.
@@ -14564,6 +14808,7 @@ fn download_url<S: Sink, C: Confirmer>(
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     };
     let mode = tools.permission_mode.get();
     let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
@@ -14596,13 +14841,27 @@ fn download_url<S: Sink, C: Confirmer>(
     // No `Accept` of this program's own: a download wants the file as the server holds it, and
     // the Markdown preference `fetch_url` states is for a page a processor reads.
     let request = bravebot_net::Request::get(&url).stream_within(DOWNLOAD_WITHIN);
-    let opened = tools
-        .chat
-        .egress
-        .fetch_streaming(policy, request, label, Some(tools.cancel));
+    let mut opened =
+        tools
+            .chat
+            .egress
+            .fetch_streaming(policy, request.clone(), label, Some(tools.cancel));
     // Once the request is open, so a failure does not leave the turn's other egress being checked
     // against the host this one call was approved for. The body is read below with no hop left.
     policy.fetch_finished();
+
+    // A hop the gate stopped for leaving the approved host is put to the person (FETCH-4,
+    // DOWNLOAD-2). A no leaves `opened` the refusal it was, and a yes starts the transfer again
+    // from the origin with that host allowed for it alone: nothing has been written yet, since
+    // the gate refuses the hop before any byte of the body arrives.
+    if opened.is_err()
+        && let Some(hop) = policy.take_fetch_hop()
+        && let Some(followed) =
+            download_followed_to(policy, tools, confirmer, &url, &host, &hop, request)
+    {
+        opened = followed;
+    }
+
     let mut stream = match opened {
         Ok(stream) => stream.capped_at(tools.download_cap),
         Err(error) => {

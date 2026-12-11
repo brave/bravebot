@@ -29,6 +29,8 @@ export type SessionStatus = 'working' | 'answer' | 'approval' | 'failed' | 'back
 export interface SessionInfoValue {
   bot?: { name: string; avatar: string }
   status?: SessionStatus
+  /** A draft kept in preferences with no chat open, which has no record or handle to rename. */
+  unsent?: true
 }
 export const SessionInfo = createContext<Record<string, SessionInfoValue>>({})
 
@@ -48,6 +50,8 @@ interface Props {
   onOpen: (summary: SessionSummary) => void
   /** Remove an archived conversation from disk. */
   onDelete: (summary: SessionSummary) => void
+  /** Ask for a new name for a conversation. */
+  onRename: (summary: SessionSummary) => void
   onNew: (directory?: string) => void
   /** Ask to delete every conversation kept for one project. */
   onPurge: (directory: string, project: string) => void
@@ -141,6 +145,7 @@ export function Sessions({
   forked,
   onOpen,
   onDelete,
+  onRename,
   onNew,
   onPurge,
   onImport,
@@ -265,6 +270,7 @@ export function Sessions({
                 forked={forked.has(keyOf(session.directory, session.id))}
                 onOpen={onOpen}
                 onDelete={onDelete}
+                onRename={onRename}
               />
             ))}
             <ShowMore page={active} onMore={() => setLimit((shown) => shown + PAGE)} />
@@ -284,6 +290,7 @@ export function Sessions({
               forked={forked}
               onOpen={onOpen}
               onDelete={onDelete}
+              onRename={onRename}
               onNew={onNew}
               onPurge={onPurge}
               onImport={onImport}
@@ -308,6 +315,7 @@ export function Sessions({
                   forked={forked.has(keyOf(session.directory, session.id))}
                   onOpen={onOpen}
                   onDelete={onDelete}
+                  onRename={onRename}
                 />
               ))}
               <ShowMore page={archived} onMore={() => setArchiveLimit((shown) => shown + PAGE)} />
@@ -366,6 +374,7 @@ function Group({
   forked,
   onOpen,
   onDelete,
+  onRename,
   onNew,
   onPurge,
   onImport,
@@ -381,6 +390,7 @@ function Group({
   forked: ReadonlySet<string>
   onOpen: (summary: SessionSummary) => void
   onDelete: (summary: SessionSummary) => void
+  onRename: (summary: SessionSummary) => void
   onNew: (directory: string) => void
   onPurge: (directory: string, project: string) => void
   onImport: (directory: string, project: string) => void
@@ -436,12 +446,46 @@ function Group({
             forked={forked.has(keyOf(session.directory, session.id))}
             onOpen={onOpen}
             onDelete={onDelete}
+            onRename={onRename}
           />
         ))}
         <ShowMore page={drawn} onMore={() => onMore(group.directory, shown)} />
       </Fold>
     </section>
   )
+}
+
+type SessionAction = 'pin' | 'rename' | 'archive' | 'delete'
+
+/**
+ * The items of a conversation row's actions menu. Delete is offered only for an archived row, and
+ * Rename only where something can take the name: not a chat a background process holds (BG-11), as
+ * its right-click menu has none, and not a draft with no chat open.
+ */
+export function SessionActions({ pinned, archived, renamable, choose }: {
+  pinned: boolean
+  archived: boolean
+  renamable: boolean
+  choose: (id: SessionAction) => void
+}): React.JSX.Element {
+  return <>
+    <leo-menu-item onClick={() => choose('pin')}>
+      <span className="menu-icon-row"><Icon name="pin" />{pinned ? 'Unpin conversation' : 'Pin conversation'}</span>
+    </leo-menu-item>
+    {renamable && (
+      <leo-menu-item data-test="session-rename" onClick={() => choose('rename')}>
+        <span className="menu-icon-row"><Icon name="edit-pencil" />Rename conversation…</span>
+      </leo-menu-item>
+    )}
+    <leo-menu-item onClick={() => choose('archive')}>
+      <span className="menu-icon-row"><Icon name="inbox" />{archived ? 'Restore conversation' : 'Archive conversation'}</span>
+    </leo-menu-item>
+    {archived && (
+      <leo-menu-item className="session-delete" onClick={() => choose('delete')}>
+        <span className="menu-icon-row"><Icon name="trash" />Delete conversation</span>
+      </leo-menu-item>
+    )}
+  </>
 }
 
 /**
@@ -460,12 +504,14 @@ const Session = memo(function Session({
   forked,
   onOpen,
   onDelete,
+  onRename,
 }: {
   session: SessionSummary
   current: boolean
   forked: boolean
   onOpen: (summary: SessionSummary) => void
   onDelete: (summary: SessionSummary) => void
+  onRename: (summary: SessionSummary) => void
 }): React.JSX.Element {
   const key = conversationKey(session.directory, session.id)
   const preferences = useConversationPreferences(key)
@@ -474,8 +520,9 @@ const Session = memo(function Session({
   const [archiving, setArchiving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const trigger = useRef<HTMLElement>(null)
-  const choose = (id: 'pin' | 'archive' | 'delete') => {
+  const choose = (id: SessionAction) => {
     if (id === 'delete') return setDeleting(true)
+    if (id === 'rename') return onRename(session)
     // Archiving asks first; restoring is undone by archiving again, so it does not.
     if (id === 'archive' && !preferences?.archived) return setArchiving(true)
     setConversation(key, id === 'pin' ? { pinned: !preferences?.pinned } : { archived: !preferences?.archived })
@@ -523,17 +570,8 @@ const Session = memo(function Session({
         onClick={() => setMenu((open) => !open)} />
       {menu && (
         <Menu isOpen target={trigger.current ?? undefined} placement="bottom-end" positionStrategy="fixed" onClose={shut}>
-          <leo-menu-item onClick={() => choose('pin')}>
-            <span className="menu-icon-row"><Icon name="pin" />{preferences?.pinned ? 'Unpin conversation' : 'Pin conversation'}</span>
-          </leo-menu-item>
-          <leo-menu-item onClick={() => choose('archive')}>
-            <span className="menu-icon-row"><Icon name="inbox" />{preferences?.archived ? 'Restore conversation' : 'Archive conversation'}</span>
-          </leo-menu-item>
-          {preferences?.archived && (
-            <leo-menu-item className="session-delete" onClick={() => choose('delete')}>
-              <span className="menu-icon-row"><Icon name="trash" />Delete conversation</span>
-            </leo-menu-item>
-          )}
+          <SessionActions pinned={!!preferences?.pinned} archived={!!preferences?.archived}
+            renamable={!heldInBackground(session) && !info?.unsent} choose={choose} />
         </Menu>
       )}
     </div>

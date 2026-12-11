@@ -9,6 +9,7 @@ import type {
   BridgeEvent,
   ForkedSession,
   NotedSession,
+  RenamedSession,
   BackgroundedSession,
   StoppedBackground,
   OpenedSession,
@@ -76,6 +77,7 @@ import { SpendReport } from './components/SpendReport'
 import { ImportSessions } from './components/ImportSessions'
 import { type Purged, purgeReport, turnRunningIn } from './purge'
 import { NoteDialog } from './components/NoteDialog'
+import { RenameDialog } from './components/RenameDialog'
 import { AskDialog } from './components/AskDialog'
 import { BackgroundConfirm } from './components/BackgroundConfirm'
 import { continueInBackground, stopBackground as askStopBackground } from './backgrounding'
@@ -84,6 +86,8 @@ import { apply } from './apply'
 import { hadConversation, listSessions } from './session-list'
 import { type Live, NEW_CHAT, cameFrom, liveKey, newLive, preIdKey, promoteDraft, settledBy, thinking } from './live'
 import { foldedIn, restaged } from './staging'
+
+import { type Renaming, rename } from './renaming'
 
 export function App(): React.JSX.Element {
   /** Settings take the place of the chat view while open; which page was last open is kept. */
@@ -629,6 +633,40 @@ export function App(): React.JSX.Element {
   }, [closeHandles, refresh, readForks, readBots, readSummons])
 
   /**
+   * The conversation a row, a right-click or the app menu asked to rename, while the rename dialog
+   * is up. The app menu names the open chat by its handle, since a chat with no turn yet has no id.
+   */
+  const [renaming, setRenaming] = useState<Renaming | null>(null)
+  /**
+   * Ask to rename a row's conversation. One the window has open is named by its handle, taken now,
+   * so a chat with no record yet stays the one renamed after its first turn gives it an id.
+   */
+  const askRename = useCallback((summary: SessionSummary) => {
+    const open = [...openedLives.current.values()].find((item) => (item.summary.id ?? item.draftId) === summary.id && item.summary.directory === summary.directory)
+    setRenaming(open ? { handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: summary.title } : summary)
+  }, [])
+  /**
+   * Give a conversation a new name. A conversation the window has open is renamed through its
+   * handle, so a rename during a turn is written when the turn saves. One it does not have open is
+   * renamed by directory and id, which the bridge refuses while another process holds the record.
+   */
+  const renameConversation = useCallback(async (summary: Renaming, name: string) => {
+    try {
+      await rename(summary, name, {
+        opened: () => openedLives.current.values(),
+        byHandle: (handle) => openedLives.current.get(handle),
+        call: (params) => call<RenamedSession>('session.rename', params),
+        updateSession,
+      })
+      await refresh()
+      return true
+    } catch (error) {
+      setProblem(String(error))
+      return false
+    }
+  }, [refresh, updateSession])
+
+  /**
    * The project whose group menu asked to delete all its chats, to import some or to show what
    * they spent, while it asks. A spend report with no directory covers every project.
    */
@@ -1151,6 +1189,10 @@ export function App(): React.JSX.Element {
     },
     changelog: () => void changelog(),
     note: askNote,
+    rename: () => {
+      const open = liveRef.current
+      if (open) setRenaming({ handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: open.summary.title })
+    },
     planTask: askPlan,
     compact: askCompact,
     handoff: askHandoff,
@@ -1165,6 +1207,13 @@ export function App(): React.JSX.Element {
     openSession,
     closeNamed,
     copyProjectPath,
+    renameSession: (id) => {
+      const found = sessions.find((session) => session.id === id)
+      if (found) return askRename(found)
+      // An open chat with no record yet is listed under its draft id, which no saved session has.
+      const open = [...openedLives.current.values()].find((item) => item.summary.id === null && item.draftId === id)
+      if (open) setRenaming({ handle: open.handle, id: open.summary.id, directory: open.summary.directory, title: open.summary.title })
+    },
     stopBackground: (id) => void stopBackground(id),
     copyEntry,
     forkEntry: (id) => void forkFrom(id),
@@ -1286,6 +1335,7 @@ export function App(): React.JSX.Element {
         forked={forked}
         onOpen={stableShowSession}
         onDelete={deleteConversation}
+        onRename={askRename}
         onNew={stableCreate}
         onPurge={askPurge}
         onImport={askImport}
@@ -1454,6 +1504,13 @@ export function App(): React.JSX.Element {
         <ImportSessions directory={projectAction.directory} onClose={leaveProjectAction} onImported={() => void refresh()} />
       )}
       {projectAction?.kind === 'stats' && <SpendReport directory={projectAction.directory} onClose={leaveProjectAction} />}
+      {renaming && (
+        <RenameDialog title={renaming.title}
+          running={renaming.handle !== undefined
+            ? openedLives.current.get(renaming.handle)?.running === true
+            : [...openedLives.current.values()].some((item) => item.running && item.summary.id === renaming.id && item.summary.directory === renaming.directory)}
+          onCancel={() => setRenaming(null)} onRename={(name) => renameConversation(renaming, name)} />
+      )}
       {noting && live?.handle === noting && (
         <NoteDialog running={live.running} onCancel={() => setNoting(null)} onAdd={addNote} />
       )}

@@ -128,10 +128,10 @@ pub(crate) use other_names::{Aimed, OtherKeys};
 /// be read.
 #[cfg(unix)]
 type DirectoryIdentity = fn(&Path) -> Option<(u64, u64)>;
-pub(crate) use resolve::destination;
 pub use resolve::expand_home;
 #[cfg(all(test, unix))]
 pub(crate) use resolve::landing_is_not_text_for;
+pub(crate) use resolve::{destination, leads_to_a_network_path};
 use resolve::{named_home, refuse_unkeyable, written_below};
 pub use results::{
     ContextLine, FileTally, Listing, MAX_SEARCH_CONTEXT, MAX_SEARCH_FILES, Match, Matches, Page,
@@ -2702,6 +2702,7 @@ impl Workspace {
             record: None,
             written_since_checkout: false,
             may_edit: false,
+            outgoing: None,
         };
         if confirmer.confirm_write(&request).approved() {
             Ok(())
@@ -5614,6 +5615,50 @@ impl Drop for Staged {
 #[cfg(test)]
 mod tests {
     use super::resolve::refuse_misleading_names;
+
+    /// A link whose target is a network path is not followed by `destination`, wherever on the way
+    /// to a path it is, and the same layout with a local target is. The target here is `//<a real
+    /// directory>`, which a Unix host reads as that directory, so an implementation that follows the
+    /// link before reading its target finds it and answers where it lands, where one that reads the
+    /// target first answers nothing. Where the link is followed on Windows the host is connected to.
+    #[cfg(unix)]
+    #[test]
+    fn destination_does_not_follow_a_link_whose_target_is_a_network_path() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().canonicalize().unwrap().join("real");
+        std::fs::create_dir_all(real.join("inner")).unwrap();
+        std::fs::write(real.join("inner/file.md"), "x").unwrap();
+        let plain = base.path().join("plain");
+        let doubled = base.path().join("doubled");
+        let chained = base.path().join("chained");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&real);
+        std::os::unix::fs::symlink(&doubled_target, &doubled).unwrap();
+        // A relative link to the one above: the second link is the one that holds the share.
+        std::os::unix::fs::symlink("doubled", &chained).unwrap();
+
+        assert_eq!(
+            super::destination(&plain.join("inner/file.md")),
+            Some(real.join("inner/file.md")),
+            "a link to a local directory was refused"
+        );
+        for path in [
+            doubled.clone(),
+            doubled.join("inner"),
+            doubled.join("inner/file.md"),
+            doubled.join("inner/missing.md"),
+            chained.clone(),
+            chained.join("inner/file.md"),
+        ] {
+            assert_eq!(
+                super::destination(&path),
+                None,
+                "{} was followed through a link to a network path",
+                path.display()
+            );
+        }
+    }
     use super::volume::{FileId, folds_case_by};
     use super::*;
     #[cfg(unix)]

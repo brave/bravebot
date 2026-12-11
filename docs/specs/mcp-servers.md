@@ -2693,6 +2693,14 @@ approves and in the declaration it writes, unless the edit makes it a remote one
 none. `bravebot-browser install --groups` prints the three pairs for `input`
 ([BROWSER-21](browser.md#BROWSER-21)).
 
+A declaration naming `element_number` of `click_element`, `type_text` or `select_option` from
+before a processor's own pick was split into `chosen_number` ([BROWSER-29](browser.md#BROWSER-29))
+is read as naming `chosen_number` too, where the live schema already lists `chosen_number` for that
+tool: nothing about what was approved changes, only which argument name the server's own choice is
+read under, so a rename does not ask the person to declare the server again. Where the live schema
+does not yet list `chosen_number`, the declaration still names only `element_number`, and
+`chosen_number_ref` is sent as written, unresolved, as an undeclared argument's reference is.
+
 **Why.** Whether the program a server is can show the person what a number leads to is a fact only the
 person who declares it knows. A number the person cannot resolve is a field they cannot approve
 alone ([ROUTE-7](routing.md#ROUTE-7)). Asking every call is what keeps a choice from being covered by
@@ -2711,9 +2719,14 @@ an earlier answer or a rule, so the pairs need it.
 `verified-by: bravebot_agent::servers::a_local_server_declared_with_choice_arguments_is_held_with_them`
 `verified-by: bravebot_agent::mcp::an_offer_knows_the_arguments_a_declaration_says_take_a_choice_for_that_tool_only`
 `verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_the_second_name_of_a_choice_itself_keeps_that_argument`
+`verified-by: bravebot_agent::browser_group_servers::an_old_declarations_element_number_choice_still_fills_chosen_number_ref`
+`verified-by: bravebot_agent::browser_group_servers::an_old_schemas_chosen_number_ref_is_sent_as_written_and_not_filled`
+`verified-by: bravebot_agent::browser_group_servers::a_server_under_another_alias_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_declared_tool_outside_the_legacy_table_sends_chosen_number_ref_as_written`
+`verified-by: bravebot_agent::browser_group_servers::a_server_that_lists_chosen_number_ref_itself_keeps_that_argument`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_choice_arguments_keeps_them_and_approves_them`
-`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_element_number_of_its_three_tools_as_taking_a_choice`
-`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_an_element_number`
+`verified-by: bravebot_browser::install::the_declaration_of_the_input_group_declares_the_chosen_number_of_its_three_tools_as_taking_a_choice`
+`verified-by: bravebot_browser::install::the_declared_choices_are_the_tools_whose_schema_takes_a_chosen_number`
 
 <a id="SERVERS-23"></a>
 ### SERVERS-23: a local declaration may say it runs in an OpenShell sandbox made from one pinned image
@@ -2916,9 +2929,12 @@ cannot add to what plugins request. A server is then put to the person with the 
 [SERVERS-4](#SERVERS-4) describes, with a line naming the plugin that carries it, and its approval is a
 line of its own kind in `~/.bravebot/mcp-approved`: `plugin`, the digest, the plugin's name and the
 alias the plugin gave. The digest is taken over the plugin's name, the directory it is installed in, the
-digest of the plugin's tree recorded at install and the digest of the declaration as expanded, so an
-answer about one install of a plugin is not an answer about another install, another tree or a server
-the person declared. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
+binding of the install (the digest of the plugin's tree recorded at install, and the install token where
+the record has one) and the digest of the declaration as expanded, so an answer about one install of a
+plugin is not an answer about another install, the same files installed again, another tree or a server
+the person declared. A yes given before install tokens existed is over the tree digest alone: it still
+answers for a record that has no token, since that digest is unchanged, and it answers nothing for a
+record that has one, so that server is asked about again. `Approvals::approves` for a declaration reads no `plugin` line, and a person's `mcp
 add` and `mcp remove` leave the `plugin` lines as they were.
 
 **What differs from a server the person declared.** [SERVERS-13](#SERVERS-13) lets bypassing answer the
@@ -2933,7 +2949,51 @@ each call and prompt, the plugin's directory is hashed again and compared with t
 install. A directory that differs, cannot be read or has lost its record, and a plugin turned off,
 start nothing and stop a running server: nothing is asked and the plugin is named once in the session,
 with a note, for a changed directory. A turned-off plugin's answers stay in `mcp-approved`, and turning
-it on again asks nothing for a directory that still matches. The alias a plugin's file chose is drawn in
+it on again asks nothing for a directory that still matches.
+
+A server a session has reached is held to the install of the plugin that its approval was over: the
+tree digest and a token the record holds that is new at each install and each update that replaces the
+plugin ([PLUGIN-7](plugins.md#PLUGIN-7)). The binding, the enabled state and the tree digest are all
+checked against one read of the plugin's record, and the record is read again after the tree was
+hashed: a record that changed meanwhile stops the server, so the tree of a new install is never taken
+for the tree of the install the server was reached over. At each turn that offers its tools and each call and prompt, a
+record that holds another digest or another token, as after an accepted update or a removal and an
+install of the same files, stops the running server as updated: nothing
+is asked, each call and prompt is refused, its tools are left out, and the plugin is named once in the
+session with a note. The note for a server stopped as updated names the way to be asked in the same
+session: `/mcp disable <alias>` and then `/mcp reconnect <alias>` in the terminal client, and the
+next turn on the desktop. The terminal client drops the stopped server from the session after the `/plugin`
+command that replaced or removed the plugin and says which aliases it dropped, and `/mcp reconnect`
+then asks about a server the plugin still carries against the new tree. The desktop drops it at the
+start of the next turn or plan run, releases the stopped server before it starts the replacement, and
+puts that question to the window there. A turn or run stopped while the question waits leaves the
+replacement to be asked about by the next one. A replacement whose handshake fails or runs out of time
+is not reached and is asked about and tried again at the next turn or plan run, since the earlier
+server is already gone: a yes given to a plugin's server that then did not complete its handshake is
+not kept in `mcp-approved`, so the retry puts the question again: a yes is written to `mcp-approved`
+only for a server that started, and it is added to the file as it is then, so a start that did not
+reach a server leaves the file as it found it and a yes another session saved stays. A yes is also
+written only while the plugin's record still holds the binding the yes was given for: a handshake that
+completes after the plugin was removed, or removed and installed again, writes nothing, so the removal
+keeps what it withdrew. The check of the record, the read of `mcp-approved` and the write of the yes are
+one step under a lock in the state directory that a removal and an update hold from the withdrawal of
+the plugin's approvals to the change of its record, so a removal that overlaps the write is ordered
+wholly before it (the write is refused) or wholly after it (the withdrawal takes the line). The desktop stops asking about a replacement when it was reached, when the
+person answered no to it, or when no installed plugin carries the alias any more. A no the person gave
+stays given when a later question of the same turn or run is stopped, including a stop that arrives as
+the no is received, and an alias not yet answered stays pending. A yes that arrives with the turn
+already stopped approves nothing. A question closed because no connection that can answer it is
+left is answered no to the agent for that turn and is not the person's no: the alias stays pending
+and is asked about again. The alias of a plugin that
+is turned off stays pending and dormant, neither asked about nor reached, until the plugin is turned on again
+or removed, and its note is a note of its own: `/mcp reconnect` cannot start a server of a plugin that is
+turned off, so the note says to turn the plugin on first and to reconnect only if it still carries the
+server, and the note that points to `/mcp reconnect` is for the aliases of enabled plugins alone. This
+includes an alias the plugin's update replaced while it was turned off: it is queued at
+the next turn as the aliases of a plugin that is turned on are, and is asked about once, when the
+plugin is turned on again. A plugin turned off and
+on again keeps its record, digest and token, so nothing is dropped and nothing is asked. The alias a plugin's
+file chose is drawn in
 every note and listing about it as a name a checkout wrote is, with a control character written out.
 Removing a plugin takes its `plugin` lines
 out of `mcp-approved` before the directory is deleted, and a remove that cannot rewrite the file stops
@@ -3012,4 +3072,56 @@ decide what runs under that name.
 `verified-by: bravebot_agent::servers::plugin_tests::a_plugins_local_server_is_unconfined_where_this_host_has_no_confinement_and_asked_about_where_it_has`
 `verified-by: bravebot_cli::mcp::a_joined_alias_at_the_longest_length_lists_as_usable_and_one_more_lists_as_too_long`
 `verified-by: bravebot_cli::mcp::a_plugins_server_no_session_here_starts_says_why_and_fails_nothing`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`
+`verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_its_plugin_is_removed_and_the_same_files_installed`
+`verified-by: bravebot_agent::mcp::a_server_reached_before_a_removal_is_dropped_after_the_same_files_are_installed_again`
+`verified-by: bravebot_agent::plugin_servers::a_held_server_is_checked_against_the_one_record_its_binding_was_matched_on`
+`verified-by: bravebot_agent::plugin_servers::a_record_that_changes_while_a_held_server_is_validated_refuses_it`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_to_a_server_that_does_not_complete_its_handshake_is_not_kept`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_does_not_remove_a_yes_another_session_saved`
+`verified-by: bravebot_agent::servers::plugin_tests::a_failed_start_writes_no_approval_and_says_nothing_of_one`
+`verified-by: bravebot_agent::servers::plugin_tests::a_started_server_keeps_a_different_yes_another_session_saved_while_its_question_waited`
+`verified-by: bravebot_agent::servers::plugin_tests::a_handshake_that_completes_after_the_plugin_was_removed_writes_no_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::an_identical_reinstall_is_asked_about_again_whenever_the_earlier_yes_was_written`
+`verified-by: bravebot_agent::servers::plugin_tests::an_approval_over_the_tree_alone_answers_for_a_record_with_no_token_and_not_for_one_with_a_token`
+`verified-by: bravebot_agent::servers::plugin_tests::a_removal_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_removed_install`
+`verified-by: bravebot_agent::servers::plugin_tests::an_update_that_overlaps_the_write_of_a_yes_leaves_no_line_for_the_earlier_install`
+`verified-by: bravebot_agent::servers::plugin_tests::a_yes_for_a_started_server_is_not_written_and_is_reported_when_the_records_lock_cannot_be_taken`
+`verified-by: bravebot_agent::servers::plugin_tests::reaching_a_plugins_server_keeps_a_project_root_that_is_not_text_apart_from_its_lookalike`
+`verified-by: bravebot_tui::plugin_watch_tests::update_of_a_turned_off_plugin_says_to_turn_it_on_before_reconnecting`
+`verified-by: bravebot_agent::mcp::servers_replaced_while_their_plugin_is_turned_off_are_kept_to_be_reached_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_disabled_then_updated_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_plugin_updated_then_disabled_is_asked_about_once_it_is_turned_on_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_received_as_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_yes_received_as_the_turn_is_stopped_approves_nothing_and_stays_pending`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_refusal_made_because_no_client_can_answer_leaves_the_replacement_pending`
+`verified-by: bravebot_ui_bridge::refusal::a_refused_server_question_is_a_no_to_the_agent`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_after_an_update_asks_again_and_restores_the_alias`
+`verified-by: bravebot_tui::plugin_watch_tests::mcp_disable_then_reconnect_of_a_server_the_update_removed_asks_nothing`
+`verified-by: bravebot_agent::mcp::a_plugins_server_stopped_as_updated_names_the_plugin_once_in_the_session`
+`verified-by: bravebot_agent::mcp::servers_of_a_plugin_that_was_not_replaced_give_nothing_to_say_or_reach_again`
+`verified-by: bravebot_agent::mcp::servers_dropped_by_an_update_are_split_by_whether_the_plugin_still_carries_them`
+`verified-by: bravebot_agent::mcp::the_notes_after_a_plugin_change_draw_an_alias_a_plugin_chose`
+`verified-by: bravebot_agent::mcp::a_session_reached_after_the_plugin_was_updated_asks_again_and_reaches_the_new_declaration`
+`verified-by: bravebot_agent::mcp::a_call_and_a_prompt_of_a_plugins_server_are_refused_on_the_session_after_an_update`
+`verified-by: bravebot_agent::mcp::an_update_drops_the_plugins_server_from_a_session_and_keeps_the_others`
+`verified-by: bravebot_agent::mcp::a_removal_drops_the_plugins_server_from_a_session`
+`verified-by: bravebot_agent::mcp::turning_a_plugin_off_and_on_again_keeps_its_server_in_a_session`
+`verified-by: bravebot_agent::mcp::a_session_with_no_state_directory_drops_nothing`
+`verified-by: bravebot_tui::plugin_watch_tests::update_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::remove_drops_the_plugins_server_from_the_session_and_says_so`
+`verified-by: bravebot_tui::plugin_watch_tests::disable_and_enable_keep_the_plugins_server_in_the_session`
+`verified-by: bravebot_tui::plugin_watch_tests::a_command_that_changed_nothing_keeps_the_plugins_server_in_the_session`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_replacing_update_asks_about_the_server_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::declining_the_replacement_leaves_no_server_and_does_not_fall_back_to_the_earlier_one`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_turn_stopped_at_the_replacement_question_leaves_it_to_be_asked_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_replacement_whose_handshake_fails_is_reached_again_by_the_next_turn`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_stays_pending_while_its_plugin_is_turned_off`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_pending_replacement_is_forgotten_when_its_plugin_is_removed`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_given_before_the_turn_is_stopped_is_kept_and_the_unanswered_replacement_is_asked_again`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::a_no_accepted_just_before_the_turn_is_stopped_is_kept`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_removal_drops_the_server_and_asks_nothing`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
+`verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: by-construction (a session started with --safe reads no plugin server because the reader in crates/agent/src/plugin_servers.rs returns none while the safe flag is engaged, and a plugin server is moved by nothing because the move paths in crates/agent/src/servers.rs and crates/agent/src/mcp.rs decline a plugin's server)`

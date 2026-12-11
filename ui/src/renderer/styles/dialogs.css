@@ -326,6 +326,9 @@
 .rule-check-label { flex: 0 0 8ch; font: var(--type-caption); color: var(--ink-tertiary); }
 .rule-check-value { flex: 1; min-width: 0; font: var(--type-meta); color: var(--ink-primary); overflow-wrap: anywhere; }
 .rule-check-value > code { font: var(--type-code); }
+/* The footer sits one standard gap under the field (Modal's `snug`). The body clips what overflows
+   it, so the field keeps room under it for its focus ring. */
+.rename-dialog leo-input { display: block; margin-bottom: var(--leo-spacing-xs); }
 
 /* ------------------------------------------------------------- previews */
 

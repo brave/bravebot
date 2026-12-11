@@ -2154,6 +2154,19 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
         (33_000, 33_010),
         "the running total no longer holds the sum"
     );
+    // Measured by the driver between the two requests of this turn: the first has none, the second
+    // started after the first ended, and the whole turn is far shorter than a minute.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(since[0], None, "the first request has no earlier one");
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the second request was not given the time since the first: {since:?}"
+    );
 }
 
 /// DELEGATE-35, CLI-24. A model request a delegate makes reaches the turn's reporter named for that
@@ -2164,6 +2177,7 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
 /// `from` left as the request had it, so every delegate's request is read as the turn's own.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
     let scratch = Scratch::new("request-from-delegate");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -2247,6 +2261,30 @@ fn a_delegates_model_request_is_reported_with_the_delegate_that_made_it() {
     assert!(
         named.iter().any(|id| id == "d1") && named.iter().any(|id| id == "d1.1"),
         "the requests were not named d1 and d1.1: {named:?}"
+    );
+    // A spawned delegate's first request is measured from the latest request end the turn and its
+    // delegates share, so the first-level and the nested delegate's first requests carry a value.
+    let since_of = |prompt: u64| -> Option<Option<u64>> {
+        reporter
+            .requests_spent
+            .iter()
+            .find(|request| request.usage.prompt_tokens == prompt)
+            .map(|request| request.since_previous_request_ms)
+    };
+    assert_eq!(
+        since_of(1_000),
+        Some(None),
+        "the turn's first request had an earlier one"
+    );
+    assert!(
+        since_of(2_000).is_some_and(|since| since.is_some()),
+        "a first-level delegate's first request was not measured from the parent's latest request end: {:?}",
+        since_of(2_000)
+    );
+    assert!(
+        since_of(3_000).is_some_and(|since| since.is_some()),
+        "a nested delegate's first request was not measured from the latest request end: {:?}",
+        since_of(3_000)
     );
 }
 
@@ -75760,11 +75798,14 @@ fn a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_bl
 /// cannot displace them.
 ///
 /// Rejects: the brief written into the system message, which ends the prefix the delegate shares
-/// with its parent; the brief put after the task; the limits put before the body or memory.
+/// with its parent; the brief put after the task; the limits put before the body or memory; the
+/// cannot-fetch or not-the-addressed-role sentence moved out of the place DELEGATE-5 and
+/// DELEGATE-35 give it (after the budget sentence, before the body).
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 #[expect(clippy::string_slice, reason = "the offset is where find matched")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let scratch = Scratch::new("delegate-brief-order");
     let home = Scratch::new("delegate-brief-order-home");
@@ -75837,6 +75878,7 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
     let kind = at("You are a delegated agent");
     let delegating = at("You can hand parts of the task");
     let budget = at("Your tokens are bounded too");
+    let fetch = at("You cannot fetch a URL");
     let role = at("not the agent of any definition, skill or role");
     let body = at("READ-THE-NOTES-BODY");
     let memory = at("keeps its memory in");
@@ -75851,6 +75893,11 @@ fn a_delegates_kind_body_and_limits_come_after_the_shared_part() {
             && limits < cannot_call,
         "the brief is not in the order kind, may-delegate, budget, body, memory, limits, tools it \
          cannot call: {brief}"
+    );
+    assert!(
+        budget < fetch && fetch < role && role < body,
+        "the brief is not in the order budget, cannot-fetch-a-URL, not-the-addressed-role, body \
+         (DELEGATE-5, DELEGATE-35): {brief}"
     );
     assert!(
         role < cannot_call,
@@ -78340,6 +78387,46 @@ fn serve_a_page_on_the_second_loopback(reply: String) -> Option<(String, mpsc::R
         }
     });
     Some((format!("http://127.0.0.2:{port}"), receiver))
+}
+
+/// As [`serve_a_page_on_the_second_loopback`], serving one reply from `replies` per connection, in
+/// order, rather than the same reply every time.
+fn serve_a_page_on_the_second_loopback_multi(
+    replies: Vec<String>,
+) -> Option<(String, mpsc::Receiver<String>)> {
+    let listener = TcpListener::bind("127.0.0.2:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut replies = replies.into_iter();
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut head = String::new();
+            reader.read_line(&mut head).ok();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
+            sender.send(head).ok();
+            let reply = replies.next().unwrap_or_else(out_of_script);
+            stream.write_all(reply.as_bytes()).ok();
+            stream.flush().ok();
+        }
+    });
+    Some((format!("http://127.0.0.2:{port}"), receiver))
+}
+
+/// A redirect test that needs `127.0.0.2` and cannot run without it says so. On a CI machine a
+/// skip reports green for a redirect check that never ran, so it fails instead. Same rule as
+/// `skipped` in `crates/agent/tests/usability.rs`.
+fn skipped(why: &str) {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "a CI machine must run this check, and cannot: {why}"
+    );
+    eprintln!("skipped: {why}");
 }
 
 /// FETCH-4: a redirect off the approved host is put to the person, as the host it led to and the
@@ -95455,6 +95542,24 @@ fn an_empty_reply_is_asked_about_and_the_turn_carries_on() {
         .collect::<Vec<_>>();
     assert_eq!(asked, [0, 1, 1, 2], "{bodies:#?}");
     assert_eq!(reporter.spent.last().unwrap().tokens, 66);
+    // The two empty replies are failed requests: they are not reported and do not set the point
+    // the next request is measured from. The first request reported is the one after the first
+    // empty reply, and it has no earlier request to be measured from; the last is measured from the
+    // answered round before it.
+    let since: Vec<Option<u64>> = reporter
+        .requests_spent
+        .iter()
+        .map(|request| request.since_previous_request_ms)
+        .collect();
+    assert_eq!(since.len(), 2, "{since:?}");
+    assert_eq!(
+        since[0], None,
+        "a failed request set the baseline the next request was measured from: {since:?}"
+    );
+    assert!(
+        since[1].is_some_and(|ms| ms < 60_000),
+        "the request after an answered round was not measured from that round: {since:?}"
+    );
 }
 
 /// TURN-6: the person is told nothing when an empty reply is asked about. The line goes to the
@@ -111972,6 +112077,8 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
         "relative/dir".to_string(),
         format!("{}/nothing-here", places.beside.display()),
         format!("{home}/.config"),
+        "//host/share/x".to_string(),
+        r"\\host\share\x".to_string(),
     ];
     #[cfg(unix)]
     let refused = {
@@ -112005,6 +112112,12 @@ fn a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked() {
                 paths.lock().unwrap().is_empty(),
                 "{named}: the person was asked"
             );
+            if named.starts_with("//") || named.starts_with(r"\\") {
+                assert!(
+                    said.contains("another machine"),
+                    "{named} (write {write}) was not refused as a network path: {said}"
+                );
+            }
             assert!(
                 turn.workspace.path_reach().is_empty(),
                 "{named}: reach was held"
@@ -112912,6 +113025,35 @@ fn serve_raw_reporting(
     (format!("http://127.0.0.1:{port}"), count)
 }
 
+/// Both requests a retry sends to the origin `serve_raw_noting_heads` reports heads for, read with
+/// a bound so a request that never arrives fails the test instead of hanging, and each checked for
+/// asking the origin for `path`: the count a `serve_raw` caller checks instead would equally pass a
+/// retry that asked for some other resource, which this does not.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn assert_origin_asked_twice_for(heads: &mpsc::Receiver<String>, path: &str) {
+    let check = |head: String, which: &str| {
+        let mut words = head.split_whitespace();
+        let method = words.next().unwrap_or_default();
+        let target = words.next().unwrap_or_default();
+        assert!(
+            method.eq_ignore_ascii_case("get") && target == path,
+            "the {which} request to the origin asked for something other than the approved URL: {head:?}"
+        );
+    };
+    check(
+        heads
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the first request did not reach the origin"),
+        "first",
+    );
+    check(
+        heads
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the retry did not reach the origin"),
+        "retry",
+    );
+}
+
 /// A 200 carrying `body`, of the type the server claims.
 fn raw_reply(content_type: &str, body: &[u8]) -> Vec<u8> {
     let mut reply = format!(
@@ -113587,17 +113729,19 @@ fn a_download_from_another_spelling_of_a_denied_host_is_refused_without_asking()
     assert!(second.contains("deny rule"), "{second}");
 }
 
-/// FETCH-4 for a download: a redirect onto a host nobody approved is refused and nothing is saved.
-/// The hop goes to a name that resolves nowhere, so the only thing that can refuse it is the host
-/// check, and the refusal is the one the fetch tool gives.
+/// FETCH-4, DOWNLOAD-2, #2984: a redirect onto a host nobody approved is put to the person as
+/// `fetch_url` puts it (FETCH-4), and a no leaves the hop refused and nothing saved. A download
+/// that refused the hop without asking would also save nothing, so the test checks that the
+/// person saw the question.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_download_redirected_to_another_host_saves_nothing() {
     let scratch = Scratch::new("download-redirect");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // Never reached: the gate refuses the hop before anything is sent to it.
+    // The gate refuses the hop before anything is sent to it, so this host is never reached.
     let moved = "HTTP/1.1 302 Found\r\nLocation: https://sentinel-redirect.test/data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let (site, _count) = serve_raw(moved.as_bytes().to_vec());
+    let (site, count) = serve_raw(moved.as_bytes().to_vec());
     let (endpoint, received) = serve_sequence(vec![
         tool_request_2(
             "download_url",
@@ -113607,19 +113751,43 @@ fn a_download_redirected_to_another_host_saves_nothing() {
     ]);
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites {
+        declines_hops: true,
+        ..Default::default()
+    };
 
     turns::run_with_trust(
         &config,
         &egress,
         &workspace,
         &Task::new("save it").offering_every_tool_in_full(),
-        &mut ApprovesFetchesAndWrites::default(),
+        &mut confirmer,
         &mut RecordingSink::new(),
         trusting_the_workspace(),
     )
     .expect("turn runs");
 
+    assert_eq!(
+        confirmer.hops,
+        vec![(
+            "sentinel-redirect.test".to_string(),
+            "127.0.0.1".to_string()
+        )],
+        "the person was not asked about the host the download redirected to, or not as a redirect"
+    );
+    assert_eq!(
+        confirmer.hop_urls,
+        vec![format!("{site}/data")],
+        "the redirect question carried something other than the URL that was approved"
+    );
     assert!(!scratch.path.join("data.bin").exists());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "a no must not send a second request to the origin: a retry that landed on the same \
+         redirect would leave the same refusal, one recorded question, and no file, which the \
+         other assertions here would not tell apart from a correct refusal"
+    );
     let _first = received.recv().expect("first request");
     let second = received.recv().expect("second request");
     assert!(
@@ -113633,6 +113801,323 @@ fn a_download_redirected_to_another_host_saves_nothing() {
     assert!(
         !second.contains("sentinel-redirect"),
         "the host the server chose reached the planner's context: {second}"
+    );
+}
+
+/// FETCH-4, DOWNLOAD-2, #2984: a download redirected off the approved host is put to the person as
+/// the same question `fetch_url` asks, and a yes downloads the file from where the redirect led.
+/// What the planner is told names the host it approved and never the one the server chose
+/// (DOWNLOAD-3), exactly as a fetch's result does (FETCH-6). A name rather than an address would
+/// not do for the landing page: `localhost` resolves to a loopback address, which FETCH-8 refuses
+/// to connect to whatever answers the redirect question, so the second loopback address is the
+/// fixture, as it is for `fetch_url`'s own version of this test.
+///
+/// Skipped where `127.0.0.2` will not bind, which fails the run on a CI machine (`skipped`) rather
+/// than passing without having run. The macOS runner carries the `ifconfig lo0 alias 127.0.0.2 up`
+/// step the job needs for this, so it binds there; every other machine that has, or needs no, such
+/// a step runs the test in full.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_download_redirected_to_another_host_is_saved_on_a_yes() {
+    let scratch = Scratch::new("download-redirect-yes");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, _landed)) =
+        serve_a_page_on_the_second_loopback(page("the redirected bytes"))
+    else {
+        return skipped("127.0.0.2 did not bind on this machine");
+    };
+    let (site, count, origin_heads) =
+        serve_raw_noting_heads(moved_to(&format!("{landing}/asset")).into_bytes());
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/asset","path":"data.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save it").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.hops,
+        vec![("127.0.0.2".to_string(), "127.0.0.1".to_string())],
+        "the person was not asked about the host the download redirected to, or not as a redirect"
+    );
+    assert_eq!(
+        confirmer.hop_urls,
+        vec![format!("{site}/asset")],
+        "the redirect question carried something other than the URL that was approved"
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "a yes did not restart the transfer at the origin URL that was approved: the retry must \
+         reach the origin a second time rather than going straight to where the redirect led"
+    );
+    assert_origin_asked_twice_for(&origin_heads, "/asset");
+    assert_eq!(
+        std::fs::read(scratch.path.join("data.bin")).expect("the file was saved"),
+        b"the redirected bytes",
+        "a yes to the redirect question did not save the file from where it led"
+    );
+
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        !second.contains("127.0.0.2"),
+        "the host the server chose reached the planner's context: {second}"
+    );
+    assert!(
+        second.contains(&format!("downloaded from {site}/asset")),
+        "the planner was not told that the download it approved succeeded: {second}"
+    );
+}
+
+/// FETCH-3, FETCH-4, DOWNLOAD-2, #2984: the host a yes allows is that one hop alone. If the retry
+/// it starts is itself redirected again, to a host nobody approved, the gate refuses that second
+/// hop the same way it refused the first, and nothing asks about it a second time: the approval
+/// `download_followed_to` obtained is spent on the one request it was given to, not kept for
+/// whatever that request does next.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_further_hop_on_an_approved_download_retry_is_refused_without_asking_again() {
+    let scratch = Scratch::new("download-redirect-second-hop");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, landed)) =
+        serve_a_page_on_the_second_loopback(moved_to("https://sentinel-second-hop.test/further"))
+    else {
+        return skipped("127.0.0.2 did not bind on this machine");
+    };
+    let (site, count, origin_heads) =
+        serve_raw_noting_heads(moved_to(&format!("{landing}/asset")).into_bytes());
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/asset","path":"data.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save it").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.hops,
+        vec![("127.0.0.2".to_string(), "127.0.0.1".to_string())],
+        "the retry's own further hop was put to the person, or the first hop was not asked about at all"
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "the retry did not restart at the origin URL the first hop was approved from"
+    );
+    assert_origin_asked_twice_for(&origin_heads, "/asset");
+    assert!(
+        !scratch.path.join("data.bin").exists(),
+        "a hop refused on the retry still wrote something"
+    );
+    let request = landed
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the retry did not reach the host the first hop was approved for");
+    assert!(
+        request.contains("/asset"),
+        "the retry did not ask for the path the redirect approved: {request}"
+    );
+
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains(&format!("error: downloading {site}/asset failed")),
+        "the planner was not told which download was refused: {second}"
+    );
+    assert!(
+        second.contains("approved for 127.0.0.1"),
+        "the refusal did not say which host the download was for: {second}"
+    );
+    assert!(
+        !second.contains("sentinel-second-hop"),
+        "the host the retry's own redirect chose reached the planner's context: {second}"
+    );
+}
+
+/// FETCH-3, FETCH-4, DOWNLOAD-2, #2984: the redirect approval a yes gave one download is spent
+/// once (FETCH-3) and does not answer a later download's redirect to the same host. A fix that
+/// kept the host approved past the request it was drawn for would let the second download's
+/// redirect through with no question, which this rejects by counting the questions asked.
+///
+/// Skipped where `127.0.0.2` will not bind, as the test above this one is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_later_downloads_redirect_is_asked_about_even_after_an_earlier_yes() {
+    let scratch = Scratch::new("download-redirect-yes-twice");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, _landed)) = serve_a_page_on_the_second_loopback_multi(vec![
+        page("the first bytes"),
+        page("the second bytes"),
+    ]) else {
+        return skipped("127.0.0.2 did not bind on this machine");
+    };
+    let (first_site, first_count, first_heads) =
+        serve_raw_noting_heads(moved_to(&format!("{landing}/first")).into_bytes());
+    let (second_site, second_count, second_heads) =
+        serve_raw_noting_heads(moved_to(&format!("{landing}/second")).into_bytes());
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{first_site}/first","path":"first.bin"}}"#),
+        ),
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{second_site}/second","path":"second.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save both").offering_every_tool_in_full(),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.hops,
+        vec![
+            ("127.0.0.2".to_string(), "127.0.0.1".to_string()),
+            ("127.0.0.2".to_string(), "127.0.0.1".to_string())
+        ],
+        "the second download's redirect was answered by the first download's approval, or not asked at all"
+    );
+    assert_eq!(
+        confirmer.hop_urls,
+        vec![
+            format!("{first_site}/first"),
+            format!("{second_site}/second")
+        ],
+        "a redirect question carried something other than the URL it was asked about"
+    );
+    assert_eq!(
+        first_count.load(Ordering::SeqCst),
+        2,
+        "the first download's retry did not restart at its own origin URL"
+    );
+    assert_eq!(
+        second_count.load(Ordering::SeqCst),
+        2,
+        "the second download's retry did not restart at its own origin URL"
+    );
+    assert_origin_asked_twice_for(&first_heads, "/first");
+    assert_origin_asked_twice_for(&second_heads, "/second");
+    assert_eq!(
+        std::fs::read(scratch.path.join("first.bin")).expect("the first file was saved"),
+        b"the first bytes",
+    );
+    assert_eq!(
+        std::fs::read(scratch.path.join("second.bin")).expect("the second file was saved"),
+        b"the second bytes",
+    );
+}
+
+/// DOWNLOAD-2: a `deny` rule on the host a redirect leads to refuses the hop before anybody is
+/// asked, as it does for `fetch_url`. The origin is reached and runs the redirect; the host it
+/// named is never contacted, no redirect question is asked, and nothing is saved.
+///
+/// Skipped where `127.0.0.2` will not bind, as the other tests that use it are.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_download_redirected_to_a_denied_host_is_refused_without_asking() {
+    let scratch = Scratch::new("download-redirect-denied");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let Some((landing, landed)) = serve_a_page_on_the_second_loopback(page("never served")) else {
+        return skipped("127.0.0.2 did not bind on this machine");
+    };
+    let (site, count) = serve_raw(moved_to(&format!("{landing}/landed")).into_bytes());
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "download_url",
+            &format!(r#"{{"url":"{site}/asset","path":"data.bin"}}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+    let task = Task::new("save it")
+        .offering_every_tool_in_full()
+        .with_permissions(rules(&["WebFetch(domain:127.0.0.2)"], &[], &[]));
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    assert!(
+        confirmer.hops.is_empty(),
+        "a deny rule on the redirect's target did not stop the question from being asked: {:?}",
+        confirmer.hops
+    );
+    // `landed` sends only when a connection reaches the second loopback. Nothing marks its
+    // absence, so a timed-out, erroring recv is what shows the denied host was never reached.
+    assert!(
+        landed
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "a host a deny rule covers was reached"
+    );
+    assert!(!scratch.path.join("data.bin").exists());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "the origin was asked more than once for a hop that was refused without asking anybody"
+    );
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains(&format!("error: downloading {site}/asset failed"))
+            && second.contains("a rule in the settings file denies")
+            && !second.contains("127.0.0.2"),
+        "the planner was not told a deny rule refused the download, or the host it covers \
+         reached the planner's context: {second}"
     );
 }
 
@@ -117442,6 +117927,112 @@ fn a_delegate_carries_the_nested_file_only_where_it_is_spelled_exactly() {
             "{file}: {said:?}"
         );
     }
+}
+
+/// INSTR-14, DELEGATE-35. A delegate's system message is the bytes the planner's next request
+/// holds. A nested `AGENTS.md` takes effect from the turn after the read ([INSTR-7](instructions.md)), so a file read
+/// in the round that spawns a delegate is in neither the delegate's message nor the planner's next
+/// request, and the same file is in both where an earlier turn read it.
+///
+/// Rejects: a delegate sent a nested file the planner's own next request does not hold, which ends
+/// the shared prefix at the system message, and a delegate that drops a nested file its parent
+/// carries.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegates_system_message_is_the_planners_next_one_with_a_nested_file_read_now_or_before() {
+    let scratch = Scratch::new("nested-delegate-matches-parent");
+    for (path, contents) in [
+        ("docs/AGENTS.md", "NESTED-MARKER the docs convention\n"),
+        ("docs/other.md", "an ordinary page\n"),
+    ] {
+        let path = scratch.path.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "ROOT-NESTED",
+                vec![
+                    two_tool_requests(
+                        ("read_file", r#"{"path":"docs/other.md"}"#),
+                        ("spawn_agent", r#"{"kind":"reader","task":"CHILD-ONE"}"#),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"CHILD-TWO"}"#),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                    reply_with("done"),
+                ],
+            ),
+            ("CHILD-ONE", vec![reply_with("reported")]),
+            ("CHILD-TWO", vec![reply_with("reported")]),
+        ],
+        // Each child is held until the planner's request that waits on it has arrived: the second
+        // request of the first turn, the fifth of the two. A child that finished sooner would be
+        // collected by the planner's own next request, which would then answer in place of the
+        // scripted `waiting`, and the second turn would take the first's leftover reply.
+        Order::StagedAll(&[
+            ("CHILD-ONE", "ROOT-NESTED", 2),
+            ("CHILD-TWO", "ROOT-NESTED", 5),
+        ]),
+    );
+    let config = config_for(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+    for words in ["ROOT-NESTED ONE-WORDS", "ROOT-NESTED TWO-WORDS"] {
+        run_turn_saying_notices(&config, &workspace, &mut conversation, &Task::new(words));
+    }
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a child was not held until the planner's request that waits on it"
+    );
+
+    let bodies = every_request(&received);
+    let planner: Vec<serde_json::Value> = bodies
+        .iter()
+        .filter(|body| body.contains("ROOT-NESTED"))
+        .map(|body| serde_json::from_str(body).expect("JSON"))
+        .collect();
+    // The second turn's requests hold its words and the first turn's requests cannot.
+    let (second_turn, first_turn): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) = planner
+        .iter()
+        .partition(|body| body.to_string().contains("TWO-WORDS"));
+    let firsts = first_requests_of_a_fan_out(&bodies, "ROOT-NESTED", &["CHILD-ONE", "CHILD-TWO"]);
+    let [(_, one), (_, two)] = &firsts[..] else {
+        panic!("two delegates were not asked: {firsts:?}");
+    };
+
+    // The turn that read the file and spawned in the same round.
+    let next_in_the_first_turn = first_turn
+        .get(1)
+        .expect("the first turn asked the planner again");
+    assert_eq!(
+        one["messages"][0].to_string(),
+        next_in_the_first_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's next one"
+    );
+    assert!(
+        !message_words(&one["messages"][0]).contains("NESTED-MARKER"),
+        "the delegate carried a nested file the planner's next request does not hold"
+    );
+
+    // The turn after it.
+    let first_in_the_second_turn = second_turn
+        .first()
+        .expect("the second turn asked the planner");
+    assert_eq!(
+        two["messages"][0].to_string(),
+        first_in_the_second_turn["messages"][0].to_string(),
+        "the delegate's system message is not the planner's"
+    );
+    let system = message_words(&two["messages"][0]);
+    assert!(
+        system.contains("NESTED-MARKER") && system.contains("From docs/AGENTS.md"),
+        "the delegate dropped the nested file its parent carries: {system}"
+    );
 }
 
 /// INSTR-14: a delegate started after a read in a package whose `AGENTS.md` repeats the project's
@@ -124967,4 +125558,64 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
         log.contains(SUBJECT),
         "a log, which reads no reflog, was closed by a rule over the reflog: {log}"
     );
+}
+
+/// IMAGEGEN-2, IMAGEGEN-6. A turn whose effective image model is set carries it to the tools of
+/// each call, so an `image_generate` call the planner makes reaches the handler and puts its
+/// approval to the person, and a turn with the tool turned off for the session answers the same
+/// call as an unknown tool. The fault it rejects is the turn's image model never reaching the
+/// tools of a call, which answers every real call as an unknown tool while the offer and dispatch
+/// tests, which build the tools by hand, stay green.
+#[test]
+fn an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_model_is_in_force() {
+    let scratch = Scratch::new("image-generate-wired");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let call = r#"{"path":"out.png","prompt":"a cat","why":"test"}"#;
+    let mut told = Vec::new();
+    let mut asked = Vec::new();
+    for session_model in ["openai/gpt-image-1", ""] {
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("image_generate", call),
+            reply_with("understood"),
+        ]);
+        let mut config = config_for(&endpoint);
+        // The image service is a local address nothing listens on: the approval is declined, so no
+        // request is sent to it.
+        let root = serde_json::json!({"provider": {"openai": {
+            "options": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "SYNTHETIC_TOKEN"},
+            "models": {"gpt-image-1": {}}
+        }}});
+        config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+        let mut confirmer = RecordingConfirmer::rejecting();
+        let mut sink = RecordingSink::new();
+        turns::run(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("draw a cat")
+                .offering_every_tool_in_full()
+                .with_image_model(Some(session_model.to_string())),
+            &mut confirmer,
+            &mut sink,
+        )
+        .unwrap();
+        let _first = received.recv().unwrap();
+        told.push(newest_tool_result(received.recv().unwrap()));
+        asked.push(confirmer.seen);
+    }
+
+    assert_eq!(
+        asked[0].len(),
+        1,
+        "the call did not reach its approval: {}",
+        told[0]
+    );
+    assert_eq!(
+        asked[0][0].outgoing.as_ref().map(|sent| sent.text.as_str()),
+        Some("a cat"),
+        "the approval did not carry the prompt it sends"
+    );
+    assert!(told[0].contains("did not approve"), "{}", told[0]);
+    assert!(asked[1].is_empty(), "a person was asked with the tool off");
+    assert!(told[1].contains("no such tool"), "{}", told[1]);
 }

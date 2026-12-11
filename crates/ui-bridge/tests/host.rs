@@ -295,6 +295,47 @@ fn a_session_cannot_be_opened_outside_the_workspaces() {
     client.leave();
 }
 
+/// A `directory` that spells a network path is refused for being one before the host asks the file
+/// system about it, since on Windows `canonicalize` of a share connects to the host it names. The
+/// last spelling is the configured workspace behind a second leading separator, which a Unix file
+/// system resolves to that workspace, so a host that canonicalized first would open a session in
+/// it. The message names the network path, which the refusal for a directory that is not a
+/// workspace does not.
+#[test]
+fn a_session_directory_that_spells_a_network_path_is_refused_before_the_file_system_is_asked() {
+    let configured = tempfile::tempdir().unwrap();
+    let workspace = configured.path().canonicalize().unwrap();
+    let mut client = Client::attach(a_host(vec![workspace.clone()]));
+
+    for directory in [
+        r"\\host\share\x".to_string(),
+        "//host/share/x".to_string(),
+        r"\\?\UNC\host\share\x".to_string(),
+        r"\\.\pipe\x".to_string(),
+        format!("/{}", workspace.display()),
+    ] {
+        let answered = client.answered("session.new", json!({"directory": directory}));
+        assert_eq!(
+            answered["error"]["code"], "not_allowed",
+            "{directory}: {answered}"
+        );
+        assert!(
+            answered["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("network path"),
+            "{directory}: {answered}"
+        );
+    }
+    let listed = client.answered("instance.info", json!({}));
+    assert_eq!(
+        listed["ok"]["sessions"],
+        json!([]),
+        "a refused open left a session"
+    );
+    client.leave();
+}
+
 /// A client that sends a line that never ends cannot make the host buffer it without bound. The
 /// connection ends, and a request that fits is not affected by an earlier one that did not.
 #[test]

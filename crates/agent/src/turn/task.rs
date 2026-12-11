@@ -335,6 +335,12 @@ pub struct Task {
     /// delegate's turn: a delegate is not shown the tool and a call to it is answered as an
     /// unknown name.
     pub advisor: Option<String>,
+    /// A model for `image_generate`, when the session named one.
+    ///
+    /// `None` leaves it to the `imageModel` setting, which may name none. `Some("")` turns the
+    /// tool off for this session even when `imageModel` is set. Never offered on a delegate's
+    /// turn.
+    pub image_model: Option<String>,
     /// Where messages from other sessions wait for this session's planner (MSG-6).
     ///
     /// `None` for every session that is not a background one, and for every delegate: a delegate's
@@ -780,6 +786,7 @@ impl Task {
             // which is the caller saying there is somebody a prompt could be put to.
             remembering: None,
             advisor: None,
+            image_model: None,
             inbox: None,
             retriever: None,
             courier: None,
@@ -1013,6 +1020,13 @@ impl Task {
     /// Name the model the planner may consult, or `None` to leave it to the `advisorModel` setting.
     pub fn with_advisor(mut self, model: Option<String>) -> Self {
         self.advisor = model;
+        self
+    }
+
+    /// Name the model `image_generate` uses, or `None` to leave it to the `imageModel` setting.
+    /// Pass `Some(String::new())` to turn `image_generate` off for this session.
+    pub fn with_image_model(mut self, model: Option<String>) -> Self {
+        self.image_model = model;
         self
     }
 
