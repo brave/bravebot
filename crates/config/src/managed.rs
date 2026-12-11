@@ -1014,6 +1014,10 @@ fn plain(written: &str) -> Option<String> {
 /// Outside the test module below so the resolution tests in [`crate`] can write one without a
 /// second spelling of the file's name.
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a scratch directory that cannot be written is a broken test, and the message names it"
+)]
 pub(crate) fn scratch(name: &str, text: &str) -> Managed {
     let dir = crate::testutil::scratch_dir(name);
     std::fs::create_dir_all(&dir).expect("a scratch directory");

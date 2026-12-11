@@ -1996,6 +1996,10 @@ fn block<'a>(root: &'a mut Map<String, Value>, name: &str) -> &'a mut Map<String
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::panic,
+    reason = "a match that reached the wrong key variant is the failure the test is for"
+)]
 mod tests {
     use super::*;
 

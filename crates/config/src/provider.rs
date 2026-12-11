@@ -2742,6 +2742,14 @@ fn ceiling(limit: Option<&serde_json::Value>) -> Option<u64> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a fixture that does not parse is a broken test, and the message names the fixture"
+)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "removing a scratch directory is best effort: the assertion already ran"
+)]
 mod tests {
     use super::*;
 
