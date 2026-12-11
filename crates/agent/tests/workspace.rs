@@ -8226,11 +8226,11 @@ fn a_dropped_attachment_may_come_from_outside_the_workspace() {
 /// Windows connects to the host. A Unix host reads `//dir/x` as the local `/dir/x`, so the file that
 /// exists under it shows that only the text decides.
 #[cfg(unix)]
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "a test fixture that cannot be set up fails the test"
 )]
+#[test]
 fn a_dropped_name_that_spells_a_network_path_is_refused_before_the_file_system_is_asked() {
     let elsewhere = Scratch::new("dropped-network-elsewhere");
     std::fs::write(elsewhere.path.join("shot.png"), [0x89u8, 0x50]).unwrap();

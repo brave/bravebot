@@ -590,11 +590,11 @@ mod tests {
     /// A name a Unix host reads as a local file, with a second leading separator. It is a network
     /// path on Windows, so it names nothing here either, and a name that is not one still does.
     #[cfg(unix)]
-    #[test]
     #[expect(
         clippy::let_underscore_must_use,
         reason = "the scratch directory is removed best-effort"
     )]
+    #[test]
     fn a_name_with_two_leading_separators_is_refused_where_the_host_would_read_it_as_local() {
         let directory = crate::testutil::scratch_dir("dropped-network-name-for");
         let _ = std::fs::remove_dir_all(&directory);
@@ -613,11 +613,11 @@ mod tests {
     /// A link in a pasted path whose target is a network path is not followed: a repository chooses
     /// the target, and the call that follows a link on Windows connects to its host.
     #[cfg(unix)]
-    #[test]
     #[expect(
         clippy::let_underscore_must_use,
         reason = "the scratch directory is removed best-effort"
     )]
+    #[test]
     fn a_path_through_a_link_to_a_network_path_is_not_followed() {
         let directory = crate::testutil::scratch_dir("dropped-network-link");
         let _ = std::fs::remove_dir_all(&directory);
