@@ -5,10 +5,10 @@
 //! stops routing from one turn leaking into the next as untrusted content accumulates.
 
 use bravebot_agent::report::{Activity, Landing, Phase, Printed, Reported, Returned, Shown};
-use bravebot_core::trust::TrustStore;
 use bravebot_agent::standing_definition::Addressed;
 use bravebot_agent::watch;
 use bravebot_aichat::protocol::Effort;
+use bravebot_core::trust::TrustStore;
 use bravebot_i18n::t;
 use bravebot_session::audit::TrailLine;
 use bravebot_session::sessions::{Aside, RewindPoint};
