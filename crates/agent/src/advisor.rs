@@ -141,6 +141,7 @@ pub fn consult<S: Sink>(
         crate::backend::Serving::NothingConfigured { .. }
             | crate::backend::Serving::BedrockWithoutAModel
             | crate::backend::Serving::Unconfigured { .. }
+            | crate::backend::Serving::ModelVariableUnset { .. }
     ) {
         return Err(AdviceError::NotServed);
     }

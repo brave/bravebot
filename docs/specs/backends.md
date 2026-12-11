@@ -757,7 +757,10 @@ Where a gateway's credential lives is named by its block: variables that may hol
 holds it, or a value written in the settings file. A key `bravebot auth login gateway` stored for the
 block's id is another place, kept in a file of its own rather than in settings
 ([CLI-18](cli.md#CLI-18)). A variable the block's `env` names is read first (the first one that holds
-text), then the stored key, then the file `options.keyFile` names, then `options.apiKey`. The first
+text), then the stored key, then the file `options.keyFile` names, then `options.apiKey`. A
+whole-value `{file:path}` in `options.apiKey` is that file, expanded as this clause says, and is
+the same source. A whole-value `{env:NAME}` in `options.apiKey` is a variable on the block's `env`
+list. The first
 source that gives a token is the credential, and a source later in the order is not read. A variable and
 the key file are read at the point a request needs it, and a request whose block named a credential
 that nothing holds is refused with the remedy named rather than sent.
@@ -780,6 +783,21 @@ UTF-8, its whole content trimmed is the key, and the key must be non-empty ASCII
 control character inside it. It is read when a request needs it, so a file replaced while a session is
 open is the one the next request reads, as a variable is. Where a variable or a stored key gives a
 token, the file is not read.
+
+**A whole-value `{file:path}` in `options.apiKey` is that file.** It is stored in the key file
+field with the braces kept, and read by the same reader when a request needs the key. `~` and
+`~/` in that notation expand then to the profile directory (`HOME`, then `USERPROFILE` on
+Windows). `options.keyFile` does not expand `~`. Where both are written, `options.keyFile` is the
+file and the `{file:path}` is not a second file and is not read. After expansion the path must be
+absolute. A relative path, `~` with no profile variable set, and `~user` are not absolute and are
+refused as a non-absolute `options.keyFile` is. The path and the file's bytes are printed
+nowhere.
+
+**A whole-value `{env:NAME}` in `options.apiKey` names that variable.** `NAME` is appended to the
+block's `env` list when it is not already there, and `options.apiKey` holds no token. The variable
+is read when a request needs it, through the same lookup a named variable uses. A variable that
+holds nothing refuses the request as a named credential that holds nothing does, and the braces
+are not sent. `{env:}` names no variable.
 
 **A key file that gives no key refuses the request.** A block that names `options.keyFile` has said
 where its credential lives. Where no variable and no stored key gives a token, and the file is missing,
@@ -884,6 +902,10 @@ offering its models is not offering rows that fail when picked.
 `verified-by: bravebot_aichat::lib::a_gateway_needing_no_credential_sends_no_authorization_header`
 `verified-by: bravebot_aichat::client::a_gateway_needing_no_credential_is_asked_for_its_roster_unauthenticated`
 `verified-by: bravebot_cli::doctor::a_gateway_needing_no_credential_is_reported_as_needing_none`
+`verified-by: bravebot_config::provider::a_file_reference_in_api_key_is_read_as_the_key_file`
+`verified-by: bravebot_config::provider::a_file_reference_expands_home_and_a_key_file_setting_does_not`
+`verified-by: bravebot_config::provider::an_env_reference_in_api_key_is_read_from_the_environment`
+`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept`
 
 <a id="BACKEND-17"></a>
 ### BACKEND-17: a gateway named by a name this system knows needs no endpoint written down
@@ -1096,6 +1118,42 @@ keys can share one sent id and still be different requests.
 `verified-by: bravebot_aichat::models::a_named_gateway_row_reads_a_level_for_the_sent_id`
 `verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
 `verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
+
+<a id="BACKEND-77"></a>
+### BACKEND-77: a whole-value variable reference in a host or a model is read when a request needs it
+
+A whole-value `{env:NAME}` in `options.baseURL`, or in the top-level `model` key, names a variable.
+`NAME` is a non-empty variable name. The variable is read when a request needs the host or the
+model, from the process environment and then the settings `env` block, through the lookup a
+gateway credential already uses. A variable exported during an open session is the one the next
+request reads.
+
+The value that comes back for `options.baseURL` must be an `http` or `https` URL. A missing
+variable, a blank value, and a value that is not such a URL refuse the request, and the braces are
+not sent. The value that comes back for `model` is the model id, resolved the way any other
+configured model is. A missing variable refuses the turn the way a model that cannot be resolved
+is refused. The refusal names the variable and prints no secret and no braces.
+
+The managed layer may name a `{env:NAME}` host or model. That is a variable name. A `{file:path}`
+in `options.apiKey` on that layer is a key file and is dropped with the other credentials
+([BACKEND-16](#BACKEND-16), [BACKEND-38](#BACKEND-38)).
+
+`{env:` or `{file:` inside a longer `options.apiKey`, `options.baseURL`, or model id is refused
+when the block is read. So is `{env:}`, `{file:}`, two references, and a reference with nested
+braces. The value is not stored, not logged, and not printed. The rest of the block is still read.
+A refused `options.apiKey` leaves the provider in place with no token from that field. A refused
+`options.baseURL` leaves the block with no usable endpoint, as a `baseURL` that is not a URL does.
+A refused model id is unset and reported, and is not used as a model id. `doctor` names the field
+and the reason, and never the value.
+
+Nothing inside a longer value is substituted. A header already refuses that shape
+([BACKEND-60](#BACKEND-60)).
+
+`verified-by: bravebot_config::provider::an_env_reference_in_base_url_is_read_when_a_url_is_asked_for`
+`verified-by: bravebot_config::provider::a_substitution_inside_a_longer_value_is_refused_and_never_printed`
+`verified-by: bravebot_config::lib::an_env_reference_in_the_model_is_resolved_when_a_request_needs_it`
+`verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept`
+`verified-by: bravebot_cli::doctor::a_refused_provider_value_is_reported_by_field_and_never_by_value`
 
 <a id="BACKEND-19"></a>
 ### BACKEND-19: a gateway that was told no models is asked what it serves
@@ -3404,7 +3462,9 @@ reaches or the command a program runs, and a session starts none the lists refus
 from starting and never add one.
 
 No credential is read from this file. A gateway entry's `apiKey` and `options.keyFile` are dropped,
-and the entry's host, models, variable names and headers are honoured without them. A key the person
+and so is an `apiKey` whose whole value is `{file:path}`, which is a key file. The entry's host,
+models, variable names and headers are honoured without them. A `{env:NAME}` host or model is kept.
+A key the person
 stored for the entry's id with `bravebot auth login gateway` is sent to it, as a variable it names is.
 The layer names the host a token goes to, so it does not also choose which file's content is sent
 there. An entry that names only a key file therefore names no credential once the file is dropped, as

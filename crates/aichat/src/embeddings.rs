@@ -214,9 +214,10 @@ pub fn candidate(
     match service {
         Service::Brave => Ok(EmbeddingsConfig::dev()),
         Service::OpenAi | Service::OpenRouter => {
-            let token = gateway_key(service, sources, lookup)?;
+            let token = gateway_key(service, sources, &lookup)?;
             Ok(EmbeddingsConfig {
-                url: url_of(service, sources, choice).ok_or(Unresolved::NotOffered(service))?,
+                url: url_of(service, sources, choice, &lookup)
+                    .ok_or(Unresolved::NotOffered(service))?,
                 model: model?,
                 dimensions,
                 query_prefix: kept.query_prefix.clone().unwrap_or_default(),
@@ -225,7 +226,7 @@ pub fn candidate(
             })
         }
         Service::Custom => Ok(EmbeddingsConfig {
-            url: url_of(service, sources, choice).ok_or(Unresolved::NoUrl)?,
+            url: url_of(service, sources, choice, |_| None).ok_or(Unresolved::NoUrl)?,
             model: model?,
             dimensions,
             query_prefix: kept.query_prefix.clone().unwrap_or_default(),
@@ -255,12 +256,20 @@ pub fn gateway_key(
 
 /// Where `service` sends, where that is known without its key: the provider block's host, Brave's
 /// endpoint, or the custom URL where it is an `http(s)` one.
-pub fn url_of(service: Service, sources: &Sources<'_>, choice: &Choice) -> Option<String> {
+pub fn url_of(
+    service: Service,
+    sources: &Sources<'_>,
+    choice: &Choice,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     match service {
         Service::Brave => Some(DEV_EMBEDDINGS_URL.to_string()),
-        Service::OpenAi | Service::OpenRouter => {
-            provider(service, sources).map(|gateway| format!("{}/embeddings", gateway.base_url))
-        }
+        Service::OpenAi | Service::OpenRouter => provider(service, sources).and_then(|gateway| {
+            gateway
+                .endpoint(lookup)
+                .ok()
+                .map(|base| format!("{base}/embeddings"))
+        }),
         Service::Custom => choice
             .custom
             .url

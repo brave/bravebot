@@ -779,6 +779,8 @@ pub struct Settings {
     /// Separate from `env` because it is not a variable: nothing exports `model`, and folding it
     /// into that map would make it collide with a name someone's shell already uses.
     model: Option<String>,
+    /// The top-level `model` held `{env:` or `{file:` inside a longer value, so it names no model.
+    model_fault: bool,
     /// What the top-level `advisorModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -2255,7 +2257,11 @@ impl Settings {
         settings.env = env.into();
         settings.scrub = scrub_list(root);
         settings.permissions = permission_lists(root);
-        settings.model = word(root, "model");
+        let model_word = word(root, "model");
+        settings.model_fault = model_word
+            .as_deref()
+            .is_some_and(crate::provider::embedded_substitution);
+        settings.model = model_word.filter(|word| !crate::provider::embedded_substitution(word));
         settings.advisor_model = word(root, "advisorModel");
         settings.image_model = word(root, IMAGE_MODEL_KEY);
         settings.fallback_model = word(root, "fallbackModel");
@@ -2400,6 +2406,12 @@ impl Settings {
     /// [`Settings::model_outranks_a_pick`] says which.
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
+    }
+
+    /// Whether the top-level `model` was refused because it held a substitution inside a longer
+    /// value. The value is not kept.
+    pub fn model_fault(&self) -> bool {
+        self.model_fault
     }
 
     /// Whether [`Settings::model`] came from a file above the person's own: a checkout's, or the

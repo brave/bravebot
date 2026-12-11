@@ -721,13 +721,91 @@ pub enum HeaderFault {
 /// The same form `crate::import` reads, so a value written for one path means the same on the
 /// other. Whole-value only: a reference inside a longer string is refused at load rather than
 /// sent with the braces still in it.
-fn env_reference(value: &str) -> Option<&str> {
+pub fn env_reference(value: &str) -> Option<&str> {
     let inner = value.strip_prefix('{')?.strip_suffix('}')?;
     if inner.contains(['{', '}']) {
         return None;
     }
     let name = inner.strip_prefix("env:")?.trim();
     (!name.is_empty()).then_some(name)
+}
+
+/// The path a whole-value `{file:path}` reference names, still as written.
+///
+/// An empty path is not a reference. A reference inside a longer string is not one either.
+pub(crate) fn file_reference(value: &str) -> Option<&str> {
+    let inner = value.strip_prefix('{')?.strip_suffix('}')?;
+    if inner.contains(['{', '}']) {
+        return None;
+    }
+    let path = inner.strip_prefix("file:")?.trim();
+    (!path.is_empty()).then_some(path)
+}
+
+/// Whether `value` holds `{env:` or `{file:` and is not one whole-value reference.
+///
+/// `{env:}` and `{file:}` are this case: they name nothing, so they are not references, and the
+/// braces would otherwise be stored as a token, a URL or a model id.
+pub(crate) fn embedded_substitution(value: &str) -> bool {
+    if env_reference(value).is_some() || file_reference(value).is_some() {
+        return false;
+    }
+    ["{env:", "{file:"].iter().any(|opening| value.contains(opening))
+}
+
+/// A field whose value held a substitution inside a longer string.
+///
+/// The value is not kept: a report names the field and nothing of what was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueField {
+    /// `options.apiKey`.
+    ApiKey,
+    /// `options.baseURL`.
+    BaseUrl,
+    /// A model id under `models`, or the top-level `model` key.
+    Model,
+}
+
+/// Why a field was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueFault {
+    /// `{env:` or `{file:` inside a longer value, two references, or a reference that names nothing.
+    Substitution,
+}
+
+/// The profile directory `~` in a `{file:path}` stands for.
+///
+/// `HOME`, then `USERPROFILE` on Windows, which is the profile a settings file is read from. Not
+/// `BRAVEBOT_HOME`: that variable moves this program's own state directory.
+pub(crate) fn profile_directory(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    crate::settings::PROFILE_VARIABLES.iter().find_map(|name| {
+        let value = lookup(name)?;
+        (!value.is_empty()).then(|| std::path::PathBuf::from(value))
+    })
+}
+
+/// `path` with a leading `~` or `~/` replaced by the profile directory `lookup` names.
+///
+/// `~user` is left as written. No profile variable leaves `~` in place, and the result is then not
+/// absolute.
+pub fn expand_file_reference(
+    path: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    if path == "~" {
+        return profile_directory(lookup)
+            .map(|home| home.display().to_string())
+            .unwrap_or_else(|| path.to_string());
+    }
+    let Some(rest) = path.strip_prefix("~/") else {
+        return path.to_string();
+    };
+    match profile_directory(lookup) {
+        Some(home) => home.join(rest).display().to_string(),
+        None => path.to_string(),
+    }
 }
 
 /// Whether `value` is one a header can carry.
@@ -768,13 +846,20 @@ impl KeyFile {
     ///
     /// A value that is not an absolute path is refused before anything is read: it would otherwise
     /// name a file relative to wherever the program was started, which is not a place the person
-    /// chose, and `~` is not expanded.
-    pub fn read(&self) -> Result<Secret, KeyFileFault> {
-        let path = std::path::Path::new(&self.0);
+    /// chose. `options.keyFile` does not expand `~`. A `{file:path}` does, and only here, through
+    /// `lookup`: `~` and `~/` become the profile directory, and `~user` does not.
+    pub fn read(&self, lookup: impl Fn(&str) -> Option<String>) -> Result<Secret, KeyFileFault> {
+        // A `{file:path}` keeps the braces until this read, so `~` expands here and not for
+        // `options.keyFile`, which is stored as the path alone.
+        let path = match file_reference(&self.0) {
+            Some(inner) => expand_file_reference(inner, lookup),
+            None => self.0.clone(),
+        };
+        let path = std::path::PathBuf::from(path);
         if !path.is_absolute() {
             return Err(KeyFileFault::NotAbsolute);
         }
-        key_file::read(path).map_err(KeyFileFault::from)
+        key_file::read(&path).map_err(KeyFileFault::from)
     }
 }
 
@@ -831,7 +916,8 @@ pub struct Provider {
     pub id: String,
     /// What to show a person choosing, where the block said something friendlier than the id.
     pub name: Option<String>,
-    /// Where to send requests, without a trailing slash.
+    /// Where to send requests, without a trailing slash, or a whole-value `{env:NAME}` resolved by
+    /// [`Self::endpoint`].
     pub base_url: String,
     /// Variables that may hold the bearer token, in the order to try them.
     pub env: Vec<String>,
@@ -925,6 +1011,9 @@ pub struct Provider {
     /// kept: a header somebody wrote and this program refuses is the one worth saying out loud,
     /// since a gateway that answers 401 says nothing about a line in a settings file.
     pub headers_refused: Vec<(String, HeaderFault)>,
+    /// `options.apiKey`, `options.baseURL` or a model id refused because the value held a
+    /// substitution inside a longer string. The value is not kept.
+    pub value_faults: Vec<ValueField>,
     /// The ids of a fetched roster this block offers and no others, where the block has a
     /// `whitelist`. `None` where it has none; `Some` of an empty list offers nothing.
     ///
@@ -1089,6 +1178,50 @@ impl Provider {
             .collect()
     }
 
+    /// The fields under `provider` refused because the value held `{env:` or `{file:` inside a
+    /// longer string. The value is not returned.
+    pub fn value_faults(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Vec<(String, ValueField, ValueFault)> {
+        let Some(block) = object(root, "provider") else {
+            return Vec::new();
+        };
+        let mut faults = Vec::new();
+        for (id, entry) in block {
+            let Some(entry) = entry.as_object() else {
+                continue;
+            };
+            let options = object(entry, "options");
+            let written = |name: &str| {
+                options
+                    .and_then(|options| options.get(name))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            };
+            if written("apiKey").is_some_and(embedded_substitution) {
+                faults.push((id.clone(), ValueField::ApiKey, ValueFault::Substitution));
+            }
+            if written("baseURL").is_some_and(embedded_substitution) {
+                faults.push((id.clone(), ValueField::BaseUrl, ValueFault::Substitution));
+            }
+            if let Some(serde_json::Value::Object(models)) = entry.get("models") {
+                for stated in models.values() {
+                    let id_of = stated
+                        .as_object()
+                        .and_then(|model| {
+                            string(model.get("modelID")).or_else(|| string(model.get("id")))
+                        })
+                        .or_else(|| stated.as_str().map(str::to_string));
+                    if id_of.as_deref().is_some_and(embedded_substitution) {
+                        faults.push((id.clone(), ValueField::Model, ValueFault::Substitution));
+                    }
+                }
+            }
+        }
+        faults
+    }
+
     /// The entries under `provider` that [`Self::all`] drops because the `baseURL` they state
     /// writes a port that cannot be read, with the text written there
     /// ([BACKEND-62](../../../docs/specs/backends.md#BACKEND-62)).
@@ -1136,7 +1269,11 @@ impl Provider {
         // The client connects to the scheme's default port for a `:` it cannot read a port after,
         // and a request there carries no credential. The entry is dropped and named by
         // [`Self::refused`].
-        if stated.is_some_and(|url| unreadable_port(url).is_some()) {
+        if stated.is_some_and(|url| {
+            env_reference(url).is_none()
+                && !embedded_substitution(url)
+                && unreadable_port(url).is_some()
+        }) {
             return None;
         }
         let npm = string(entry.get("npm"));
@@ -1161,16 +1298,50 @@ impl Provider {
         // read as the person saying the gateway wants none.
         let key_file = options
             .and_then(|options| string(options.get("keyFile")))
+            .filter(|written| !embedded_substitution(written))
             .map(|written| KeyFile::new(&written));
+        let api_key_written = options.and_then(|options| string(options.get("apiKey")));
+        let mut value_faults = Vec::new();
+        // `options.keyFile` is the file when both are written. The braces are then not a second file.
+        let (key_file, api_key) = match (key_file, api_key_written.as_deref()) {
+            (Some(file), Some(written)) if file_reference(written).is_some() => (Some(file), None),
+            (Some(file), Some(written)) if env_reference(written).is_some() => (Some(file), None),
+            (Some(file), Some(written)) if embedded_substitution(written) => {
+                value_faults.push(ValueField::ApiKey);
+                (Some(file), None)
+            }
+            (Some(file), Some(written)) => (Some(file), Some(Secret::new(written))),
+            (Some(file), None) => (Some(file), None),
+            (None, Some(written)) if embedded_substitution(written) => {
+                value_faults.push(ValueField::ApiKey);
+                (None, None)
+            }
+            (None, Some(written)) => match file_reference(written) {
+                Some(_) => (Some(KeyFile::new(written)), None),
+                None => match env_reference(written) {
+                    Some(_) => (None, None),
+                    None => (None, Some(Secret::new(written))),
+                },
+            },
+            (None, None) => (None, None),
+        };
+        let mut env = names(entry.get("env"));
+        if key_file.is_none()
+            && api_key.is_none()
+            && let Some(written) = options.and_then(|options| string(options.get("apiKey")))
+            && let Some(name) = env_reference(&written)
+            && !env.iter().any(|held| held == name)
+        {
+            env.push(name.to_string());
+        }
         // The credential header is this provider's own, whichever one `credential_header` chooses,
         // and a block naming a credential has already said how the request authenticates. Settled
         // here rather than in the parse so that Vertex refuses `x-goog-api-key` and nothing else
         // has to know that is the name.
-        let names_a_credential = !names(entry.get("env")).is_empty()
+        let names_a_credential = !env.is_empty()
             || key_file.is_some()
-            || options
-                .and_then(|options| string(options.get("apiKey")))
-                .is_some();
+            || api_key.is_some()
+            || value_faults.contains(&ValueField::ApiKey);
         let credential_name = if id == GOOGLE_VERTEX_ID {
             VERTEX_KEY_HEADER
         } else if protocol == Protocol::Messages {
@@ -1194,7 +1365,11 @@ impl Provider {
                 string(options.and_then(|options| options.get("gatewayId"))),
             )
         };
-        let base_url = match stated {
+        let mut base_url = match stated {
+            Some(url) if embedded_substitution(url) => {
+                value_faults.push(ValueField::BaseUrl);
+                String::new()
+            }
             Some(url) => url.to_string(),
             None if id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID => {
                 let (account, gateway) = cloudflare_ids();
@@ -1218,12 +1393,16 @@ impl Provider {
             None if id != ANTHROPIC_ID && protocol == Protocol::Messages => return None,
             None => known_endpoint(id)?.to_string(),
         };
+        if base_url.is_empty() {
+            return None;
+        }
+        base_url = base_url.trim_end_matches('/').to_string();
 
         Some(Self {
             id: id.to_string(),
             name: string(entry.get("name")),
-            base_url: base_url.trim_end_matches('/').to_string(),
-            env: match (names(entry.get("env")), cloudflare_key_variable(id)) {
+            base_url,
+            env: match (env, cloudflare_key_variable(id)) {
                 (named, Some(default))
                     if named.is_empty() && !names_a_credential && stated.is_none() =>
                 {
@@ -1231,13 +1410,17 @@ impl Provider {
                 }
                 (named, _) => named,
             },
-            api_key: options
-                .and_then(|options| string(options.get("apiKey")))
-                .map(Secret::new),
+            api_key,
             key_file,
             stored_key: None,
             endpoint_compiled_in,
-            models: models(entry.get("models"), true),
+            models: {
+                let (models, refused_model) = models(entry.get("models"), true);
+                if refused_model {
+                    value_faults.push(ValueField::Model);
+                }
+                models
+            },
             context_window: options.and_then(|options| positive(options.get("contextWindow"))),
             patience: Patience::from_options(options),
             written_in_entry: true,
@@ -1250,6 +1433,7 @@ impl Provider {
             bedrock: None,
             headers,
             headers_refused,
+            value_faults,
             whitelist: id_list(entry.get("whitelist")),
             blacklist: names(entry.get("blacklist")),
         })
@@ -1303,6 +1487,7 @@ impl Provider {
             bedrock: None,
             headers: Vec::new(),
             headers_refused: Vec::new(),
+            value_faults: Vec::new(),
             whitelist: None,
             blacklist: Vec::new(),
         })
@@ -1321,7 +1506,7 @@ impl Provider {
     ) -> Option<Self> {
         let region = string(options?.get("region"))?;
         let profile = string(options.and_then(|options| options.get("profile")));
-        let models = models(entry.get("models"), false);
+        let (models, _) = models(entry.get("models"), false);
         let entries = bedrock_entries(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
             .with_patience(Patience::from_options(options));
@@ -1352,6 +1537,7 @@ impl Provider {
             bedrock: Some(bedrock),
             headers: Vec::new(),
             headers_refused,
+            value_faults: Vec::new(),
             whitelist: None,
             blacklist: Vec::new(),
         })
@@ -1374,36 +1560,97 @@ impl Provider {
         self.written_in_entry
     }
 
+    /// Why `base_url` cannot be sent.
+    ///
+    /// A missing variable and a value that is not an `http` or `https` URL are the same refusal:
+    /// nothing is sent, and the text of the value is not carried.
+    pub fn endpoint(&self, lookup: impl Fn(&str) -> Option<String>) -> Result<String, ValueFault> {
+        let resolved = match env_reference(&self.base_url) {
+            Some(name) => lookup(name).unwrap_or_default(),
+            None => self.base_url.clone(),
+        };
+        let resolved = resolved.trim().trim_end_matches('/').to_string();
+        if resolved.starts_with("https://") || resolved.starts_with("http://") {
+            Ok(resolved)
+        } else {
+            Err(ValueFault::Substitution)
+        }
+    }
+
+    /// The URL one chat completion goes to, once `base_url` has been resolved.
+    fn url_under(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+        suffix: &str,
+    ) -> Result<String, ValueFault> {
+        Ok(format!("{}{suffix}", self.endpoint(lookup)?))
+    }
+
+    /// The URL one chat completion goes to, resolving a whole-value `{env:NAME}` through `lookup`.
+    pub fn chat_completions_url_in(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, ValueFault> {
+        self.url_under(lookup, "/chat/completions")
+    }
+
     /// The URL one chat completion goes to.
+    ///
+    /// A whole-value `{env:NAME}` is read from the process environment here. Callers that already
+    /// hold a lookup use [`Self::chat_completions_url_in`].
     pub fn chat_completions_url(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+        self.chat_completions_url_in(|name| std::env::var(name).ok())
+            .unwrap_or_default()
     }
 
     /// The URL one OpenAI-style image generation request goes to.
     pub fn images_generations_url(&self) -> String {
-        format!("{}/images/generations", self.base_url)
+        self.images_generations_url_in(|name| std::env::var(name).ok())
+            .unwrap_or_default()
+    }
+
+    /// [`Self::images_generations_url`] through `lookup`.
+    ///
+    /// `Err` where a whole-value `{env:NAME}` holds nothing or holds a value that is not an `http`
+    /// or `https` URL. The caller sends nothing.
+    pub fn images_generations_url_in(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, ValueFault> {
+        self.url_under(lookup, "/images/generations")
     }
 
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
     /// The one a refusal is remembered against and a diagnostic names, so neither says a route this
-    /// service does not have.
+    /// service does not have. A whole-value `{env:NAME}` is resolved here; a variable that holds
+    /// nothing, or holds a value that is not an `http` or `https` URL, returns an empty string and
+    /// the caller sends nothing.
     pub fn completion_url(&self) -> String {
-        match self.protocol() {
-            Protocol::ChatCompletions => self.chat_completions_url(),
-            Protocol::Messages => format!("{}/messages", self.base_url),
-            Protocol::GenerateContent => {
-                format!("{}/publishers/{VERTEX_PUBLISHER}/models", self.base_url)
-            }
-            Protocol::Responses => format!("{}/responses", self.base_url),
-            Protocol::Ollama => format!("{}/chat", self.base_url),
-        }
+        self.completion_url_in(|name| std::env::var(name).ok())
+            .unwrap_or_default()
+    }
+
+    /// [`Self::completion_url`] through `lookup`.
+    pub fn completion_url_in(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, ValueFault> {
+        let suffix = match self.protocol() {
+            Protocol::ChatCompletions => "/chat/completions",
+            Protocol::Messages => "/messages",
+            Protocol::GenerateContent => &format!("/publishers/{VERTEX_PUBLISHER}/models"),
+            Protocol::Responses => "/responses",
+            Protocol::Ollama => "/chat",
+        };
+        self.url_under(lookup, suffix)
     }
 
     /// The URL that describes one model of an Ollama, its window among what it says
     /// ([BACKEND-73](../../../docs/specs/backends.md#BACKEND-73)).
     pub fn show_url(&self) -> String {
-        format!("{}/show", self.base_url)
+        self.url_under(|name| std::env::var(name).ok(), "/show")
+            .unwrap_or_default()
     }
 
     /// The URL one `generateContent` request for `model` goes to, or `None` where the model's name
@@ -1433,9 +1680,9 @@ impl Provider {
         } else {
             "generateContent"
         };
+        let base = self.endpoint(|name| std::env::var(name).ok()).ok()?;
         Some(format!(
-            "{}/publishers/{publisher}/models/{name}:{route}",
-            self.base_url
+            "{base}/publishers/{publisher}/models/{name}:{route}"
         ))
     }
 
@@ -1444,11 +1691,16 @@ impl Provider {
     /// Anthropic's states how many it returns in a page, and the page is as long as it allows: its
     /// default would leave the later models out of the picker without a word.
     pub fn models_url(&self) -> String {
+        let lookup = |name: &str| std::env::var(name).ok();
         match self.protocol() {
-            Protocol::ChatCompletions | Protocol::Responses => format!("{}/models", self.base_url),
-            Protocol::Messages => format!("{}/models?limit={ANTHROPIC_PAGE}", self.base_url),
-            Protocol::GenerateContent => self.completion_url(),
-            Protocol::Ollama => format!("{}/tags", self.base_url),
+            Protocol::ChatCompletions | Protocol::Responses => {
+                self.url_under(lookup, "/models").unwrap_or_default()
+            }
+            Protocol::Messages => self
+                .url_under(lookup, &format!("/models?limit={ANTHROPIC_PAGE}"))
+                .unwrap_or_default(),
+            Protocol::GenerateContent => self.completion_url_in(lookup).unwrap_or_default(),
+            Protocol::Ollama => self.url_under(lookup, "/tags").unwrap_or_default(),
         }
     }
 
@@ -1470,7 +1722,8 @@ impl Provider {
     /// cannot reach is a row that fails the moment somebody picks it. Not part of the shape every
     /// gateway implements, so a caller asks and falls back rather than relying on it.
     pub fn account_models_url(&self) -> String {
-        format!("{}/models/user", self.base_url)
+        self.url_under(|name| std::env::var(name).ok(), "/models/user")
+            .unwrap_or_default()
     }
 
     /// The models offered in place of asking this service what it serves, where it cannot be asked.
@@ -1508,13 +1761,16 @@ impl Provider {
     ///
     /// [BACKEND-65]: ../../../docs/specs/backends.md#BACKEND-65
     pub fn takes_google_cloud_token(&self) -> bool {
+        let Ok(base_url) = self.endpoint(|name| std::env::var(name).ok()) else {
+            return false;
+        };
         if self.id != GOOGLE_VERTEX_ID
             || self.protocol != Protocol::ChatCompletions
-            || !self.base_url.starts_with("https://")
+            || !base_url.starts_with("https://")
         {
             return false;
         }
-        reached_at(&self.base_url).is_some_and(|(host, port)| {
+        reached_at(&base_url).is_some_and(|(host, port)| {
             port == 443
                 && (host == "aiplatform.googleapis.com"
                     || host
@@ -1620,7 +1876,8 @@ impl Provider {
     /// The entry's id does not matter: an entry keyed `openai` that states a proxy behaves as that
     /// proxy, and an entry under another id that states OpenAI's endpoint behaves as OpenAI's.
     fn at_openais_api(&self) -> bool {
-        is_openais_endpoint(&self.base_url)
+        self.endpoint(|name| std::env::var(name).ok())
+            .is_ok_and(|url| is_openais_endpoint(&url))
     }
 
     /// Whether this entry's requests go to OpenRouter, from the host and port they are sent to
@@ -1630,7 +1887,8 @@ impl Provider {
     /// keyed `openrouter` states is not OpenRouter, and an entry under another id that states
     /// OpenRouter's endpoint is ([BACKEND-69](../../../docs/specs/backends.md#BACKEND-69)).
     pub fn at_openrouter(&self) -> bool {
-        is_openrouters_endpoint(&self.base_url)
+        self.endpoint(|name| std::env::var(name).ok())
+            .is_ok_and(|url| is_openrouters_endpoint(&url))
     }
 
     /// Whether a listing of this service states a `shutdown_date` for a model that its requests
@@ -1761,6 +2019,29 @@ impl Provider {
             .map_or(authority, |(_, host)| host)
     }
 
+    /// The host a request would be sent to, once a whole-value `{env:NAME}` has been read.
+    ///
+    /// Empty where the variable holds nothing or holds a value that is not an `http` or `https`
+    /// URL, so a report does not print the braces. Owns its string because the resolved URL does
+    /// not live on the block.
+    pub fn host_in(&self, lookup: impl Fn(&str) -> Option<String>) -> String {
+        let Ok(base) = self.endpoint(lookup) else {
+            return String::new();
+        };
+        let authority = base
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(base.as_str())
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        match authority.rsplit_once('@') {
+            Some((_, host)) => host.to_string(),
+            None => authority,
+        }
+    }
+
     /// The model this provider lists under `key`, if it lists one.
     ///
     /// A sent id that is not also the key does not select it
@@ -1872,7 +2153,7 @@ impl Provider {
         // no token is a token that is missing, and `apiKey` is not read in its place, since a stale
         // value left behind would be sent to the gateway instead of refusing the request.
         if let Some(file) = &self.key_file {
-            return match file.read() {
+            return match file.read(&lookup) {
                 Ok(token) => (Credential::Token(token), Some(Source::KeyFile)),
                 Err(fault) => (Credential::KeyFileUnusable(fault), None),
             };
@@ -2353,15 +2634,20 @@ pub(crate) fn account_models(
 ///
 /// `aliases` is set for a gateway and not for AWS. An AWS entry's model id is the key, and `modelID`
 /// and `id` do not replace it ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
-fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
+fn models(value: Option<&serde_json::Value>, aliases: bool) -> (Vec<Model>, bool) {
     let Some(serde_json::Value::Object(block)) = value else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    block
+    let mut refused = false;
+    let kept = block
         .iter()
-        .map(|(key, body)| {
+        .filter_map(|(key, body)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = body.as_object();
+            if embedded_substitution(key) {
+                refused = true;
+                return None;
+            }
             let sent = if aliases {
                 entry
                     .and_then(|entry| {
@@ -2371,6 +2657,10 @@ fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
             } else {
                 key.clone()
             };
+            if embedded_substitution(&sent) {
+                refused = true;
+                return None;
+            }
             let name = if aliases {
                 entry
                     .and_then(|entry| string(entry.get("name")))
@@ -2378,7 +2668,7 @@ fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
             } else {
                 key.clone()
             };
-            Model {
+            Some(Model {
                 key: key.clone(),
                 id: sent,
                 name,
@@ -2393,9 +2683,10 @@ fn models(value: Option<&serde_json::Value>, aliases: bool) -> Vec<Model> {
                     .and_then(|entry| entry.get("variants"))
                     .map(variants)
                     .unwrap_or_default(),
-            }
+            })
         })
-        .collect()
+        .collect();
+    (kept, refused)
 }
 
 /// The `variants` block of a model: each name with an object body that is not `"disabled": true`.
@@ -5273,6 +5564,179 @@ mod tests {
                 "{written}"
             );
         }
+    }
+
+    /// BACKEND-16: a whole-value `{file:path}` in `options.apiKey` is the file `options.keyFile`
+    /// names. It is read when a request needs the token, and a file that gives no key is not
+    /// replaced by a literal `apiKey`. An implementation that stored the braces as the token would
+    /// send them, and one that fell through to a literal would send the stale key.
+    #[test]
+    fn a_file_reference_in_api_key_is_read_as_the_key_file() {
+        let (directory, file) = a_key_file("api-key-file", "from-the-braces\n");
+        let written = format!("{{file:{}}}", file.display());
+        let provider = gateway_with(&[], None, Some(&written));
+        assert!(provider.api_key.is_none());
+        assert!(provider.key_file.is_some());
+        let (credential, source) = provider.credential_and_source(|_| None);
+        assert_eq!(token(&credential), Some("from-the-braces"));
+        assert_eq!(source, Some(Source::KeyFile));
+
+        std::fs::write(&file, "\n").expect("a file");
+        let empty = gateway_with(&[], None, Some(&written));
+        assert!(matches!(
+            empty.credential(|_| None),
+            Credential::KeyFileUnusable(KeyFileFault::Empty)
+        ));
+
+        std::fs::write(&file, "the-replaced-key\n").expect("a file");
+        assert_eq!(
+            token(&provider.credential(|_| None)),
+            Some("the-replaced-key")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// BACKEND-16: `{file:~/...}` expands the profile directory (`HOME`, then `USERPROFILE` on
+    /// Windows). `options.keyFile` of `~/key` is still refused and is not expanded. No profile
+    /// variable, a relative path and `~user` are not absolute, and the refusal carries neither the
+    /// path nor a byte of a file.
+    #[test]
+    fn a_file_reference_expands_home_and_a_key_file_setting_does_not() {
+        let home = crate::testutil::scratch_dir("provider-file-home");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("a directory");
+        std::fs::write(home.join("key.txt"), "from-the-home-file\n").expect("a file");
+        let with_home = |name: &str| (name == "HOME").then(|| home.display().to_string());
+        let brace = |path: &str| {
+            let api_key = format!("{{file:{path}}}");
+            one(
+                &serde_json::json!({"provider": {"gw": {"options": {
+                    "baseURL": "https://example.invalid/v1",
+                    "apiKey": api_key
+                }}}})
+                .to_string(),
+            )
+        };
+        // The braces stay on the block. Expansion happens when the credential is read, through the
+        // lookup a request uses, so a profile directory named later is the one that is read.
+        let expanded = brace("~/key.txt");
+        assert_eq!(
+            token(&expanded.credential(&with_home)),
+            Some("from-the-home-file")
+        );
+        let setting = gateway_with(&[], Some("~/key.txt"), None);
+        assert!(matches!(
+            setting.credential(|_| None),
+            Credential::KeyFileUnusable(KeyFileFault::NotAbsolute)
+        ));
+        for (written, provider) in [
+            (
+                "{file:~/absent.txt}",
+                brace("~/absent.txt"),
+            ),
+            ("{file:~other/key.txt}", brace("~other/key.txt")),
+            ("{file:key.txt}", brace("key.txt")),
+        ] {
+            let (credential, _) = provider.credential_and_source(|_| None::<String>);
+            assert!(
+                matches!(
+                    credential,
+                    Credential::KeyFileUnusable(KeyFileFault::NotAbsolute)
+                ),
+                "{written}: {credential:?}"
+            );
+            let said = format!("{credential:?}");
+            assert!(
+                !said.contains("absent") && !said.contains("other") && !said.contains("key.txt"),
+                "{said}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// BACKEND-16: a whole-value `{env:NAME}` in `options.apiKey` names that variable. The braces
+    /// are not stored as the token, and the variable is read when a request needs it.
+    #[test]
+    fn an_env_reference_in_api_key_is_read_from_the_environment() {
+        let provider = gateway_with(&["FIRST"], None, Some("{env:GW_TOKEN}"));
+        assert!(provider.api_key.is_none());
+        assert_eq!(provider.env, ["FIRST", "GW_TOKEN"]);
+        let exported = |name: &str| (name == "GW_TOKEN").then(|| "from-the-variable".to_string());
+        let (credential, source) = provider.credential_and_source(exported);
+        assert_eq!(token(&credential), Some("from-the-variable"));
+        assert_eq!(source, Some(Source::Variable));
+        assert!(matches!(provider.credential(|_| None), Credential::Absent));
+        assert!(!format!("{provider:?}").contains("{env:GW_TOKEN}"));
+    }
+
+    /// BACKEND-77: a whole-value `{env:NAME}` in `baseURL` is read when a URL is asked for. An
+    /// unset variable and a value that is not `http` or `https` give no URL.
+    #[test]
+    fn an_env_reference_in_base_url_is_read_when_a_url_is_asked_for() {
+        let provider =
+            one(r#"{"provider": {"gw": {"options": {"baseURL": "{env:GATEWAY_HOST}"}}}}"#);
+        assert_eq!(provider.base_url, "{env:GATEWAY_HOST}");
+        let host = |name: &str| {
+            (name == "GATEWAY_HOST").then(|| "https://gateway.example.invalid/v1".to_string())
+        };
+        assert_eq!(
+            provider.endpoint(host).as_deref(),
+            Ok("https://gateway.example.invalid/v1")
+        );
+        assert!(provider.endpoint(|_| None).is_err());
+        assert!(
+            provider
+                .endpoint(|_| Some("not-a-url".to_string()))
+                .is_err()
+        );
+        let said = format!("{:?}", provider.endpoint(|_| Some("not-a-url".to_string())));
+        assert!(!said.contains("not-a-url") && !said.contains("GATEWAY_HOST"), "{said}");
+        assert!(provider.chat_completions_url_in(|_| None).is_err());
+        assert!(provider.completion_url_in(|_| None).is_err());
+        assert!(provider.images_generations_url_in(|_| None).is_err());
+        assert!(provider.models_url().is_empty() || std::env::var("GATEWAY_HOST").is_ok());
+    }
+
+    /// BACKEND-77: `{env:` or `{file:` inside a longer `apiKey` or `baseURL` is refused when the
+    /// block is read. The value is in no fault and in nothing the block prints. The other fields
+    /// of the block stay.
+    #[test]
+    fn a_substitution_inside_a_longer_value_is_refused_and_never_printed() {
+        let text = r#"{"provider": {"gw": {"options": {
+            "baseURL": "https://example.invalid/v1",
+            "apiKey": "Bearer {env:SECRET_TOKEN}",
+            "headers": {"X-Tenant": "kept"}
+        }}}}"#;
+        let provider = one(text);
+        assert!(provider.api_key.is_none());
+        assert!(provider.key_file.is_none());
+        assert!(provider.value_faults.contains(&ValueField::ApiKey));
+        assert_eq!(provider.base_url, "https://example.invalid/v1");
+        assert!(provider.headers.iter().any(|held| held.name == "x-tenant"));
+        let root: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(text).expect("json");
+        let said = format!("{:?} {:?}", provider, Provider::value_faults(&root));
+        assert!(!said.contains("SECRET_TOKEN") && !said.contains("Bearer"), "{said}");
+
+        let host = r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1", "apiKey": "literal"}}}}"#;
+        assert!(
+            Provider::all(&serde_json::from_str(host).expect("json")).is_empty(),
+            "a refused baseURL still named a host"
+        );
+        let faults = Provider::value_faults(&serde_json::from_str(host).expect("json"));
+        assert!(faults.iter().any(|(_, field, _)| *field == ValueField::BaseUrl));
+        assert!(!format!("{faults:?}").contains("SECRET_HOST"));
+
+        let model = r#"{"provider": {"gw": {"options": {"baseURL": "https://example.invalid/v1"}, "models": {"gpt-{env:SECRET_MODEL}": {}}}}}"#;
+        let parsed = one(model);
+        assert!(parsed.models.is_empty());
+        assert!(parsed.value_faults.contains(&ValueField::Model));
+        assert!(!format!("{parsed:?}").contains("SECRET_MODEL"));
+
+        let settings = crate::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
+        assert!(settings.model().is_none());
+        assert!(settings.model_fault());
+        assert!(!format!("{settings:?}").contains("SECRET_MODEL"));
     }
 
     /// A blank value, and one that is not a string, are read as not written, as a blank `apiKey` is,

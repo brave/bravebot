@@ -194,13 +194,27 @@ is blank or is not a string is read as not written, as a blank `apiKey` is. A va
 blank and is not an absolute path, `~/key` included, is refused as [below](#the-credential):
 `~` is not expanded, and the text of the value is kept nowhere and printed nowhere.
 
-`options.apiKey` is read too, because it is opencode's field. It is read as written: `{env:NAME}` and
-`{file:path}` written inside it are not substituted
-([#3003](https://github.com/brave/bravebot/issues/3003)). Where more than one source is present, a
-variable the block's `env` names wins (the first one that holds text), then the stored key, then
-`options.keyFile`, then `options.apiKey`. The first source that gives a token is used, and a source
-later in the order is not read. A long-lived token in a settings file is a token in a file people
-paste into issues, which is why the file and the stored key come before it.
+`options.apiKey` is read too, because it is opencode's field. A whole value of `{env:NAME}` is the
+variable `NAME`: it is added to the block's `env` list and read when a request needs the token. A
+whole value of `{file:path}` is the key file `options.keyFile` names. `~` and `~/` in that path
+expand to your profile directory (`HOME`, and `USERPROFILE` on Windows). `options.keyFile` itself
+does not expand `~`. Where both are written, `options.keyFile` is the file and the `{file:path}`
+is not read. After expansion the path has to be absolute. A path that is not, including `~` when
+no profile directory is set and `~user`, is refused the way a non-absolute `options.keyFile` is.
+`{env:` or `{file:` inside a longer `apiKey`, `baseURL` or model id is refused when the file is
+read. The field is not used, the rest of the block is, and `bravebot doctor` names the field and
+not the value.
+
+A whole value of `{env:NAME}` in `options.baseURL` or in the top-level `model` key is read from
+that variable when a request needs the host or the model. The value of a host has to be an `http`
+or `https` URL. A missing variable refuses the request, and the braces are not sent. For a model,
+the refusal names the variable.
+
+Where more than one source is present, a variable the block's `env` names wins (the first one that
+holds text), then the stored key, then `options.keyFile` (including a `{file:path}` in
+`options.apiKey`), then a literal `options.apiKey`. The first source that gives a token is used,
+and a source later in the order is not read. A long-lived token in a settings file is a token in a
+file people paste into issues, which is why the file and the stored key come before it.
 
 A variable is read at the point a request needs it rather than once at startup, so exporting a new
 one takes effect in a session already open. The key file is read at that point too, so replacing the

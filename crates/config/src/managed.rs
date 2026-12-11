@@ -1534,6 +1534,30 @@ mod tests {
         ));
     }
 
+    /// BACKEND-16, BACKEND-38: a `{file:path}` in `apiKey` is a key file, so this layer drops it
+    /// with `options.keyFile`. A `{env:NAME}` in `baseURL` is a variable name and is kept.
+    #[test]
+    fn a_file_reference_in_api_key_is_dropped_and_an_env_base_url_is_kept() {
+        let managed = scratch(
+            "managed-file-reference",
+            r#"{"provider": {"approved": {"options": {
+                "baseURL": "{env:GATEWAY_HOST}",
+                "apiKey": "{file:/etc/a-key}"
+            }}}}"#,
+        );
+        let gateways = managed.gateways().expect("a block");
+        assert!(gateways[0].key_file.is_none());
+        assert!(gateways[0].api_key.is_none());
+        assert_eq!(gateways[0].base_url, "{env:GATEWAY_HOST}");
+        let host = |name: &str| {
+            (name == "GATEWAY_HOST").then(|| "https://gateway.example/v1".to_string())
+        };
+        assert_eq!(
+            gateways[0].endpoint(host).as_deref(),
+            Ok("https://gateway.example/v1")
+        );
+    }
+
     /// A blank is how a line is commented out everywhere else in this configuration, so it cannot
     /// mean "pinned to nothing" here, which would make a placeholder an outage.
     #[test]

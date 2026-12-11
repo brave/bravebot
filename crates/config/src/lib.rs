@@ -157,7 +157,48 @@ pub fn normalize_model(name: &str) -> &str {
 ///
 /// Shared by every route to a model rather than belonging to the settings key, so a name means the
 /// same model wherever it was written down. See [`Config::model_named`].
+/// Why a configured model cannot be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelFault {
+    /// A whole-value `{env:NAME}` names a variable that holds nothing, or holds only whitespace.
+    MissingVariable,
+}
+
+/// A whole-value `{env:NAME}` in a model id, resolved through `lookup` at the moment a request
+/// needs the id.
+///
+/// Anything else is `name` itself. A missing variable is [`ModelFault::MissingVariable`] and is
+/// never the braces.
+pub fn resolve_model_reference(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, ModelFault> {
+    match provider::env_reference(name) {
+        Some(variable) => {
+            let value = lookup(variable).unwrap_or_default();
+            let value = value.trim().to_string();
+            if value.is_empty() {
+                Err(ModelFault::MissingVariable)
+            } else {
+                Ok(value)
+            }
+        }
+        None => Ok(name.to_string()),
+    }
+}
+
 fn resolved_model(name: &str, bedrock: Option<&bedrock::Bedrock>, reaches_brave: bool) -> String {
+    let owned;
+    let name = match provider::env_reference(name) {
+        Some(variable) => match std::env::var(variable) {
+            Ok(value) if !value.trim().is_empty() => {
+                owned = value.trim().to_string();
+                owned.as_str()
+            }
+            _ => return String::new(),
+        },
+        None => name,
+    };
     let named = match bedrock::Tier::from_alias(name) {
         Some(tier) => match bedrock {
             Some(bedrock) => bedrock
@@ -2575,6 +2616,20 @@ impl Config {
     /// heard of and be answered by whatever it substitutes.
     pub fn model_named(&self, name: &str) -> String {
         resolved_model(name, self.tier_account(), self.serves_aichat())
+    }
+
+    /// [`Self::model_named`] through `lookup`, so a test resolves `{env:NAME}` without the process
+    /// environment. A missing variable is an empty string, which no service is asked for.
+    pub fn model_named_in(&self, name: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+        let resolved = match resolve_model_reference(name, lookup) {
+            Ok(resolved) => resolved,
+            Err(ModelFault::MissingVariable) => return String::new(),
+        };
+        // `resolved_model` reads `{env:NAME}` from the process again. The value is already the id.
+        if provider::env_reference(&resolved).is_some() {
+            return String::new();
+        }
+        resolved_model(&resolved, self.tier_account(), self.serves_aichat())
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -7464,6 +7519,21 @@ mod tests {
         assert_ne!(config.default_model, bedrock::Tier::Opus.brave_model());
         // Every other route to a model resolves the word the same way.
         assert_eq!(config.model_named("sonnet"), ARN);
+    }
+
+    /// BACKEND-77: a whole-value `{env:NAME}` model is resolved when a request needs the id. An
+    /// unset variable is an empty id, which is not the braces.
+    #[test]
+    fn an_env_reference_in_the_model_is_resolved_when_a_request_needs_it() {
+        let config = Config::from_lookup(complete_env).expect("configured");
+        let named = config.model_named_in("{env:CHOSEN_MODEL}", |name| {
+            (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
+        });
+        assert_eq!(named, "gateway/chosen");
+        assert_eq!(config.model_named_in("{env:CHOSEN_MODEL}", |_| None), "");
+        assert!(!config
+            .model_named_in("{env:CHOSEN_MODEL}", |_| None)
+            .contains('{'));
     }
 
     /// What a block with several models guarantees is that the word resolves to one of them, since

@@ -640,6 +640,12 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
+    if settings.model_fault() {
+        fact(
+            t!(doctor_settings_ignored),
+            t!(doctor_model_substitution).to_string(),
+        );
+    }
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
     for line in home_only_lines(settings) {
@@ -1242,6 +1248,11 @@ fn report_serving(config: &Config, ending: &mut Ending) {
             println!();
             println!("{}", crate::model::unconfigured_service(&model, &id));
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!("{}", t!(backend_model_variable_unset, name = name));
+        }
         bravebot_agent::backend::Serving::Configured => {}
     }
 }
@@ -1709,7 +1720,10 @@ fn aws_session_line(answer: Result<(), bravebot_agent::backend::CredentialError>
 /// The URL `doctor` gives for a gateway's endpoint for a reply, without the userinfo a `baseURL` may
 /// state.
 fn gateway_endpoint(provider: &bravebot_config::provider::Provider) -> String {
-    bravebot_config::provider::without_userinfo(&provider.completion_url())
+    match provider.completion_url_in(|name| std::env::var(name).ok()) {
+        Ok(url) => bravebot_config::provider::without_userinfo(&url),
+        Err(_) => String::new(),
+    }
 }
 
 /// The URLs `doctor` gives for the Brave backend's free and premium endpoints, without the userinfo
@@ -1744,6 +1758,12 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
     // line in the file, and nothing else says the line was read and dropped.
     for (name, fault) in &provider.headers_refused {
         fact(t!(doctor_settings_ignored), refused_header(name, *fault));
+    }
+    for field in &provider.value_faults {
+        fact(
+            t!(doctor_settings_ignored),
+            refused_provider_value(*field),
+        );
     }
     if let Some(bedrock) = provider.bedrock.as_ref() {
         // A block naming no profile is on the one the `aws` it starts inherits, and asked about
@@ -1859,6 +1879,18 @@ pub(crate) fn gateway_credential(
 /// The name as the file wrote it, through [`progress::printable`], since a settings file can hold an
 /// escape sequence and one here would redraw the lines around it. Never the value: the header a
 /// gateway routes on is often a second credential (BACKEND-60).
+/// What `doctor` says about one provider field refused because the value held a substitution
+/// inside a longer string. The field only: the value is never said.
+pub(crate) fn refused_provider_value(field: bravebot_config::provider::ValueField) -> String {
+    use bravebot_config::provider::ValueField;
+    let field = match field {
+        ValueField::ApiKey => "options.apiKey",
+        ValueField::BaseUrl => "options.baseURL",
+        ValueField::Model => "model",
+    };
+    t!(doctor_provider_substitution, field = field)
+}
+
 pub(crate) fn refused_header(name: &str, fault: bravebot_config::provider::HeaderFault) -> String {
     use bravebot_config::provider::HeaderFault;
     let name = progress::printable(name);
@@ -5146,6 +5178,28 @@ mod tests {
             refused_header("x tenant", bravebot_config::provider::HeaderFault::NotAName),
             refused_header("x tenant", bravebot_config::provider::HeaderFault::Reserved)
         );
+    }
+
+    /// BACKEND-77: a substitution inside a longer `apiKey` or `model` is reported by the field and
+    /// the reason, and the value is not in the line.
+    #[test]
+    fn a_refused_provider_value_is_reported_by_field_and_never_by_value() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}}}"#,
+        );
+        let line = refused_provider_value(provider.value_faults[0]);
+        assert!(line.contains("options.apiKey"), "{line}");
+        assert!(!line.contains("SECRET_TOKEN") && !line.contains("Bearer"), "{line}");
+        let settings = bravebot_config::Settings::parse(
+            r#"{"model": "gpt-{env:SECRET_MODEL}"}"#,
+        );
+        assert!(settings.model_fault());
+        assert!(settings.model().is_none());
+        let model_line = t!(doctor_model_substitution);
+        assert!(!model_line.contains("SECRET_MODEL"));
     }
 
     /// CRED-25: a key `bravebot auth login gateway` stored is named as stored, since neither the

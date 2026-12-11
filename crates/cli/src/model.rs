@@ -375,6 +375,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
         bravebot_agent::backend::Serving::Unconfigured { id } => {
             Some(unconfigured_service(model, &id))
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            Some(t!(backend_model_variable_unset, name = name))
+        }
         bravebot_agent::backend::Serving::Configured => None,
     }
 }

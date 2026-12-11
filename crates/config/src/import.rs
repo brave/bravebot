@@ -455,6 +455,17 @@ impl Gateway {
         }
     }
 
+    /// Write the file the key is read from, as `options.keyFile`, and no `apiKey`.
+    pub fn keep_file(&mut self, path: &str) {
+        if let Value::Object(options) = self
+            .entry
+            .entry("options")
+            .or_insert_with(|| Value::Object(Map::new()))
+        {
+            options.insert("keyFile".to_string(), Value::from(path));
+        }
+    }
+
     /// Write the key into the entry, as `options.apiKey`.
     pub fn keep_key(&mut self, key: &Secret) {
         if let Value::Object(options) = self
@@ -528,7 +539,8 @@ pub enum Key {
     Named,
     /// A key the source holds in plain text.
     Held(Secret),
-    /// A `{file:path}` reference, which is not followed.
+    /// A `{file:path}` reference, stored as `options.keyFile` once the import writes it. The file is
+/// not read. A path that is not absolute after `~` expansion stays here and is declined.
     File(String),
     /// A command the source runs to get the key, which is never run. The entry names the variable
     /// to export what it prints as.
@@ -1445,14 +1457,21 @@ fn gateway(
             Reason::NoEndpoint
         });
     };
-    // A substitution opencode would have made is not made here, so a host still holding one names
-    // nowhere.
+    // A substitution inside a longer host names nowhere. A whole-value `{env:NAME}` is the address
+    // the runtime reads, so it is offered as written.
     let endpoint = kept.base_url.clone();
-    let reachable = (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
-        && !endpoint.contains(['{', '}', ' ']);
+    let whole_env = provider::env_reference(stated.as_deref().unwrap_or("")).is_some();
+    let reachable = whole_env
+        || ((endpoint.starts_with("https://") || endpoint.starts_with("http://"))
+            && !endpoint.contains(['{', '}', ' ']));
     if !reachable {
         return Err(Reason::NoEndpoint);
     }
+    let endpoint = if whole_env {
+        stated.unwrap_or(endpoint)
+    } else {
+        endpoint
+    };
 
     let options = entry.get("options").and_then(Value::as_object);
     let option = |name: &str| string(options.and_then(|options| options.get(name)));
@@ -1476,7 +1495,16 @@ fn gateway(
                         env.push(name);
                     }
                 }
-                Some(Reference::File(path)) => key = Key::File(path),
+                Some(Reference::File(path)) => {
+                    let expanded = provider::expand_file_reference(&path, |name| {
+                        std::env::var(name).ok()
+                    });
+                    key = Key::File(if std::path::Path::new(&expanded).is_absolute() {
+                        expanded
+                    } else {
+                        path
+                    });
+                }
                 // Held as it is, the unsubstituted text would be written and sent as the key.
                 None if ["{env:", "{file:"]
                     .iter()
@@ -2386,6 +2414,7 @@ mod tests {
             "nowhere": {"models": {"m": {}}},
             "blank": {"options": {"baseURL": "  "}},
             "substituted": {"options": {"baseURL": "{env:GATEWAY_HOST}/v1"}},
+            "whole-host": {"options": {"baseURL": "{env:GATEWAY_HOST}"}},
             "amazon-bedrock": {"options": {"region": "us-west-2"}},
             "not-an-entry": "text"
         }}"#;
@@ -2394,11 +2423,21 @@ mod tests {
         let found = one(&home.path, &[], Source::Opencode);
 
         let root: Map<String, Value> = serde_json::from_str(block).expect("json");
-        let mut kept: Vec<String> = Provider::all(&root).into_iter().map(|it| it.id).collect();
-        // Kept by that reading, which makes no substitution, and so sent to no host at all.
-        assert!(kept.iter().any(|id| id == "substituted"), "{kept:?}");
-        kept.retain(|id| id != "substituted");
-        assert_eq!(ids(&found), kept);
+        let kept: Vec<String> = Provider::all(&root).into_iter().map(|it| it.id).collect();
+        assert!(kept.iter().any(|id| id == "whole-host"), "{kept:?}");
+        assert!(!kept.iter().any(|id| id == "substituted"), "{kept:?}");
+        let mut found_ids = ids(&found);
+        found_ids.sort();
+        let mut kept_ids: Vec<&str> = kept.iter().map(String::as_str).collect();
+        kept_ids.sort();
+        assert_eq!(found_ids, kept_ids);
+        assert!(
+            left(&found).iter().any(|(name, reason)| {
+                *name == "substituted" && *reason == Reason::NoEndpoint
+            }),
+            "{:?}",
+            left(&found)
+        );
         assert_eq!(
             left(&found),
             [
@@ -2406,6 +2445,14 @@ mod tests {
                 ("nowhere", Reason::NoEndpoint),
                 ("substituted", Reason::NoEndpoint)
             ]
+        );
+        assert_eq!(
+            gateway(&found, "whole-host")
+                .entry
+                .get("options")
+                .and_then(|options| options.get("baseURL"))
+                .and_then(Value::as_str),
+            Some("{env:GATEWAY_HOST}")
         );
         assert_eq!(
             gateway(&found, "openrouter").endpoint,
@@ -3667,10 +3714,10 @@ mod tests {
         );
     }
 
-    /// IMPORT-6: a file reference is not followed. Following it would read a file nobody was asked
-    /// about, wherever it names.
+    /// IMPORT-6: a whole-value `{file:path}` is written as `options.keyFile` after `~` expansion,
+    /// and the file is not read. A path that is not absolute stays declined and the line names it.
     #[test]
-    fn a_file_reference_is_not_followed() {
+    fn a_file_reference_is_written_as_a_key_file_and_not_read() {
         let home = Scratch::new("import-file-ref");
         let secret = home.write("elsewhere/key.txt", "sk-in-a-file");
         home.write(
@@ -3689,6 +3736,18 @@ mod tests {
             other => panic!("the reference was not kept as one: {other:?}"),
         }
         assert!(!format!("{found:?}").contains("sk-in-a-file"));
+        assert!(!format!("{:?}", openrouter.entry).contains("apiKey"));
+
+        home.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "{file:key.txt}"}}}}"#,
+        );
+        let found_relative = one(&home.path, &[], Source::Opencode);
+        let relative = gateway(&found_relative, "openrouter");
+        match &relative.key {
+            Key::File(path) => assert_eq!(path, "key.txt"),
+            other => panic!("a relative path was expanded: {other:?}"),
+        }
     }
 
     /// IMPORT-3: opencode's top-level model is BACKEND-18's form already, and an AWS entry answers

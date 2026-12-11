@@ -431,7 +431,9 @@ impl BackendError {
             Self::GoogleAccount(_) => return Diagnosis::of(Category::Unauthorized).after(0),
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
-                ChatError::Encode(_) | ChatError::Cancelled => Category::Internal,
+                ChatError::Encode(_)
+                | ChatError::Cancelled
+                | ChatError::UnresolvedHost => Category::Internal,
                 ChatError::Account(failure) => category_of_account(failure),
                 ChatError::Decode { .. } | ChatError::NoContent => Category::Undecodable,
                 ChatError::Incomplete => Category::Incomplete,
@@ -1060,6 +1062,12 @@ pub enum Serving {
         /// The id the model is written with, which names the block to add.
         id: String,
     },
+    /// The model is a whole-value `{env:NAME}` and the variable holds nothing, so no request is
+    /// made. `name` is the variable. The braces and any secret are not carried.
+    ModelVariableUnset {
+        /// The variable the model key names.
+        name: String,
+    },
 }
 
 /// What the model in force would be served by, reading the sign-in files to find out.
@@ -1105,6 +1113,16 @@ fn serving_with(
 
     // Before the service is selected, which would turn the name into a request to Brave's endpoint
     // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
+    if model.is_empty() {
+        return Serving::ModelVariableUnset {
+            name: String::new(),
+        };
+    }
+    if let Some(name) = bravebot_config::provider::env_reference(model) {
+        return Serving::ModelVariableUnset {
+            name: name.to_string(),
+        };
+    }
     if let Some(id) = config.unconfigured_service(model) {
         return Serving::Unconfigured { id: id.to_string() };
     }
@@ -1313,7 +1331,8 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
         Serving::Configured
         | Serving::NothingConfigured { .. }
         | Serving::BedrockWithoutAModel
-        | Serving::Unconfigured { .. } => None,
+        | Serving::Unconfigured { .. }
+        | Serving::ModelVariableUnset { .. } => None,
     };
     match sets_aside(answered, || serving(config, &egress, &config.default_model)) {
         // A refused pick with a refused model under it is not set aside, so this is reached only
@@ -1339,6 +1358,7 @@ fn sets_aside(pick: Serving, default: impl FnOnce() -> Serving) -> bool {
             | Serving::BedrockWithoutAModel
             | Serving::Refused { .. }
             | Serving::Unconfigured { .. }
+            | Serving::ModelVariableUnset { .. }
     );
     gives_way && default() == Serving::Configured
 }
