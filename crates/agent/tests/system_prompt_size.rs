@@ -26,6 +26,11 @@ const MOST_BYTES: usize = 8_500;
 
 /// Puts a `gh` and a `jk` first on `PATH`, so the prompt names both whatever the machine has.
 ///
+/// The stubs are written in `directory`, which must be named `bin` and sit beside the workspace
+/// directory. The entry put on `PATH` is `../bin`, which the program lookup reads under the
+/// workspace root. An absolute entry would panic in `join_paths` on a checkout whose path contains
+/// `:`, which unix allows and a `PATH` entry cannot hold.
+///
 /// Called before the turn starts any thread, since the environment belongs to the process. Both
 /// files are empty executables: the prompt is built from whether the name resolves, and nothing
 /// here runs them.
@@ -42,7 +47,7 @@ fn put_both_clis_on_path(directory: &std::path::Path) {
                 .expect("make the stub executable");
         }
     }
-    let mut directories = vec![directory.to_path_buf()];
+    let mut directories = vec![std::path::PathBuf::from("../bin")];
     if let Some(existing) = std::env::var_os("PATH") {
         directories.extend(std::env::split_paths(&existing));
     }
