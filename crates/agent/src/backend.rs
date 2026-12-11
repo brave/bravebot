@@ -5879,11 +5879,22 @@ mod tests {
     /// respectively, each a route `completion_url` would not give for the entry's own protocol
     /// ([BACKEND-57](../../../docs/specs/backends.md#BACKEND-57)): asserting the exact path besides
     /// the client built would still pass if either client used it.
+    ///
+    /// The reverse, for the `anthropic` entry itself stating a `baseURL`: a model overridden to
+    /// `@ai-sdk/openai-compatible` or to `@ai-sdk/openai` reaches chat completions or the Responses
+    /// route with a bearer token and no `anthropic-version`, though the entry's own protocol,
+    /// Messages here, signs in `x-api-key` beside that fixed header. Asserting the route and the
+    /// bearer token alone would still pass if the chat-completions or the Responses client signed
+    /// the request as the entry's own protocol does rather than as the model's own does, since the
+    /// entry here reaches no other host.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     fn a_request_reaches_the_route_its_models_own_protocol_states() {
         const OLLAMA_WHOLE: &str = r#"{"message":{"role":"assistant","content":"hi"},"done":true,"prompt_eval_count":3,"eval_count":1}"#;
-        for (entry_sdk, model_npm, reply, content_type, route, name, value) in [
+        for (gateway_id, entry_sdk, model_npm, reply, content_type, route, name, value) in [
             (
+                "a-gateway",
                 r#""npm": "@ai-sdk/openai","#,
                 "@ai-sdk/openai-compatible",
                 OPENAI_WHOLE,
@@ -5893,6 +5904,7 @@ mod tests {
                 "Bearer a-key",
             ),
             (
+                "a-gateway",
                 "",
                 "@ai-sdk/openai",
                 RESPONSES_STREAM,
@@ -5905,6 +5917,7 @@ mod tests {
             // route with its key in `x-api-key` beside `anthropic-version`, though the entry's
             // own protocol, chat completions here, has neither.
             (
+                "a-gateway",
                 "",
                 "@ai-sdk/anthropic",
                 ANTHROPIC_WHOLE,
@@ -5917,6 +5930,7 @@ mod tests {
             // `/chat`, not `/v1/chat/completions`, where a client reading the entry's protocol
             // off `completion_url` would send it.
             (
+                "a-gateway",
                 "",
                 "ollama-ai-provider-v2",
                 OLLAMA_WHOLE,
@@ -5925,10 +5939,34 @@ mod tests {
                 "authorization",
                 "Bearer a-key",
             ),
+            // BACKEND-61: the `anthropic` entry's own protocol is Messages, signed in `x-api-key`
+            // beside `anthropic-version`, so a model moved off it to chat completions or to the
+            // Responses route is the one case where the entry's own credential header and fixed
+            // headers do not already match the model's own.
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai-compatible",
+                OPENAI_WHOLE,
+                "application/json",
+                "POST /v1/chat/completions HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
+            (
+                "anthropic",
+                "",
+                "@ai-sdk/openai",
+                RESPONSES_STREAM,
+                "text/event-stream",
+                "POST /v1/responses HTTP/1.1",
+                "authorization",
+                "Bearer a-key",
+            ),
         ] {
             let (endpoint, received) = answer_once(reply, content_type);
             let config = with_providers(&format!(
-                r#"{{"provider": {{"a-gateway": {{{entry_sdk}
+                r#"{{"provider": {{"{gateway_id}": {{{entry_sdk}
                     "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"}},
                     "models": {{"a-model": {{"npm": "{model_npm}"}}}}
                 }}}}}}"#
@@ -5948,15 +5986,16 @@ mod tests {
                 &mut sink,
             )
             .expect("policy");
+            let model = format!("{gateway_id}/a-model");
             let request = ChatRequest::new(
-                "a-gateway/a-model",
+                model.as_str(),
                 vec![bravebot_aichat::protocol::Message::user("hi")],
             );
 
-            let mut backend = Backend::select(&config, &egress, "a-gateway/a-model");
+            let mut backend = Backend::select(&config, &egress, model.as_str());
             let outcome = backend.complete(&mut policy, &request);
 
-            let said = model_npm;
+            let said = format!("{gateway_id}, {model_npm}");
             outcome.expect("the reply was read");
             let received = received.recv().expect("the request arrived");
             assert_eq!(received.0, route, "{said}");
@@ -5970,6 +6009,7 @@ mod tests {
                 );
             } else {
                 assert_eq!(header(&received, "anthropic-version"), None, "{said}");
+                assert_eq!(header(&received, "x-api-key"), None, "{said}");
             }
         }
     }
@@ -5980,6 +6020,7 @@ mod tests {
     /// key here, so looking the protocol up by it would find no model and fall back to the entry's
     /// chat-completions default instead of the model's own Responses override.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_models_own_protocol_is_found_by_its_key_even_when_its_sent_id_is_not_a_key() {
         let (endpoint, received) = answer_once(RESPONSES_STREAM, "text/event-stream");
         let config = with_providers(&format!(

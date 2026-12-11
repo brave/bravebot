@@ -1159,33 +1159,12 @@ impl Provider {
         // has to know that is the name. A model whose own protocol differs from the entry's takes
         // its credential in another header too, so every one a listed model may reach is refused
         // beside the entry's own.
-        let credential_name_for = |protocol: Protocol| {
-            if id == GOOGLE_VERTEX_ID {
-                VERTEX_KEY_HEADER
-            } else if protocol == Protocol::Messages {
-                ANTHROPIC_KEY_HEADER
-            } else {
-                "authorization"
-            }
-        };
         let names_a_credential = !names(entry.get("env")).is_empty()
             || key_file.is_some()
             || options
                 .and_then(|options| string(options.get("apiKey")))
                 .is_some();
-        let mut credential_names = vec![credential_name_for(protocol)];
-        let mut fixed_names = Provider::fixed_header_names(protocol).to_vec();
-        for model in &models {
-            let name = credential_name_for(model.protocol);
-            if !credential_names.contains(&name) {
-                credential_names.push(name);
-            }
-            for name in Provider::fixed_header_names(model.protocol) {
-                if !fixed_names.contains(name) {
-                    fixed_names.push(name);
-                }
-            }
-        }
+        let (credential_names, fixed_names) = names_refused(id, protocol, &models);
         let (headers, headers_refused) = header_entries(
             options.and_then(|options| options.get("headers")),
             &credential_names,
@@ -1196,36 +1175,7 @@ impl Provider {
             && id != GOOGLE_VERTEX_ID
             && id != AWS_PROVIDER_ID
             && known_endpoint(id).is_some();
-        let cloudflare_ids = || {
-            (
-                string(options.and_then(|options| options.get("accountId"))),
-                string(options.and_then(|options| options.get("gatewayId"))),
-            )
-        };
-        let base_url = match stated {
-            Some(url) => url.to_string(),
-            None if id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID => {
-                let (account, gateway) = cloudflare_ids();
-                cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())?
-            }
-            None if id == GOOGLE_VERTEX_ID && project.is_none() => {
-                VERTEX_EXPRESS_ENDPOINT.to_string()
-            }
-            None if id == GOOGLE_VERTEX_ID => vertex_endpoint(
-                project.as_deref(),
-                string(options.and_then(|options| options.get("location"))).as_deref(),
-            )?,
-            // The table's address for this id is the one its own protocol is spoken at, so an entry
-            // that names another protocol has no address here and says where its service is.
-            None if id == ANTHROPIC_ID && protocol != Protocol::Messages => return None,
-            // The reverse, for an id of someone's choosing: `protocol_of` only resolves one of
-            // those to Messages when it names the Anthropic SDK, and there is no compiled or
-            // generated address here for it either. A known id or a Cloudflare one never reaches
-            // this arm with `protocol == Messages`, since `protocol_of` excepts an id with an
-            // address of its own unless it also states one.
-            None if id != ANTHROPIC_ID && protocol == Protocol::Messages => return None,
-            None => known_endpoint(id)?.to_string(),
-        };
+        let base_url = base_url_for(id, protocol, stated, project.as_deref(), options)?;
 
         Some(Self {
             id: id.to_string(),
@@ -1432,10 +1382,9 @@ impl Provider {
 
     /// The URL one request for a reply goes to, whichever protocol it is written in.
     ///
-    /// A diagnostic names this for the entry, and before a model's own `npm` could move it, this
-    /// was also where a refusal was remembered against: [`Self::learned_route_for`] is that one
-    /// now, since a client sending a particular model's request reaches it by the fixed route its
-    /// own protocol gives ([`Self::protocol_for`]), not necessarily this one.
+    /// This is the entry's own route. A diagnostic names it for the entry, and a refusal is
+    /// remembered against [`Self::learned_route_for`], the fixed route a particular model's own
+    /// protocol gives ([`Self::protocol_for`]), not necessarily this one.
     pub fn completion_url(&self) -> String {
         self.url_for(self.protocol())
     }
@@ -1444,10 +1393,8 @@ impl Provider {
     /// fixed route its own protocol speaks at ([`Self::protocol_for`]), not necessarily the
     /// entry's.
     ///
-    /// [`Self::completion_url`] alone served this before a model's own `npm` could move it to
-    /// another protocol than the entry's: two models that share one sent id and speak different
-    /// protocols there are learned apart, as they are addressed apart, rather than one's refusal
-    /// of a field answering for the other's.
+    /// Two models that share one sent id but speak different protocols are learned apart, as
+    /// they are addressed apart, rather than one's refusal of a field answering for the other's.
     pub fn learned_route_for(&self, key: &str) -> String {
         self.url_for(self.protocol_for(key))
     }
@@ -1570,12 +1517,11 @@ impl Provider {
     /// which protocol they read, so a block naming a credential header's name is read once here
     /// for both.
     fn credential_header_in(&self, protocol: Protocol, token: &str) -> (&'static str, String) {
-        if self.id == GOOGLE_VERTEX_ID {
-            (VERTEX_KEY_HEADER, token.to_string())
-        } else if protocol == Protocol::Messages {
-            (ANTHROPIC_KEY_HEADER, token.to_string())
+        let name = credential_header_name(&self.id, protocol);
+        if name == "authorization" {
+            (name, format!("Bearer {token}"))
         } else {
-            ("authorization", format!("Bearer {token}"))
+            (name, token.to_string())
         }
     }
 
@@ -2308,6 +2254,45 @@ pub(crate) fn cloudflare_endpoint(
     ))
 }
 
+/// [`Provider::one`]'s base URL for an entry of `id`, speaking `protocol`, or `None` where it
+/// describes no reachable service.
+///
+/// A stated endpoint wins, so a block pointing a known name at a proxy or a private deployment
+/// reaches the host it named rather than the one compiled in.
+fn base_url_for(
+    id: &str,
+    protocol: Protocol,
+    stated: Option<&str>,
+    project: Option<&str>,
+    options: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<String> {
+    match stated {
+        Some(url) => Some(url.to_string()),
+        None if id == CLOUDFLARE_WORKERS_AI_ID || id == CLOUDFLARE_AI_GATEWAY_ID => {
+            let account = string(options.and_then(|options| options.get("accountId")));
+            let gateway = string(options.and_then(|options| options.get("gatewayId")));
+            cloudflare_endpoint(id, account.as_deref(), gateway.as_deref())
+        }
+        None if id == GOOGLE_VERTEX_ID && project.is_none() => {
+            Some(VERTEX_EXPRESS_ENDPOINT.to_string())
+        }
+        None if id == GOOGLE_VERTEX_ID => vertex_endpoint(
+            project,
+            string(options.and_then(|options| options.get("location"))).as_deref(),
+        ),
+        // The table's address for this id is the one its own protocol is spoken at, so an entry
+        // that names another protocol has no address here and says where its service is.
+        None if id == ANTHROPIC_ID && protocol != Protocol::Messages => None,
+        // The reverse, for an id of someone's choosing: `protocol_of` only resolves one of those
+        // to Messages when it names the Anthropic SDK, and there is no compiled or generated
+        // address here for it either. A known id or a Cloudflare one never reaches this arm with
+        // `protocol == Messages`, since `protocol_of` excepts an id with an address of its own
+        // unless it also states one.
+        None if id != ANTHROPIC_ID && protocol == Protocol::Messages => None,
+        None => known_endpoint(id).map(ToString::to_string),
+    }
+}
+
 /// A string value with surrounding space removed, or `None` when nothing is left.
 fn string(value: Option<&serde_json::Value>) -> Option<String> {
     value
@@ -2367,6 +2352,49 @@ fn header_names(value: Option<&serde_json::Value>) -> impl Iterator<Item = Strin
         _ => None,
     };
     block.into_iter().flat_map(|block| block.keys().cloned())
+}
+
+/// The header an entry of `id` speaking `protocol` takes its credential in, Vertex AI's own
+/// `x-goog-api-key`, `x-api-key` for Messages, `authorization` otherwise.
+///
+/// Shared by [`Provider::credential_header_in`], which builds the credential from it with a
+/// token already at hand, and [`names_refused`], which only needs the name.
+fn credential_header_name(id: &str, protocol: Protocol) -> &'static str {
+    if id == GOOGLE_VERTEX_ID {
+        VERTEX_KEY_HEADER
+    } else if protocol == Protocol::Messages {
+        ANTHROPIC_KEY_HEADER
+    } else {
+        "authorization"
+    }
+}
+
+/// [`Provider::one`]'s credential header name and fixed header names for `header_entries` to
+/// refuse: the entry's own, speaking `protocol`, and every listed model's own
+/// ([`Provider::protocol_for`]), deduplicated.
+///
+/// A model whose own protocol differs from the entry's takes its credential in another header
+/// too, so every one a listed model may reach is refused beside the entry's own, and the same
+/// for the fixed headers each protocol attaches.
+fn names_refused(
+    id: &str,
+    protocol: Protocol,
+    models: &[Model],
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let mut credential_names = vec![credential_header_name(id, protocol)];
+    let mut fixed_names = Provider::fixed_header_names(protocol).to_vec();
+    for model in models {
+        let name = credential_header_name(id, model.protocol);
+        if !credential_names.contains(&name) {
+            credential_names.push(name);
+        }
+        for name in Provider::fixed_header_names(model.protocol) {
+            if !fixed_names.contains(name) {
+                fixed_names.push(name);
+            }
+        }
+    }
+    (credential_names, fixed_names)
 }
 
 /// The `headers` block as headers to send and names refused.

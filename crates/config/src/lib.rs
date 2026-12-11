@@ -5922,6 +5922,7 @@ mod tests {
     /// request asks for and is never refused for; a model there overridden to chat completions
     /// still searches, and the sibling that keeps Responses under the same sent id is not refused.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_model_overridden_to_chat_completions_is_refused_for_searching_though_its_entry_speaks_responses()
      {
         let settings = Settings::parse(
