@@ -82,7 +82,9 @@ fn a_second_press_on_a_row_of_the_effort_picker_takes_it_in_the_scope_in_force()
     for (opened_in, tabs, taken_in) in [
         (Scope::ThisSession, 0, Scope::ThisSession),
         (Scope::EverySession, 0, Scope::EverySession),
-        (Scope::EverySession, 1, Scope::ThisSession),
+        (Scope::ThisProject, 0, Scope::ThisProject),
+        (Scope::EverySession, 1, Scope::ThisProject),
+        (Scope::EverySession, 2, Scope::ThisSession),
         (Scope::ThisSession, 1, Scope::EverySession),
     ] {
         let (mut session, _) = a_session_beside_the_panel();
@@ -632,6 +634,35 @@ fn model_under_the_cursor(session: &Session) -> Option<String> {
     match session.picking() {
         Some(Picking::Model(picker)) => picker.chosen().map(|model| model.display_name.clone()),
         _ => None,
+    }
+}
+
+/// MOUSE-15 in the image-model picker. Rejects: a mouse adapter that returns the conversation-model
+/// pick, which changes the wrong model, and one that loses the scope the picker was toggled to.
+/// Each scope is taken with a double press on a row, as the keyboard takes it with Enter.
+#[test]
+fn a_double_click_in_the_image_picker_takes_an_image_model_pick_in_the_scope_shown() {
+    use crate::model_prompt::Scope;
+    for (toggled, scope) in [(false, Scope::EverySession), (true, Scope::ThisSession)] {
+        let (mut session, _) = a_session_beside_the_panel();
+        session.open_picking(Picking::ImageModel(
+            crate::model_prompt::Picker::new(a_roster(), None).for_image_models(),
+        ));
+        if toggled {
+            session.press_in_picking(KeyCode::Tab, KeyModifiers::NONE);
+        }
+        drawn(&mut session);
+        // Row 0 of the list is the service's heading, so the second model is drawn on row 2.
+        let (row, column) = row_of_the_picker(&session, 2);
+        click(&mut session, row, column);
+        drawn(&mut session);
+        click(&mut session, row, column);
+        assert!(session.picking().is_none(), "the second press left it open");
+        let Some(Picked::ImageModel(model, taken)) = session.take_pick() else {
+            unreachable!("the mouse took something other than an image model pick");
+        };
+        assert_eq!(model.display_name, "second-model");
+        assert_eq!(taken, scope);
     }
 }
 

@@ -705,6 +705,17 @@ pub fn write_request(id: u64, request: &WriteRequest) -> Value {
         // reason `CONTEXT_LINES` is shared: the decision is about these lines, and an
         // approval has to mean the same thing in both front-ends.
         "credentials": request.credentials,
+        // What approving sends to an external service, with where it goes, so a front-end draws
+        // the request that leaves the machine and not only the file it is saved to. Null for a
+        // write that sends nothing. `text` is a display copy with the characters that draw as
+        // nothing written out; the request carries the prompt as it is. The heading and the
+        // attribution are the catalog's words, so no front-end composes its own.
+        "outgoing": request.outgoing.as_ref().map(|sent| json!({
+            "to": sent.to,
+            "heading": bravebot_approval::outgoing_heading(&sent.to),
+            "text": bravebot_approval::outgoing_display(&sent.text),
+            "attribution": bravebot_approval::outgoing_attribution(),
+        })),
         // The driver's own record, so a front-end can say the working directory's file was
         // written after the checkout it is being brought back from was made.
         "writtenSinceCheckout": request.written_since_checkout,

@@ -28,6 +28,14 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+/// Whether the way to `path` leads through a link whose target is a network path, which Windows
+/// connects to when the link is followed. Read from each link's target, without following any.
+fn leads_to_a_network_path(path: &Path) -> bool {
+    bravebot_filetype::network_path::reaches_a_network_path(path, |link| {
+        std::fs::read_link(link).ok()
+    })
+}
+
 /// How many entries are offered at once.
 ///
 /// A directory of ten thousand files would otherwise be a list nobody can read and a redraw for
@@ -349,7 +357,11 @@ fn in_one_directory(
 
     let listed = root.join(directory);
     // Confined the same way every other path is: a symlinked subdirectory pointing out of the
-    // workspace must not become a way to browse the filesystem.
+    // workspace must not become a way to browse the filesystem. A link whose target is a network
+    // path is not followed at all, since on Windows following it connects to its host.
+    if leads_to_a_network_path(&listed) || leads_to_a_network_path(root) {
+        return Vec::new();
+    }
     let Ok(canonical) = listed.canonicalize() else {
         return Vec::new();
     };
@@ -484,6 +496,9 @@ struct Found {
 /// that is not text is left out as it is there.
 fn found_beneath(root: &Path, typed: &str, offered: &[Entry], most_read: usize) -> Vec<Entry> {
     let room = MAX_ENTRIES.saturating_sub(offered.len()).min(MOST_FOUND);
+    if leads_to_a_network_path(root) {
+        return Vec::new();
+    }
     let Ok(root) = root.canonicalize() else {
         return Vec::new();
     };
@@ -840,9 +855,12 @@ pub fn names_a_file(root: &Path, typed: &str, sources: &Sources) -> bool {
         return false;
     }
     let (root, typed, _) = anchored(root, typed, sources);
-    root.join(typed)
-        .symlink_metadata()
-        .is_ok_and(|named| !named.is_dir())
+    let named = root.join(typed);
+    // A link on the way whose target is a network path is not followed to ask what it is.
+    if leads_to_a_network_path(&named) {
+        return false;
+    }
+    named.symlink_metadata().is_ok_and(|named| !named.is_dir())
 }
 
 /// Every file named with `@` in a line, in the order they were written.
@@ -958,6 +976,37 @@ mod aliases;
 mod tests {
     use super::aliases;
     use super::*;
+
+    /// A directory a link points at, and a file a link points at, are not followed when the link's
+    /// target is a network path. The target is `//<a real directory>`, which a Unix host reads as
+    /// that directory, so an implementation that follows the link before reading its target lists
+    /// the directory, and one that reads the target first lists nothing. The same layout with a
+    /// local target is listed, so the refusal is the target's.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_network_path_is_not_followed_by_a_reference() {
+        let scratch = Scratch::new("network-link");
+        // A link out of the tree is refused by the confinement already, so what tells the two links
+        // apart is a link into the tree.
+        let inside = scratch.path.join("crates");
+        std::os::unix::fs::symlink(&inside, scratch.path.join("alias")).unwrap();
+        let mut doubled_target = std::ffi::OsString::from("/");
+        doubled_target.push(&inside);
+        std::os::unix::fs::symlink(&doubled_target, scratch.path.join("share_in")).unwrap();
+        assert_eq!(
+            paths(&matching(&scratch.path, "alias/", &[])),
+            vec!["alias/tui/"]
+        );
+        assert!(matching(&scratch.path, "share_in/", &[]).is_empty());
+        assert!(names_a_file(&scratch.path, "alias/tui/lib.rs", &[]));
+        assert!(!names_a_file(&scratch.path, "share_in/tui/lib.rs", &[]));
+        // A root that is the link.
+        assert!(matching(&scratch.path.join("share_in"), "", &[]).is_empty());
+        assert!(!matching(&scratch.path.join("alias"), "", &[]).is_empty());
+        // A non-empty name is looked for beneath the root, which is where the root is read.
+        assert!(matching(&scratch.path.join("share_in"), "lib", &[]).is_empty());
+        assert!(!matching(&scratch.path.join("alias"), "lib", &[]).is_empty());
+    }
 
     /// A scratch workspace, removed with the test.
     struct Scratch {

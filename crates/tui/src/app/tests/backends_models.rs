@@ -277,6 +277,27 @@ fn a_gateway_row_says_which_service_answers_it() {
     assert_eq!(models[0].provider.as_deref(), Some("OpenRouter"));
 }
 
+/// BACKEND-76: the row is labelled with `name` and keyed by the map key, not by the id a request
+/// sends. An entry that sets no `name` is labelled with the key.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_gateway_row_shows_the_entries_name_and_is_keyed_by_the_map_key() {
+    let models = provider_models(&gateway(
+        r#"{"coding-default": {"modelID": "gpt-4o", "name": "Coding"}, "plain": {}}"#,
+    ));
+    let coding = models
+        .iter()
+        .find(|model| model.key == "openrouter/coding-default")
+        .expect("the named row");
+    assert_eq!(coding.display_name, "Coding");
+    let plain = models
+        .iter()
+        .find(|model| model.key == "openrouter/plain")
+        .expect("the plain row");
+    assert_eq!(plain.display_name, "plain");
+    assert!(models.iter().all(|model| !model.key.ends_with("gpt-4o")));
+}
+
 /// The note left when a model is chosen names the service that answers it, because the row that
 /// carried the service is gone by then, and a model from Brave's own roster names none. The
 /// regressions it rejects are a note that drops the service, and one that invents a service for

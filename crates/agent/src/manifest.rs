@@ -2639,6 +2639,7 @@ fn write<S: Sink, C: Confirmer>(
             may_always: standing.may_always,
             record: standing.record.clone(),
             may_edit: false,
+            outgoing: None,
         };
         // Read as the question is put, exactly as a turn's write reads it.
         let mode = permission_mode.get();

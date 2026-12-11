@@ -485,6 +485,26 @@ onboarding-premium =
 onboarding-where-to-read =
     There are worked examples in https://github.com/brave/bravebot/blob/main/docs/getting-started.md#choosing-a-model-service
 
+# Interactive first-run setup shown when bravebot starts in a terminal with no model service configured.
+inline-select-keys = ↑↓ choose  ·  Enter select  ·  Esc cancel
+onboarding-welcome-title = Welcome to bravebot
+onboarding-welcome-subtitle = No model service is configured yet. Choose how to get started:
+onboarding-option-import = Import from another tool
+onboarding-option-import-desc = Claude Code, opencode, Ollama, LM Studio, or llama-server
+onboarding-option-chatgpt = Sign in with ChatGPT
+onboarding-option-chatgpt-desc = ChatGPT Plus or Pro account (opens browser)
+onboarding-option-xai = Sign in with xAI
+onboarding-option-xai-desc = xAI SuperGrok subscription (device code)
+onboarding-option-gateway = Add an API key
+onboarding-option-gateway-desc = OpenRouter, OpenAI, Anthropic, Google Vertex AI (Gemini), or a custom gateway
+onboarding-option-google = Sign in with Google
+onboarding-option-google-desc = Gemini on Vertex AI (OAuth client or Google Cloud CLI)
+onboarding-option-bedrock = Connect AWS Bedrock
+onboarding-option-bedrock-desc = Sign in to an AWS account for Amazon Bedrock
+onboarding-option-brave = Sign in with Brave
+onboarding-option-brave-desc = Brave's premium service (API key)
+onboarding-welcome-retry = No model service is configured yet. Choose another option or press Esc to exit.
+
 
 ## What a finished one-shot run says beside the reply
 
@@ -836,6 +856,8 @@ doctor-settings-default-model-ignored =
     { $name } in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-advisor-ignored =
     advisorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-image-model-ignored =
+    imageModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-fallback-ignored =
     fallbackModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-summary-ignored =
@@ -2139,6 +2161,18 @@ servers-plugin-changed =
 servers-plugin-shadowed =
     { $alias } is declared in mcp.json, so the server the plugin { $plugin } carries under that
     name is not used
+servers-plugin-updated =
+    { $alias } was stopped: the plugin { $plugin } was updated after the server was started. If the
+    plugin still carries { $alias }, you have not been asked about it yet: in the terminal client,
+    /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
+    desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
+    Where there is no /mcp command, start a new session
+servers-plugin-stopped-updated =
+    A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
+    started. For a server the plugin still carries, you have not been asked yet: in the terminal
+    client, /mcp disable and then /mcp reconnect with the server's name ask about it in this session,
+    and the desktop asks at its next turn. A server the update removed is not asked about again.
+    Where there is no /mcp command, start a new session.
 servers-plugin-stopped-changed =
     A server of the plugin { $plugin } was stopped: the plugin's files no longer match what was
     installed. Run /plugin update { $plugin } to use its servers again if its source holds the files
@@ -2444,6 +2478,12 @@ plugin-list-disabled = disabled
 plugin-removed = Removed { $name }
 plugin-enabled = Turned { $name } on
 plugin-disabled = Turned { $name } off
+# After a /plugin command that replaced or removed a plugin, in the same session: the servers of that plugin the session was
+# running that it stopped, as aliases. The first is for servers an enabled plugin still carries, the second for ones whose plugin is turned off, the third for ones it does not carry.
+plugin-servers-stopped = Stopped in this session: { $aliases }. The plugin was changed after the server started, so what you approved is not what it carries now. /mcp reconnect asks about it again and starts it
+plugin-servers-stopped-off = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on with /plugin enable <name> first, then use /mcp reconnect if it still carries the server
+plugin-servers-stopped-off-desktop = Stopped in this session: { $aliases }. The plugin was changed after the server started, and it is turned off. Turn it on in the Plugins settings; the next turn asks about the server if the plugin still carries it
+plugin-servers-gone = Stopped in this session: { $aliases }. The plugin was removed or no longer carries the server
 plugin-not-a-name = { $name } is not the name of a plugin
 plugin-not-installed = No plugin named { $name } is installed
 plugin-manage-failed = { $name } could not be changed
@@ -2735,8 +2775,13 @@ granted-rules-too-small = y grants nothing: a rule is taller than this box
 theme-picker-title = themes
 theme-picker-keys = ↑↓ choose  ·  Enter select  ·  Esc keep current
 model-picker-heading-every-session = Select model · every session
+model-picker-heading-this-project = Select model · this project
 model-picker-heading-this-session = Select model · this session only
-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+image-model-picker-heading-every-session = Select image model · every session
+image-model-picker-heading-this-session = Select image model · this session only
+model-picker-scope-every-session = Enter: every session  ·  Tab: this project
+model-picker-scope-this-project = Enter: this project  ·  Tab: this session only
+image-model-picker-scope-every-session = Enter: every session  ·  Tab: this session only
 model-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 model-picker-keys = ↑↓ PgUp PgDn choose  ·  ←→ fold  ·  Esc keep current
 model-picker-search-placeholder = Search
@@ -2749,8 +2794,10 @@ picker-current = current
 # Choosing how hard to think. The level names are the words sent and stored, so they are not
 # translated; only what each one is for is.
 effort-picker-heading-every-session = effort · every session
+effort-picker-heading-this-project = effort · this project
 effort-picker-heading-this-session = effort · this session only
-effort-picker-scope-every-session = Enter: every session  ·  Tab: this session only
+effort-picker-scope-every-session = Enter: every session  ·  Tab: this project
+effort-picker-scope-this-project = Enter: this project  ·  Tab: this session only
 effort-picker-scope-this-session = Enter: this session only  ·  Tab: every session
 effort-picker-keys = ↑↓ choose  ·  Esc keep current
 effort-unset = default
@@ -2864,6 +2911,9 @@ prompt-unseen =
         [one] ↑↓ { $count } more row to read before a yes
        *[other] ↑↓ { $count } more rows to read before a yes
     }
+# Under a question's body in place of the scroll hint when the question has more rows than can be
+# counted, so no yes is taken however far it is read and it can only be refused.
+prompt-too-long-to-approve = This is too long to approve. Answer no.
 
 
 ## Approving a write
@@ -2883,6 +2933,10 @@ write-hidden-characters = { $count ->
    *[other] { $count } characters in the lines this changes draw as nothing. Each is written out below as ‹U+XXXX›, and a tag character also as the letter it stands for. The file is written with them as they are.
     }
 write-untrusted = untrusted: nobody has read this, and the model never saw it
+write-outgoing =
+    approving sends this request to { $to }. The text below is what is sent, and it is the model's own
+write-outgoing-attribution =
+    This text is the model's own and is sent as it is.
 write-remark =
     what the isolated processor said about this change, which nothing has checked against it
 write-credentials =
@@ -3402,6 +3456,8 @@ status-checkout = Checkout
 status-checkout-note = { $id }, of commit { $commit }, made for delegate { $delegate }
 status-model = Model
 status-model-chosen = chosen with /model
+status-model-chosen-project = chosen with /model project, for this project
+status-model-chosen-session = chosen with /model session, for this session only
 status-model-default = the configured default
 status-model-definitions = the one { $definition } asks for
 # Under the model line when the line gives the name the configuration chose and not what a request
@@ -3412,12 +3468,14 @@ status-agent-every-turn = every turn is addressed to it, named with --agent
 status-agent-by-setting = every turn is addressed to it, chosen by the agent setting
 status-effort = Effort
 status-effort-chosen = chosen with /effort
+status-effort-chosen-project = chosen with /effort project, for this project
 status-effort-chosen-this-session = chosen with /effort session, for this session only
 status-effort-default = whatever the service does on its own
 status-effort-not-read = chosen with /effort, but this model reads none
 # The level shown is the one a ChatGPT session began with, which that account is sent for the whole
 # session. The level chosen since is a level word or the word for the default.
 status-effort-kept-for-account = the level this ChatGPT session began with; { $chosen } was chosen with /effort and applies from the next session
+status-effort-kept-for-account-project = the level this ChatGPT session began with; { $chosen } was chosen with /effort project and applies from the next session
 # The same where the level chosen was chosen with /effort session, which nothing records and which /clear
 # carries into the next ChatGPT session.
 status-effort-kept-for-account-this-session = the level this ChatGPT session began with; { $chosen } was chosen with /effort session, is not recorded and applies from /clear
@@ -4046,8 +4104,9 @@ panel-more-references = +{ $count } more
 # Left in the transcript when a click on the session's name in the info panel finds the line in
 # use, so /rename was not put in it.
 panel-rename-line-in-use = The line is in use, so the session's name was not put in it. Clear the line and click the name again, or type /rename.
-# Under the model in the info panel where it was picked with /model session, and under the effort
-# level where it was chosen with /effort session, so the next session does not open on it.
+# Under the model in the info panel where it was picked with /model session or /model project,
+# and under the effort level where it was chosen with /effort session or /effort project.
+panel-model-this-project = this project
 panel-model-this-session = this session only
 # The reasoning effort and the session's token total in the info panel, one to a row.
 panel-effort = effort { $level }
@@ -4259,11 +4318,15 @@ command-open = List the links in the latest reply, and open one by its number
 command-limit = Show the session's spend limit, set it in tokens or credits, or remove it
 command-request = Show the last request sent to the model, and where each part of it came from
 command-model = Choose which model to think with
+command-model-project = Choose a model for this project
+command-model-project-clear = Clear this project's model
 command-model-session = Choose a model for this session only, and record nothing
+command-model-session-clear = Clear this session's model
 command-theme = Choose which theme paints the interface
 command-effort = Choose how hard to think before answering
 command-variant = Pick a named set of options the model offers, list them, or drop the pick
 command-advisor = Name the model the planner may consult, say which it may, or drop the choice
+command-image-model = Choose which model generates images, or turn it off
 command-style = Choose how the planner answers: list the styles, pick one, or clear the pick
 command-mode = Keep a skill applied to every turn: list skills, pick one, or leave
 session-mode-set = the { $skill } skill is in force from the next turn, until you leave it with /mode off
@@ -4659,6 +4722,24 @@ session-effort-set = thinking at { $effort }
 session-effort-unset = thinking as the service decides
 session-no-such-effort = no effort level named { $effort }; try /effort for the list
 session-effort-not-read = this model reads no effort level, so requests carry none
+session-model-session-cleared = cleared session model; using { $model }
+session-model-session-not-set = no session model is set
+session-model-project-cleared = cleared project model; using { $model }
+session-model-project-not-set = no project model is set
+session-model-project-not-removed = cleared project model for this session; the saved project model could not be removed and returns at the next start; using { $model }
+session-effort-session-cleared = cleared session effort; thinking at { $effort }
+session-effort-session-cleared-unset = cleared session effort; thinking as the service decides
+session-effort-session-not-set = no session effort is set
+session-effort-project-cleared = cleared project effort; thinking at { $effort }
+session-effort-project-cleared-unset = cleared project effort; thinking as the service decides
+session-effort-project-not-set = no project effort is set
+session-effort-project-not-removed = cleared project effort for this session; the saved project effort could not be removed and returns at the next start
+session-model-blocked-by-session = a session model is active; run /model session clear first
+session-model-blocked-by-project = a project model is active; run /model project clear first
+session-model-blocked-by-session-and-project = session and project models are active; run /model session clear and /model project clear first
+session-effort-blocked-by-session = a session effort is active; run /effort session clear first
+session-effort-blocked-by-project = a project effort is active; run /effort project clear first
+session-effort-blocked-by-session-and-project = session and project efforts are active; run /effort session clear and /effort project clear first
 # Said where the level chosen is not the one a session on a ChatGPT model began with, because that
 # account is sent one level for a whole session. Both are level words or the word for the default.
 session-effort-kept-for-account = a ChatGPT session keeps the effort level it began with, { $began }, so { $chosen } applies from the next session, which /clear begins
@@ -4704,6 +4785,18 @@ session-advisor-nothing-serves = nothing is configured to answer { $model }, so 
 # The advisor named for a service bravebot knows, where no `provider` block has that id.
 session-advisor-unconfigured = no provider block named { $id } is configured, so { $model } cannot advise. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 session-advisor-needs-sign-in = { $model } needs a sign-in first, so it cannot advise
+session-image-model-set = image generation now uses { $model }
+session-image-model-set-for-session = image generation uses { $model } for this session only
+session-image-model-set-but-masked = image generation uses { $model } for this session and is saved to ~/.bravebot/settings.json, but the file named with --settings sets imageModel to { $named } and outranks it, so sessions opened from this one and a restart with the same arguments use { $named }
+session-image-model-off = image generation turned off for this session
+session-image-model-off-setting-remains = image generation turned off for this session; the imageModel setting still names { $model }
+session-image-model-not-supported = { $model } does not use an OpenAI-style API-key provider for image generation
+session-image-model-save-failed = image generation uses { $model } for this session, but saving ~/.bravebot/settings.json failed: { $problem }
+session-image-model-settings-not-document = settings.json does not hold a valid JSON object
+session-image-model-settings-too-large = settings.json is larger than the settings reader reads
+session-image-model-settings-changed = settings.json changed before it could be saved
+session-image-model-settings-write-failed = could not write settings.json: { $error }
+session-image-model-home-not-found = could not locate the ~/.bravebot directory
 session-style-set = answering in the { $style } style from the next turn
 session-style-in-force = style: { $style }; available: { $styles }
 session-style-none = no style; available: { $styles }
@@ -5797,6 +5890,7 @@ verb-vet-content = Vet
 verb-fetch-url = Fetch
 verb-web-search = Search
 verb-download-url = Download
+verb-image-generate = Generate image
 verb-job-output = Job
 verb-spawn-agent = Delegate
 verb-schedule-next = Schedule

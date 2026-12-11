@@ -1008,22 +1008,48 @@ mod socket {
     /// A client whose first line is not the secret is closed without an answer, before anything it
     /// sends is read as a request or an attach is registered for it (BG-15). The mode of the
     /// socket is not enough: below Landlock ABI 9 a confined program can connect to it.
+    ///
+    /// The request, which is every line up to the one that says what to do with the rest, has to be
+    /// whole within [`PATIENCE`] of the connection being served, however its bytes arrive (BG-15).
     pub(super) fn serve(stream: UnixStream, shared: &Arc<Shared>, token: &str) {
-        let _ = stream.set_read_timeout(Some(PATIENCE));
-        let _ = stream.set_write_timeout(Some(PATIENCE));
+        serve_within(stream, shared, token, PATIENCE, PATIENCE);
+    }
+
+    /// [`serve`], where the client has `request_within` to send its request and a write to it
+    /// waits at most `write_within`.
+    ///
+    /// One deadline covers the secret, the word and the lines after it, so a client that sends a
+    /// byte at a time, or a line at a time, and no more is cut off at the same time as one that
+    /// sends nothing. A socket whose write wait cannot be set is not served and nothing is read
+    /// from it, because a write to a terminal that has stopped reading would wait with no bound. A
+    /// socket that cannot be made to return at once is not read, as it is for a client of this
+    /// socket ([`offer_over`]).
+    pub(super) fn serve_within(
+        stream: UnixStream,
+        shared: &Arc<Shared>,
+        token: &str,
+        request_within: Duration,
+        write_within: Duration,
+    ) {
+        if stream.set_write_timeout(Some(write_within)).is_err() {
+            return;
+        }
+        // A deadline too far off to represent is no time at all.
+        let now = Instant::now();
+        let deadline = now.checked_add(request_within).unwrap_or(now);
         let Ok(reading) = stream.try_clone() else {
             return;
         };
         let mut from = BufReader::new(reading);
         let mut to = stream;
-        let opened = bounded_line(&mut from)
+        let opened = request_line(&mut from, deadline)
             .is_some_and(|given| bravebot_session::jobs::is_the_attach_token(token, &given));
         if !opened {
             return;
         }
-        match bounded_line(&mut from).as_deref() {
+        match request_line(&mut from, deadline).as_deref() {
             Some("reply") => {
-                let Some(text) = bounded_line(&mut from) else {
+                let Some(text) = request_line(&mut from, deadline) else {
                     return;
                 };
                 let word = match shared.reply(&text) {
@@ -1036,9 +1062,9 @@ mod socket {
             }
             Some("message") => {
                 let (Some(sender), Some(label), Some(line)) = (
-                    bounded_line(&mut from),
-                    bounded_line(&mut from),
-                    bounded_line(&mut from),
+                    request_line(&mut from, deadline),
+                    request_line(&mut from, deadline),
+                    request_line(&mut from, deadline),
                 ) else {
                     return;
                 };
@@ -1058,7 +1084,8 @@ mod socket {
                 let Some(connection) = shared.attach(Box::new(writing)) else {
                     return;
                 };
-                let _ = to.set_read_timeout(None);
+                // What the terminal types is read with no bound, as the terminal waits for the
+                // session. The socket waits again after each line of the request.
                 while let Some(line) = bounded_line(&mut from) {
                     if !shared.offer(line) {
                         shared.tell(connection, t!(attach_line_not_sent));
@@ -1067,6 +1094,16 @@ mod socket {
                 shared.detach(connection);
             }
             _ => {}
+        }
+    }
+
+    /// The next line of a client's request, which has to be whole by `deadline`; `None` where it
+    /// is not, because the deadline passed, the stream ended, the line was too long or not text, or
+    /// the socket could not be made to return at once or to wait again.
+    fn request_line(from: &mut BufReader<UnixStream>, deadline: Instant) -> Option<String> {
+        match line_before(from, deadline) {
+            Ok(Heard::Line(line)) => Some(line),
+            Ok(Heard::TimedOut | Heard::Closed) | Err(_) => None,
         }
     }
 }
@@ -2472,6 +2509,234 @@ mod tests {
 
         let told = served(&shared, &format!("{SECRET}\nattach\n"));
         assert!(told.starts_with("ok\n"), "{told:?}");
+    }
+
+    /// What `serve_within` told a client that `send` writes to, and how long it held the thread.
+    ///
+    /// The client keeps its end open until `serve_within` returns, so what ends the call is the
+    /// session's own limit and not the client closing. `send` is given a flag that is set when
+    /// `serve_within` has returned, so a client that sends for as long as it can stops then.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn served_slowly(
+        shared: &Arc<Shared>,
+        request_within: Duration,
+        write_within: Duration,
+        send: impl FnOnce(&mut std::os::unix::net::UnixStream, &std::sync::atomic::AtomicBool)
+        + Send
+        + 'static,
+    ) -> (Duration, String) {
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let mut writer = client.try_clone().expect("a second end");
+        client
+            .set_read_timeout(Some(LONG_ENOUGH))
+            .expect("a timeout");
+        let done = Arc::new(AtomicBool::new(false));
+        let sending = Arc::clone(&done);
+        let sender = std::thread::spawn(move || send(&mut writer, &sending));
+        let shared = Arc::clone(shared);
+        let (ended, held) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            socket::serve_within(server, &shared, SECRET, request_within, write_within);
+            let _ = ended.send(started.elapsed());
+        });
+        let held = held
+            .recv_timeout(LONG_ENOUGH)
+            .expect("serve held the thread past any limit");
+        done.store(true, Ordering::SeqCst);
+        sender.join().expect("the client ended");
+        let mut told = String::new();
+        // A close with bytes unread can reset the connection. What was read before it is kept.
+        let _ = client.read_to_string(&mut told);
+        (held, told)
+    }
+
+    /// A client that writes each of `lines`, `gap` apart.
+    #[cfg(unix)]
+    fn lines_sent(
+        lines: Vec<String>,
+        gap: Duration,
+    ) -> impl FnOnce(&mut std::os::unix::net::UnixStream, &std::sync::atomic::AtomicBool) + Send
+    {
+        move |into, done| {
+            for (at, line) in lines.iter().enumerate() {
+                if at > 0 {
+                    std::thread::sleep(gap);
+                }
+                if done.load(std::sync::atomic::Ordering::SeqCst)
+                    || into.write_all(line.as_bytes()).is_err()
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A client that writes `prefix` and then one byte every 20ms and never a newline, until
+    /// `serve_within` has returned or [`TRICKLE_FOR`] has passed.
+    #[cfg(unix)]
+    fn trickling_after(
+        prefix: String,
+    ) -> impl FnOnce(&mut std::os::unix::net::UnixStream, &std::sync::atomic::AtomicBool) + Send
+    {
+        move |into, done| {
+            let started = Instant::now();
+            if into.write_all(prefix.as_bytes()).is_err() {
+                return;
+            }
+            while !done.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() < TRICKLE_FOR
+            {
+                if into.write_all(b"x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    /// How long the clients of [`trickling_after`] keep sending if the session does not stop them.
+    #[cfg(unix)]
+    const TRICKLE_FOR: Duration = Duration::from_secs(3);
+
+    /// BG-10, BG-15, MSG-5: a client that stops sending, or sends a byte at a time and never ends a
+    /// line, is let go once the time to send its request has passed, whichever line it is in: the
+    /// secret, the verb, the text of a reply or the three lines of a message. It is let go
+    /// unanswered, and it is let go at that time and not later, though each byte arrives well inside
+    /// a wait of that length. Left alone it sends for [`TRICKLE_FOR`], so a read that each byte gives
+    /// more time to holds the thread that long.
+    ///
+    /// It rejects a read bounded by a wait on each read, which a byte restarts, and a read of any one
+    /// of the lines that has no bound at all, which holds the thread for as long as the client holds
+    /// the connection.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_sends_a_byte_at_a_time_or_none_is_let_go_at_the_same_deadline() {
+        let request_within = Duration::from_millis(300);
+        let message = format!("{SECRET}\nmessage\n");
+        for (line, prefix, trickles) in [
+            ("nothing", String::new(), false),
+            ("nothing after the secret", format!("{SECRET}\n"), false),
+            ("the secret", String::new(), true),
+            ("the verb", format!("{SECRET}\n"), true),
+            ("the text of a reply", format!("{SECRET}\nreply\n"), true),
+            ("the sender of a message", message.clone(), true),
+            (
+                "the label of a message",
+                format!("{message}{SENDER}\n"),
+                true,
+            ),
+            (
+                "the text of a message",
+                format!("{message}{SENDER}\n(T,pub)\n"),
+                true,
+            ),
+        ] {
+            let shared = with_a_sender(an_idle_session(Duration::from_secs(3600)));
+            let (held, told) = if trickles {
+                served_slowly(
+                    &shared,
+                    request_within,
+                    PATIENCE_FOR_WRITES,
+                    trickling_after(prefix),
+                )
+            } else {
+                served_slowly(
+                    &shared,
+                    request_within,
+                    PATIENCE_FOR_WRITES,
+                    lines_sent(vec![prefix], Duration::ZERO),
+                )
+            };
+            assert!(
+                held >= request_within && held < TRICKLE_FOR,
+                "a client sending {line} held the thread for {held:?}, for a time of {request_within:?}"
+            );
+            assert!(told.is_empty(), "{line}: {told:?}");
+            assert!(queued(&shared).is_empty(), "{line}: {:?}", queued(&shared));
+            assert!(waiting(&shared).is_empty(), "{line}");
+        }
+    }
+
+    #[cfg(unix)]
+    const PATIENCE_FOR_WRITES: Duration = Duration::from_secs(5);
+
+    /// BG-10, BG-15, MSG-5: the time to send a request is one time for all of it. A message whose
+    /// five lines each arrive inside it, 100ms apart, is not taken when the request is not whole 250ms
+    /// after it began, and the same five lines are taken where that time is long enough.
+    ///
+    /// It rejects a time that each line is given afresh, which takes the first message and not the
+    /// second, as the lines are the same and only the time to send them changes.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_request_has_one_time_for_all_its_lines_and_not_one_for_each() {
+        let lines = || {
+            vec![
+                format!("{SECRET}\n"),
+                "message\n".to_string(),
+                format!("{SENDER}\n"),
+                "(T,pub)\n".to_string(),
+                "hello\n".to_string(),
+            ]
+        };
+        let gap = Duration::from_millis(100);
+
+        let shared = with_a_sender(an_idle_session(Duration::from_secs(3600)));
+        let (held, told) = served_slowly(
+            &shared,
+            Duration::from_millis(250),
+            PATIENCE_FOR_WRITES,
+            lines_sent(lines(), gap),
+        );
+        assert!(held >= Duration::from_millis(250), "{held:?}");
+        assert!(told.is_empty(), "{told:?}");
+        assert!(waiting(&shared).is_empty());
+
+        let shared = with_a_sender(an_idle_session(Duration::from_secs(3600)));
+        let (_, told) = served_slowly(
+            &shared,
+            Duration::from_secs(20),
+            PATIENCE_FOR_WRITES,
+            lines_sent(lines(), gap),
+        );
+        assert_eq!(told, "ok\n");
+        let [arrived] = waiting(&shared).try_into().expect("one message");
+        assert_eq!(
+            (
+                arrived.from.as_str(),
+                arrived.label.as_str(),
+                arrived.text.as_str()
+            ),
+            (SENDER, "(T,pub)", "hello")
+        );
+    }
+
+    /// BG-15: a socket whose write wait cannot be set is closed and nothing is read from it, so a
+    /// reply that arrived whole is not taken and nothing is written back, because a write to a
+    /// terminal that had stopped reading would wait with no limit. A zero wait is one the system
+    /// refuses to set.
+    ///
+    /// It rejects ignoring the refusal, which reads the request, queues the reply and writes `ok`.
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_whose_write_wait_cannot_be_set_is_not_served() {
+        let shared = an_idle_session(Duration::from_secs(3600));
+        let (_, told) = served_slowly(
+            &shared,
+            Duration::from_secs(20),
+            Duration::ZERO,
+            lines_sent(
+                vec![format!("{SECRET}\nreply\nand the tests\n")],
+                Duration::ZERO,
+            ),
+        );
+        assert!(told.is_empty(), "{told:?}");
+        assert!(queued(&shared).is_empty(), "{:?}", queued(&shared));
     }
 
     /// BG-13: a session that has run out its idle time answers a reply with the word `stopping` and

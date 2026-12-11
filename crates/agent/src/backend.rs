@@ -861,8 +861,12 @@ pub enum Backend<'a> {
         ///
         /// Carried because a request may name the model as `openrouter/z-ai/glm-4.6`, which says
         /// which service is meant and is a name that service has never heard of. Resolved once,
-        /// where the provider is found, so no later step has to know the difference.
+        /// where the provider is found, so no later step has to know the difference. Where the
+        /// entry names a sent id, this is that id ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)).
         wire_model: String,
+        /// The key the block lists the model under. Options, variants and stated limits are read
+        /// from it, which is not [`Self::Gateway::wire_model`] where the entry names a sent id.
+        model_key: String,
         egress: &'a Egress,
         cancel: Option<Cancel>,
         /// The session the request belongs to, whose identifier is the `prompt_cache_key` where the
@@ -976,8 +980,8 @@ pub fn refused_a_level(config: &Config, model: &str) -> bool {
         return !bedrock_reads_effort(model);
     }
     match config.provider_for(model) {
-        Some((provider, wire_model)) => {
-            !bravebot_aichat::reads_effort(&provider.completion_url(), wire_model)
+        Some(route) => {
+            !bravebot_aichat::reads_effort(&route.provider.completion_url(), route.sent.as_ref())
         }
         None => match config.chatgpt_model(model) {
             Some(wire_model) => !bravebot_aichat::reads_effort(
@@ -1393,10 +1397,11 @@ impl<'a> Backend<'a> {
                 egress,
                 cancel: None,
             },
-            Serves::Gateway(provider, wire_model) => Self::Gateway {
+            Serves::Gateway(route) => Self::Gateway {
                 config,
-                provider,
-                wire_model: wire_model.to_string(),
+                provider: route.provider,
+                wire_model: route.sent.to_string(),
+                model_key: route.key.to_string(),
                 egress,
                 cancel: None,
                 session: None,
@@ -1481,7 +1486,7 @@ impl<'a> Backend<'a> {
     ) -> bool {
         config
             .provider_for(model)
-            .is_some_and(|(provider, _)| provider.needs_google_cloud_token(lookup))
+            .is_some_and(|route| route.provider.needs_google_cloud_token(lookup))
     }
 
     /// [`Backend::sign_in_if_needed`] for one AWS account, named by the account rather than by a
@@ -1544,7 +1549,7 @@ impl<'a> Backend<'a> {
     pub fn reports_the_model_it_was_asked_for(config: &Config, model: &str) -> bool {
         let behind_an_alias = config
             .provider_for(model)
-            .is_some_and(|(provider, _)| provider.answers_under_the_model_behind_an_alias())
+            .is_some_and(|route| route.provider.answers_under_the_model_behind_an_alias())
             || config.chatgpt_model(model).is_some()
             || config.xai_model(model).is_some();
         !behind_an_alias
@@ -1565,7 +1570,7 @@ impl<'a> Backend<'a> {
     /// service answering with a different model.
     pub fn name_as_asked(config: &Config, model: &str) -> String {
         match config.provider_for(model) {
-            Some((_, wire)) => wire.to_string(),
+            Some(route) => route.sent.to_string(),
             None => config
                 .chatgpt_model(model)
                 .or_else(|| config.xai_model(model))
@@ -1588,7 +1593,7 @@ impl<'a> Backend<'a> {
             _ => return false,
         }
         match (config.provider_for(one), config.provider_for(other)) {
-            (Some((one, _)), Some((other, _))) => return one.id == other.id,
+            (Some(one), Some(other)) => return one.provider.id == other.provider.id,
             (None, None) => {}
             _ => return false,
         }
@@ -1764,13 +1769,20 @@ impl<'a> Backend<'a> {
                 config,
                 provider,
                 wire_model,
+                model_key,
                 egress,
                 cancel,
                 session,
             } => {
-                let mut client =
-                    gateway_client(config, provider, wire_model, egress, cancel.as_ref())?
-                        .with_cache_key(provider, session.as_ref());
+                let mut client = gateway_client(
+                    config,
+                    provider,
+                    wire_model,
+                    model_key,
+                    egress,
+                    cancel.as_ref(),
+                )?
+                .with_cache_key(provider, session.as_ref());
                 client.complete(policy, request)
             }
             Self::Account {
@@ -1876,13 +1888,20 @@ impl<'a> Backend<'a> {
                 config,
                 provider,
                 wire_model,
+                model_key,
                 egress,
                 cancel,
                 session,
             } => {
-                let mut client =
-                    gateway_client(config, provider, wire_model, egress, cancel.as_ref())?
-                        .with_cache_key(provider, session.as_ref());
+                let mut client = gateway_client(
+                    config,
+                    provider,
+                    wire_model,
+                    model_key,
+                    egress,
+                    cancel.as_ref(),
+                )?
+                .with_cache_key(provider, session.as_ref());
                 client.complete_streaming(policy, request, progress)
             }
             Self::Account {
@@ -2043,6 +2062,7 @@ fn gateway_client<'a>(
     config: &'a Config,
     provider: &'a bravebot_config::provider::Provider,
     wire_model: &str,
+    model_key: &str,
     egress: &'a Egress,
     cancel: Option<&Cancel>,
 ) -> Result<GatewayClient<'a>, BackendError> {
@@ -2055,6 +2075,7 @@ fn gateway_client<'a>(
         Protocol::ChatCompletions => {
             let client = AichatClient::new(config, egress)
                 .for_gateway(provider, wire_model, token)
+                .with_model_key(model_key)
                 .with_gateway_headers(headers);
             GatewayClient::Chat(if access_token {
                 client.with_access_token()
@@ -2064,17 +2085,22 @@ fn gateway_client<'a>(
         }
         Protocol::Messages => GatewayClient::Messages(
             AnthropicClient::new(config, egress, provider, wire_model, token)
+                .with_model_key(model_key)
                 .with_gateway_headers(headers),
         ),
         Protocol::GenerateContent => GatewayClient::GenerateContent(
             GenerateContentClient::new(egress, provider, wire_model, token)
+                .with_model_key(model_key)
                 .with_gateway_headers(headers),
         ),
         Protocol::Responses => GatewayClient::Responses(
-            ResponsesClient::new(egress, provider, wire_model, token).with_gateway_headers(headers),
+            ResponsesClient::new(egress, provider, wire_model, token)
+                .with_model_key(model_key)
+                .with_gateway_headers(headers),
         ),
         Protocol::Ollama => GatewayClient::Ollama(
             OllamaChatClient::new(egress, provider, wire_model, token)
+                .with_model_key(model_key)
                 .with_gateway_headers(headers)
                 .with_window(bravebot_config::provider::ollama_window_for(
                     config.context_budget,
@@ -2363,8 +2389,11 @@ mod tests {
             }}}"#,
         );
         let unset = with_a_gateway();
-        let (set, _) = set.provider_for("m").expect("offered");
-        let (unset, _) = unset.provider_for("z-ai/glm-4.6").expect("offered");
+        let set = set.provider_for("m").expect("offered").provider;
+        let unset = unset
+            .provider_for("z-ai/glm-4.6")
+            .expect("offered")
+            .provider;
         let first = crate::chatgpt::AccountSession::begin();
         let second = crate::chatgpt::AccountSession::begin();
 
@@ -2766,6 +2795,21 @@ mod tests {
             Serving::Configured,
             "a name with an unrecognised leading segment was refused"
         );
+        for id in [
+            "deepseek",
+            "fireworks-ai",
+            "moonshotai",
+            "huggingface",
+            "zai",
+            "nebius",
+            "baseten",
+        ] {
+            assert_eq!(
+                serving(&premium, &egress, &format!("{id}/some-model")),
+                Serving::Unconfigured { id: id.to_string() },
+                "{id}"
+            );
+        }
 
         let mut served_default = braves_endpoint_with_a_gateway();
         served_default.default_model = "z-ai/glm-4.6".to_string();
@@ -4848,7 +4892,7 @@ mod tests {
     }
 
     /// The request line and the headers one request carried, names in lower case.
-    type Received = (String, Vec<(String, String)>);
+    type Received = (String, Vec<(String, String)>, Vec<u8>);
 
     /// A reply that filled the model's window part way through is answered by a shorter conversation,
     /// as a prompt the service refused as too long is, so the turn is told to cut it. The service's
@@ -4911,7 +4955,7 @@ mod tests {
             }
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).expect("body");
-            let _ = sender.send((line.trim().to_string(), headers));
+            let _ = sender.send((line.trim().to_string(), headers, body));
             let _ = stream.write_all(
                 format!(
                     "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
@@ -4943,22 +4987,45 @@ mod tests {
         content_type: &'static str,
         streamed: bool,
     ) -> (Result<Completion, BackendError>, Received) {
+        call_asked(
+            provider,
+            extra_options,
+            r#""a-model": {}"#,
+            "a-model",
+            reply,
+            content_type,
+            streamed,
+        )
+    }
+
+    /// `call_once_with_options` for a `models` object of `models`, asking for `key`.
+    fn call_asked(
+        provider: &str,
+        extra_options: &str,
+        models: &str,
+        key: &str,
+        reply: &'static str,
+        content_type: &'static str,
+        streamed: bool,
+    ) -> (Result<Completion, BackendError>, Received) {
         let (endpoint, received) = answer_once(reply, content_type);
         // A Vertex entry states an endpoint and no project, and says by its SDK that the endpoint
-        // takes Vertex's own API.
+        // takes Vertex's own API. An Ollama entry is the SDK, since the id alone is not.
         let sdk = if provider == "google-vertex" {
             r#""npm": "@ai-sdk/google-vertex","#
         } else if provider == "responses-gw" {
             r#""npm": "@ai-sdk/openai","#
         } else if provider == "claude-proxy" {
             r#""npm": "@ai-sdk/anthropic","#
+        } else if provider == "local" {
+            r#""npm": "ollama-ai-provider-v2","#
         } else {
             ""
         };
         let block = format!(
             r#"{{"provider": {{"{provider}": {{{sdk}
                 "options": {{"baseURL": "{endpoint}/v1", "apiKey": "a-key"{extra_options}}},
-                "models": {{"a-model": {{}}}}
+                "models": {{{models}}}
             }}}}}}"#
         );
         let config = with_providers(&block);
@@ -4977,7 +5044,7 @@ mod tests {
             &mut sink,
         )
         .expect("policy");
-        let model = format!("{provider}/a-model");
+        let model = format!("{provider}/{key}");
         let request = ChatRequest::new(
             model.as_str(),
             vec![bravebot_aichat::protocol::Message::user("hi")],
@@ -6047,16 +6114,101 @@ mod tests {
         }
     }
 
+    /// BACKEND-76: `Backend::select` stores the sent id as the name the gateway is asked for and the
+    /// map key as the entry options are read from. Swapping the two would send the key.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn selecting_an_alias_keeps_the_sent_id_and_the_map_key_apart() {
+        let config = with_providers(
+            r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://gateway.example.invalid/v1"},
+                "models": {
+                    "coding-default": {"modelID": "gpt-4o"},
+                    "review-default": {"id": "gpt-4o"},
+                    "plain": {}
+                }
+            }}}"#,
+        );
+        let egress = Egress::new();
+        let selected = |name: &str| {
+            let Backend::Gateway {
+                wire_model,
+                model_key,
+                ..
+            } = Backend::select(&config, &egress, name)
+            else {
+                panic!("{name} was not a gateway");
+            };
+            (wire_model, model_key)
+        };
+        assert_eq!(
+            selected("gw/coding-default"),
+            ("gpt-4o".to_string(), "coding-default".to_string())
+        );
+        assert_eq!(
+            selected("gw/review-default"),
+            ("gpt-4o".to_string(), "review-default".to_string())
+        );
+        assert_eq!(
+            selected("gw/plain"),
+            ("plain".to_string(), "plain".to_string())
+        );
+    }
+
+    /// BACKEND-76: `Backend::select` and `gateway_client` send the sent id and the map key's options.
+    ///
+    /// Each protocol is asked through the same dispatch a turn uses. Two keys share `served` and
+    /// carry different `top_k`. A client built with the sent id as its key would send neither
+    /// value, and one that looked the entry up by the sent id would send `3` for both keys.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_backend_sends_an_alias_id_and_the_keys_options() {
+        const MODELS: &str = r#""coding-default": {"modelID": "served", "options": {"top_k": 3}},
+            "review-default": {"id": "served", "options": {"top_k": 9}}"#;
+        const OLLAMA: &str = r#"{"message":{"role":"assistant","content":"hi"},"done":true,"prompt_eval_count":3,"eval_count":1}"#;
+        for (provider, reply, content_type) in [
+            ("elsewhere", OPENAI_WHOLE, "application/json"),
+            ("anthropic", ANTHROPIC_WHOLE, "application/json"),
+            ("google-vertex", GOOGLE_WHOLE, "application/json"),
+            ("responses-gw", RESPONSES_STREAM, "text/event-stream"),
+            ("local", OLLAMA, "application/json"),
+        ] {
+            for (key, top_k) in [("coding-default", 3), ("review-default", 9)] {
+                let (outcome, received) =
+                    call_asked(provider, "", MODELS, key, reply, content_type, false);
+                let said = format!("{provider} {key}: {outcome:?}");
+                outcome.expect("the reply was read");
+                let body: serde_json::Value = serde_json::from_slice(&received.2).expect("json");
+                assert_eq!(body["top_k"], top_k, "{said}");
+                if provider == "google-vertex" {
+                    assert!(
+                        received.0.contains("/models/served:"),
+                        "the path did not name the sent id: {said}"
+                    );
+                } else {
+                    assert_eq!(body["model"], "served", "{said}");
+                }
+            }
+        }
+    }
+
     /// A request the configuration cannot sign is refused rather than sent unauthenticated, which
     /// would fail at the far end for a reason nothing local could explain.
     #[test]
     fn a_gateway_with_nothing_holding_a_token_refuses_the_request() {
         let config = with_a_gateway();
         let egress = Egress::new();
-        let (provider, wire) = config.provider_for("z-ai/glm-4.6").expect("offered");
-        let failure = gateway_client(&config, provider, wire, &egress, None)
-            .err()
-            .expect("refused");
+        let route = config.provider_for("z-ai/glm-4.6").expect("offered");
+        let failure = gateway_client(
+            &config,
+            route.provider,
+            route.sent.as_ref(),
+            route.key.as_ref(),
+            &egress,
+            None,
+        )
+        .err()
+        .expect("refused");
         assert!(matches!(failure, BackendError::NoGatewayToken { .. }));
         assert!(
             format!("{failure}").contains("OpenRouter"),
@@ -6241,7 +6393,7 @@ mod tests {
     fn a_vertex_project_with_no_key_is_sent_the_token_the_cli_gives() {
         for entry in [A_PROJECT, A_PROJECT_AND_A_KEY_VARIABLE] {
             let config = vertex_config(entry);
-            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
                 |_| None,
@@ -6257,7 +6409,7 @@ mod tests {
     #[test]
     fn a_vertex_project_with_a_key_never_asks_the_cli() {
         let config = vertex_config(A_PROJECT_AND_A_KEY_VARIABLE);
-        let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+        let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
         let ((token, _), access_token) =
             gateway_parts_or_google_token(provider, a_key_in_the_environment, || {
                 panic!("the CLI was asked although a key resolved")
@@ -6283,7 +6435,7 @@ mod tests {
             ),
         ] {
             let config = vertex_config(entry);
-            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             assert!(provider.base_url.starts_with(host), "{}", provider.base_url);
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
@@ -6334,7 +6486,7 @@ mod tests {
             ("express mode", r#"{"options": {}}"#),
         ] {
             let config = vertex_config(entry);
-            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, headers), access_token) = gateway_parts_or_google_token(
                 provider,
                 |_| None,
@@ -6359,7 +6511,7 @@ mod tests {
     #[test]
     fn a_refusal_by_the_cli_ends_the_request_naming_the_cli() {
         let config = vertex_config(A_PROJECT);
-        let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+        let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
         for refusal in [
             crate::gcloud::GcloudError::NotInstalled,
             crate::gcloud::GcloudError::Refused {
@@ -6397,7 +6549,7 @@ mod tests {
             ),
         ] {
             let config = vertex_config(entry);
-            let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+            let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((_, _), access_token) = gateway_parts_or_google_token(
                 provider,
                 |_| None,
@@ -6407,7 +6559,10 @@ mod tests {
             assert!(!access_token, "{state}");
         }
         let gateway = with_a_gateway();
-        let (provider, _) = gateway.provider_for("z-ai/glm-4.6").expect("offered");
+        let provider = gateway
+            .provider_for("z-ai/glm-4.6")
+            .expect("offered")
+            .provider;
         let failure = gateway_parts_or_google_token(provider, |_| None, || panic!("asked"))
             .expect_err("refused");
         assert!(matches!(failure, BackendError::NoGatewayToken { .. }));
@@ -6424,7 +6579,7 @@ mod tests {
     fn the_block_a_google_sign_in_records_is_answered_with_the_cli_token_and_no_key() {
         let offer = crate::key_entry::google_cloud_offer("example-project-1", "").expect("offer");
         let config = vertex_config(&offer.entry_text());
-        let (provider, _) = config.provider_for(VERTEX_MODEL).expect("offered");
+        let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
         assert_eq!(
             provider.base_url,
             "https://aiplatform.googleapis.com/v1/projects/example-project-1/locations/global/endpoints/openapi"
@@ -6479,18 +6634,26 @@ mod tests {
     fn a_gateway_naming_no_credential_sends_unauthenticated() {
         let config = with_a_credential_free_gateway();
         let egress = Egress::new();
-        let (provider, wire) = config
+        let route = config
             .provider_for("qwen3-coder-oc:latest")
             .expect("offered");
 
         assert!(
-            gateway_token(provider, |_| Some("in-the-environment".to_string()))
+            gateway_token(route.provider, |_| Some("in-the-environment".to_string()))
                 .expect("not refused")
                 .is_none(),
             "a gateway that names no credential was given one anyway"
         );
         assert!(
-            gateway_client(&config, provider, wire, &egress, None).is_ok(),
+            gateway_client(
+                &config,
+                route.provider,
+                route.sent.as_ref(),
+                route.key.as_ref(),
+                &egress,
+                None
+            )
+            .is_ok(),
             "a gateway that names no credential was refused one"
         );
     }
@@ -6500,7 +6663,10 @@ mod tests {
     #[test]
     fn a_known_gateway_naming_no_credential_refuses_the_request() {
         let config = with_providers(r#"{"provider": {"openai": {"models": {"gpt-4o-mini": {}}}}}"#);
-        let (provider, _) = config.provider_for("gpt-4o-mini").expect("offered");
+        let provider = config
+            .provider_for("gpt-4o-mini")
+            .expect("offered")
+            .provider;
         assert!(matches!(
             gateway_token(provider, |_| None),
             Err(BackendError::NoGatewayToken { .. })
@@ -6528,7 +6694,10 @@ mod tests {
                 "models": {"z-ai/glm-4.6": {}}
             }}}"#,
         );
-        let (provider, _) = config.provider_for("z-ai/glm-4.6").expect("offered");
+        let provider = config
+            .provider_for("z-ai/glm-4.6")
+            .expect("offered")
+            .provider;
 
         let built = |held: &'static str| {
             let (token, headers) = gateway_request_parts(provider, move |name| match name {
@@ -7064,10 +7233,17 @@ mod tests {
     fn a_gateway_with_nothing_holding_a_token_is_reported_as_unconfigured() {
         let config = with_a_gateway();
         let egress = Egress::new();
-        let (provider, wire) = config.provider_for("z-ai/glm-4.6").expect("offered");
-        let failure = gateway_client(&config, provider, wire, &egress, None)
-            .err()
-            .expect("refused");
+        let route = config.provider_for("z-ai/glm-4.6").expect("offered");
+        let failure = gateway_client(
+            &config,
+            route.provider,
+            route.sent.as_ref(),
+            route.key.as_ref(),
+            &egress,
+            None,
+        )
+        .err()
+        .expect("refused");
 
         let why = failure.diagnosis();
         assert_eq!(why.category, Category::Unconfigured, "{why:?}");

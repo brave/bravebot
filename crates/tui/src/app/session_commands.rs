@@ -2,6 +2,7 @@
 //! the pickers, `/effort`, `/advisor`, `/limit`, `/style`, `/theme`, `/rename`, `/branch`, `/link`.
 
 use super::*;
+use crate::state::ProjectClear;
 use bravebot_config::VariantChoice;
 
 /// Open the theme picker and persist what the person chose.
@@ -64,11 +65,62 @@ pub(super) fn effort_picked(
     level: Option<bravebot_aichat::protocol::Effort>,
     scope: crate::model_prompt::Scope,
 ) {
+    if let Some(refused) = super::effort_scope_blocked(session, scope) {
+        session.note(refused);
+        return;
+    }
     match scope {
         crate::model_prompt::Scope::EverySession => session.choose_effort(level),
+        crate::model_prompt::Scope::ThisProject => session.choose_effort_for_this_project(level),
         crate::model_prompt::Scope::ThisSession => session.choose_effort_for_this_session(level),
     }
-    session.note(said_of(level));
+    session.note(said_of(session.effort()));
+    say_if_unread(session);
+    say_if_kept_for_account(session);
+}
+
+/// Clear the effort override for `scope` (`ThisProject` or `ThisSession`) and report the result.
+pub(super) fn clear_effort(session: &mut Session, scope: crate::model_prompt::Scope) {
+    let cleared = match scope {
+        crate::model_prompt::Scope::ThisSession => {
+            if session.clear_effort_for_this_session() {
+                ProjectClear::Cleared
+            } else {
+                ProjectClear::NotSet
+            }
+        }
+        crate::model_prompt::Scope::ThisProject => session.clear_effort_for_this_project(),
+        crate::model_prompt::Scope::EverySession => return,
+    };
+    if cleared == ProjectClear::NotSet {
+        session.note(match scope {
+            crate::model_prompt::Scope::ThisSession => t!(session_effort_session_not_set),
+            crate::model_prompt::Scope::ThisProject => t!(session_effort_project_not_set),
+            crate::model_prompt::Scope::EverySession => return,
+        });
+        return;
+    }
+    let message = match (scope, session.effort()) {
+        (crate::model_prompt::Scope::ThisProject, _)
+            if cleared == ProjectClear::SavedRecordKept =>
+        {
+            t!(session_effort_project_not_removed).to_string()
+        }
+        (crate::model_prompt::Scope::ThisSession, Some(level)) => {
+            t!(session_effort_session_cleared, effort = level.as_str())
+        }
+        (crate::model_prompt::Scope::ThisSession, None) => {
+            t!(session_effort_session_cleared_unset).to_string()
+        }
+        (crate::model_prompt::Scope::ThisProject, Some(level)) => {
+            t!(session_effort_project_cleared, effort = level.as_str())
+        }
+        (crate::model_prompt::Scope::ThisProject, None) => {
+            t!(session_effort_project_cleared_unset).to_string()
+        }
+        (crate::model_prompt::Scope::EverySession, _) => return,
+    };
+    session.note(message);
     say_if_unread(session);
     say_if_kept_for_account(session);
 }
@@ -342,6 +394,60 @@ pub(super) fn set_advisor(session: &mut Session, config: &Config, word: &str) {
                 session.choose_advisor(Some(model));
             }
         }
+    }
+}
+
+/// Handle `/image-model <model | off>`: turn off image generation for this session or set a
+/// specific OpenAI-style API-key model by name.
+pub fn set_image_model(session: &mut Session, config: &mut Config, word: &str) {
+    let word = word.trim();
+    if word == IMAGE_MODEL_OFF {
+        session.choose_image_model(Some(String::new()));
+        session.note(match config.image_model() {
+            Some(model) => t!(session_image_model_off_setting_remains, model = model),
+            None => t!(session_image_model_off).to_string(),
+        });
+        return;
+    }
+    let model = config.model_named(word);
+    if let Err(err) = config.image_provider_for(&model) {
+        match err {
+            bravebot_config::ImageProviderError::Refused(file, why) => {
+                let reason = bravebot_agent::backend::refusal_reason(file, why);
+                session.note(t!(
+                    managed_model_refused,
+                    model = model.as_str(),
+                    reason = reason
+                ));
+            }
+            bravebot_config::ImageProviderError::NonApiKeyRoute
+            | bravebot_config::ImageProviderError::NoProvider
+            | bravebot_config::ImageProviderError::UnsupportedProtocol => {
+                session.note(t!(
+                    session_image_model_not_supported,
+                    model = model.as_str()
+                ));
+            }
+        }
+        return;
+    }
+    match apply_image_model(
+        session,
+        config,
+        &model,
+        crate::model_prompt::Scope::EverySession,
+    ) {
+        Ok(Applied::Masked { named }) => session.note(t!(
+            session_image_model_set_but_masked,
+            model = model.as_str(),
+            named = named.as_str()
+        )),
+        Ok(Applied::Plain) => session.note(t!(session_image_model_set, model = model.as_str())),
+        Err(problem) => session.note(t!(
+            session_image_model_save_failed,
+            model = model.as_str(),
+            problem = problem
+        )),
     }
 }
 

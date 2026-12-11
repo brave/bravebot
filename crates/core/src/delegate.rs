@@ -211,7 +211,7 @@ impl std::fmt::Display for Kind {
 ///
 /// `spawn_agent` is not here. Whether a delegate may delegate is a question about where it sits,
 /// not about what it is, so it is answered by [`MAX_DEPTH`] rather than by name.
-pub const NEVER_DELEGATED: [&str; 13] = [
+pub const NEVER_DELEGATED: [&str; 14] = [
     "ask_user",
     "request_path",
     "apply_checkout",
@@ -220,6 +220,7 @@ pub const NEVER_DELEGATED: [&str; 13] = [
     "fetch_url",
     "web_search",
     "download_url",
+    "image_generate",
     "vet_content",
     "remember",
     "recall",

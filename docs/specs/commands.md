@@ -57,7 +57,7 @@ and starts no turn, which is CMD-28. `/request` shows the request a turn built, 
 the keyboard's way to what a click on a link in a reply does, and what it lists is CMD-30. `/issues` and `/prs` list the issues and pull requests the session has met,
 which is CMD-31. `/sidebar` opens the checklist that turns the sections of the info panel on or off, and
 starts no turn, which is CMD-32. The desktop window's menu items that stand in for `/compact`,
-`/handoff`, `/bg`, `/clear`, `/branch` and `/resume` are CMD-34.
+`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34.
 
 **Skills are offered here, and are never commands.** A slash word is offered the skills a turn
 starting now would advertise to the planner, beneath the commands at the start of a line and alone
@@ -417,7 +417,7 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
-| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
+| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
 | everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 A command that reads or ends something, or that changes only how the screen is drawn, what the
@@ -436,7 +436,7 @@ bare word and `list` alone are the list, so `/mcp listing` and `/mcp list weathe
 section names a waiting `/mcp` as a line that holds another back or leaves it alone, it is one of the
 forms that wait.
 A command that changes what the session keeps, `/rename`, `/note`, `/issue`, `/pr`,
-`/forget-trust`, `/sandbox`, `/model`, `/effort`, `/variant`, `/advisor` or `/style`, is carried out as it is
+`/forget-trust`, `/sandbox`, `/model`, `/effort`, `/variant`, `/advisor`, `/image-model` or `/style`, is carried out as it is
 typed unless a line waiting ahead of it could change what it acts on, and otherwise waits behind
 that line, so it lands where it was typed: `/rename` ahead of a waiting `/clear` would name the
 session `/clear` leaves, `/forget-trust` ahead of a waiting `/cd` would forget the directory `/cd`
@@ -452,12 +452,12 @@ typed behind it waits, since the mode typed last is the one the person means to 
 `/pr` act on the link the record holds ([PANEL-12](info-panel.md#PANEL-12)), which only a line that
 starts another record, switches to one or leaves this one changes: `/clear`, `/handoff`, `/branch`,
 `/resume`, `/bg` and `/exit`. Behind any other waiting line, a prompt and a command line included,
-they are carried out as they are typed. `/model`, `/effort`, `/variant` and `/advisor` act on what a request is
+they are carried out as they are typed. `/model`, `/effort`, `/variant`, `/advisor` and `/image-model` act on what a request is
 built with. A prompt reads it, and so does every command that sends a request or leaves for another
-session, and the four hold one another back, since the level a model reads and the names `/variant` takes depend on the model. A
+session, and the five hold one another back, since the level a model reads and the names `/variant` takes depend on the model. A
 command line, `/clear`, `/undo`, `/rewind`, `/hunks`, `/memory`, `/unfinished`, `/reach`, `/branch`, `/add-dir`,
 `/cd` and `/mcp` read none of it and change none of it, nor does a waiting `/rename`, `/note`,
-`/style`, `/forget-trust`, `/issue`, `/pr` or `/sandbox`, so behind any of those the four are
+`/style`, `/forget-trust`, `/issue`, `/pr` or `/sandbox`, so behind any of those the five are
 carried out as they are typed. `/rename` and `/note` act on the name and the notes the record holds. A
 note is stamped with the turn count it is typed at, and a rename gives up every rewind point and is
 undone by the commands that put one back, so a line that begins a turn changes what they act on:
@@ -465,7 +465,7 @@ every prompt, every command that sends a request or begins a turn, `/clear`, `/u
 `/hunks`, `/cd`, `/compact`, `/handoff`, `/branch`, `/resume`, `/bg` and `/exit` hold them back, and
 they name it. A command line adds to the conversation and saves the record with the notes and the name
 it already holds, and `/add-dir`, `/memory`, `/unfinished`, `/reach`, `/mcp`, `/style`, `/forget-trust`, `/issue`,
-`/pr`, `/sandbox`, `/model`, `/effort`, `/variant` and `/advisor` write neither, so behind any of those, and
+`/pr`, `/sandbox`, `/model`, `/effort`, `/variant`, `/advisor` and `/image-model` write neither, so behind any of those, and
 behind a waiting `/note` for `/rename` and a waiting `/rename` for `/note`, they are carried out as
 they are typed. A `/note` typed behind a waiting `!make` is written at once and stamped with the turn
 the running turn is. `/style` acts on the pick that every turn reads when it is built and on the
@@ -476,7 +476,7 @@ begins a turn, and `/clear`, `/cd`, `/add-dir`, `/reach`, `/branch`, `/handoff`,
 and `/exit` hold it back, since each moves or ends that reach or leaves for another session, and it
 names the line. A command line and `/compact`, `/btw`, `/recap`, `/memory`, `/unfinished`, `/undo`, `/rewind`,
 `/hunks`, `/mcp`, `/after`, `/rename`, `/note`, `/forget-trust`, `/issue`, `/pr`, `/sandbox`,
-`/model`, `/effort`, `/variant` and `/advisor` do not, so behind any of those it is carried out as it is typed:
+`/model`, `/effort`, `/variant`, `/advisor` and `/image-model` do not, so behind any of those it is carried out as it is typed:
 `/undo`, `/rewind` and `/hunks` put back files the workspace resolves and move no reach, `/mcp`
 starts or ends a server confined so that it cannot write under `~/.bravebot`, and `/after` arms a
 prompt that goes out when its delay is up and sends nothing now, so a style typed after it is the
@@ -492,7 +492,7 @@ removes what a file tool wrote, which may be a `.git` entry written into an adde
 holds the working directory, and a server `/mcp` starts may write the directory its declaration
 names. Behind
 `/compact`, `/btw`, `/recap`, `/memory`, `/unfinished`, `/add-dir`, `/reach`, `/branch`, `/after`, `/rename`, `/note`, `/style`,
-`/issue`, `/pr`, `/sandbox`, `/model`, `/effort`, `/variant` and `/advisor` it is carried out as it is typed:
+`/issue`, `/pr`, `/sandbox`, `/model`, `/effort`, `/variant`, `/advisor` and `/image-model` it is carried out as it is typed:
 `/after` arms a prompt that goes out when its delay is up and runs nothing now, so the turn it sends
 runs under the answer as `/forget-trust` left it whichever of the two is carried out first.
 `/add-dir` and `/reach` start no program and move neither the working directory nor the root. The first
@@ -778,6 +778,9 @@ carried out or queued as above.
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_session_renamed_mid_turn_is_renamed_as_it_is_typed`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_session_renamed_mid_turn_gives_up_the_running_turns_rewind_point`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_rename_with_no_name_mid_turn_keeps_the_running_turns_rewind_point`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_mid_turn_is_renamed_when_the_turn_saves`
+`verified-by: bravebot_ui_bridge::renaming::the_last_name_typed_mid_turn_wins`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_during_a_compaction_keeps_the_name`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_link_set_mid_turn_is_set_as_it_is_typed`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_command_that_changes_something_waits_behind_what_was_typed_first`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::a_note_typed_behind_a_waiting_sandbox_off_is_carried_out_when_typed`
@@ -1007,12 +1010,14 @@ is drawn. The skills are held while the line holds a slash word, and not only wh
 typed, because a finished word's name is what is checked. A turn running holds none, so a skill
 is not drawn as recognised then, while a command is.
 
-A space typed after `/model` offers the one word it takes, `session`, as the row `/model session`
-with a one-line description saying that it chooses a model for this session only and records
-nothing. Tab, or a click, finishes a started word to it, and a model name or another word offers
-nothing. Enter on `/model ` with nothing after the space opens the picker as the bare word does,
-and Enter on a started word takes the offered row. The hint drawn after the space is `[session]`,
-and `--help` lists `/model [session]`.
+A space typed after `/model` offers the scope words it takes, `project` and `session`, as the rows
+`/model project` and `/model session`, and after `/model project ` or `/model session ` offers
+`/model project clear` or `/model session clear`. Tab, or a click, finishes a started word to it,
+and a model name or another word offers nothing. Enter on `/model `, `/model project `, or
+`/model session ` with nothing after the space opens the picker as the word does, and Enter on a
+started word takes the offered row. The hint drawn after `/model ` is `[project | session]`, the
+hint after `/model project ` or `/model session ` is `[clear]`, and `--help` lists
+`/model [project | session]`.
 
 `verified-by: bravebot_tui::render::tests::a_word_that_names_a_command_or_skill_is_drawn_in_its_own_colour`
 `verified-by: bravebot_tui::render::tests::nothing_is_drawn_as_recognised_in_shell_mode`
@@ -1020,7 +1025,7 @@ and `--help` lists `/model [session]`.
 `verified-by: bravebot_tui::render::tests::a_skill_shows_the_hint_its_file_gave`
 `verified-by: bravebot_tui::render::tests::a_turn_running_draws_no_skill_as_recognised`
 `verified-by: bravebot_tui::render::tests::a_hint_is_cut_to_the_row_and_holds_no_escape`
-`verified-by: bravebot_tui::command_table::typing_model_and_a_space_offers_the_session_word`
+`verified-by: bravebot_tui::command_table::typing_model_and_a_space_offers_the_scope_words_and_then_clear`
 `verified-by: bravebot_tui::app::tests::commands_other::the_skills_are_resolved_once_a_line_and_let_go_after_it`
 
 ## Copying a reply
@@ -1430,15 +1435,31 @@ keys, are refused as a file that cannot be used is, since the box holds one form
 that has a `model` key is held to the same rule as one that has none: it may not begin with a
 command word.
 
-`/model` takes one word, `session`, and no model name. `/model session` opens the same picker as the
-bare word, with the same roster, search and rows, in the scope that records nothing: Enter puts the
-row in force for this session only and writes nothing to `~/.bravebot/model`, so the next session
-opens on the model it would have had without this one. The bare word opens the picker in the scope
-that records the pick for every session, and Tab in the open picker switches
-between the two scopes in both directions ([VIEW-14](terminal-transcript.md#VIEW-14)). The word is
-matched whole and in lower case, so `/model sessions`, `/model Session` and `/model session now` are
-prompts. In a session started under a definition that fixes the model, `/model session` opens no
-picker and says so, as the bare word does. An incognito session takes either pick and records
+`/model` takes the scope words `project` and `session`, each optionally followed by `clear`, and no
+model name. `/model project` opens the same picker in the project scope, recording the pick per
+project under `~/.bravebot/project-model/<key>`. `/model session` opens the same picker in the scope
+that records nothing: Enter puts the row in force for this session only and writes nothing to disk,
+so the next session opens on the model it would have had without this one. `/model project clear`
+and `/model session clear` clear the corresponding override, falling back to the next precedence
+level (`session > project > global`), or report that none is set. Where `/model project clear` cannot
+remove the saved record, because the state directory could not be prepared or the file could not be
+deleted, the project pick is still gone from this session and the note says the saved model returns
+at the next start; a pick the start set aside stays set aside, so the global pick stays masked,
+until the record is removed. A session that moves to another
+directory with `/cd` reads the project pick of the new directory by the rules the start applied to
+the first one: a model `--model` named is not replaced by it, a checkout's settings that outrank a
+pick are not overridden by it, and a model this machine may not request is set aside as it is at
+the start ([BACKEND-11](backends.md#BACKEND-11)). Attempting to set a lower scope
+while a higher-precedence override is active (global `/model` while a project or session model is
+set, or `/model project` while a session model is set) is refused with an error naming the clear
+command to run first. The bare word opens the picker in the scope
+that records the pick for every session, and Tab in the open picker cycles
+through the three scopes (`every session`, `this project`, `this session only`) in both directions
+([VIEW-14](terminal-transcript.md#VIEW-14)). The words are
+matched whole and in lower case, so `/model sessions`, `/model Session`, `/model Project`, and
+`/model session now` are prompts. In a session started under a definition that fixes the model,
+`/model project`, `/model session`, `/model project clear`, and `/model session clear` are refused
+as the bare word is. An incognito session takes any pick and records
 nothing. A `model` key in a prompt file opens the picker in the scope of the bare word.
 
 A pick made with `/model session` belongs to the session that made it. `/clear` and `/handoff` begin
@@ -1504,12 +1525,14 @@ read from a file.
 `verified-by: bravebot_tui::app::tests::commands_other::a_workspace_prompt_file_that_cannot_be_used_names_the_workspace_path`
 `verified-by: bravebot_tui::app::tests::commands_other::an_unusable_workspace_file_does_not_fall_through_to_the_home_file`
 `verified-by: bravebot_tui::app::tests::commands_other::a_workspace_file_the_map_no_longer_vouches_for_is_refused`
-`verified-by: bravebot_tui::command_table::model_takes_exactly_the_word_session_and_nothing_else`
+`verified-by: bravebot_tui::command_table::model_takes_exactly_the_scope_words_with_or_without_clear_and_nothing_else`
 `verified-by: bravebot_tui::app::tests::commands_other::model_session_asks_for_the_picker_in_the_this_session_scope`
 `verified-by: bravebot_tui::app::tests::commands_other::the_bare_model_command_opens_the_picker_and_marks_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_tui::app::tests::commands_other::a_model_taken_in_the_every_session_scope_is_recorded`
-`verified-by: bravebot_tui::app::tests::commands_other::model_session_under_a_definition_naming_a_model_is_refused_as_model_is`
+`verified-by: bravebot_tui::app::tests::commands_other::model_scope_lines_under_a_definition_naming_a_model_are_refused_as_model_is`
+`verified-by: bravebot_tui::app::tests::commands_other::project_model_precedence_clear_and_conflict_refusals`
+`verified-by: bravebot_tui::app::tests::commands_other::a_directory_change_reads_the_new_projects_pick_by_the_rules_the_start_applies`
 `verified-by: bravebot_tui::app::tests::commands_other::an_incognito_session_takes_a_session_only_pick_and_writes_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::a_prompt_file_naming_a_model_opens_the_picker_in_the_every_session_scope`
 `verified-by: bravebot_tui::app::tests::backends_models::a_resume_after_a_session_only_pick_opens_on_the_recorded_pick`
@@ -1603,30 +1626,34 @@ least likely to remember what it was doing, and the first thing they would do is
 <a id="CMD-21"></a>
 ### CMD-21: `/effort` spells out `session` and its levels after the word, and Tab finishes one
 
-Once `/effort ` is typed, the box draws the word `session` and the five levels it takes, `low`,
-`medium`, `high`, `xhigh` and `max`, as `[session | low | medium | high | xhigh | max]` after the
-caret in place of `[level]`. Once `/effort session ` is typed, with the caret at the end of the line
-and outside shell mode, it draws the five levels alone, `[low | medium | high | xhigh | max]`. That
-hint is drawn after the exact lower-case word `session` and after no other word: `/effort sessions `,
-`/effort Session `, `/effort high ` and `/model session ` have none, and neither has a line where a
-level is already being typed. The completion list keeps `[level]` in the table, because every row's
-description starts after the longest word in the list and a spelled-out hint would push all of them
-to the right, and it has no row for `/effort ` or `/effort s`: the word and the levels are offered by
-the hint and by Tab. `--help` prints the spelled-out form,
-`/effort [session | low | medium | high | xhigh | max]`. The hint, Tab and `--help` are built from
-the set of levels the program accepts and the one word `session`, so a level added there appears in
-all of them. The hint is cut at the edge of the row where the terminal is narrower than it.
+Once `/effort ` is typed, the box draws the scope words `project` and `session` and the five levels
+it takes, `low`, `medium`, `high`, `xhigh` and `max`, as
+`[project | session | low | medium | high | xhigh | max]` after the
+caret in place of `[level]`. Once `/effort project ` or `/effort session ` is typed, with the caret
+at the end of the line and outside shell mode, it draws `clear` and the five levels,
+`[clear | low | medium | high | xhigh | max]`. That
+hint is drawn after the exact lower-case words `project` and `session` and after no other word:
+`/effort sessions `, `/effort Session `, `/effort Project `, and `/effort high ` have none, and
+neither has a line where a second word is already being typed. The completion list keeps `[level]`
+in the table, because every row's description starts after the longest word in the list and a
+spelled-out hint would push all of them to the right, and it has no row for `/effort ` or
+`/effort s`: the words and the levels are offered by the hint and by Tab. `--help` prints the
+spelled-out form, `/effort [project | session | low | medium | high | xhigh | max]`. The hint, Tab
+and `--help` are built from the set of levels the program accepts and the scope words, so a level
+added there appears in all of them. The hint is cut at the edge of the row where the terminal is
+narrower than it.
 
 Tab after `/effort ` and the start of a word, with the caret at the end of the line, replaces the
-start with the word `session` or the level it fits, so `/effort s` becomes `/effort session` and
-`/effort h` becomes `/effort high`. Tab after `/effort session ` and the start of a level replaces
-the start with the level it fits, so `/effort session h` becomes `/effort session high`, and `session`
-is not offered as a level there. A start that fits several words is carried as far as they agree and
-no further, so `m`, which fits `medium` and `max`, is left as typed after `/effort ` and after
-`/effort session `. A finished word or level, a word that fits none, a bare `/effort `,
-`/effort session` with nothing after it, `/effort sessions`, a level after `/effort Session`,
-another command, a prompt that only mentions `/effort`, a line in shell mode and a line whose caret
-is not at its end are left as typed. Tab never submits the line.
+start with `project`, `session`, or the level it fits, so `/effort p` becomes `/effort project`,
+`/effort s` becomes `/effort session`, and `/effort h` becomes `/effort high`. Tab after
+`/effort project ` or `/effort session ` and the start of a word replaces the start with `clear` or
+the level it fits, so `/effort session h` becomes `/effort session high` and `/effort project c`
+becomes `/effort project clear`, and scope words are not offered there. A start that fits several
+words is carried as far as they agree and no further, so `m`, which fits `medium` and `max`, is
+left as typed after `/effort `, `/effort project `, and `/effort session `. A finished word or level,
+a word that fits none, a bare `/effort `, `/effort session` with nothing after it, `/effort sessions`,
+a level after `/effort Session`, another command, a prompt that only mentions `/effort`, a line in
+shell mode and a line whose caret is not at its end are left as typed. Tab never submits the line.
 
 Nothing from the conversation reaches either. They read the typed line, the word `session` and the
 fixed set of levels.
@@ -1636,10 +1663,10 @@ Completing a start from the same set the command accepts keeps the hint, the com
 refusal for an unknown word in step.
 
 `verified-by: bravebot_tui::render::tests::the_effort_command_offers_its_levels_after_its_word`
-`verified-by: bravebot_tui::render::tests::after_effort_session_the_box_draws_the_levels_alone`
-`verified-by: bravebot_tui::render::tests::the_effort_hint_with_session_in_it_fits_eighty_columns_and_is_cut_below_that`
+`verified-by: bravebot_tui::render::tests::after_a_scope_word_the_box_draws_clear_and_the_levels`
+`verified-by: bravebot_tui::render::tests::the_effort_hint_with_both_scope_words_fits_eighty_columns_and_is_cut_below_that`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_effort_hint_lists_every_level_and_the_list_stays_short`
-`verified-by: bravebot_tui::command_table::typing_effort_and_a_space_offers_the_session_word_and_the_levels`
+`verified-by: bravebot_tui::command_table::typing_effort_and_a_space_offers_the_scope_words_and_then_clear_and_the_levels`
 `verified-by: bravebot_tui::command_table::a_start_fitting_session_and_a_level_is_carried_as_far_as_they_agree`
 `verified-by: bravebot_tui::command_table::the_effort_hints_and_tab_and_the_levels_the_command_accepts_are_one_set`
 `verified-by: bravebot_tui::command_table::the_effort_and_sandbox_hints_and_completions_offer_the_same_words`
@@ -2278,6 +2305,18 @@ shortcut.
   process holds, stops that session as `bravebot sessions stop` does, through
   `session.background.stop`, without asking to confirm, and keeps the record
   ([BG-11](background-sessions.md#BG-11)). The chat then opens again from the list.
+- **Rename Chat…**, and Rename… on a chat's right-click menu and Rename conversation… on its row
+  in the list, ask for a name and rename the chat as `/rename` does, through `session.rename`.
+  Unlike the items above, Rename Chat… is not held back while a turn runs: a chat the window has
+  open, a fresh one with no record yet included, is renamed through its handle, and a name typed
+  while a turn runs is written when that turn saves, as the mid-turn table above has it
+  ([SESSION-19](sessions.md#SESSION-19)). A chat the window does not have open is renamed by its
+  directory and id, and is refused, with a sentence saying why and nothing written, while another
+  process holds its record. A name that trims to nothing renames nothing. Neither the right-click
+  menu nor the row offers a rename for a chat the window knows a background process holds, nor the
+  row for a draft kept with no chat open, which has no record to name. A rename answered while a
+  turn runs leaves that turn's end offering no Undo, and a name the person chose, "New Chat"
+  included, is not replaced by the chat's first prompt.
 
 Three terminal commands already have a desktop equivalent, and the desktop adds no item for them.
 New Chat stands in for `/clear`. Fork From Here… on an entry of the transcript stands in for
@@ -2305,22 +2344,38 @@ code the terminal calls, so both front ends send the same requests and refuse th
 `verified-by: bravebot_ui_bridge::background::each_refusal_of_bg_is_made_from_what_the_bridge_holds`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_runs_there_and_is_refused_when_opened`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_is_stopped_from_the_window_and_keeps_its_record`
-`verified-by: by-construction (the desktop menu and router are not a crate this workspace compiles, so ui/scripts/commands.test.mjs asserts the Compact Conversation…, Hand Off to New Chat… and Continue in Background… rows, that each requires an open idle chat and that the router handles each, that a chat a background process holds offers Stop Background Session and not Open and that the router sends its id to stopBackground, and ui/scripts/compacting.test.mjs asserts the notice each ending of a compaction gives; make check-ui runs both)`
+`verified-by: bravebot_ui_bridge::renaming::an_open_chat_is_renamed_at_once`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_renamed_before_its_first_turn_keeps_the_name`
+`verified-by: bravebot_ui_bridge::renaming::a_stored_chat_not_open_here_is_renamed`
+`verified-by: bravebot_ui_bridge::renaming::a_chat_this_window_holds_is_not_renamed_by_id`
+`verified-by: bravebot_ui_bridge::renaming::an_empty_name_renames_nothing_and_keeps_the_rewind_points`
+`verified-by: bravebot_ui_bridge::bridge::a_rename_after_the_holder_saved_is_written_once_it_lets_go`
+`verified-by: by-construction (the desktop menu and router are not a crate this workspace compiles, so ui/scripts/commands.test.mjs asserts the Compact Conversation…, Hand Off to New Chat… and Continue in Background… rows, that each requires an open idle chat and that the router handles each, that a chat a background process holds offers Stop Background Session and not Open and that the router sends its id to stopBackground, ui/scripts/compacting.test.mjs asserts the notice each ending of a compaction gives, and ui/scripts/rename.test.mjs asserts that Rename Chat… is enabled on an open chat during a turn, that the right-click menu offers Rename… and a background-held chat's does not, that a row offers Rename conversation… except on a background-held chat or an unsent draft, that a chat open here is renamed through the handle taken when the dialog opened, that a turn's end after a rename answered in it offers no Undo, and that a chosen name survives the first prompt; make check-ui runs all three)`
 
 ## Setting the effort level for one session
 
 <a id="CMD-35"></a>
 ### CMD-35: `/effort session` sets the effort level for this session only and records nothing
 
-`/effort` takes one word of its own, `session`, besides the five levels `low`, `medium`, `high`,
-`xhigh` and `max`. `/effort session <level>` puts the level in force for the running session and
-writes nothing to `~/.bravebot/effort`: the next session opens on the level it would have had
-without this one. `/effort <level>` records the level for the sessions after this one, as it does
-without the word, and the bare `/effort` opens the picker in the scope that records the pick for
-every session. `/effort session` with nothing after it opens the same picker in the scope that
-records nothing, and Tab in the open picker switches between the two scopes
-([VIEW-46](terminal-transcript.md#VIEW-46)). A row taken in the picker is carried out in the scope
-the picker is in when it is taken, whichever scope it was opened in.
+`/effort` takes the scope words `project` and `session`, each optionally followed by `clear` or one
+of the five levels `low`, `medium`, `high`, `xhigh` and `max`. `/effort project <level>` records the
+level per project under `~/.bravebot/project-effort/<key>`. `/effort session <level>` puts the level
+in force for the running session and writes nothing to `~/.bravebot/effort`: the next session opens
+on the level it would have had without this one. `/effort project clear` and `/effort session clear`
+clear the corresponding override, falling back to the next precedence level
+(`session > project > global`), or report that none is set. Where `/effort project clear` cannot
+remove the saved record, because the state directory could not be prepared or the file could not be
+deleted, the project level is still gone from this session and the note says the saved level returns
+at the next start. `/effort <level>` records the level for
+the sessions after this one, as it does without the word, and the bare `/effort` opens the picker in
+the scope that records the pick for every session. `/effort project` and `/effort session` with
+nothing after them open the same picker in the project or session scope, and Tab in the open picker
+cycles through the three scopes ([VIEW-46](terminal-transcript.md#VIEW-46)). A row taken in the
+picker is carried out in the scope the picker is in when it is taken, whichever scope it was opened
+in. Attempting to set a lower scope while a higher-precedence override is active (global `/effort`
+while a project or session effort is set, or `/effort project` while a session effort is set) is
+refused with an error naming the clear command to run first, both on command dispatch and when
+confirming a pick in the picker.
 
 The word is matched whole and in lower case. The level after it is read in any case, as `/effort
 <level>` reads it, so `/effort session HIGH` is the level `high`. A word after `session` that is no
@@ -2331,16 +2386,23 @@ as a level to record that is none, and is refused naming everything typed after 
 
 The session says the level it holds in the transcript, in the words it uses for a recorded one.
 The row of the picker that asks for no level, taken in the scope that records nothing, puts no level
-in force for this session and leaves the recorded level in the file. Typed while a turn runs,
+in force for this session and leaves the recorded level in the file. Taken in the project scope, the
+same row records the word `none` for the project: the project then asks for no level while a global
+level is recorded, a session opened in it starts on none, another project is not affected, and
+`/effort project clear` removes the record and brings the global level back
+([BACKEND-43](backends.md#BACKEND-43)). A session that moves to another directory with `/cd` reads
+the new project's record by the rules the start applied to the first one: a level `--effort` named
+and a checkout's settings that outrank a pick are not replaced by it. Typed while a turn runs,
 `/effort session <level>` is carried out as it is typed, said under the turn, and `/effort session`
 opens its picker as a mode of the session ([CMD-8](#CMD-8)). A line that waited in the queue is
 read by the parse a line typed at rest is read by. A turn is sent with the level in force when it
 begins, so a level set with `/effort session`, mid-turn or not, is the next turn's.
 
 A level chosen with `/effort session` ranks as a level chosen in the running session
-([BACKEND-43](backends.md#BACKEND-43)): it outranks the level `--effort` named, the recorded level
-and every settings file for this session. `--effort` is not marked as a session-only choice, and a
-level recorded afterwards replaces the session-only level and ends its mark. An incognito session
+([BACKEND-43](backends.md#BACKEND-43)): it outranks `/effort project`, the level `--effort` named,
+the global recorded level and every settings file for this session. `--effort` is not marked as a
+session-only choice. Clearing the session or project override with `clear` restores the next
+precedence level and removes its mark. An incognito session
 takes the level and records nothing, as it records nothing for a recorded one.
 
 The level belongs to the session that chose it. `/clear` and `/handoff` begin a new conversation in
@@ -2372,7 +2434,7 @@ they make in the list, and nothing about it is inferred. The word is matched exa
 sentence mentioning a level is never read as a scope, and a refusal names what was typed so that a
 mistyped word is visible.
 
-`verified-by: bravebot_tui::command_table::effort_takes_session_and_a_level_and_reads_the_rest_as_a_level_to_record`
+`verified-by: bravebot_tui::command_table::effort_takes_a_scope_word_then_clear_or_a_level_and_reads_the_rest_as_a_level_to_record`
 `verified-by: bravebot_tui::app::tests::commands_effort::effort_session_asks_for_the_picker_in_the_this_session_scope`
 `verified-by: bravebot_tui::app::tests::commands_words::typing_the_effort_command_opens_the_picker`
 `verified-by: bravebot_tui::app::tests::commands_words::the_effort_command_carries_its_level`
@@ -2380,7 +2442,7 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_with_effort_session_is_in_force_and_recorded_nowhere`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_word_after_effort_session_that_is_no_level_changes_nothing_and_says_so`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_this_program_does_not_know_changes_nothing_and_says_so`
-`verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_without_session_is_recorded_and_ends_a_session_only_mark`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_level_named_without_session_is_refused_under_a_session_only_one_and_recorded_once_it_is_cleared`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_in_the_this_session_scope_is_not_recorded`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_in_the_every_session_scope_is_recorded`
 `verified-by: bravebot_tui::app::tests::view::the_effort_picker_opened_at_rest_records_by_the_scope_tab_left_it_in`
@@ -2394,9 +2456,11 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::effort_session_with_a_level_waits_behind_what_could_change_the_choice_and_not_behind_the_rest`
 `verified-by: bravebot_tui::app::tests::commands_mid_turn::a_level_set_mid_turn_is_the_next_turns_and_the_running_turn_keeps_its_own`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_chosen_for_this_session_is_held_and_recorded_nowhere`
-`verified-by: bravebot_tui::app::tests::commands_effort::a_recorded_level_replaces_a_session_only_one_and_ends_the_mark`
+`verified-by: bravebot_tui::app::tests::commands_effort::a_recorded_level_is_refused_under_a_session_only_one_and_applies_once_it_is_cleared`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_the_command_line_named_or_the_files_settled_is_not_marked_as_this_sessions`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_is_asked_for_over_the_record_and_the_files_and_the_next_session_ignores_it`
+`verified-by: bravebot_tui::app::tests::commands_effort::project_effort_precedence_clear_and_conflict_refusals`
+`verified-by: bravebot_tui::app::tests::commands_effort::the_default_row_in_the_project_picker_keeps_no_level_for_the_project`
 `verified-by: bravebot_tui::app::tests::backends_effort::an_incognito_session_takes_a_session_only_level_and_writes_nothing`
 `verified-by: bravebot_tui::app::tests::backends_effort::a_session_only_level_survives_a_clear_and_a_handoff`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it_nowhere`

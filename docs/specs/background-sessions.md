@@ -462,6 +462,9 @@ no read that waits. There are three outcomes:
 refusal of that change by a peer that has answered `ok` and closed cannot turn a reply that was
 taken into a failure.
 
+The process reads the reply under a deadline too: the secret, the word and the text have to be whole
+within five seconds of the connection, however their bytes arrive ([BG-15](#BG-15)).
+
 **Why.** An answer is to something put in front of the person who gives it. A reply is typed without
 the prompt on screen, so it could be taken for an answer to a write or a run it never showed. A
 process that never ends its answer would otherwise hold the terminal for as long as it sent a byte
@@ -639,6 +642,18 @@ own accord, and one that is killed leaves it until the next process for the sess
 `bravebot attach` and `bravebot reply` read it and send it. The comparison looks at every byte of
 the secret whatever the first difference is.
 
+The process reads a client's request under one deadline of five seconds, counted from when the
+connection is taken up. The request is the secret, the word that says what the client wants, and the
+lines that word takes: the text of a `reply`, or the sender, the label and the text of a `message`.
+The deadline covers all of them, so a client that sends a byte at a time and never ends a line, or a
+line at a time and never finishes the request, is closed at the same time as one that sends nothing,
+and a client that does not hold the secret gets no longer than one that does. A client that is closed
+is not answered and nothing it sent is acted on. The socket is read without waiting, as the client
+side reads its answer ([BG-9](#BG-9)), so a socket that cannot be made to return at once is not read,
+and a socket whose write wait of five seconds cannot be set is closed before anything is read from it,
+because a write to a terminal that has stopped reading would wait with no bound. After `attach` is
+accepted, what the terminal sends is read with no deadline, as it is typed.
+
 The mode of the socket is not what keeps a program out. Where the kernel cannot stop a confined
 program from connecting to a socket by its path (Landlock below ABI 9, [SANDBOX-3](sandboxing.md#SANDBOX-3)),
 a program confined to its working directory could otherwise send `reply` and have a line
@@ -652,6 +667,9 @@ passes it. Only a thing the confined program cannot read can tell the person's t
 `verified-by: bravebot_cli::running::a_connection_without_the_sessions_secret_gets_nothing_from_it`
 `verified-by: bravebot_cli::host::a_client_without_the_secret_is_closed_unanswered_and_unread`
 `verified-by: bravebot_cli::host::a_client_with_the_secret_is_served`
+`verified-by: bravebot_cli::host::a_client_that_sends_a_byte_at_a_time_or_none_is_let_go_at_the_same_deadline`
+`verified-by: bravebot_cli::host::a_request_has_one_time_for_all_its_lines_and_not_one_for_each`
+`verified-by: bravebot_cli::host::a_socket_whose_write_wait_cannot_be_set_is_not_served`
 `verified-by: bravebot_cli::host::a_session_that_has_ended_leaves_no_secret_behind`
 `verified-by: bravebot_session::jobs::the_secret_of_a_process_is_random_private_and_replaced_each_time`
 `verified-by: bravebot_session::jobs::only_the_whole_secret_is_the_secret`

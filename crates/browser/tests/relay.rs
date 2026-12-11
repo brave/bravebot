@@ -2495,9 +2495,9 @@ const BOUNDED_CALL: [&str; 7] = [
 /// The arguments the declaration of the `input` group says take a choice (SERVERS-22), and of no
 /// other group, written out here for the same reason.
 const TAKING_A_CHOICE: [&str; 3] = [
-    "click_element:element_number",
-    "type_text:element_number",
-    "select_option:element_number",
+    "click_element:chosen_number",
+    "type_text:chosen_number",
+    "select_option:chosen_number",
 ];
 
 /// A declaration as `install` prints it for `group`, with the directory and program it names.
@@ -2588,7 +2588,7 @@ fn installing_with_groups_prints_one_declaration_for_each_group_named() {
 /// every call (SERVERS-21), and the declaration of no other group has it. The ones for `scripts`,
 /// `input`, `input-trusted`, `capture-trusted`, `console-trusted`, `upload-trusted` and `screen`
 /// also have `--tool-timeout 120`, which no other has, and the one for `input` alone also has a
-/// `--choice` for each of its tools that takes an element number (SERVERS-22). Naming all
+/// `--choice` for each of its tools that takes a chosen number (SERVERS-22). Naming all
 /// twenty-one groups at once shows the others are the control: a flag printed for every group, or
 /// for none, fails.
 #[test]

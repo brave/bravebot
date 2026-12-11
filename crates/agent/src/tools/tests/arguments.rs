@@ -164,6 +164,7 @@ fn with_tools_offered<R>(
         remembering: None,
         budget_left: None,
         advising: None,
+        image_model: None,
         classifying: None,
         typed,
         messaging: None,
@@ -1629,6 +1630,858 @@ fn a_redirection_reading_from_the_stores_is_refused_before_it_runs() {
                 );
             }
         }
+    }
+}
+
+/// `path` as text. A fixture path is written into a command line and into a `denyRead` entry, and
+/// both are text, so a root that is not UTF-8 (the scratch root comes from an OS string) stops the
+/// test with the path named. `display` and a lossy conversion would write another path instead, and
+/// the test would exercise that one.
+#[cfg(unix)]
+fn utf8(path: &std::path::Path) -> &str {
+    assert!(
+        path.to_str().is_some(),
+        "the fixture path {path:?} is not UTF-8, and these tests write it into a command line or a \
+         deny entry as text"
+    );
+    path.to_str().unwrap()
+}
+
+/// `path` as one word of a `run` line: in single quotes, which the line's parser reads literally,
+/// with each single quote in the path closed, written as an escaped quote and opened again. A path
+/// of a fixture can hold a space (a checkout or a cache directory with one in its name), and
+/// written bare it is read as several words. A path that is not UTF-8 stops the test ([`utf8`]).
+#[cfg(unix)]
+fn one_word(path: &std::path::Path) -> String {
+    format!("'{}'", utf8(path).replace('\'', "'\\''"))
+}
+
+/// A fixture path that is not UTF-8 stops a test that would write it as text, naming the path,
+/// where a lossy rendering would name another one.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "is not UTF-8")]
+fn a_fixture_path_that_is_not_text_stops_the_test_that_writes_it_as_text() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/scratch/caf\xe9"));
+    let _ = one_word(odd);
+}
+
+/// A home directory with a private key and a note in it, a project beside them, and the person's
+/// `denyRead` list naming a directory of the home. Every path is canonical, so a refusal is the
+/// judgement of the path and not of how it was spelled.
+#[cfg(unix)]
+struct HomeWithSecrets {
+    _scratch: Scratch,
+    home: &'static std::path::Path,
+    project: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl HomeWithSecrets {
+    fn new(name: &str) -> Self {
+        let scratch = Scratch::new(name);
+        let home = scratch.path.join("home");
+        let project = scratch.path.join("project");
+        for directory in [home.join(".ssh"), home.join("private"), project.clone()] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let home: &'static std::path::Path =
+            Box::leak(home.canonicalize().unwrap().into_boxed_path());
+        std::fs::write(home.join(".ssh/id_test"), "secret key").unwrap();
+        std::fs::write(home.join(".ssh/config"), "secret config").unwrap();
+        std::fs::write(home.join("private/token"), "secret token").unwrap();
+        std::fs::write(home.join("notes.txt"), "plain note").unwrap();
+        std::fs::write(project.join("in.txt"), "plain input").unwrap();
+        Self {
+            _scratch: scratch,
+            home,
+            project: project.canonicalize().unwrap(),
+        }
+    }
+
+    /// The lists a person who denies reading `~/private` has.
+    fn lists(&self) -> bravebot_sandbox::rules::Lists {
+        bravebot_sandbox::rules::Lists {
+            deny_read: vec![bravebot_sandbox::rules::Entry {
+                path: utf8(&self.home.join("private")).to_owned(),
+                by: None,
+                pinned: false,
+                from_a_checkout: false,
+            }],
+            ..bravebot_sandbox::rules::Lists::default()
+        }
+    }
+
+    /// Run `command` in the project under `mode`, every line approved, and say what the planner is
+    /// told, whether a program ran, and the file `copied` the line may have written.
+    fn run(&self, mode: crate::PermissionMode, command: &str) -> (String, bool, Option<String>) {
+        let workspace = Workspace::new(&self.project).unwrap();
+        self.run_as(&workspace, mode, &json!({ "command": command }), |_| {})
+    }
+
+    /// [`Self::run`] with the workspace, the call's arguments and a change to the session's
+    /// tools given by the test.
+    fn run_as(
+        &self,
+        workspace: &Workspace,
+        mode: crate::PermissionMode,
+        arguments: &Value,
+        adjust: impl FnOnce(&mut Tools<'_>),
+    ) -> (String, bool, Option<String>) {
+        // One line at a time across these tests. Without this, about 4 runs in 600 under load had
+        // a stage of a line killed by signal 9 before it ran, so its effect (`ln -sf` leaving
+        // `through`, or a `cat` in a substitution) was missing (brave/bravebot#5081). The crash
+        // report of such a child shows it aborting in `libSystem_atfork_child` >
+        // `_notify_fork_child` > `_os_once`
+        // ("os_once_t is corrupt", "crashed on child side of fork pre-exec"): macOS runs a
+        // libSystem initialiser once per process, and a fork made while another thread of the
+        // process is inside that first use leaves the child waiting for a thread it does not
+        // have. `process::starting_a_program` serialises the forks and does not serialise that other
+        // thread's work. Which thread it is was not identified (a pipe feeder, a drain thread and
+        // another test's thread are candidates). The mutex keeps the lines of these tests from
+        // overlapping. Other tests of the binary that start programs are outside it.
+        static ONE_LINE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _alone = ONE_LINE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink).with_trust(trust);
+        for name in ["copied", "through"] {
+            std::fs::remove_file(self.project.join(name)).ok();
+        }
+        let produced = with_tools(workspace, |tools| {
+            tools.profile = Some(self.home);
+            tools.permission_mode = crate::LiveMode::new(mode);
+            adjust(tools);
+            run(
+                &mut policy,
+                tools,
+                &mut crate::confirm::ApproveRuns,
+                &mut crate::report::IgnoreReports,
+                arguments,
+            )
+        });
+        let said = told(&mut policy, &produced.text);
+        let copied = std::fs::read_to_string(self.project.join("copied")).ok();
+        (said, produced.ran_a_program, copied)
+    }
+}
+
+/// SANDBOX-12, PATHREQ-7, MODE-4, CMDLINE-5: the run opens a `<` source itself, so a source in a
+/// credential location is refused before the line runs and again when it is opened, through a link
+/// an earlier part of the line left, in bypass and in the mode that asks. The key is copied into
+/// the workspace by the line, so a refusal is shown by the copy not being there. The regression it
+/// rejects is the source opened with no check against the credential table, which a stage's
+/// profile holds a program out of and the file tools refuse.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_credential_location_is_refused_in_every_mode() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-credential");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    let key = fixture.home.join(".ssh/id_test");
+    // A stage may read `~/.ssh/config`, and a `<` source is held to the stricter judgement of a
+    // granted request, which refuses everything under `~/.ssh`.
+    let config = fixture.home.join(".ssh/config");
+    for mode in [Bypass, Ask] {
+        for (command, at_the_plan) in [
+            (format!("cat < {} > copied", one_word(&config)), true),
+            (format!("cat < {} > copied", one_word(&key)), true),
+            (
+                format!("ln -sf {} through; cat < through > copied", one_word(&key)),
+                false,
+            ),
+        ] {
+            let (said, _, copied) = fixture.run(mode, &command);
+            assert!(
+                said.contains("refused") && !said.contains("secret"),
+                "{mode:?}: {command}: {said}"
+            );
+            // A source named in the line is refused when the line is compiled, and one a link
+            // leads to only when it is opened.
+            assert_eq!(
+                said.starts_with("refused:"),
+                at_the_plan,
+                "{mode:?}: {command}: {said}"
+            );
+            assert_eq!(
+                copied, None,
+                "{mode:?}: {command}: the key was read: {said}"
+            );
+        }
+    }
+}
+
+/// SANDBOX-25: a `<` source the person's `denyRead` covers is refused, before the line and through
+/// a link, as the sandbox refuses the same path to a stage. The regression it rejects is a source
+/// judged by the credential table alone.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_path_the_person_denies_reading_is_refused() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-denied");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    let token = fixture.home.join("private/token");
+    for mode in [Bypass, Ask] {
+        for command in [
+            format!("cat < {} > copied", one_word(&token)),
+            format!(
+                "ln -sf {} through; cat < through > copied",
+                one_word(&token)
+            ),
+        ] {
+            let (said, _, copied) = fixture.run(mode, &command);
+            assert!(
+                said.contains("refused") && !said.contains("secret"),
+                "{mode:?}: {command}: {said}"
+            );
+            assert_eq!(
+                copied, None,
+                "{mode:?}: {command}: the file was read: {said}"
+            );
+        }
+    }
+}
+
+/// SANDBOX-12, CMDLINE-5: a `<` source that is not a credential location and that the person does
+/// not deny still runs, in the workspace and outside it, in every mode: a stage reads a file
+/// outside the workspace, and a source that needed `/add-dir` would refuse a read the sandbox
+/// allows. One source is in a directory with a space in its name, and every source is written in
+/// quotes as one word, so a path of a checkout or a cache directory with a space in it is the file
+/// that is read and not a different one. The regression it rejects is the refusal widened to every
+/// source outside the workspace.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_an_allowed_path_still_runs() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-allowed");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    let spaced = fixture.home.join("a directory with spaces");
+    std::fs::create_dir_all(&spaced).unwrap();
+    std::fs::write(spaced.join("in.txt"), "plain spaced").unwrap();
+    for mode in [Bypass, Ask] {
+        for (source, bytes) in [
+            (fixture.project.join("in.txt"), "plain input"),
+            (fixture.home.join("notes.txt"), "plain note"),
+            (spaced.join("in.txt"), "plain spaced"),
+        ] {
+            let (said, ran, copied) =
+                fixture.run(mode, &format!("cat < {} > copied", one_word(&source)));
+            assert!(ran, "{mode:?}: {}: {said}", source.display());
+            assert_eq!(
+                copied.as_deref(),
+                Some(bytes),
+                "{mode:?}: {}: {said}",
+                source.display()
+            );
+        }
+    }
+}
+
+/// PATHREQ-3, PATHREQ-7, CMDLINE-5: a `<` source that no request for reach is granted for is
+/// refused with the same judgement: a filesystem root, the home directory, the directory above it,
+/// and a path that holds a wildcard (a quoted name, since an unquoted one is a pattern the
+/// line refuses first). The sources are asked for in ask and in bypass, and none of the lines runs
+/// a program. The regression it rejects is a source refused only for a credential location or a
+/// denied path, which lets `cat < /` and a read of the home directory through.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-too-broad");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    std::fs::write(fixture.project.join("star*.txt"), "plain star").unwrap();
+    let above = fixture.home.parent().unwrap();
+    for mode in [Bypass, Ask] {
+        for source in [
+            "/".to_string(),
+            one_word(fixture.home),
+            one_word(above),
+            "'star*.txt'".to_string(),
+        ] {
+            let (said, ran, copied) = fixture.run(mode, &format!("cat < {source} > copied"));
+            assert!(
+                said.starts_with("refused:")
+                    && said
+                        .contains("a filesystem root, the home directory or a directory above it"),
+                "{mode:?}: {source}: {said}"
+            );
+            assert!(!ran, "{mode:?}: {source}: a program ran: {said}");
+            assert_eq!(copied, None, "{mode:?}: {source}: {said}");
+        }
+    }
+}
+
+/// PERM-16, PATHREQ-7: where `permissions.readsStayInWorkspace` holds, a `<` source outside the
+/// workspace is refused before the line and through a link an earlier part of the line left, in
+/// ask and in bypass, and a source inside it still runs. The same outside source runs where the
+/// setting does not hold. The regression it rejects is the setting left out of the judgement of a
+/// source the run opens itself, which reads the file the setting keeps the file tools out of.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_outside_the_workspace_is_refused_where_reads_stay_inside() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-stays-inside");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    let outside = fixture.home.join("notes.txt");
+    for mode in [Bypass, Ask] {
+        let kept = || {
+            Workspace::new(&fixture.project)
+                .unwrap()
+                .with_reads_kept_inside(true)
+        };
+        for command in [
+            format!("cat < {} > copied", one_word(&outside)),
+            format!(
+                "ln -sf {} through; cat < through > copied",
+                one_word(&outside)
+            ),
+        ] {
+            let (said, _, copied) =
+                fixture.run_as(&kept(), mode, &json!({ "command": command }), |_| {});
+            assert!(
+                said.contains("refused") && said.contains("readsStayInWorkspace"),
+                "{mode:?}: {command}: {said}"
+            );
+            assert_eq!(
+                copied, None,
+                "{mode:?}: {command}: the file was read: {said}"
+            );
+        }
+        let inside = format!(
+            "cat < {} > copied",
+            one_word(&fixture.project.join("in.txt"))
+        );
+        let (said, ran, copied) =
+            fixture.run_as(&kept(), mode, &json!({ "command": inside }), |_| {});
+        assert!(ran, "{mode:?}: the source inside did not run: {said}");
+        assert_eq!(copied.as_deref(), Some("plain input"), "{mode:?}: {said}");
+        let (said, ran, copied) =
+            fixture.run(mode, &format!("cat < {} > copied", one_word(&outside)));
+        assert!(ran, "{mode:?}: with the setting off: {said}");
+        assert_eq!(copied.as_deref(), Some("plain note"), "{mode:?}: {said}");
+    }
+}
+
+/// Sets a directory's mode and puts the old one back when dropped, so a test that fails part way
+/// leaves a directory its scratch can remove.
+#[cfg(unix)]
+struct Mode {
+    path: std::path::PathBuf,
+    was: std::fs::Permissions,
+}
+
+#[cfg(unix)]
+impl Mode {
+    fn set(path: &std::path::Path, mode: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let was = std::fs::metadata(path).unwrap().permissions();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        Self {
+            path: path.to_path_buf(),
+            was,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Mode {
+    fn drop(&mut self) {
+        std::fs::set_permissions(&self.path, self.was.clone()).ok();
+    }
+}
+
+/// CMDLINE-5, PATHREQ-7: a `<` source that cannot be followed to where it lands is refused, and
+/// nothing runs: a link that loops (`a` leads to `b` and `b` to `a`, made by the test) and a file
+/// below a directory that cannot be searched. A run that opened them would fail on the operating
+/// system's error, and a judgement that took "nowhere" for "nowhere to refuse" would let a source
+/// through whose place nobody could say. The regression it rejects is `refused_source` returning
+/// `None` where `destination` finds no landing.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_source_that_cannot_be_placed_is_refused() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-unplaced");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    std::os::unix::fs::symlink("b", fixture.project.join("a")).unwrap();
+    std::os::unix::fs::symlink("a", fixture.project.join("b")).unwrap();
+    let locked = fixture.project.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("in.txt"), "plain locked").unwrap();
+    let _restored = Mode::set(&locked, 0o000);
+    // Running as root searches the directory whatever its mode, so there is nothing to refuse.
+    let searchable = std::fs::symlink_metadata(locked.join("in.txt")).is_ok();
+    for mode in [Bypass, Ask] {
+        let mut sources = vec!["a".to_string()];
+        if !searchable {
+            sources.push("locked/in.txt".to_string());
+        }
+        for source in sources {
+            let (said, ran, copied) = fixture.run(mode, &format!("cat < {source} > copied"));
+            assert!(
+                said.starts_with("refused:")
+                    && said.contains("cannot be followed to where it lands"),
+                "{mode:?}: {source}: {said}"
+            );
+            assert!(!ran, "{mode:?}: {source}: a program ran: {said}");
+            assert_eq!(copied, None, "{mode:?}: {source}: {said}");
+        }
+    }
+}
+
+/// CMDLINE-5: in a session with no home directory the credential table cannot be applied, so a
+/// source in a credential location is let through, and the person's `denyRead` entries that are
+/// absolute paths still refuse a source, as does a name that holds a literal `*` (quoted in the
+/// line, since an unquoted one is a pattern the line refuses first). A source outside all of them
+/// runs. The regressions it rejects are the no-home answer read as "refuse everything" (the
+/// credential source would be refused too), as "judge nothing" (the denied source would run), and
+/// the wildcard refusal made only where a home directory is known (the starred source would run).
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_session_with_no_home_is_judged_by_the_deny_list_alone() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-no-home");
+    let _held = scripted_filesystem::hold(fixture.lists());
+    std::fs::write(fixture.project.join("star*.txt"), "plain star").unwrap();
+    let no_home: fn(&mut Tools<'_>) = |tools| tools.profile = None;
+    let workspace = || Workspace::new(&fixture.project).unwrap();
+    for mode in [Bypass, Ask] {
+        let command = format!(
+            "cat < {} > copied",
+            one_word(&fixture.home.join("private/token"))
+        );
+        let (said, ran, copied) =
+            fixture.run_as(&workspace(), mode, &json!({ "command": command }), no_home);
+        assert!(
+            said.starts_with("refused:") && said.contains("deny list"),
+            "{mode:?}: the denied source: {said}"
+        );
+        assert!(!ran, "{mode:?}: the denied source: a program ran: {said}");
+        assert_eq!(copied, None, "{mode:?}: the denied source: {said}");
+        let (said, ran, copied) = fixture.run_as(
+            &workspace(),
+            mode,
+            &json!({ "command": "cat < 'star*.txt' > copied" }),
+            no_home,
+        );
+        assert!(
+            said.starts_with("refused:") && said.contains("a path holding a wildcard"),
+            "{mode:?}: the starred source: {said}"
+        );
+        assert!(!ran, "{mode:?}: the starred source: a program ran: {said}");
+        assert_eq!(copied, None, "{mode:?}: the starred source: {said}");
+        for (source, bytes) in [
+            (fixture.home.join(".ssh/id_test"), "secret key"),
+            (fixture.project.join("in.txt"), "plain input"),
+        ] {
+            let command = format!("cat < {} > copied", one_word(&source));
+            let (said, ran, copied) =
+                fixture.run_as(&workspace(), mode, &json!({ "command": command }), no_home);
+            assert!(ran, "{mode:?}: {}: {said}", source.display());
+            assert_eq!(
+                copied.as_deref(),
+                Some(bytes),
+                "{mode:?}: {}: {said}",
+                source.display()
+            );
+        }
+    }
+}
+
+/// CMDLINE-5, PATHREQ-3: a source the line makes is judged by its own name and not by the nearest
+/// directory that exists, so a workspace rooted at the home directory (which the judgement of a
+/// request refuses as a directory) can make a file and read it in one line, as it can read the
+/// same file once it exists. The home directory itself, named as a source, is still refused. The
+/// regression it rejects is a missing source judged by its nearest existing parent, which refuses
+/// the line at the plan for the parent's refusal.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_a_file_the_line_makes_in_a_workspace_at_the_home_directory_runs() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-made-at-home");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    let copied = fixture.home.join("copied");
+    for mode in [Bypass, Ask] {
+        for command in [
+            // The file is not there when the line is compiled, and is when it is read.
+            "echo made > fresh.txt; cat < fresh.txt > copied",
+            // The same file, now there.
+            "cat < fresh.txt > copied",
+        ] {
+            std::fs::remove_file(&copied).ok();
+            let workspace = Workspace::new(fixture.home).unwrap();
+            let (said, ran, _) =
+                fixture.run_as(&workspace, mode, &json!({ "command": command }), |_| {});
+            assert!(ran, "{mode:?}: {command}: {said}");
+            assert_eq!(
+                std::fs::read_to_string(&copied).as_deref().ok(),
+                Some("made\n"),
+                "{mode:?}: {command}: {said}"
+            );
+        }
+        std::fs::remove_file(&copied).ok();
+        let workspace = Workspace::new(fixture.home).unwrap();
+        let (said, ran, _) = fixture.run_as(
+            &workspace,
+            mode,
+            &json!({ "command": "cat < . > copied" }),
+            |_| {},
+        );
+        assert!(
+            said.starts_with("refused:")
+                && said.contains("a filesystem root, the home directory or a directory above it"),
+            "{mode:?}: the home directory as the source: {said}"
+        );
+        assert!(!ran, "{mode:?}: the home directory: a program ran: {said}");
+        std::fs::remove_file(fixture.home.join("fresh.txt")).ok();
+    }
+}
+
+/// CMDLINE-5, PATHREQ-3, SANDBOX-25: a source nothing is at yet is refused where a refusal applies
+/// to its own name, as the file is refused once it is made: a `denyRead` entry that names the path
+/// (an entry for a path not on disk keeps its spelling beneath the part that is), a place inside a
+/// credential location, and a name that holds a wildcard. A file the line makes under a name no
+/// refusal covers still runs. The regressions it rejects are a missing source judged only by the
+/// nearest directory that exists (the entry for the exact name and the starred name are not met
+/// there) and a missing source let through before the credential table is asked.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is() {
+    use crate::PermissionMode::{Ask, Bypass};
+    let fixture = HomeWithSecrets::new("run-read-not-made-yet");
+    let lists = bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&fixture.project.join("later.txt")).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    };
+    let _held = scripted_filesystem::hold(lists);
+    let not_there = fixture.home.join(".ssh/not_there");
+    for mode in [Bypass, Ask] {
+        for (command, why) in [
+            (
+                "echo made > later.txt; cat < later.txt > copied".to_string(),
+                "deny list",
+            ),
+            (
+                format!("cat < {} > copied", one_word(&not_there)),
+                "holds credentials",
+            ),
+            (
+                "cat < 'nothing*.txt' > copied".to_string(),
+                "a path holding a wildcard",
+            ),
+        ] {
+            let (said, ran, copied) = fixture.run(mode, &command);
+            assert!(
+                said.starts_with("refused:") && said.contains(why),
+                "{mode:?}: {command}: {said}"
+            );
+            assert!(!ran, "{mode:?}: {command}: a program ran: {said}");
+            assert_eq!(copied, None, "{mode:?}: {command}: {said}");
+        }
+        let (said, ran, copied) =
+            fixture.run(mode, "echo made > fine.txt; cat < fine.txt > copied");
+        assert!(ran, "{mode:?}: the control did not run: {said}");
+        assert_eq!(copied.as_deref(), Some("made\n"), "{mode:?}: {said}");
+        std::fs::remove_file(fixture.project.join("fine.txt")).ok();
+    }
+}
+
+/// CMDLINE-5, TRUST-2: a `<` source is refused under every other name a volume gives a file the
+/// person's `denyRead` entry names, so far as `refused_source` can see one: each row of the alias
+/// table is made, an entry names the row's `name`, and the source is the row's second name. The rows
+/// that spell the file another way for the path alone (a `.` segment, a doubled separator, case,
+/// normalization form, a link to the file or on the way to it) are refused, and the control file
+/// is not. A hard link is judged by the path of the link, which CMDLINE-5 states as a limit, and
+/// a second absolute path to the tree is a path that is no longer the entry's. Those rows are pinned
+/// as they are, so a change that handles one fails here and says to move it to the first group.
+/// Rejects a `refused_source` that skips the `denyRead` comparison for these spellings.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches() {
+    use crate::testutil::aliases::{ALIASES, CONTENT, CONTROL, Made, prepare, spelling};
+    let fixture = HomeWithSecrets::new("run-read-other-names");
+    let root = fixture.project.clone();
+    let workspace = Workspace::new(&root).unwrap();
+    let mut asked = 0;
+    for (index, row) in ALIASES.iter().enumerate() {
+        // Each row in a directory of its own, so one row's files do not make another's.
+        let directory = root.join(format!("row{index}"));
+        std::fs::create_dir_all(&directory).unwrap();
+        if !prepare(&directory, row) {
+            continue;
+        }
+        let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+            deny_read: vec![bravebot_sandbox::rules::Entry {
+                path: utf8(&directory.join(row.name)).to_owned(),
+                by: None,
+                pinned: false,
+                from_a_checkout: false,
+            }],
+            ..bravebot_sandbox::rules::Lists::default()
+        });
+        let judged = |source: &std::path::Path| {
+            with_tools(&workspace, |tools| {
+                tools.profile = Some(fixture.home);
+                refused_source(tools, source)
+            })
+        };
+        let source = std::path::PathBuf::from(spelling(&directory, row));
+        let source = if source.is_absolute() {
+            source
+        } else {
+            directory.join(source)
+        };
+        let refused = judged(&source).is_some_and(|why| why.contains("deny list"));
+        let reaches_it_by_the_path =
+            !matches!(row.made, Made::HardLink | Made::SecondPathToTheTree);
+        assert_eq!(
+            refused, reaches_it_by_the_path,
+            "{}: {source:?} ({:?}) for an entry naming {:?}",
+            row.kind, row.made, row.name
+        );
+        assert_eq!(
+            judged(&directory.join(CONTROL)),
+            None,
+            "{}: the control file was refused",
+            row.kind
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join(CONTROL)).unwrap(),
+            CONTENT
+        );
+        asked += 1;
+    }
+    // A volume may hold the case and normalization rows apart, and the second path to the tree
+    // exists on some hosts only, so only the rows that cannot be skipped are required.
+    let required = ALIASES.iter().filter(|row| !row.skippable).count();
+    assert!(
+        asked >= required,
+        "only {asked} rows were asked, and {required} cannot be skipped"
+    );
+}
+
+/// CMDLINE-5, TRUST-2: a `<` source spelled with a `..` that the path reaches the denied file by
+/// is refused where the entry names the file, and a name that differs from the denied one only by
+/// whitespace at its end is another file and is not (the whitespace row of the TRUST-2 table). A
+/// missing directory before a `..` cannot be placed and is refused, not read.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not() {
+    let fixture = HomeWithSecrets::new("run-read-dotdot-whitespace");
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let sub = fixture.project.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("denied.txt"), "plain").unwrap();
+    // A volume may reject a trailing space or open the two names as one file, so the whitespace
+    // case is asked only where it holds them apart.
+    let apart = fixture.project.join("whitespace");
+    std::fs::create_dir_all(&apart).unwrap();
+    let holds_them_apart = crate::testutil::aliases::two_files(&apart, "note.md", "note.md ");
+    let judged = |source: &std::path::Path| {
+        with_tools(&workspace, |tools| {
+            tools.profile = Some(fixture.home);
+            refused_source(tools, source)
+        })
+    };
+    let entry = |path: std::path::PathBuf| bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&path).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    };
+    let held = scripted_filesystem::hold(entry(sub.join("denied.txt")));
+    for spelled in [
+        fixture.project.join("sub/../sub/denied.txt"),
+        fixture.project.join("sub/./denied.txt"),
+    ] {
+        assert!(
+            judged(&spelled).is_some_and(|why| why.contains("deny list")),
+            "{spelled:?} was not refused"
+        );
+    }
+    assert!(
+        judged(&fixture.project.join("missing/../sub/denied.txt")).is_some(),
+        "a path through a directory that is not there was let through"
+    );
+    drop(held);
+    if !holds_them_apart {
+        return;
+    }
+    let _held = scripted_filesystem::hold(entry(apart.join("note.md")));
+    assert!(judged(&apart.join("note.md")).is_some());
+    assert_eq!(
+        judged(&apart.join("note.md ")),
+        None,
+        "a name with a space at its end was taken for the name without it"
+    );
+}
+
+/// CMDLINE-5, PATH-001, PATH-003: a source whose name is not text is judged as the bytes it is, and
+/// not as the name its lossy rendering spells. Two harmless files stand beside each other, one named
+/// `caf` and the byte 0xE9 and one named `caf` and U+FFFD, and the person's `denyRead` covers the
+/// second (an entry is text, so it can spell only the second). The second is refused and the first
+/// is not, and with no entry neither is. The regression it rejects is the two names merged: a
+/// comparison of the lossy text would refuse the first as well. Linux only, because other hosts
+/// refuse the bytes in a file name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_source_whose_name_is_not_text_is_not_judged_as_its_lossy_lookalike() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = HomeWithSecrets::new("run-read-not-text");
+    let vendor = fixture.project.join("vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    let invalid = vendor.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let lookalike = vendor.join("caf\u{fffd}");
+    std::fs::write(&invalid, "plain bytes").unwrap();
+    std::fs::write(&lookalike, "plain text").unwrap();
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let judged = |path: &std::path::Path| {
+        with_tools(&workspace, |tools| {
+            tools.profile = Some(fixture.home);
+            refused_source(tools, path)
+        })
+    };
+
+    let without_entries = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    assert_eq!(judged(&invalid), None, "the control: no entry");
+    assert_eq!(judged(&lookalike), None, "the control: no entry");
+    drop(without_entries);
+
+    let _with_entry = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+        deny_read: vec![bravebot_sandbox::rules::Entry {
+            path: utf8(&lookalike).to_owned(),
+            by: None,
+            pinned: false,
+            from_a_checkout: false,
+        }],
+        ..bravebot_sandbox::rules::Lists::default()
+    });
+    assert!(
+        judged(&lookalike).is_some_and(|why| why.contains("deny list")),
+        "the denied name was not refused"
+    );
+    assert_eq!(
+        judged(&invalid),
+        None,
+        "the name that is not text was refused for the entry that spells its lookalike"
+    );
+}
+
+/// SANDBOX-12, SANDBOX-29, DELEGATE-28: the judgement of a `<` source does not look at how the
+/// line is confined or who runs it, so a credential source is refused for a line run with
+/// `unconfined` (after a failed confined line, which is when that is accepted), with the sandbox
+/// `off`, and by a delegate, and a source that is allowed still runs in each. The regression it
+/// rejects is the refusal made only where a profile confines the line, or only for the planner's
+/// own session.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run() {
+    use bravebot_sandbox::SandboxMode;
+    type Adjust = fn(&mut Tools<'_>);
+    let fixture = HomeWithSecrets::new("run-read-however-run");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    let key = fixture.home.join(".ssh/id_test");
+    let control = fixture.project.join("in.txt");
+    let unconfined: Adjust = |tools| {
+        tools.confine_runs = true;
+        tools.sandbox = SandboxMode::WorkspaceWrite;
+        tools.confined_failures.note();
+    };
+    let off: Adjust = |tools| {
+        tools.confine_runs = false;
+        tools.sandbox = SandboxMode::Off;
+    };
+    let delegated: Adjust = |tools| tools.delegated = true;
+    for (how, asks_unconfined, adjust) in [
+        ("unconfined", true, unconfined),
+        ("sandbox off", false, off),
+        ("a delegate", false, delegated),
+    ] {
+        for mode in [crate::PermissionMode::Bypass, crate::PermissionMode::Ask] {
+            for command in [
+                format!("cat < {} > copied", one_word(&key)),
+                format!("ln -sf {} through; cat < through > copied", one_word(&key)),
+            ] {
+                let workspace = Workspace::new(&fixture.project).unwrap();
+                let arguments = json!({ "command": command, "unconfined": asks_unconfined });
+                let (said, _, copied) = fixture.run_as(&workspace, mode, &arguments, adjust);
+                assert!(
+                    said.contains("which no command line reads") && !said.contains("secret"),
+                    "{how}, {mode:?}: {command}: {said}"
+                );
+                assert_eq!(
+                    copied, None,
+                    "{how}, {mode:?}: {command}: the key was read: {said}"
+                );
+            }
+            let workspace = Workspace::new(&fixture.project).unwrap();
+            let command = format!("cat < {} > copied", one_word(&control));
+            let arguments = json!({ "command": command, "unconfined": asks_unconfined });
+            let (said, ran, copied) = fixture.run_as(&workspace, mode, &arguments, adjust);
+            assert!(ran, "{how}, {mode:?}: the control did not run: {said}");
+            assert_eq!(
+                copied.as_deref(),
+                Some("plain input"),
+                "{how}, {mode:?}: {said}"
+            );
+        }
+    }
+}
+
+/// CMDLINE-5, CMDLINE-17: a `<` inside a command substitution is opened by the same run, so it is
+/// judged at the open, through a link an earlier part of the line left. A substitution is accepted
+/// in bypass only. The value is handed to a program that writes it into the workspace, so a
+/// refusal is shown by the file not holding the key. The regression it rejects is the check made
+/// for the line's own sources and not for the callback a substitution is given.
+#[cfg(unix)]
+#[test]
+fn a_redirection_reading_from_a_credential_location_inside_a_substitution_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = HomeWithSecrets::new("run-read-substitution");
+    let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists::default());
+    let program = fixture.project.join("keep.sh");
+    std::fs::write(&program, "#!/bin/sh\nprintf '%s' \"$KEPT\" > copied\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let key = fixture.home.join(".ssh/id_test");
+    let control = fixture.project.join("in.txt");
+    let (said, ran, copied) = fixture.run(
+        crate::PermissionMode::Bypass,
+        &format!("KEPT=\"$(cat < {})\" ./keep.sh", one_word(&control)),
+    );
+    assert!(ran, "the control did not run: {said}");
+    assert_eq!(
+        copied.as_deref(),
+        Some("plain input"),
+        "the control: {said}"
+    );
+    for command in [
+        format!("KEPT=\"$(cat < {})\" ./keep.sh", one_word(&key)),
+        format!(
+            "ln -sf {} through; KEPT=\"$(cat < through)\" ./keep.sh",
+            one_word(&key)
+        ),
+    ] {
+        let (said, _, copied) = fixture.run(crate::PermissionMode::Bypass, &command);
+        assert!(
+            said.contains("refused"),
+            "{command}: the line was not refused: {said}"
+        );
+        assert_eq!(
+            copied, None,
+            "{command}: the program ran with a value: {said}"
+        );
+        assert!(!said.contains("secret"), "{command}: {said}");
     }
 }
 

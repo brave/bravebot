@@ -178,6 +178,7 @@ fn write_question(path: &str) -> crate::remote_confirm::ToMain {
         may_always: false,
         record: None,
         may_edit: false,
+        outgoing: None,
     })
 }
 
@@ -1115,6 +1116,8 @@ fn carry_out_effort_line(session: &mut Session, line: &str) {
     match enter_line(session, line) {
         Action::SetEffort(level, scope) => set_effort(session, &level, scope),
         Action::ChooseEffort(scope) => open_effort_picker(session, scope),
+        Action::ClearEffort(scope) => clear_effort(session, scope),
+        Action::Redraw => {}
         other => panic!("{line:?} was not an effort command: {other:?}"),
     }
 }
@@ -2123,6 +2126,7 @@ mod herdr;
 mod hints;
 mod history_search;
 mod hover;
+mod image_model;
 mod input_history_and_box;
 mod input_keys;
 mod input_terminal;

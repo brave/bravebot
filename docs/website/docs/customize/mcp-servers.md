@@ -563,7 +563,7 @@ A choice is the number a processor picked from a numbered list. `--choice <tool>
 an argument of one of the server's tools that a choice may fill, once for each pair:
 
 ```sh
-bravebot mcp add brave-input --ask-every-call --choice click_element:element_number \
+bravebot mcp add brave-input --ask-every-call --choice click_element:chosen_number \
   -- /path/to/bravebot-browser mcp --group input
 ```
 

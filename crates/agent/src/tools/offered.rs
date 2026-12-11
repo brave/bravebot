@@ -2309,6 +2309,41 @@ pub fn offer_advisor(tools: &mut Vec<Tool>) {
     tools.push(advisor);
 }
 
+/// Add `image_generate` to a planner's list, for a session that named an image model.
+///
+/// Built here rather than in the table because no session is offered it by default: it exists only
+/// where an image model is configured, stays outside [`CORE`] so it is loaded via `load_tool`, and
+/// is never offered to a delegate.
+pub fn offer_image_generate(tools: &mut Vec<Tool>) {
+    let mut image = Tool::function(
+        "image_generate",
+        "Generate an image from a text prompt using the configured image model and save it \
+         directly to a path in the workspace. Each call asks the user for approval before \
+         sending the prompt or writing the file unless the permission mode answers (plan \
+         mode refuses, bypass mode approves). The saved image is marked untrusted and \
+         quarantined, and only its path and byte count are returned; you cannot read it back. \
+         Never pass private content in the prompt.",
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Relative path in the workspace where the generated image will \
+                                    be saved."
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Text description of the image to generate. Must not contain \
+                                    private content."
+                }
+            },
+            "required": ["path", "prompt"]
+        }),
+    );
+    ask_why(&mut image);
+    tools.push(image);
+}
+
 /// Add `propose_plan` to a planner's list, for a turn that begins in plan mode.
 ///
 /// Built here rather than in the table because only plan mode has a plan to approve, and a

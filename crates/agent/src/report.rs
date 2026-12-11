@@ -1094,6 +1094,18 @@ pub struct Request {
     /// The delegate that made the request. `None` where the turn's own handle reports it: a
     /// delegate's handle names itself as the report passes through it.
     pub from: Option<DelegateId>,
+    /// When the request was asked and when its reply was complete, on the driver's clock, retries
+    /// included. `None` where the caller kept no clock. The turn's shared handle reads it to settle
+    /// [`Request::since_previous_request_ms`] and nothing else does.
+    pub interval: Option<crate::timing::Interval>,
+    /// Whole milliseconds from the end of the latest earlier request of this turn, a delegate's
+    /// included, to the start of this one, held at zero where the two overlapped. `None` for the
+    /// first request, which has no earlier one to measure from. Set by the turn's shared handle
+    /// and `None` as a request leaves the round that made it.
+    ///
+    /// Read from the driver's own clock between two requests and from nothing a model wrote, so it
+    /// is a count and not content.
+    pub since_previous_request_ms: Option<u64>,
 }
 
 impl Request {
@@ -1771,6 +1783,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "fetch_url" => t!(verb_fetch_url),
         "web_search" => t!(verb_web_search),
         "download_url" => t!(verb_download_url),
+        "image_generate" => t!(verb_image_generate),
         "job_output" => t!(verb_job_output),
         // Named for what it is rather than for what it does, exactly as a processor is: a person
         // watching a line go by should be able to see that the work moved somewhere else.
@@ -2261,6 +2274,7 @@ mod tests {
         .chain({
             let mut added = Vec::new();
             crate::tools::offer_advisor(&mut added);
+            crate::tools::offer_image_generate(&mut added);
             crate::tools::offer_message_session(&mut added);
             crate::tools::offer_remember(&mut added);
             crate::tools::offer_propose_rule(&mut added);
