@@ -1929,6 +1929,10 @@ impl Config {
     }
 
     /// Providers must be known before validating credentials for the other backends.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one step for each field the configuration is built from"
+    )]
     fn from_lookup_with_providers(
         lookup: impl Fn(&str) -> Option<String>,
         providers: Vec<provider::Provider>,

@@ -1258,6 +1258,10 @@ impl Provider {
     }
 
     /// One entry under `provider`, or `None` where it does not describe a reachable service.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each way a provider entry names its endpoint"
+    )]
     fn one(id: &str, entry: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
         let options = object(entry, "options");
 

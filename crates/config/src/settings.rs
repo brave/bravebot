@@ -767,6 +767,10 @@ impl std::fmt::Debug for EnvMap {
 /// Clears its `env` block when it goes, that block being a buffer this program owns a credential in
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one setting the file named and the reader refused"
+)]
 pub struct Settings {
     /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, which
     /// a settings file may state (NET-11): the passphrase is in no `Debug` text, and this block is
