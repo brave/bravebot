@@ -1303,6 +1303,10 @@ jobs:
             programs::tests::start_removes_the_names_it_is_given_and_no_others
             programs::tests::withhold_takes_a_name_set_after_start_off_again
             programs::tests::start_gives_a_reduced_path_only_where_it_is_asked_for
+            programs::tests::the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows
+            programs::tests::only_a_checked_start_on_windows_runs_in_the_root_of_the_drive
+            programs::tests::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root
+            programs::tests::a_bare_helper_in_the_current_directory_is_not_run_by_a_reduced_start_on_windows
             programs::tests::a_windows_executable_extension_is_not_part_of_a_programs_name
             programs::tests::a_program_in_a_directory_a_stage_may_write_is_not_found
             programs::tests::the_program_behind_a_writable_directory_is_the_one_found
@@ -1327,6 +1331,18 @@ jobs:
           cargo test -p bravebot-sandbox --locked --lib -- --exact "${tests[@]}" \
             | tee "$RUNNER_TEMP/programs.log"
           grep -q "test result: ok. ${#tests[@]} passed" "$RUNNER_TEMP/programs.log"
+
+      # SANDBOX-30 on Windows: the start of the AWS CLI is a reduced-`PATH` checked start, so it
+      # sets `NoDefaultCurrentDirectoryInExePath=1` and runs in the root of the drive. The test
+      # builds the command and reads its environment and working directory. It does not run the
+      # AWS CLI. The test is Windows only. `1 passed` fails the step if the filter matched nothing
+      # after a rename.
+      - name: Test that the AWS CLI start leaves the current directory out of the program search
+        run: |
+          cargo test -p bravebot-bedrock --locked --lib -- --exact \
+            credentials::tests::the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search \
+            | tee "$RUNNER_TEMP/aws-start.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/aws-start.log"
 
       - name: Test a confined program run for a person
         # The session is granted its temporary directory, so it is a directory of its own and not

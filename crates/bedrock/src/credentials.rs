@@ -940,6 +940,28 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
+    /// SANDBOX-30. On Windows the AWS CLI start stops the search of the current directory for the
+    /// bare name of a `credential_process`, and does not run in a directory a stage may write. The
+    /// regression it rejects: a start that changes `PATH` only, which finds a program a stage
+    /// planted in the process's current directory before any `PATH` entry.
+    #[cfg(windows)]
+    #[test]
+    fn the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search() {
+        let command = command_for_with(
+            &aws_at(r"C:\tools\aws.exe"),
+            std::iter::empty(),
+            &|_: &Path| true,
+        );
+        assert!(
+            command.get_envs().any(|(name, value)| {
+                name == OsStr::new("NoDefaultCurrentDirectoryInExePath")
+                    && value == Some(OsStr::new("1"))
+            }),
+            "the current directory is still searched"
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new(r"C:\")));
+    }
+
     /// The program at an absolute path, as a lookup that found it would give it.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn aws_at(path: impl Into<PathBuf>) -> Resolved {
