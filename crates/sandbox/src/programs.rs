@@ -2564,11 +2564,16 @@ mod tests {
                     .env(name, "0")
                     .output()
                     .expect("the test binary starts");
+            let said = String::from_utf8_lossy(&child.stdout);
             assert!(
                 child.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&child.stdout),
+                "{said}{}",
                 String::from_utf8_lossy(&child.stderr)
+            );
+            // A name that matches nothing runs no test and succeeds all the same.
+            assert!(
+                said.contains("running 1 test"),
+                "TEST no longer names this test, so the child ran no assertion: {said}"
             );
             return;
         }
