@@ -1075,16 +1075,24 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                     id: id.clone(),
                 });
             }
-            shared.notify(
-                &session,
-                json!({
-                    "sessionUpdate": "tool_call",
-                    "toolCallId": id,
-                    "title": plain(&format!("{verb} {shown}")),
-                    "kind": "other",
-                    "status": "in_progress",
-                }),
-            );
+            let directory = held.directory.clone();
+            let mut update = json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": id,
+                "title": plain(&format!("{verb} {shown}")),
+                "kind": tool_call_kind(data["tool"].as_str().unwrap_or_default()),
+                "status": "in_progress",
+            });
+            // A path to open where the tool's own routing field names one (ACP-14), never a
+            // decision made from what the call returned.
+            if let Some(locations) = tool_call_locations(
+                &directory,
+                data["namesAFile"].as_bool() == Some(true),
+                &shown,
+            ) {
+                update["locations"] = locations;
+            }
+            shared.notify(&session, update);
         }
         "tool.finished" => {
             let status = if data["failed"].as_bool() == Some(true) {
@@ -1527,6 +1535,43 @@ fn call_text(data: &Value) -> String {
         also: &also,
     })
     .join("\n")
+}
+
+/// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-14).
+///
+/// Beside [`describe`]'s table, which the same literal set serves for a permission request of the
+/// same action (a write is `edit` there too, `run` is `execute`, `fetch_url` is `fetch`): the two
+/// tables are keyed differently, one by a question's stem and this one by the name dispatch
+/// matched the call against, carried over the wire as `tool` and never read from `target`. A name
+/// this does not list, including every server's own tool (`mcp__...`) and a name no dispatch
+/// arm recognised, is `other`, the protocol's own default.
+fn tool_call_kind(tool: &str) -> &'static str {
+    match tool {
+        "read_file" | "list_files" | "read_git" | "repo_map" | "lsp" | "read_output"
+        | "vet_content" | "job_output" | "recall" => "read",
+        "write_file" | "edit_file" | "apply_checkout" | "download_url" | "image_generate" => "edit",
+        "search" | "search_skills" | "web_search" => "search",
+        "run" | "spawn_agent" | "propose_plan" => "execute",
+        "spawn_processor" | "advisor" => "think",
+        "fetch_url" => "fetch",
+        _ => "other",
+    }
+}
+
+/// The `locations` of a `tool_call`, from the tool's own routing field (ACP-14): one `{ path }`
+/// where `Activity::names_a_file` said the call's target is a file's name or path, carried over
+/// the wire as `namesAFile`, and none for a call with no path to show, such as a `run` or a
+/// `fetch_url`. `shown` is the target as the permission request for the same path spells it
+/// (`Activity::shown_target`), joined onto the session's directory as a landed write's diff path
+/// is (ACP-12), so an editor is offered an absolute path, and then pictured, so its control
+/// characters cannot reach the editor raw (ACP-6). `None` for an empty target, which names nothing
+/// to open.
+fn tool_call_locations(directory: &str, names_a_file: bool, shown: &str) -> Option<Value> {
+    if !names_a_file || shown.is_empty() {
+        return None;
+    }
+    let path = Path::new(directory).join(shown);
+    Some(json!([{ "path": pictured(&path.to_string_lossy()) }]))
 }
 
 /// What a question is about, for a person reading it: a title, the kind of call, and the text the
@@ -2898,6 +2943,88 @@ mod tests {
             written[1]["params"]["update"]["toolCallId"],
             written[0]["params"]["update"]["toolCallId"]
         );
+    }
+
+    /// ACP-14: the `kind` sent for a call comes from the closed table, keyed by the tool's own
+    /// name and never by anything the call returned, with a name the table does not list,
+    /// including every server's own tool, landing on the protocol's default.
+    #[test]
+    fn a_tool_calls_kind_comes_from_the_closed_table() {
+        for (tool, kind) in [
+            ("read_file", "read"),
+            ("list_files", "read"),
+            ("read_git", "read"),
+            ("repo_map", "read"),
+            ("lsp", "read"),
+            ("read_output", "read"),
+            ("vet_content", "read"),
+            ("job_output", "read"),
+            ("recall", "read"),
+            ("write_file", "edit"),
+            ("edit_file", "edit"),
+            ("apply_checkout", "edit"),
+            ("download_url", "edit"),
+            ("image_generate", "edit"),
+            ("search", "search"),
+            ("search_skills", "search"),
+            ("web_search", "search"),
+            ("run", "execute"),
+            ("spawn_agent", "execute"),
+            ("propose_plan", "execute"),
+            ("spawn_processor", "think"),
+            ("advisor", "think"),
+            ("fetch_url", "fetch"),
+            ("remember", "other"),
+            ("mcp__weather__get_forecast", "other"),
+            ("something_nobody_named", "other"),
+        ] {
+            assert_eq!(tool_call_kind(tool), kind, "{tool}");
+        }
+    }
+
+    /// ACP-14: a call whose tool's routing field is a path sends the editor one location, the
+    /// path joined onto the session's directory as a landed write's diff path is (ACP-12) and
+    /// pictured, so a control character the target carried does not reach the editor raw (ACP-6).
+    #[test]
+    fn a_call_whose_tool_names_a_file_sends_the_editor_a_location_with_the_path_pictured() {
+        let (shared, written) = editor_in_work();
+        let data = json!({
+            "call": 1,
+            "verb": "Read",
+            "target": "notes\u{1b}.md",
+            "shownTarget": "notes\u{1b}.md",
+            "tool": "read_file",
+            "namesAFile": true,
+        });
+        on_event(&shared, Event::new("tool.started", "s", data));
+
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["kind"], "read");
+        assert_eq!(
+            update["locations"],
+            json!([{ "path": "/work/notes\u{241b}.md" }])
+        );
+        assert!(!update["locations"].to_string().contains('\u{1b}'));
+    }
+
+    /// ACP-14: a call whose tool has no path to route by, such as `run`, sends no `locations`,
+    /// and its `kind` still comes from the table.
+    #[test]
+    fn a_call_whose_tool_names_no_file_sends_no_locations() {
+        let (shared, written) = editor_in_work();
+        let data = json!({
+            "call": 1,
+            "verb": "Run",
+            "target": "make",
+            "tool": "run",
+        });
+        on_event(&shared, Event::new("tool.started", "s", data));
+
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["kind"], "execute");
+        assert!(update.get("locations").is_none(), "{update}");
     }
 
     /// DOWNLOAD-3: an editor is sent the status of a finished call and none of its note. The note of

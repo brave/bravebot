@@ -300,6 +300,11 @@ pub fn change(change: &Change) -> Value {
 /// call: the lines the agent kept (at most its kept-lines figure, each cut to its kept width) and
 /// how many there were. Absent for a call no command produced. The session view does not keep it
 /// in its rows either.
+///
+/// `tool` is [`Activity::tool`], the literal dispatch matched the call against, and `namesAFile`
+/// is [`Activity::names_a_file`]: both are the driver's own record of which tool ran and never a
+/// read of `target`, so a client that picks a protocol `kind` or a file location from them is
+/// deciding from the call's own name and routing field and not from anything the call returned.
 pub fn activity(activity: &Activity) -> Value {
     let mut data = json!({
         "call": activity.call.map(CallId::get),
@@ -307,6 +312,8 @@ pub fn activity(activity: &Activity) -> Value {
         "target": activity.target,
         "shownTarget": activity.shown_target(),
         "shownFile": activity.shown_file(),
+        "tool": activity.tool,
+        "namesAFile": activity.names_a_file,
         "why": activity.why,
         "note": activity.note,
         "failed": activity.failed,
