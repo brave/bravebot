@@ -405,6 +405,7 @@ mod tests {
             r"\/host/share",
             r"/\host/share",
             r"\\?\UNC\host\share",
+            r"\\.\UNC\host\share",
             r"\\.\pipe\x",
             r"\??\UNC\host\share",
             r"//?/UNC/host/share",
