@@ -2992,12 +2992,22 @@ impl Confirmer for Unattended {
 ///
 /// It can be asked, so a turn puts the question to it, and it refuses every other question as
 /// [`Unattended`] does.
-#[derive(Debug)]
 pub struct AnswersHooks {
     /// What every hook question is answered.
     pub answer: Decision,
     /// The questions put, in order.
     pub asked: Vec<HookRequest>,
+    /// Run each time a question is put, before it is answered: what happens while a person reads it.
+    during: Option<Box<dyn FnMut() + Send>>,
+}
+
+impl std::fmt::Debug for AnswersHooks {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("AnswersHooks")
+            .field("answer", &self.answer)
+            .field("asked", &self.asked)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AnswersHooks {
@@ -3005,7 +3015,15 @@ impl AnswersHooks {
         Self {
             answer,
             asked: Vec::new(),
+            during: None,
         }
+    }
+
+    /// Runs `action` each time a question is put, before the answer is returned, as when something
+    /// else changes while the person reads the question.
+    pub fn before_answering(mut self, action: impl FnMut() + Send + 'static) -> Self {
+        self.during = Some(Box::new(action));
+        self
     }
 }
 
@@ -3016,6 +3034,9 @@ impl Confirmer for AnswersHooks {
 
     fn confirm_hook(&mut self, request: &HookRequest) -> Decision {
         self.asked.push(request.clone());
+        if let Some(action) = self.during.as_mut() {
+            action();
+        }
         self.answer
     }
 

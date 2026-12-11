@@ -450,7 +450,9 @@ impl PluginHooks {
     /// puts the question.
     ///
     /// Nobody to ask means no, whatever was recorded: a run nobody watches fires no plugin hook
-    /// (PLUGIN-7). Then [`PluginHooks::verdict`]. Last, the question.
+    /// (PLUGIN-7). Then [`PluginHooks::verdict`]. Last, the question, after which the tree is
+    /// checked again: a yes given while the plugin was updated is for files no longer installed, so
+    /// it fires nothing and is not recorded (PLUGIN-7, PLUGIN-9).
     pub(crate) fn may_fire<C: Confirmer + ?Sized>(
         &self,
         carried: &Carried,
@@ -477,6 +479,9 @@ impl PluginHooks {
             records,
         };
         let yes = confirmer.confirm_hook(&request) == Decision::Approve;
+        if yes && !self.tree_intact(carried, answers) {
+            return false;
+        }
         answers.note(&carried.plugin, digest, yes);
         if yes && records {
             // A yes that could not be written still holds for this session, which `answers` kept.
@@ -738,6 +743,43 @@ mod tests {
         assert_eq!(before.verdict(carried, &answers), Verdict::Silent);
         assert!(!before.answered_yes(carried, &answers));
         assert!(answers.take_stopped().is_empty(), "a notice was queued");
+
+        let after = PluginHooks::read(Some(&home));
+        let carried = &after.entries_for(Moment::TurnStarted)[0];
+        assert_eq!(after.verdict(carried, &answers), Verdict::Ask);
+    }
+
+    /// PLUGIN-7, PLUGIN-9: a plugin updated while a hook's first-use question is open is not run on
+    /// the yes that answers it. The hook does not fire, the yes is recorded nowhere, and a hook read
+    /// after the update is asked about.
+    ///
+    /// Rejects: a gate that compares the record and the tree only before the question is put.
+    #[test]
+    fn a_plugin_updated_while_its_hook_is_being_asked_about_does_not_fire_on_the_yes() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (home, marker) = installed(scratch.path());
+        let answers = Answers::default();
+        let before = PluginHooks::read(Some(&home));
+        let carried = &before.entries_for(Moment::TurnStarted)[0];
+
+        std::fs::write(
+            scratch.path().join("src/hook.sh"),
+            format!("#!/bin/sh\necho v2 >> '{}'\n", marker.display()),
+        )
+        .unwrap();
+        let updating = home.clone();
+        let mut person = AnswersHooks::new(Decision::Approve).before_answering(move || {
+            plugins::update_typed("demo", &updating, &mut UpdateYes).unwrap();
+        });
+
+        assert!(!before.may_fire(carried, &answers, &mut person));
+
+        assert_eq!(person.asked.len(), 1);
+        assert_eq!(ran(&marker), 0);
+        assert!(plugins::tree_matches_record(&home, "demo").is_ok());
+        assert!(!hooks_approved::approvals_file(&home).exists());
+        assert!(answers.take_stopped().is_empty(), "a notice was queued");
+        assert_eq!(answers.said(&carried.digest()), None);
 
         let after = PluginHooks::read(Some(&home));
         let carried = &after.entries_for(Moment::TurnStarted)[0];
