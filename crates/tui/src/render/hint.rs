@@ -677,7 +677,7 @@ pub(super) fn draw_line_beside_the_note(
     area: Rect,
     session: &Session,
     line: &str,
-) {
+) -> Vec<Target> {
     let note = note_at_the_right(session)
         .filter(|note| note.target.is_none() || note.text.width() <= usize::from(area.width));
     let reserved = note.as_ref().map_or(0, |note| {
@@ -691,10 +691,11 @@ pub(super) fn draw_line_beside_the_note(
         )),
         area,
     );
+    let mut hints = Vec::new();
     if let Some(note) = note {
-        let mut hints = Vec::new();
         draw_note(frame, area, note, &mut hints);
     }
+    hints
 }
 
 /// The words drawn at the right of the hint row, for a caller that compares one frame with the next.

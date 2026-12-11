@@ -3172,6 +3172,7 @@ mod tests {
         std::fs::create_dir_all(scratch.home().join("agents")).unwrap();
         std::fs::create_dir_all(scratch.home().join("untrusted")).unwrap();
         let before = scratch.bots_text();
+        std::fs::write(scratch.home().join("bots.json.lock"), "").unwrap();
         if !state_is_read_only(&scratch) {
             return;
         }
@@ -3179,7 +3180,15 @@ mod tests {
         let refused = migrate_in(&scratch.home(), &scratch.data(), "dev", NOW, WAIT);
         state_is_writable_again(&scratch);
 
-        assert!(matches!(refused, Err(Refused::Io(_))), "{refused:?}");
+        match refused {
+            Err(Refused::Io(problem)) => {
+                assert_eq!(
+                    problem.path.file_name(),
+                    Some(std::ffi::OsStr::new("bots.json"))
+                );
+            }
+            other => panic!("not refused at the write: {other:?}"),
+        }
         assert_eq!(scratch.bots_text(), before);
         assert!(scratch.definition("dev").is_none());
         assert!(scratch.definition("dev-2").is_none());

@@ -439,6 +439,17 @@ test('a list that cannot be read does not archive or restore, and a missing bot 
   } finally { clean() }
 })
 
+test('an edit of a held bot is refused when the list cannot be read, and neither a make nor an edit is sent', async () => {
+  const { profile, file, main, clean } = fixture([botRow({ slug: 'kept' })])
+  try {
+    file.unreadable = { path: join(profile, 'bots.json'), reason: 'the lock was held' }
+    const calls = file.calls.length
+    await assert.rejects(main.saveForm({ slug: 'kept', purpose: 'Changed' }))
+    const sent = file.calls.slice(calls).map(([method]) => method).filter((method) => method === 'bot.make' || method === 'bot.edit')
+    assert.deepEqual(sent, [])
+  } finally { clean() }
+})
+
 test('a finished home turn records the prompt ordinal and a failed turn records the conversation without one', async () => {
   const home = '/tmp/bot-homes/custodian'
   const { file, main, clean } = fixture([botRow({ slug: 'custodian', home, lastHome: null })])

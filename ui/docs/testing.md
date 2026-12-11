@@ -113,7 +113,7 @@ matter:
   Uses an isolated agent home; no paid inference or real credentials.
 - `pnpm run build`: bridge and secure-file helper builds, TypeScript, and Electron bundles.
 - `make check-ui` from the repository root, or `node --test scripts/*.test.mjs` here after an
-  install and a `cargo build -p bravebot-ui-files`: renderer state, models, file access,
+  install, a `cargo build -p bravebot-ui-files` and `pnpm run bridge`: renderer state, models, file access,
   memory retention, avatar motion and traits, and the delay before a loading row
   shows. File tests use the actual
   secure-file helper. `marking.test.mjs` needs no

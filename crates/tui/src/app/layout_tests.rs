@@ -159,6 +159,45 @@ fn cell_of(buffer: &Buffer, needle: &str) -> (u16, u16) {
     panic!("{needle} was not drawn:\n{}", screen_text(buffer));
 }
 
+/// MOUSE-48. Before a session begins, a picture on the clipboard is still named on the hint
+/// row, and a click on those words pastes.
+#[test]
+fn a_click_on_the_paste_note_pastes_with_no_session() {
+    let mut session = without_a_session(three_bots(), 120);
+    session.image_on_clipboard = true;
+    let buffer = drawn(&mut session, 120, 30);
+    let words = "image on clipboard  ·  ctrl-v to paste";
+    let (row, column) = cell_of(&buffer, words);
+    let target = session.laid.targets.iter().find(|target| {
+        matches!(
+            target.hit,
+            crate::state::Hit::Footer(crate::state::Footer::Paste)
+        )
+    });
+    let Some(target) = target else {
+        panic!("the paste note was not a target:\n{}", screen_text(&buffer));
+    };
+    assert!(
+        row >= target.area.y
+            && row < target.area.y.saturating_add(target.area.height)
+            && column >= target.area.x
+            && column < target.area.x.saturating_add(target.area.width),
+        "the paste target {:?} is not over ({row}, {column})",
+        target.area
+    );
+    bots_screen::step(
+        &mut session,
+        TermEvent::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), row, column)),
+    );
+    assert_eq!(
+        bots_screen::step(
+            &mut session,
+            TermEvent::Mouse(mouse(MouseEventKind::Up(MouseButton::Left), row, column)),
+        ),
+        Step::Stay(Action::Paste)
+    );
+}
+
 /// MOUSE-16. The prompt drawn before a session begins is the same box: a click on its text places
 /// the caret.
 #[test]
@@ -1328,6 +1367,26 @@ mod no_session {
         handle_key(&mut session, key(KeyCode::Char('a')));
         let after = screen_text(&drawn(&mut session, 120, 30));
         assert!(!after.contains("Choose a bot first"), "{after}");
+
+        let mut session = without_a_session(three_bots(), 120);
+        drawn(&mut session, 120, 30);
+        handle_key(&mut session, key(KeyCode::Tab));
+        assert!(session.bots().list_is_conversations());
+        handle_key(&mut session, alt('p'));
+        assert_eq!(session.bots().focus(), Focus::Prompt);
+        type_text(&mut session, "fix the build");
+        handle_key(&mut session, key(KeyCode::Enter));
+        let said = screen_text(&drawn(&mut session, 120, 30));
+        assert!(said.contains("Choose a bot first"), "{said}");
+        assert!(
+            said.contains("Conversations"),
+            "the conversations list was replaced:\n{said}"
+        );
+
+        handle_key(&mut session, key(KeyCode::Char('a')));
+        let after = screen_text(&drawn(&mut session, 120, 30));
+        assert!(!after.contains("Choose a bot first"), "{after}");
+        assert!(after.contains("Conversations"), "{after}");
     }
 
     /// BOT-17.
@@ -3727,6 +3786,31 @@ mod form {
         );
         assert!(hidden.offered_to_leave);
         assert!(!hidden.is_quitting());
+    }
+
+    /// BOT-17, INPUT-4. An open confirmation is the first rung of Ctrl-C when the prompt has the
+    /// keys. The first press closes it and the session stays.
+    #[test]
+    fn ctrl_c_closes_an_open_confirmation_when_the_prompt_has_the_keys() {
+        let mut confirming = listed(three_bots());
+        handle_key(&mut confirming, key(KeyCode::Char('a')));
+        handle_key(&mut confirming, alt('p'));
+        assert_eq!(confirming.bots().focus(), Focus::Prompt);
+        assert!(confirming.bots().confirmation_open());
+        assert_eq!(handle_key(&mut confirming, ctrl('c')), Action::Redraw);
+        assert!(!confirming.bots().confirmation_open());
+        assert_eq!(confirming.bots().row_count(), 3);
+        assert!(confirming.offered_to_leave);
+        assert!(!confirming.is_quitting());
+        let screen = screen_text(&drawn(&mut confirming, 120, 30));
+        assert!(
+            screen.contains("a archives it"),
+            "the bot was archived:\n{screen}"
+        );
+        assert!(
+            !screen.contains("y archives"),
+            "the confirmation stayed drawn:\n{screen}"
+        );
     }
 
     /// BOT-7, BOT-17.

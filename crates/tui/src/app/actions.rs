@@ -1241,10 +1241,109 @@ mod tests {
         )
     }
 
+    /// What already occupies the box or the queue when the gate refuses the turn.
+    enum Taken {
+        Nothing,
+        Draft(&'static str),
+        Queue(&'static str),
+    }
+
     /// A bot turn refused before anything is sent has to come back to the box. Leaving the session
     /// working makes the next Enter do nothing, and the line the person typed is gone.
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn refused_before_the_turn(definition: Option<&str>, needle: &str) {
+        refused(definition, needle, &Taken::Nothing);
+    }
+
+    fn take_the_box_or_the_queue(session: &mut Session, taken: &Taken) {
+        match taken {
+            Taken::Nothing => {}
+            Taken::Draft(draft) => {
+                for character in draft.chars() {
+                    session.type_char(character);
+                }
+                assert_eq!(session.input(), *draft);
+            }
+            Taken::Queue(line) => {
+                session.paste_text(line);
+                assert!(session.queue(), "the line was not queued");
+                assert!(session.input().trim().is_empty());
+                assert_eq!(session.queued.len(), 1);
+            }
+        }
+    }
+
+    fn the_refusal_left_the_session_idle(
+        session: &mut Session,
+        prompt: &str,
+        needle: &str,
+        taken: &Taken,
+    ) {
+        assert!(
+            !session.a_turn_is_running(),
+            "a refused turn was left running"
+        );
+        assert_eq!(session.status, crate::state::Status::Idle);
+        assert_eq!(
+            session.turns,
+            session.turn_start().turns,
+            "the refused turn was still counted"
+        );
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|entry| entry.text.to_lowercase().contains(needle)),
+            "the refusal was not noted"
+        );
+        assert!(
+            session
+                .transcript
+                .iter()
+                .all(|entry| entry.speaker != crate::state::Speaker::Stopped),
+            "a refused turn was recorded as stopped"
+        );
+        match taken {
+            Taken::Nothing => {
+                assert_eq!(
+                    session.input(),
+                    prompt,
+                    "the refused prompt was not put back"
+                );
+                assert!(
+                    session.submit().is_some(),
+                    "the next enter did not send the prompt"
+                );
+            }
+            Taken::Draft(draft) => {
+                assert_eq!(session.input(), *draft, "the draft was replaced");
+                assert!(
+                    session.transcript.iter().any(|entry| {
+                        entry.speaker == crate::state::Speaker::User && entry.text == prompt
+                    }),
+                    "the refused prompt left the transcript"
+                );
+            }
+            Taken::Queue(line) => {
+                assert_eq!(
+                    session.input(),
+                    prompt,
+                    "the refused prompt was not put back"
+                );
+                assert_eq!(session.queued.len(), 1, "the queue changed");
+                assert_eq!(session.queued[0].prompt, *line);
+                assert!(
+                    session
+                        .transcript
+                        .iter()
+                        .all(|entry| entry.speaker != crate::state::Speaker::User),
+                    "the refused prompt stayed in the transcript"
+                );
+            }
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn refused(definition: Option<&str>, needle: &str, taken: &Taken) {
         if !crate::test_profile::in_isolated_profile() {
             return;
         }
@@ -1279,6 +1378,7 @@ mod tests {
         session.paste_text(prompt);
         session.submit().expect("the line was sent");
         assert_eq!(session.status, crate::state::Status::Working);
+        take_the_box_or_the_queue(&mut session, taken);
 
         let mut held = Held {
             session: &mut session,
@@ -1294,32 +1394,7 @@ mod tests {
             !held.address_the_bot_before_the_turn(&mut config, prompt),
             "the turn was sent"
         );
-        assert_eq!(
-            held.session.input(),
-            prompt,
-            "the refused prompt was not put back"
-        );
-        assert!(
-            !held.session.a_turn_is_running(),
-            "a refused turn was left running"
-        );
-        assert_eq!(held.session.status, crate::state::Status::Idle);
-        assert_eq!(
-            held.session.turns,
-            held.session.turn_start().turns,
-            "the refused turn was still counted"
-        );
-        assert!(
-            held.session
-                .transcript
-                .iter()
-                .any(|entry| entry.text.to_lowercase().contains(needle)),
-            "the refusal was not noted"
-        );
-        assert!(
-            held.session.submit().is_some(),
-            "the next enter did not send the prompt"
-        );
+        the_refusal_left_the_session_idle(held.session, prompt, needle, taken);
     }
 
     #[test]
@@ -1330,6 +1405,20 @@ mod tests {
     #[test]
     fn a_bot_definition_that_does_not_resolve_returns_the_prompt_and_leaves_the_session_idle() {
         refused_before_the_turn(Some("no-such-keeper"), "there is no definition called");
+    }
+
+    /// A draft typed after the prompt was sent is the line in the box. A refusal leaves that draft
+    /// and does not record the turn as stopped.
+    #[test]
+    fn a_draft_in_the_box_is_kept_when_a_bot_turn_is_refused() {
+        refused(None, "does not resolve", &Taken::Draft("keep this draft"));
+    }
+
+    /// A line already waiting stays in the queue. The refused prompt returns to the empty box, and
+    /// the turn is not recorded as stopped.
+    #[test]
+    fn a_queued_line_is_kept_when_a_bot_turn_is_refused_and_the_prompt_returns() {
+        refused(None, "does not resolve", &Taken::Queue("waiting line"));
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
