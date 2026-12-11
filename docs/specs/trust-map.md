@@ -1387,9 +1387,11 @@ A name that starts with two separators, each `\` or `/`, is a network path on Wi
 system about it connects to the host it names. It is refused from its text, on every host, before
 any question is put to the file system ([`is_network_path`](../../crates/filetype/src/network_path.rs)):
 `resolve` refuses it as a path that leaves the workspace, before it expands a name or asks whether
-one climbs, and `destination`, which every confinement and every other name of a file is asked
-through, names no landing for it. The verbatim form of a drive (`\\?\C:\work`) is a drive path and
-is not refused for that. A link whose target is one is [TRUST-18](#TRUST-18).
+one climbs. The step that takes each `..` out of a name takes none out of it, so `expanded`,
+`climbed_to` and `paths_reached` leave it as written. `destination`, which every confinement and
+every other name of a file is asked through, names no landing for it. The verbatim form of a drive
+(`\\?\C:\work`) is a drive path and is not refused for that. A link whose target is one is
+[TRUST-18](#TRUST-18).
 
 `request_path` ([PATHREQ-7](tools/request-path.md#PATHREQ-7)) is not among these remedies. A
 person's yes to it reaches programs and not these tools, and `/add-dir` is the grant that reaches
@@ -1418,6 +1420,7 @@ tree makes of it then, and a pull in between can turn a directory on it into a l
 `verified-by: bravebot_agent::workspace::a_network_path_is_refused_by_resolve_from_its_text`
 `verified-by: bravebot_agent::workspace::a_name_that_is_not_a_network_path_is_still_resolved`
 `verified-by: bravebot_agent::workspace::where_a_network_path_lands_is_not_asked_of_the_file_system`
+`verified-by: bravebot_agent::workspace::a_network_path_with_a_parent_is_not_climbed`
 `verified-by: bravebot_agent::workspace::a_leading_tilde_reaches_a_file_in_an_opened_home`
 `verified-by: bravebot_agent::workspace::a_leading_tilde_is_refused_when_the_home_is_not_opened`
 `verified-by: bravebot_agent::workspace::a_tilde_destination_that_does_not_exist_yet_is_not_put_under_a_directory_named_tilde`

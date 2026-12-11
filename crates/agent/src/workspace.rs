@@ -11269,4 +11269,31 @@ mod tests {
             "a network path was given another name by asking the file system"
         );
     }
+
+    /// TRUST-10: a network path with a `..` after the share is not climbed, so the file system is
+    /// not asked about the share it names, and `expanded`, `climbed_to` and `paths_reached` leave
+    /// it unresolved.
+    ///
+    /// The regression it rejects: the check living in `resolve` alone. `//host/share/../x` is
+    /// taken out as `/host/x` on a Unix host by any of these callers unless `climbed` judges the
+    /// text first, and on Windows the same walk calls `symlink_metadata` on the share.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_network_path_with_a_parent_is_not_climbed() {
+        let (_, project) = home_and_project("climb-network-path");
+        let workspace = Workspace::new(&project).expect("workspace");
+        for named in [
+            r"\\host\share\..\x",
+            "//host/share/../x",
+            r"\/host\share\..\x",
+        ] {
+            assert_eq!(workspace.expanded(named), named, "expanded '{named}'");
+            assert_eq!(workspace.climbed_to(named), None, "climbed_to '{named}'");
+            assert!(
+                workspace.paths_reached(Path::new(named)).is_empty(),
+                "paths_reached '{named}': {:?}",
+                workspace.paths_reached(Path::new(named))
+            );
+        }
+    }
 }

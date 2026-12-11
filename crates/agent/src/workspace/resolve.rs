@@ -955,8 +955,13 @@ impl Workspace {
     ///
     /// `None` for a path with no `..`, for one whose `..` leaves a link (where the kernel would
     /// follow the link and the text would not), and for one that climbs off the top of the file
-    /// system.
+    /// system. `None` as well for a network path, which is judged from its text: asking the file
+    /// system about one connects to its host on Windows, and `expanded`, `climbed_to`,
+    /// `paths_reached` and `resolve` all come through here.
     fn climbed(&self, candidate: &Path) -> Option<PathBuf> {
+        if bravebot_filetype::network_path::is_network_path(candidate) {
+            return None;
+        }
         if !candidate
             .components()
             .any(|component| matches!(component, Component::ParentDir))
