@@ -32,6 +32,7 @@
 //! planner's context.
 
 use crate::workspace::Workspace;
+use crate::workspace::leads_to_a_network_path;
 use bravebot_aichat::protocol::Effort;
 use bravebot_core::capability::Capability;
 use bravebot_core::event::Sink;
@@ -1541,6 +1542,9 @@ const MAX_LINKS_TO_A_HOME_SKILL: usize = 40;
 /// Whether `a` and `b` are the one directory, wherever each is spelled. False where either cannot be
 /// found.
 pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
+    if leads_to_a_network_path(a) || leads_to_a_network_path(b) {
+        return false;
+    }
     std::fs::canonicalize(a)
         .ok()
         .zip(std::fs::canonicalize(b).ok())
@@ -1581,7 +1585,10 @@ pub(crate) fn goes_through_the_workspace(workspace: &Workspace, path: &Path) -> 
                 match std::fs::read_link(&entry) {
                     Ok(target) => {
                         followed += 1;
-                        if followed > MAX_LINKS_TO_A_HOME_SKILL {
+                        // A target that is a network path is not walked: asking about it connects.
+                        if followed > MAX_LINKS_TO_A_HOME_SKILL
+                            || bravebot_filetype::network_path::is_network_path(&target)
+                        {
                             return true;
                         }
                         pending.extend(steps(&target));
@@ -1675,7 +1682,14 @@ fn discover_workspace<S: Sink>(
     }
     roots
         .iter()
-        .filter_map(|root| std::fs::canonicalize(workspace.root().join(root)).ok())
+        .filter_map(|root| {
+            let root = workspace.root().join(root);
+            // Before `canonicalize` follows a link at the root to a share (TRUST-18).
+            match leads_to_a_network_path(&root) {
+                true => None,
+                false => std::fs::canonicalize(root).ok(),
+            }
+        })
         .collect()
 }
 
@@ -1845,6 +1859,10 @@ fn landing_in_the_workspace<S: Sink>(
     if !reached_through_a_link(workspace.root(), found_at) {
         return Landing::NotALink;
     }
+    // A link whose target is a network path is not followed to ask where it lands (TRUST-18).
+    if leads_to_a_network_path(found_at) {
+        return Landing::Withheld;
+    }
     let Ok(landed) = found_at.canonicalize() else {
         return Landing::Withheld;
     };
@@ -1911,6 +1929,9 @@ struct Listing {
 /// (`__pycache__`, `node_modules`) and a compiled `.pyc` are left out too: they are generated, and
 /// would fill the cap and become the first file offered as the example.
 fn files_beside(directory: &Path, keep: impl Fn(&str) -> bool) -> Listing {
+    if leads_to_a_network_path(directory) {
+        return Listing::default();
+    }
     let Ok(landed) = directory.canonicalize() else {
         return Listing::default();
     };
@@ -1995,7 +2016,12 @@ pub(crate) fn skill_directories(root: &Path) -> Vec<String> {
 
 /// The entries under a skills root that hold a skill, in whatever order the filesystem gives.
 fn skill_entries(root: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
-    std::fs::read_dir(root)
+    // Not listed where the root is, or leads to, a network path: on Windows the listing connects.
+    let listed = match leads_to_a_network_path(root) {
+        true => None,
+        false => std::fs::read_dir(root).ok(),
+    };
+    listed
         .into_iter()
         .flatten()
         .flatten()
@@ -2009,11 +2035,15 @@ fn skill_entries(root: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
 /// the name would offer a differently spelled file as a skill. The directory's own listing is
 /// compared with the fixed name and nothing a file holds is consulted.
 fn is_skill_directory(directory: &Path) -> bool {
+    if leads_to_a_network_path(directory) {
+        return false;
+    }
     let Ok(entries) = std::fs::read_dir(directory) else {
         return false;
     };
     holds_skill_file(entries.flatten().map(|entry| entry.file_name()), || {
-        directory.join(SKILL_FILE).is_file()
+        let file = directory.join(SKILL_FILE);
+        !leads_to_a_network_path(&file) && file.is_file()
     })
 }
 
@@ -2032,6 +2062,138 @@ fn holds_skill_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `target` with a slash in front of it, built from the native name so a path that is not UTF-8
+    /// stays the same path. The result is a network path to a Windows host and an ordinary path to
+    /// a Unix one.
+    #[cfg(unix)]
+    fn doubled_of(target: &Path) -> std::ffi::OsString {
+        let mut doubled = std::ffi::OsString::from("/");
+        doubled.push(target);
+        doubled
+    }
+
+    /// A home skill reached through a link whose target is a network path is taken to go through the
+    /// workspace, so it is not read as the person's own, and one reached through a link to a local
+    /// directory outside the workspace is not. The target is `//<a real directory>`, which a Unix
+    /// host reads as that directory, so a walk that followed the link would find the directory
+    /// outside the workspace and answer false, where one that reads the target first answers true.
+    #[cfg(unix)]
+    #[test]
+    fn a_home_skill_reached_through_a_link_to_a_network_path_goes_through_the_workspace() {
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        let outside = base.path().join("outside");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(outside.join("real/one")).unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let real = std::fs::canonicalize(outside.join("real")).unwrap();
+
+        let plain = outside.join("plain");
+        let doubled = outside.join("doubled");
+        std::os::unix::fs::symlink(&real, &plain).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled).unwrap();
+
+        assert!(!goes_through_the_workspace(&workspace, &plain.join("one")));
+        assert!(goes_through_the_workspace(&workspace, &doubled.join("one")));
+    }
+
+    /// A project's skill root that is a link whose target is a network path is not resolved, so it is
+    /// not among the directories the project's pass reports reading. The target is `//<a real
+    /// directory>`, which a Unix host reads as that directory: a root resolved before its target is
+    /// read is listed, and the same layout with a local target is the control.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_root_that_is_a_link_to_a_network_path_is_not_resolved() {
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        let real = base.path().join("real");
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(&real).unwrap();
+        let real = std::fs::canonicalize(real).unwrap();
+        std::os::unix::fs::symlink(&real, project.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), project.join(".agents/skills")).unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        let mut policy = reading_policy(
+            &workspace,
+            trust,
+            bravebot_core::permissions::Permissions::new(),
+            &mut sink,
+        )
+        .unwrap();
+        let roots = discover_workspace(
+            &mut policy,
+            &workspace,
+            false,
+            &mut Catalogue::default(),
+            &mut Vec::new(),
+        );
+
+        assert_eq!(
+            roots,
+            vec![real],
+            "only the root that is a link to a local directory is resolved"
+        );
+    }
+
+    /// A directory the skill loader lists, a file it asks about and the files it names beside a
+    /// skill are not read through a link whose target is a network path (SKILL-4). The target is
+    /// `//<a real directory>`, which a Unix host reads as that directory, so a loader that follows the
+    /// link before reading its target finds the skill and one that reads the target first finds
+    /// nothing. The same layout with a local target is found, so the refusal is the target's.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_reached_through_a_link_to_a_network_path_is_not_read() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir_all(real.join("one")).unwrap();
+        std::fs::write(
+            real.join("one").join(SKILL_FILE),
+            "---\nname: one\ndescription: d\n---\n",
+        )
+        .unwrap();
+        std::fs::write(real.join("one/reference.md"), "x").unwrap();
+
+        // The root of the skills is the link.
+        let plain_root = base.path().join("plain");
+        let doubled_root = base.path().join("doubled");
+        std::os::unix::fs::symlink(&real, &plain_root).unwrap();
+        std::os::unix::fs::symlink(doubled_of(&real), &doubled_root).unwrap();
+        assert_eq!(skill_directories(&plain_root), vec!["one"]);
+        assert!(skill_directories(&doubled_root).is_empty());
+        assert!(is_skill_directory(&plain_root.join("one")));
+        assert!(!is_skill_directory(&doubled_root.join("one")));
+        assert_eq!(
+            files_beside(&plain_root.join("one"), |_| true).files,
+            vec!["reference.md"]
+        );
+        assert!(
+            files_beside(&doubled_root.join("one"), |_| true)
+                .files
+                .is_empty()
+        );
+        assert!(same_directory(&plain_root, &real));
+        assert!(!same_directory(&doubled_root, &real));
+
+        // The skill's own file is the link.
+        let linked = base.path().join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(real.join("one").join(SKILL_FILE), linked.join(SKILL_FILE))
+            .unwrap();
+        assert!(is_skill_directory(&linked));
+        std::fs::remove_file(linked.join(SKILL_FILE)).unwrap();
+        std::os::unix::fs::symlink(
+            doubled_of(&real.join("one").join(SKILL_FILE)),
+            linked.join(SKILL_FILE),
+        )
+        .unwrap();
+        assert!(!is_skill_directory(&linked));
+    }
 
     /// SKILL-1, INSTR-1: a directory is a skill directory only when its own entry is spelled
     /// `SKILL.md`, checked against real directories. Where the volume folds case `skill.md` opens as
