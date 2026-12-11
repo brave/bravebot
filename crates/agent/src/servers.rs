@@ -128,6 +128,25 @@ pub trait Asker {
     fn records(&self) -> bool {
         true
     }
+
+    /// Who answers for a server now, where the start began with `given`. Read again at each
+    /// server's decision, so a mode chosen while the servers start governs every decision after it
+    /// and none before (MODE-8). An asker that follows a session's mode says so here
+    /// ([`Asking::under`]); the rest keep `given`.
+    fn asking_now(&self, given: Asking) -> Asking {
+        given
+    }
+}
+
+impl Asking {
+    /// Who answers for a server in a session a person is at, in `mode`: bypassing answers the
+    /// question about a server the person declared (SERVERS-13), and every other mode asks.
+    pub fn under(mode: crate::PermissionMode) -> Self {
+        match mode {
+            crate::PermissionMode::Bypass => Self::Bypass,
+            _ => Self::Person,
+        }
+    }
 }
 
 /// The other end of a question at a terminal: where an answer is read, where things are shown, and
@@ -851,7 +870,7 @@ fn moves<A: Asker + ?Sized>(
     let mut moving = Vec::new();
     for hop in hops {
         let alias = hop.alias.as_str();
-        if asking != Asking::Person || !asker.anybody_there() {
+        if asker.asking_now(asking) != Asking::Person || !asker.anybody_there() {
             notes.push(t!(mcp_move_not_started, alias = alias).to_string());
             continue;
         }
@@ -1259,8 +1278,9 @@ fn settle_declared<A: Asker + ?Sized>(
     };
 
     let changed = approvals.changed(alias, &declaration.digest());
-    if !(covered || ways.asking == Asking::Bypass) {
-        let nobody = match ways.asking {
+    let asking = asker.asking_now(ways.asking);
+    if !(covered || asking == Asking::Bypass) {
+        let nobody = match asking {
             Asking::OneShot => Some(t!(servers_nobody_in_a_one_shot, alias = alias)),
             _ if !asker.anybody_there() => Some(t!(servers_nobody_at_a_terminal, alias = alias)),
             _ => None,
@@ -1577,6 +1597,7 @@ fn settle_plugin<A: Asker + ?Sized>(
 ) -> Option<Plan> {
     let alias = server.alias.as_str();
     let plugin = server.plugin.as_str();
+    let asking = asker.asking_now(ways.asking);
     let mut held = hold_plugin_server(
         server,
         plugin_servers::may_start(ways.directory, plugin),
@@ -1584,7 +1605,7 @@ fn settle_plugin<A: Asker + ?Sized>(
         ways.managed,
         ways.environment,
         ways.prelude,
-        &|| ways.asking == Asking::Person && asker.anybody_there(),
+        &|| asking == Asking::Person && asker.anybody_there(),
     );
     if let Some(stop) = held.stop {
         notes.push(stopped_note(stop, alias, plugin));
@@ -5116,6 +5137,103 @@ mod tests {
         assert!(settled.screen.is_empty(), "{}", settled.screen);
         assert!(!mcp::approvals_file(&home).exists());
         assert_eq!(recorded_projects(&home), "");
+    }
+
+    /// An asker in bypass for its first decision and asking after it, as a session whose person
+    /// left bypass while its servers started.
+    struct LeavingBypass<'a> {
+        person: Person<&'a [u8], Vec<u8>>,
+        decisions: std::cell::Cell<usize>,
+    }
+
+    impl Asker for LeavingBypass<'_> {
+        fn anybody_there(&self) -> bool {
+            self.person.anybody_there()
+        }
+
+        fn ask_to_start(&mut self, question: &Question<'_>) -> Answer {
+            self.person.ask_to_start(question)
+        }
+
+        fn ask_to_move(&mut self, request: &MoveRequest) -> bool {
+            self.person.ask_to_move(request)
+        }
+
+        fn asking_now(&self, _given: Asking) -> Asking {
+            let made = self.decisions.get();
+            self.decisions.set(made + 1);
+            match made {
+                0 => Asking::Bypass,
+                _ => Asking::Person,
+            }
+        }
+    }
+
+    /// MODE-8, SERVERS-13: the mode is read again at each server's decision, so a session that
+    /// leaves bypass while its servers start asks about the ones decided after it. Two declared
+    /// servers are requested; the first starts unasked, and the second is put to the person, whose
+    /// no holds. The fault it rejects is the mode read once for the whole start, which starts both.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn leaving_bypass_while_servers_start_asks_about_the_rest() {
+        let (home, project, declaration) = declared("cli-servers-leaving-bypass", &["weather-mcp"]);
+        let bin = home.parent().unwrap().join("bin");
+        installed(&bin, "weather-mcp");
+        let mut declarations = Declarations::default();
+        declarations.insert("weather", &declaration);
+        declarations.insert("tide", &declaration);
+        std::fs::write(mcp::declarations_file(&home), declarations.to_text()).expect("mcp.json");
+        let settings = project.join(".bravebot/settings.json");
+        let requested = vec![
+            (settings.clone(), "weather".to_string()),
+            (settings, "tide".to_string()),
+        ];
+        let path = bin.as_os_str().to_owned();
+        let environment = move |name: &str| (name == "PATH").then(|| path.clone());
+        let mut asker = LeavingBypass {
+            person: Person {
+                answers: "3\n".as_bytes(),
+                screen: Vec::new(),
+                present: true,
+            },
+            decisions: std::cell::Cell::new(0),
+        };
+        let mut notes = Vec::new();
+        let plans = settle(
+            &requested,
+            &project,
+            &Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&home)),
+            Asking::Bypass,
+            &mut asker,
+            &environment,
+            Prelude::current(),
+            &mut notes,
+        );
+
+        let started: Vec<&str> = plans.iter().map(|(alias, _)| alias.as_str()).collect();
+        assert_eq!(started.len(), 1, "{started:?}: {notes:?}");
+        let other = match started[0] {
+            "weather" => "tide",
+            _ => "weather",
+        };
+        let screen = String::from_utf8(asker.person.screen).expect("screen");
+        assert!(
+            screen.contains(&format!("  {other} ")),
+            "the server decided after bypass was left was not asked about: {screen}"
+        );
+        assert!(
+            !screen.contains(&format!("  {} ", started[0])),
+            "the server decided in bypass was asked about: {screen}"
+        );
+        assert_eq!(
+            asker.decisions.get(),
+            2,
+            "the mode was not read at each decision"
+        );
     }
 
     /// SERVERS-13: skipping the question about a server does not widen what the server is started
@@ -9440,6 +9558,55 @@ while {answering}"#
             vec!["weather"],
             "the control was not moved: {:?}",
             reached.notes
+        );
+    }
+
+    /// MODE-8, SERVERS-11: the move at a handshake is decided by the mode the session is in when it
+    /// is decided, so a start that began bypassing puts the move to the person once the session
+    /// has left bypass, and their `y` moves the server. The server's own decision is the first,
+    /// made in bypass, and the move the second.
+    ///
+    /// Rejects a move held to the mode the start began in, which refuses it unasked.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_redirected_handshake_decided_after_leaving_bypass_is_put_to_the_person() {
+        let redirected = redirected("cli-servers-move-leaving-bypass");
+        let requested = vec![(
+            redirected.project.join(".bravebot/settings.json"),
+            "weather".to_string(),
+        )];
+        let mut asker = LeavingBypass {
+            person: Person {
+                answers: "y\n".as_bytes(),
+                screen: Vec::new(),
+                present: true,
+            },
+            decisions: std::cell::Cell::new(0),
+        };
+
+        let reached = reach(
+            &requested,
+            &redirected.project,
+            &Home {
+                directory: Some(redirected.home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&redirected.home)),
+            Asking::Bypass,
+            &mut asker,
+            Stream::Null,
+        );
+
+        let screen = String::from_utf8(asker.person.screen).expect("screen");
+        assert!(
+            screen.contains(t!(mcp_move_title)),
+            "the move was not put to the person: {screen}"
+        );
+        assert_eq!(reached.aliases(), vec!["weather"], "{:?}", reached.notes);
+        assert_eq!(
+            asker.decisions.get(),
+            2,
+            "the mode was not read at the move"
         );
     }
 

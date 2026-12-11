@@ -3,7 +3,7 @@
 //!
 //! The rules are read once, when a session opens, and held for its turns and its manifest runs
 //! (PERM-12). A file edited afterwards describes the next session. `readsStayInWorkspace`
-//! (PERM-16) is read with them and held the same way.
+//! (PERM-16) and `bypassUnreachable` (PERM-17) are read with them and held the same way.
 //!
 //! Which rules take effect is the agent's to decide, and this module asks it:
 //!
@@ -65,6 +65,12 @@ pub struct SettingsRules {
     /// Whether the file tools are held to the project (PERM-16), as the files said when the
     /// session opened. A file edited afterwards changes nothing about this session (PERM-12).
     pub reads_stay_in_workspace: bool,
+    /// Whether bypass is out of reach (PERM-17), as the files said when the session opened.
+    pub bypass_unreachable: bool,
+    /// What put bypass out of reach ([`bypass_bar`]), as the files said when the session opened.
+    /// Kept with the restriction, so a refusal after the file is edited still names where it came
+    /// from (PERM-17, MODE-11).
+    pub bypass_bar: Option<BypassBar>,
 }
 
 /// Whether a settings layer or the managed file asks for the file tools to stay inside the
@@ -74,6 +80,69 @@ pub fn reads_stay_in_workspace(settings: &Settings, managed: &Managed) -> bool {
         .narrowing()
         .strictest(managed.narrowing())
         .keeps_reads_in_the_workspace()
+}
+
+/// Whether a settings layer, the managed file or locked mode puts bypass out of reach (PERM-17).
+/// The strictest thing any of them said is what holds (PERM-18).
+pub fn bypass_unreachable(settings: &Settings, managed: &Managed) -> bool {
+    settings
+        .narrowing()
+        .strictest(managed.narrowing())
+        .makes_bypass_unreachable()
+}
+
+/// The sentence for refusing bypass where something puts it out of reach (PERM-17): locked mode, or
+/// `permissions.bypassUnreachable` with the file that set it. `None` where nothing does.
+pub fn bypass_refusal(settings: &Settings, managed: &Managed) -> Option<String> {
+    bypass_bar(settings, managed).map(|bar| bar.refusal(true))
+}
+
+/// What puts bypass out of reach: locked mode, or `permissions.bypassUnreachable` in the file
+/// named, as it is shown. `None` where nothing does, or where no file can be named.
+pub fn bypass_bar(settings: &Settings, managed: &Managed) -> Option<BypassBar> {
+    if !bypass_unreachable(settings, managed) {
+        return None;
+    }
+    if bravebot_config::locked() {
+        return Some(BypassBar::Locked);
+    }
+    let by = crate::settings::narrowed_by(
+        settings,
+        managed,
+        bravebot_config::Narrowing::BYPASS_UNREACHABLE,
+    );
+    by.path
+        .or_else(|| managed.path().filter(|_| by.managed))
+        .map(|file| BypassBar::Key(bravebot_agent::confirm::shown_path(file)))
+}
+
+/// What put bypass out of reach, kept with the restriction so a refusal names it after the file is
+/// edited (PERM-17, MODE-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BypassBar {
+    /// bravebot was started in locked mode.
+    Locked,
+    /// `permissions.bypassUnreachable` in this file, as it is shown.
+    Key(String),
+}
+
+impl BypassBar {
+    /// The sentence that refuses bypass. `now` is whether the file still sets the key; where it
+    /// does not, the sentence says it was set and holds until the session is closed.
+    pub fn refusal(&self, now: bool) -> String {
+        match (self, now) {
+            (Self::Locked, _) => {
+                "Bypass is refused: bravebot was started in locked mode, which does not allow it."
+                    .to_string()
+            }
+            (Self::Key(file), true) => {
+                format!("Bypass is refused: permissions.bypassUnreachable is set in {file}.")
+            }
+            (Self::Key(file), false) => format!(
+                "Bypass is refused: permissions.bypassUnreachable was set in {file}, and it holds until this session is closed."
+            ),
+        }
+    }
 }
 
 /// One entry of `sandbox.filesystem.<key>`.
@@ -179,6 +248,7 @@ impl SettingsRules {
             }
         }
         let proposed = bravebot_agent::permissions::proposed(settings, profile.as_deref());
+        let managed = Managed::load();
         Self {
             permissions,
             sources: settings.rule_sources(),
@@ -231,7 +301,9 @@ impl SettingsRules {
                 settings,
                 bravebot_agent::dropped_keys::Spelling::Shown,
             ),
-            reads_stay_in_workspace: reads_stay_in_workspace(settings, &Managed::load()),
+            reads_stay_in_workspace: reads_stay_in_workspace(settings, &managed),
+            bypass_unreachable: bypass_unreachable(settings, &managed),
+            bypass_bar: bypass_bar(settings, &managed),
         }
     }
 
@@ -479,6 +551,84 @@ mod tests {
             "a value is said: {:?}",
             rules.dropped_keys
         );
+    }
+
+    /// PERM-17, PERM-18: `bypassUnreachable` in the home file, the project file or the managed file
+    /// puts bypass out of reach, and a file that says nothing, or says `false`, does not.
+    ///
+    /// Rejects a reading that leaves out a layer, and one that takes a `false` as the restriction or
+    /// as lifting what another layer asked for.
+    #[test]
+    fn bypass_is_out_of_reach_where_any_layer_or_the_managed_file_says_so() {
+        let on = r#"{"permissions": {"bypassUnreachable": true}}"#;
+        let off = r#"{"permissions": {"bypassUnreachable": false}}"#;
+        for (home, project, pinned, unreachable) in [
+            (None, None, None, false),
+            (Some(off), Some(off), Some(off), false),
+            (Some(on), None, None, true),
+            (None, Some(on), None, true),
+            (None, None, Some(on), true),
+            (Some(on), Some(off), None, true),
+            (Some(off), Some(on), None, true),
+            (Some(off), None, Some(on), true),
+        ] {
+            let case = format!("home {home:?}, project {project:?}, managed {pinned:?}");
+            let (dir, settings) = layers(home, project);
+            let file = dir.path().join("managed.json");
+            if let Some(text) = pinned {
+                std::fs::write(&file, text).unwrap();
+            }
+            let _machine = bravebot_config::managed_file_on_this_thread(&file);
+
+            assert_eq!(
+                bypass_unreachable(&settings, &Managed::load()),
+                unreachable,
+                "{case}"
+            );
+            assert_eq!(
+                SettingsRules::read(&settings, dir.path()).bypass_unreachable,
+                unreachable,
+                "what the session holds: {case}"
+            );
+        }
+    }
+
+    /// PERM-17: a refusal of bypass names the key and the file that set it: the home file, the
+    /// project file, or the managed file where no other did.
+    ///
+    /// Rejects a refusal that names no file, or a file that did not set the key.
+    #[test]
+    fn a_refusal_of_bypass_names_the_key_and_the_file_that_set_it() {
+        let on = r#"{"permissions": {"bypassUnreachable": true}}"#;
+        let off = r#"{"permissions": {"bypassUnreachable": false}}"#;
+        for (home, project, pinned, named) in [
+            (Some(on), Some(off), Some(off), "home/settings.json"),
+            (
+                Some(off),
+                Some(on),
+                Some(off),
+                "project/.bravebot/settings.json",
+            ),
+            (Some(off), Some(off), Some(on), "managed.json"),
+        ] {
+            let (dir, settings) = layers(home, project);
+            let file = dir.path().join("managed.json");
+            std::fs::write(&file, pinned.unwrap()).unwrap();
+            let _machine = bravebot_config::managed_file_on_this_thread(&file);
+
+            let named = bravebot_agent::confirm::shown_path(&dir.path().join(named));
+            assert_eq!(
+                bypass_refusal(&settings, &Managed::load()),
+                Some(format!(
+                    "Bypass is refused: permissions.bypassUnreachable is set in {named}."
+                ))
+            );
+        }
+
+        let (dir, settings) = layers(Some(off), None);
+        let _machine =
+            bravebot_config::managed_file_on_this_thread(&dir.path().join("absent.json"));
+        assert_eq!(bypass_refusal(&settings, &Managed::load()), None);
     }
 
     /// #2599: a file `--settings` named inside a directory a stage may write is read as a

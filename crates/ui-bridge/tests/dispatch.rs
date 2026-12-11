@@ -811,6 +811,137 @@ fn a_bridge_opening_in_ask_opens_every_session_asking_where_the_setting_says_aut
     }
 }
 
+/// A project with a stored session in it, for [`reaching`].
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_with_a_record(name: &str) -> std::path::PathBuf {
+    let project = test_profile::project(name);
+    std::fs::create_dir_all(project.join(".bravebot")).expect("a project directory");
+    let store = bravebot_session::sessions::project_directory(&project).expect("a store");
+    std::fs::create_dir_all(&store).expect("a store directory");
+    let record = json!({
+        "id": "20260101T000000-aaaa", "directory": project, "title": "fix it",
+        "started": 1, "updated": 2, "turns": 1,
+        "conversation": {"context": "trusted", "messages": [
+            {"role": "user", "content": "fix it"},
+            {"role": "assistant", "content": "fixed"},
+        ]},
+    });
+    std::fs::write(store.join("20260101T000000-aaaa.json"), record.to_string()).expect("a record");
+    project
+}
+
+/// The `bypassReachable` of a new session, an opened one and a fork of the opened one, in order.
+/// `before_fork` is given the bridge and the parent's handle once the parent is open.
+fn reaching(
+    bridge: &mut Bridge,
+    project: &std::path::Path,
+    before_fork: impl FnOnce(&mut Bridge, &Value),
+) -> [Value; 3] {
+    let made = call(bridge, "session.new", json!({"directory": project})).unwrap();
+    let opened = call(
+        bridge,
+        "session.open",
+        json!({"directory": project, "id": "20260101T000000-aaaa"}),
+    )
+    .unwrap();
+    before_fork(bridge, &opened["session"]);
+    let forked = call(
+        bridge,
+        "session.fork",
+        json!({"session": opened["session"], "prompt": 0, "text": "fix it"}),
+    )
+    .unwrap();
+    for reply in [&made, &opened, &forked] {
+        call(
+            bridge,
+            "session.close",
+            json!({"session": reply["session"]}),
+        )
+        .unwrap();
+    }
+    [made, opened, forked].map(|reply| reply["bypassReachable"].clone())
+}
+
+const BYPASS_UNREACHABLE: &str = r#"{"permissions": {"bypassUnreachable": true}}"#;
+
+/// PERM-17: a new session, an opened one and a fork each say bypass is reachable where no file says
+/// otherwise, and out of reach where the home, project or managed file does, or where the bridge was
+/// built with `opening_in_ask`. The faults it rejects are a reply that leaves the field out, a layer
+/// that is not read for one of the three ways of opening, and an option that is not consulted.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_way_of_opening_a_session_says_whether_bypass_is_reachable() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = a_project_with_a_record("bypass-reachable");
+    let home = bravebot_agent::home::directory().expect("a state directory");
+    std::fs::create_dir_all(&home).expect("a state directory");
+    let home_file = home.join("settings.json");
+    let project_file = project.join(".bravebot/settings.json");
+    let managed_file = project.with_extension("managed.json");
+    let _machine = bravebot_config::managed_file_on_this_thread(&managed_file);
+
+    let (mut bridge, _) = harness();
+    assert_eq!(reaching(&mut bridge, &project, |_, _| {}), [true; 3]);
+    let (bridge, _) = harness();
+    let mut asking = bridge.opening_in_ask();
+    assert_eq!(
+        reaching(&mut asking, &project, |_, _| {}),
+        [false; 3],
+        "opening_in_ask"
+    );
+
+    for file in [&home_file, &project_file, &managed_file] {
+        std::fs::write(file, BYPASS_UNREACHABLE).expect("a settings file");
+        let (mut bridge, _) = harness();
+        assert_eq!(
+            reaching(&mut bridge, &project, |_, _| {}),
+            [false; 3],
+            "{}",
+            file.display()
+        );
+        std::fs::remove_file(file).expect("the file is removed");
+    }
+}
+
+/// PERM-17: a fork has its parent's value, whatever the settings files say when it is cut. The fault
+/// it rejects is a fork that reads the files again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fork_has_its_parents_answer_about_bypass() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = a_project_with_a_record("bypass-reachable-fork");
+    let file = project.join(".bravebot/settings.json");
+    let managed_file = project.with_extension("managed.json");
+    let _machine = bravebot_config::managed_file_on_this_thread(&managed_file);
+    let (mut bridge, _) = harness();
+
+    let forked_after_adding = reaching(&mut bridge, &project, |_, _| {
+        std::fs::write(&file, BYPASS_UNREACHABLE).expect("a settings file");
+    });
+    assert_eq!(forked_after_adding, [true; 3]);
+
+    let forked_after_removing = reaching(&mut bridge, &project, |_, _| {
+        std::fs::remove_file(&file).expect("the file is removed");
+    });
+    assert_eq!(forked_after_removing, [false; 3]);
+
+    // Answering the trust question reads the managed file again for the parent's rules.
+    let forked_after_answering = reaching(&mut bridge, &project, |bridge, parent| {
+        std::fs::write(&managed_file, BYPASS_UNREACHABLE).expect("a managed file");
+        call(
+            bridge,
+            "trust.reply",
+            json!({"session": parent, "trusted": true}),
+        )
+        .unwrap();
+    });
+    assert_eq!(forked_after_answering, [true; 3]);
+}
+
 /// In a profile of its own: a yes is kept for later sessions in the directory, and none of this
 /// belongs in the developer's home.
 #[test]

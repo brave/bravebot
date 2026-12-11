@@ -84,6 +84,7 @@ interface Live {
   focus: number | null
   autoVetting?: boolean
   permissionMode: PermissionMode
+  bypassReachable: boolean
   sandboxMode: SandboxMode
   trustRemembered?: KeptTrust | null
   rules?: SettingsRules | null
@@ -452,15 +453,6 @@ export function Transcript({
       if (storageKey) setConversation(storageKey, { scroll: lastScroll.current })
     }
   }, [storageKey, live?.handle])
-  const matches = useMemo(() => {
-    if (!query.trim()) return []
-    return live?.entries.filter((entry) => t.searchableText(entry).toLowerCase().includes(query.toLowerCase())).map((entry) => entry.id) ?? []
-  }, [query, live?.entries])
-  useEffect(() => {
-    const id = matches[match % (matches.length || 1)]
-    if (id) document.dispatchEvent(new CustomEvent('bravebot:reveal-entry', { detail: id }))
-    if (id) jump(scroller.current?.querySelector<HTMLElement>(`[data-entry-id="${id}"]`)?.firstElementChild as HTMLElement | null)
-  }, [match, matches])
   useEffect(() => {
     // The menu's ⌘F arrives as FIND_EVENT. The key is still heard here for a window whose menu
     // bar never sees it, which is every key a test types over CDP.
@@ -639,6 +631,23 @@ export function Transcript({
   const recorded = useMemo(() => summonedIn(summons, live?.summary.id ? { directory: live.summary.directory, id: live.summary.id } : null),
     [summons, live?.summary.directory, live?.summary.id])
   const entries = useMemo(() => live ? t.summonedAt(live.entries, recorded) : NO_ENTRIES, [live?.entries, recorded])
+  // Nothing said yet, nothing running and no reply from elsewhere to show: the composer is the
+  // whole of the page.
+  // A mode's notice is not something said: it stands with the notes over the composer while the mode
+  // holds, and is a line of the transcript from the first message on.
+  const fresh = !!live && t.nothingSaid(live.entries) && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
+  // The mode notice drawn over the composer of a fresh session, which is its last entry while bypass holds.
+  const freshNotice = fresh && live.permissionMode === 'bypass' ? live.entries.at(-1) : undefined
+  // Find searches the entries drawn, so it counts nothing it cannot jump to.
+  const matches = useMemo(() => {
+    if (!query.trim()) return []
+    return t.drawnEntries(live?.entries ?? [], fresh, freshNotice).filter((entry) => t.searchableText(entry).toLowerCase().includes(query.toLowerCase())).map((entry) => entry.id)
+  }, [query, live?.entries, fresh, freshNotice])
+  useEffect(() => {
+    const id = matches[match % (matches.length || 1)]
+    if (id) document.dispatchEvent(new CustomEvent('bravebot:reveal-entry', { detail: id }))
+    if (id) jump(scroller.current?.querySelector<HTMLElement>(`[data-entry-id="${id}"]`)?.firstElementChild as HTMLElement | null)
+  }, [match, matches])
   // The face over the working row is the bot answering the turn that runs: the one summoned for
   // its prompt where there is one. A turn addressed to a definition is not the bot's, and a
   // definition has no face, so its working row has none.
@@ -910,9 +919,6 @@ export function Transcript({
     )
   }
 
-  // Nothing said yet, nothing running and no reply from elsewhere to show: the composer is the
-  // whole of the page.
-  const fresh = live.entries.length === 0 && !live.running && !(cards && (cards.end.length > 0 || cards.before.size > 0))
   return (
     <main className={`transcript${fresh ? ' fresh' : ''}`} data-drop-session={live.handle}
       onDragEnter={(event) => { if (carriesFiles(event) && ++dragDepth.current === 1) setDragging(true) }}
@@ -951,7 +957,9 @@ export function Transcript({
               <h1>Ready in {footer?.choices
                 ? <ProjectMenu directory={footer.directory} choices={footer.choices} onChoose={footer.onChoose} disabled={live.running} variant="title" />
                 : <span className="fresh-project">{projectLabel(live.summary.directory)}</span>}</h1>
-              <p>Ask for a change, a review or an explanation. Nothing is written without your approval.</p>
+              <p>Ask for a change, a review or an explanation. {live.permissionMode === 'bypass'
+                ? 'Bypass is on, so writes and commands run without asking you.'
+                : 'Nothing is written without your approval.'}</p>
             </>}
           </div>
         )}
@@ -961,13 +969,14 @@ export function Transcript({
           openLoops={live.openLoops ?? null}
           kept={live.trustRemembered ?? null}
           vetting={live.autoVetting === true}
+          modeNotice={freshNotice}
           rules={live.rules ?? null}
           refused={live.foldersRefused ?? []}
           onOpenParent={onOpenParent}
           onManage={() => setPermissions(true)}
         />
         <EntryList
-          entries={entries}
+          entries={fresh ? NO_ENTRIES : entries}
           turns={live.turns}
           running={live.running}
           focused={focused}
@@ -1063,6 +1072,7 @@ export function Transcript({
           onModel={chooseModelFor}
           permissionMode={live.permissionMode}
           onMode={chooseMode}
+          bypassReachable={live.bypassReachable}
           sandboxMode={live.sandboxMode}
           onSandbox={chooseSandbox}
           attachments={attachments}
@@ -1868,7 +1878,7 @@ function Questions({
  * of every export: a note this window wrote about a session is not something the session said.
  * The fork link is a button and not a link, because nothing in this window navigates.
  */
-export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = null, kept, vetting, rules, refused = [], onOpenParent, onManage }: {
+export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = null, kept, vetting, modeNotice, rules, refused = [], onOpenParent, onManage }: {
   forkedFrom: { title: string; prompt: number } | null
   /** The chat this one was started from with Hand Off to New Chat… (SESSION-34). */
   handedOffFrom?: { id: string; title: string } | null
@@ -1876,6 +1886,8 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
   openLoops?: string | null
   kept: KeptTrust | null
   vetting: boolean
+  /** The notice of the mode a fresh session is in (MODE-5). */
+  modeNotice?: t.Entry
   rules: SettingsRules | null
   /** The directories a settings file named that could not be opened, as the bridge's `foldersRefused` lists them. */
   refused?: RefusedFolder[]
@@ -1893,7 +1905,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
       </p>
     </div>
   )
-  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !unheld) return pinned || null
+  if (!forkedFrom && !handedOffFrom && !kept && !vetting && !modeNotice && !unheld) return pinned || null
   return (<>
     {pinned}
     <div className="session-notices">
@@ -1930,6 +1942,7 @@ export function SessionNotices({ forkedFrom, handedOffFrom = null, openLoops = n
           </span>
         </p>
       )}
+      {modeNotice?.kind === 'narration' && <ModeNotice text={modeNotice.text} id={modeNotice.id} />}
       {unheld && rules && <RulesBanner rules={rules} refused={refused} />}
     </div>
   </>)
@@ -2348,6 +2361,17 @@ type RowProps = {
  * are shown inside a container of their own is decided here rather than in the components below,
  * so `scripts/marking.test.mjs` renders this to assert it.
  */
+/** The bridge's sentence about the mode just entered (MODE-5), drawn as the notes about a session are. */
+/** `id` is the entry's where the notice stands over a fresh session's composer, so Find can jump to it there. */
+function ModeNotice({ text, id }: { text: string; id?: string }): React.JSX.Element {
+  return (
+    <p className="session-notice mode-notice" role="note" data-test="mode-notice" data-entry-id={id}>
+      <Icon name="warning-triangle-outline" />
+      <span className="notice-text">{text}</span>
+    </p>
+  )
+}
+
 /** The bridge's open-loops line (OPEN-3) as a narration row, drawn as sent: nothing here reads its words. */
 function OpenLoopsLine({ text }: { text: string }): React.JSX.Element {
   return <div className="open-loops" data-test="open-loops"><Icon name="list-checks" /><span>{text}</span></div>
@@ -2458,6 +2482,7 @@ function Card({
       return <OpenLoopsLine text={entry.text} />
 
     case 'narration':
+      if (entry.modeNotice) return <ModeNotice text={entry.text} />
       return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name={entry.refused ? 'warning-triangle-outline' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
 
     case 'ask-settled':

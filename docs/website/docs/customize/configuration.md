@@ -1653,7 +1653,7 @@ gate asks what it asked before, and nothing is refused for being unmentioned.
 | Key | What `true` does |
 |---|---|
 | `readsStayInWorkspace` | the file tools refuse every path outside the working directory, in every mode. No directory opens beside the workspace, whatever a rule, a mode, or an answer you give during the session would otherwise open: `/add-dir` and `--add-dir` are refused, and a name in `additionalDirectories` is refused rather than put to you. `/cd` may move further into the tree and not back out |
-| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored |
+| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored. In the desktop application the mode is not in the menu or on the shortcut |
 
 Both are **off until a file turns one on**, exactly as [`vetting`](#vetting) is: a file naming neither
 behaves exactly as one did before the keys existed. `true` is the restrictive answer, and anything that
@@ -1705,8 +1705,7 @@ line that starts a session, as before.
 reachable, and one more press goes to asking. With the sandbox off it goes to accepting runs before
 bypassing. Where a file you can see set
 [`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it skips bypassing and goes to
-asking. In the
-desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
+asking. The desktop application's mode shortcut does the same, without accepting runs. To stop opening sessions in auto,
 remove the key or set it to `false`.
 
 ### `attribution`

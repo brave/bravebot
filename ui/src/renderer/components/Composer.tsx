@@ -113,6 +113,7 @@ export interface ComposerProps {
   /** Absent where no session exists to hold a mode, as on a bot's first page. */
   permissionMode?: PermissionMode
   onMode?: (mode: PermissionMode) => void
+  bypassReachable?: boolean
   sandboxMode?: SandboxMode
   onSandbox?: (mode: SandboxMode) => void
   attachments: FileAttachment[]
@@ -198,7 +199,7 @@ export interface ComposerFooterProps {
 export const Composer = memo(function Composer(props: ComposerProps): React.JSX.Element {
   const {
     input, session, model, running, askingTrust, compacting, contextTokens, archived, pending, scope, botChat, onAgentRefused,
-    draft, onDraft, onCancel, onModel, permissionMode, onMode, sandboxMode, onSandbox, attachments, onAttach, onRemoveAttachment, staged, onRemoveStaged, onPreview, onPeek,
+    draft, onDraft, onCancel, onModel, permissionMode, onMode, bypassReachable, sandboxMode, onSandbox, attachments, onAttach, onRemoveAttachment, staged, onRemoveStaged, onPreview, onPeek,
     interjected, queued, queuePaused, onResumeQueued, onRemoveQueued, refusal, onDismissRefusal, backendReady, onSetup, onCheckBackend, onDiagnostics,
     canAttach = true, footer, notice, loops, starting = false, summonable = NO_BOTS,
     enhancement, onEnhance, onStopEnhance, onDismissEnhancement,
@@ -672,7 +673,7 @@ export const Composer = memo(function Composer(props: ComposerProps): React.JSX.
             <ContextMeter session={session} model={model} tokens={contextTokens} archived={archived} compacting={compacting} />
             {onMode && <SpendLimit key={`limit-${session}`} session={session} running={running} pending={pending} />}
             <SessionControlsMenu key={`controls-${session}`} permissionMode={permissionMode} onPermissionMode={onMode}
-              sandboxMode={sandboxMode} onSandboxMode={onSandbox} />
+              bypassReachable={bypassReachable} sandboxMode={sandboxMode} onSandboxMode={onSandbox} />
             {!botChat && <AgentPicker key={`agent-${session}`} session={session} askingTrust={askingTrust} running={running} onRefused={onAgentRefused} />}
             <VariantPicker key={`variant-${session}`} session={session} model={model} running={running} />
             <ModelPicker compact session={session} scope={scope} key={session} model={model} disabled={running} onChoose={onModel} />

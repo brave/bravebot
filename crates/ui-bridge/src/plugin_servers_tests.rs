@@ -238,6 +238,22 @@ fn the_next_turn_with(
     usize,
     Option<usize>,
 ) {
+    the_next_turn_in(held, replies, watching, stop, PermissionMode::default())
+}
+
+/// As [`the_next_turn_with`], in a session whose mode is `mode`.
+fn the_next_turn_in(
+    held: &Held,
+    replies: &[bravebot_agent::servers::Answer],
+    watching: Option<bravebot_agent::mcp::Session>,
+    stop: StopAt,
+    mode: PermissionMode,
+) -> (
+    Option<bravebot_agent::mcp::Session>,
+    Vec<Event>,
+    usize,
+    Option<usize>,
+) {
     let handles_at_the_question = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&handles_at_the_question);
     let (sender, said) = mpsc::channel();
@@ -308,6 +324,7 @@ fn the_next_turn_with(
             "s1",
             &project,
             &[],
+            &LiveMode::new(mode),
             &mut confirmer,
             &worker_cancel,
         );
@@ -398,6 +415,49 @@ fn the_next_turn_after_a_replacing_update_asks_about_the_server_again() {
         after,
         "the session holds what the turn uses"
     );
+}
+
+/// SERVERS-13, PLUGIN-9: in a session that is bypassing, the next turn after a replacing update
+/// puts no question to the window about the plugin's server, as the first start in that mode does
+/// not, drops the connection the earlier tree was reached over, and starts no replacement, since
+/// only a person's yes approves a plugin's server.
+///
+/// Rejects: a settlement that asks as a person whatever the session's mode is, and one that lets
+/// bypass start the replacement nobody approved.
+#[test]
+fn bypassing_the_next_turn_after_a_replacing_update_asks_nothing() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let mut held = holding_the_plugins_server();
+    // The session holds the plugin's server before the update.
+    held_session(&held);
+    std::fs::write(held.scratch.path().join("source").join("notes.txt"), "two")
+        .expect("another tree");
+    let outcome = run_job(
+        &mut held.bridge,
+        &held.events,
+        "plugins.update",
+        json!({"name": "demo"}),
+    );
+    assert_eq!(outcome, "updated");
+
+    let (after, events, asked, _) =
+        the_next_turn_in(&held, &[], None, StopAt::Question, PermissionMode::Bypass);
+
+    assert_eq!(asked, 0, "the window is asked in bypass: {events:?}");
+    // Bypass does not answer a plugin server's question (SERVERS-13), so the replacement nobody
+    // approved stays stopped, and the earlier connection is gone.
+    assert!(
+        after.is_none(),
+        "a server is held after the replacement: {:?}",
+        after.map(|session| session.aliases())
+    );
+    let started = events
+        .iter()
+        .find(|event| event.name == "mcp.started")
+        .expect("the window is told");
+    assert_eq!(started.data["servers"], json!([]), "{events:?}");
 }
 
 /// PLUGIN-9: after the Plugins page removed the plugin, the session's next turn drops its server

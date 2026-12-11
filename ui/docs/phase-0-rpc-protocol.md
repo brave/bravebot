@@ -1424,7 +1424,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 |---|---|---|
 | `agent.ready` | `{ build, version, home, configured, defaultModel }` | startup, no `session` |
 | `turn.started` | `{ turn, mode }` | `turn.send` accepted |
-| `session.mode` | `{ permissionMode }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14) |
+| `session.mode` | `{ permissionMode, bypassReachable? }` | a running turn changed the session's mode, for example when a plan was approved (MODE-14), or a setting took bypass away (PERM-17) |
 | `session.agent` | `{ definition, source, notice }` | a session that a person's pick, the record or the `agent` setting names a definition for took its first turn here, and the name was found, or the record's or setting's is gone (ADDRESS-3, ADDRESS-13). `source` is `chosen`, `recorded` or `setting`; `definition` and `source` are `null` where it is gone. `notice` is the text to show |
 | `turn.interjected` | `{ prompt }` | the planner was given the oldest line sent with `turn.interject` |
 | `enhance.done` | `{ status, text?, removed?, limit?, message? }` | what a `session.enhance` came back with: `ready` (`text`, and `removed` characters that draw as nothing taken out), `untrusted`, `unusable` (empty or past `limit` characters), `stopped`, or `failed` (`message`) |
@@ -2256,22 +2256,39 @@ Still open:
   others, so a `deny` rule about a server's tool refuses a plan's call to it in every mode, and an
   `allow` rule or a standing answer decides it as it does a turn's call (MANIFEST-15). A `deny` or
   `ask` rule about anything else does not apply to a plan run.
-- `session.mode` takes `session` and `mode`, one of `ask`, `acceptEdits`, `plan` or `auto`, and answers
-  `{ permissionMode }`. Any other word, `bypass` included, is `bad_request`: bypassing is reached
-  only through the command-line flag (MODE-5). It is accepted while a turn runs and applies to the rest
-  of that turn (MODE-8).
+- `session.mode` takes `session` and `mode`, one of `ask`, `acceptEdits`, `plan`, `auto`,
+  `bypass` or `next`, and answers `{ permissionMode, bypassReachable, notice? }`. `next` is the mode
+  shortcut: the mode after the session's own, in the agent's order, past `bypass` where the session
+  cannot reach it. The settings are read again for it. Any other word, `acceptRuns` included, is
+  `bad_request`, and so is `next` on the bridge behind ACP and the one behind the local host. So is `bypass` where the session cannot reach it (MODE-11, PERM-17): the message names
+  `permissions.bypassUnreachable` and the file that set it, or says that locked mode is the reason. The
+  bridge behind ACP and the one behind the local host refuse `bypass` in every session. `notice` is a
+  sentence for the transcript, present only where the request moved the session into bypass from
+  another mode with auto-vetting on (MODE-5). A request is accepted while a turn runs and applies to the
+  rest of that turn (MODE-8).
 - `session.new`, `session.open` and `session.fork` carry `permissionMode`, which is `ask`, or `auto`
   where the person's `permissions.startInAuto` is true in the home settings file or in the file the
   window selected (AUTO-1); a checkout's copy opens nothing in auto. The reply names the mode the
   session's own handle holds, which is the one its turns run in. A mode is not written to the record
-  and a fork does not take its parent's (MODE-10). The key from auto goes to `ask`, since a window has
-  no bypassing. The bridge behind ACP and the one behind the local host open every session in `ask`,
+  and a fork does not take its parent's (MODE-10). The key from auto goes to `bypass` where
+  `bypassReachable` is true, and to `ask` where it is not. The bridge behind ACP and the one behind the local host open every session in `ask`,
   so a `session.new` reply from either says `ask` as `permissionMode` (ACP-7, HOST-2).
+- `session.new`, `session.open` and `session.fork` carry `bypassReachable`, a boolean. It is false
+  where `permissions.bypassUnreachable` is true in a settings file or the managed file, and in locked
+  mode (PERM-17). It is also false for the bridge behind ACP and the one behind the local host. It is
+  read when the session opens, and a fork takes its parent's. It is read again when `session.mode` asks
+  for `bypass` or `next` and when a turn or a manifest run starts, and once false it stays false until the session
+  is closed. A client reads an absent field, as from an older bridge, as false.
 - `turn.started` and `manifest.started` carry `mode`, the mode the turn or run started in. The window
   takes `turn.started`'s `mode` as the session's mode.
-- The `session.mode` event, `{ permissionMode }`, is sent whenever a running turn's mode changes, for
-  example when a plan is approved (MODE-14). It has the shape of the `session.mode` reply, and the
-  window applies it the same way. It is sent once for each change: after the `tool.finished` of the
+- The `session.mode` event, `{ permissionMode, bypassReachable? }`, is sent whenever a running turn's
+  mode changes, for example when a plan is approved (MODE-14). Its fields are those of the
+  `session.mode` reply, and the window applies them the same way. `bypassReachable` is present, and
+  false, only in the event that takes bypass away. It is sent when a setting or locked mode is first
+  found to forbid bypass (PERM-17). A session in bypass goes back to `ask`, and any other keeps its
+  mode. It is sent before `turn.started` or `manifest.started`, or before a request for `bypass` or
+  `next` is answered. The rest of this item is
+  about a change a running turn makes. It is sent once for each change: after the `tool.finished` of the
   call that made it, otherwise before the next `phase`, and at the latest before `turn.done` or
   `turn.error`. A delegate's plan approval changes no mode, so it sends nothing. A `session.mode`
   request made while a turn runs is followed by this event with the value the reply named.

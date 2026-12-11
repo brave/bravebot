@@ -678,13 +678,37 @@ The trail names the mode of the sitting and each change of it ([TRACE-12](trace.
 person can read back what the record does not keep.
 
 <a id="MODE-11"></a>
-### MODE-11: the desktop offers asking, accepting edits, planning and auto, one mode per open session
+### MODE-11: the desktop offers asking, accepting edits, planning, auto and bypassing, one mode per open session
 
-The desktop window offers four of the six modes: asking, accepting edits, planning and auto
-([AUTO-1](auto-mode.md#AUTO-1)). Bypassing and accepting runs are not among them, and no request
-reaches either. The window
-has no command line for the flag in MODE-5 to be given on, so a request naming it is refused rather
-than read as another mode.
+The desktop window offers five of the six modes: asking, accepting edits, planning, auto
+([AUTO-1](auto-mode.md#AUTO-1)) and bypassing. Accepting runs is not among them, because it needs the
+sandbox mode `off`, which no window reaches ([MODE-15](#MODE-15)). A request naming it, or any other
+word, is refused rather than read as another mode. No session opens in bypass, since a window
+has no flags. The person chooses it in an open session, and nothing is asked when they do.
+
+**Where bypass cannot be reached.** A request for bypass is refused where
+`permissions.bypassUnreachable` or locked mode forbids it ([PERM-17](permissions.md#PERM-17)). The
+refusal names the key and the file that set it, or says that locked mode is the reason. It is also
+refused by the bridge behind an editor's ACP server and the one behind the local host
+([ACP-7](acp.md#ACP-7), [HOST-2](local-host.md#HOST-2)). A refused request leaves the session in the
+mode it was in. The replies that open a session, and the reply to a request for a mode, say whether
+bypass can be reached. The window is also told when a restriction is first found after the session
+opened, in whichever mode it is, so it stops offering bypass.
+
+The window's shortcut asks for the next mode without naming one, and the bridge answers it from the
+order the terminal's key walks (MODE-5), past bypass where it cannot be reached. The bridge behind an
+editor's ACP server and the one behind the local host refuse that request.
+
+The settings files, the managed file and locked mode are read when the session opens, when a window
+asks for bypass or for the next mode, and at the start of each turn and each manifest run. A restriction found at any of
+these holds until the session is closed, and removing the key does not lift it. A session found in
+bypass goes back to asking, and the window is told before the turn or the run starts. This is
+stricter than the terminal, which reads the files again on `/cd` and `/clear` (MODE-5). The desktop
+has neither command. A turn or a run already going keeps its mode until a request for bypass or for
+the next mode finds the restriction.
+
+Where auto-vetting is on, the reply that moves a session into bypass from another mode carries the
+line MODE-5 adds to the transcript there.
 
 The mode belongs to one open session. A session opens asking, unless the person's
 `permissions.startInAuto` opens it in auto ([MODE-1](#MODE-1)), and that holds for `session.new`,
@@ -696,15 +720,29 @@ turn that no request asked for, and that turn runs in the mode the window shows.
 manifest run holds the session's own handle on the mode, so a change while one runs is accepted and
 applies to the rest of it (MODE-8).
 
-**Why.** Refusing bypass rather than reading it as asking keeps a window from drawing a mode its
-session is not in. A fork opens in auto when the setting is `true` and asking otherwise, for MODE-10's reason: a mode
+**Why.** A person who picks bypass by its name in the window makes the choice MODE-5 accepts from the
+key, so the window offers the mode. Refusing a mode rather than reading it as asking keeps a window
+from drawing a mode its session is not in. The start of a turn or a run is when a restriction written
+since can still be applied before anything acts. A fork opens in auto when the setting is `true` and asking otherwise, for MODE-10's reason: a mode
 is an answer somebody gave while watching one piece of work, and a fork is a session begun again. The setting is the person's own, read from the home file and from the file the window selected,
 and a checkout's copy opens nothing ([AUTO-1](auto-mode.md#AUTO-1)).
 
 `verified-by: bravebot_ui_bridge::permission_mode::every_way_of_opening_a_session_opens_asking`
 `verified-by: bravebot_ui_bridge::permission_mode::the_persons_setting_opens_a_new_session_a_fork_and_a_resume_in_auto`
 `verified-by: bravebot_ui_bridge::permission_mode::a_checkouts_copy_of_the_setting_opens_nothing_in_auto`
-`verified-by: bravebot_ui_bridge::permission_mode::a_window_cannot_choose_to_bypass_every_check`
+`verified-by: bravebot_ui_bridge::permission_mode::a_window_cannot_choose_accepting_runs_or_a_word_that_names_no_mode`
+`verified-by: bravebot_ui_bridge::wire::a_window_chooses_auto_and_bypass_and_never_accepting_runs`
+`verified-by: bravebot_ui_bridge::permission_mode::a_turn_in_bypass_writes_and_runs_with_no_question`
+`verified-by: bravebot_ui_bridge::permission_mode::a_run_that_asks_to_be_unconfined_is_put_to_the_window_in_bypass`
+`verified-by: bravebot_ui_bridge::permission_mode::no_way_of_opening_a_session_opens_it_in_bypass`
+`verified-by: bravebot_ui_bridge::permission_mode::bypass_is_refused_where_a_settings_file_makes_it_unreachable`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_found_when_bypass_is_asked_for_holds_after_it_is_removed`
+`verified-by: bravebot_ui_bridge::permission_mode::the_next_mode_walks_the_ladder_and_skips_bypass_where_it_is_out_of_reach`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_the_next_turn_back_to_asking`
+`verified-by: bravebot_ui_bridge::permission_mode::a_key_written_while_in_bypass_puts_a_manifest_run_back_to_asking`
+`verified-by: bravebot_ui_bridge::permission_mode::entering_bypass_with_auto_vetting_on_carries_a_notice`
+`verified-by: bravebot_ui_bridge::permission_mode::bypass_chosen_while_a_turn_runs_applies_to_the_rest_of_it`
+`verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
 `verified-by: bravebot_ui_bridge::permission_mode::auto_writes_unasked_and_lets_the_classifier_answer_a_command`
 `verified-by: bravebot_ui_bridge::permission_mode::accepting_edits_writes_unasked_and_still_asks_about_a_command`
 `verified-by: bravebot_ui_bridge::permission_mode::planning_writes_nothing_and_asks_nothing_about_a_write`
@@ -715,11 +753,12 @@ and a checkout's copy opens nothing ([AUTO-1](auto-mode.md#AUTO-1)).
 
 `/plan` sets the session to plan mode from whichever mode it is in, and `/plan <task>` also starts a
 turn on the task. The turn begins in plan mode, and what it is sent is the task
-after the word, never the typed line. Typed while a turn runs it waits for that turn to end. No command sets bypassing, which stays reachable only as MODE-5 says.
+after the word, never the typed line. Typed while a turn runs it waits for that turn to end. No command sets bypassing, which stays reachable only as MODE-5 and MODE-11 say.
 
 **Why.** Plan mode only narrows what is permitted, so a typed word carries the same endorsement as
 the key that reaches it, and a person who wants one read-only request has one line to say so. A
-word for bypassing would let a session reach the one mode MODE-5 keeps to the command line.
+typed word for bypassing would be another way to the one mode that asks nothing, beside the flag, the
+key and the window's mode control.
 
 `verified-by: bravebot_tui::app::tests::permissions::the_plan_command_sets_plan_mode_and_sends_only_its_task`
 `verified-by: bravebot_tui::app::tests::permissions::the_plan_command_without_a_task_sets_the_mode_and_sends_nothing`
@@ -753,7 +792,9 @@ from one that ran in bypassing with a sandbox. The session record does not keep 
 `unconfined` request to the person. A person who has decided to answer nothing and confine nothing
 says it once, on the command line, where no content can say it for them.
 
-**Known cost.** The desktop does not offer it, because it has no command line (MODE-11).
+**Known cost.** The desktop does not offer it. A window has no command line, and the sandbox mode
+`off` is not available in one ([SANDBOX-22](sandboxing.md#SANDBOX-22)). A person there can choose
+bypassing alone (MODE-11).
 
 `verified-by: bravebot_cli::running::the_bypass_and_unconfine_flag_opens_a_run_with_the_sandbox_off`
 `verified-by: bravebot_cli::running::the_bypass_and_unconfine_flag_is_refused_where_the_bypass_flag_is_and_beside_a_sandbox_mode`
@@ -803,7 +844,8 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_tui::ask::page_keys_scroll_a_long_question_to_its_last_line_and_back`
 `verified-by: bravebot_ui_bridge::permission_mode::approving_a_plan_tells_the_window_the_mode_before_the_turn_ends`
 `verified-by: bravebot_ui_bridge::permission_mode::keeping_planning_tells_the_window_no_new_mode`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, to keeping the mode it had when turn.started carries none, and the mode key's next mode to following from the mode the approval chose; make check-ui runs it)`
+`verified-by: bravebot_ui_bridge::permission_mode::the_next_mode_after_an_approved_plan_follows_from_the_mode_it_chose`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/plan-approval-mode.test.mjs holds the window's reducer to taking the mode a session.mode event or a turn.started carries as the session's mode, and to keeping the mode it had when turn.started carries none; make check-ui runs it)`
 
 <a id="MODE-15"></a>
 ### MODE-15: accepting runs is offered under the sandbox mode `off`, and answers a write and the runs no profile holds

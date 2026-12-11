@@ -116,6 +116,15 @@ impl PermissionMode {
         }
     }
 
+    /// What a person is told on a move from `was` to this mode, where auto-vetting is `vetting`:
+    /// the line that says a read a check does not pass is refused with nobody asked, on the move that
+    /// enters bypass and on no other (MODE-5). Every client decides it here, and only says it its
+    /// own way.
+    pub fn vetting_notice_from(self, was: Self, vetting: bool) -> Option<String> {
+        (self == Self::Bypass && was != Self::Bypass && vetting)
+            .then(crate::report::vetting_in_bypass)
+    }
+
     /// The name the audit trail gives this mode.
     ///
     /// Static text and never a word of anything a turn read, so the trail can hold it (TRACE-2).
@@ -527,6 +536,24 @@ impl LiveMode {
                 cause,
             });
         }
+    }
+
+    /// Put a session in bypass back to asking, because something has put bypass out of its reach
+    /// (PERM-17, MODE-11). Returns whether it moved, which is when the person is told. The lock is
+    /// held across the read and the store, so a key pressed between them is not lost.
+    pub fn leave_unreachable_bypass(&self) -> bool {
+        let mut log = self.locked();
+        let from = self.get();
+        if from != PermissionMode::Bypass {
+            return false;
+        }
+        self.store(PermissionMode::Ask);
+        log.changes.push(ModeChange {
+            from,
+            to: PermissionMode::Ask,
+            cause: ModeCause::BypassUnreachable,
+        });
+        true
     }
 
     fn store(&self, mode: PermissionMode) {

@@ -124,7 +124,7 @@ that aliases a Leo token, then use it.
 | Border | `--border-hairline`, `-subtle`, `-strong`, `-focus` |
 | Ink | `--ink-primary`, `-secondary`, `-tertiary`, `-disabled`, `-link`, `-accent` |
 | Status | `--status-success`, `-warning`, `-error`, `-info` and their `-bg` |
-| Approval mode | `--mode-ask-bg` and `-ink`, and the same for `accept`, `plan` and `auto` |
+| Approval mode | `--mode-ask-bg` and `-ink`, and the same for `accept`, `plan`, `auto` and `bypass` |
 | Type | `--type-page-title` 28, `-heading` 20, `-title` 16, `-lede` 16, `-body` 14, `-meta` 12, `-caption` 11, `-code`, `-code-body`, with `-strong` forms |
 | Radius | `--radius-chip`, `-control`, `-card`, `-field`, `-bubble`, `-pill` |
 | Elevation | `--shadow-raised`, `--shadow-floating`, `--shadow-focus` |
@@ -214,7 +214,9 @@ Compose from these before inventing a new pattern.
   right-aligned answers with the primary last, and a collapsed decided state.
 - **Notice**: a caption row with a 16px icon, one sentence and at most one inline link. Notes about a
   session (fork, remembered trust, vetting) sit at the top of the transcript and are not entries,
-  so they are never exported.
+  so they are never exported. What a mode says when it is entered (`.mode-notice`) looks the same.
+  It sits with those notes until the first message, and is a transcript entry after it, still never
+  exported.
 - **Thinking tail**: the last eight lines of what the model has thought this round, in caption type,
   dimmed and in italics under a head of its own, below the working row. It is off until the person
   presses the Thinking button the working row offers once thinking has arrived, and it is plain text.
@@ -248,7 +250,9 @@ Compose from these before inventing a new pattern.
   "Details", lined up past the icon.
 - **List rows**: `--session-row-h` rows in the sidebar, three lines of text, a hover control that
   overlays the time, sticky caption-ink group headings.
-- **Menus**: Leo menu items with a leading icon column and a check column (`menus.css`).
+- **Menus**: Leo menu items with a leading icon column and a check column (`menus.css`). The session
+  menu opens above its button and under the conversation's header, or beside the button where
+  there is not room above.
 - **Plan row** (`Context.tsx`, `inspector.css`): one icon or ring marks each task, and the status is
   also hidden text after the task. Pending is `radio-unchecked`, in progress a progress ring, done
   `check-circle-filled`, cancelled `close`, and waiting `pause-circle` in `--status-warning`. A

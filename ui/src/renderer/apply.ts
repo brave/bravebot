@@ -1,4 +1,4 @@
-import type { BridgeEvent } from '../shared/protocol'
+import type { BridgeEvent, SessionModeAnswer } from '../shared/protocol'
 import * as t from './transcript'
 import { receiveTurn } from './turn-details'
 import type { Live } from './live'
@@ -8,6 +8,16 @@ import { retryDue } from './retry'
 
 /** The open-loops line a turn ended with as an entry, or none where the bridge sent no line. */
 const saidOpen = (line: string | null | undefined, turn: number): t.Entry[] => typeof line === 'string' ? [t.openLoops(line, turn)] : []
+
+/** Fold the bridge's answer to a mode the person chose into the session. Its notice is a line in the transcript (MODE-5). */
+export function modeAnswered(old: Live, answer: SessionModeAnswer): Live {
+  return {
+    ...old,
+    permissionMode: answer.permissionMode,
+    bypassReachable: answer.bypassReachable ?? false,
+    entries: answer.notice ? [...old.entries, t.modeNoticed(answer.notice)] : old.entries,
+  }
+}
 
 /** Fold one event into the live session. */
 export function apply(
@@ -61,10 +71,14 @@ export function apply(
           // nothing reports it again, so it is no longer shown.
           openLoops: null,
           entries: t.beginTurn(old.entries, message.data.turn) }
-      // A running turn changed the mode, as approving a plan does (MODE-14). The mode control and
-      // the mode shortcut work from this value.
+      // A running turn changed the mode, as approving a plan does (MODE-14), or a setting took
+      // bypass away (PERM-17). The mode control and the mode shortcut work from these values.
       case 'session.mode':
-        return { ...old, permissionMode: message.data.permissionMode ?? old.permissionMode }
+        return {
+          ...old,
+          permissionMode: message.data.permissionMode ?? old.permissionMode,
+          bypassReachable: message.data.bypassReachable ?? old.bypassReachable,
+        }
       // Which definition every turn of the session runs under, or that the one it named is gone
       // (ADDRESS-3). For the person to read, and no part of the conversation.
       case 'session.agent':

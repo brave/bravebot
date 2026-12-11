@@ -185,9 +185,10 @@ since drawing one loads nothing.
 
 `session/new` offers three modes and `session/set_mode` accepts those three: `ask`, `acceptEdits`
 and `plan`. A request naming `bypass`, or any other word, is refused with invalid parameters.
-Bypassing is reachable only where the command line asked for it
-([MODE-5](permission-modes.md#MODE-5)), and an editor has no command line, which is the reason
-[MODE-11](permission-modes.md#MODE-11) gives for the desktop window. What each mode answers before a
+Bypassing is a choice the person makes where bravebot itself draws the mode
+([MODE-5](permission-modes.md#MODE-5), [MODE-11](permission-modes.md#MODE-11)). An editor is another
+program, and bravebot cannot tell whether a person there chose the mode or saw its name, so a request
+from one does not stop the questions. What each mode answers before a
 question reaches the editor is [MODE-2](permission-modes.md#MODE-2) for accepting edits and
 [MODE-3](permission-modes.md#MODE-3) for planning.
 
