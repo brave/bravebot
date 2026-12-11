@@ -11935,6 +11935,7 @@ fn refused_source(tools: &Tools<'_>, path: &std::path::Path) -> Option<&'static 
                 | Reason::HoldsCredentials
                 | Reason::TooBroad
                 | Reason::NamesAVariable
+                | Reason::NamesANetworkPath
                 | Reason::Overridden,
             ),
         ) => Some(BROAD),
