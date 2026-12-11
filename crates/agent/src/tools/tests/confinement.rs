@@ -3247,7 +3247,20 @@ fn request_path_refuses_a_network_path_before_the_sandbox_resolves_it() {
         "the fixture must name a directory that exists on a Unix host"
     );
 
-    for (name, network) in [(plain.as_str(), false), (doubled.as_str(), true)] {
+    // This machine's own share is the name only the strict rule refuses: the rule for a name a
+    // person typed lets it through (TRUST-18), so a `request_path` that used that rule would answer
+    // that nothing is at the path and not give the network path reason.
+    let own_share = "//localhost/C$/work";
+    assert!(
+        !crate::workspace::is_refused_as_a_typed_network_path(own_share),
+        "the fixture must be a name the typed-name rule lets through"
+    );
+
+    for (name, network) in [
+        (plain.as_str(), false),
+        (doubled.as_str(), true),
+        (own_share, true),
+    ] {
         let call: ToolCall = serde_json::from_value(json!({
             "id": "1",
             "function": {
