@@ -174,11 +174,26 @@ Then:
   refused or listed in `verify/survivors.txt`, and `verify/history.rs` has to verify and be refused
   under each `before_<commit>` cfg.
 
-CI's `Verus` job runs `make check-verus` on a pull request that changes `crates/core/`, `verify/`
-or the scripts that run them, on the merge queue's branch, and on `main`. It installs the release
-`VERUS_VERSION` names with `make verus-install`, which refuses a download that does not match
-`VERUS_SHA256`, and the toolchain `VERUS_TOOLCHAIN` names. A bump of the release changes all three
-together.
+`make check-verus` takes over an hour, so it does not run on a pull request, on the merge queue's
+branch or on a push to `main`. It runs in two places:
+
+- CI's `Verus` job in `ci.yml` runs it on a version tag (`v*`) and on a manual run of the CI
+  workflow. A release is checked there. On a pull request, the merge queue and a push to `main` the
+  job is skipped, which reports as passing, so the required `Verus` context does not hold a merge.
+- The [Verus nightly](../../.github/workflows/verus-nightly.yml) workflow runs it against `main`
+  every day, and on a manual dispatch. When the run fails it opens an issue titled
+  `Verus check fails on main`, labelled `infrastructure` and assigned to netzenbot. While that issue
+  is open, a later failing run adds a comment to it and opens no second issue. Close the issue once
+  a run passes.
+
+A change to a contract, a mutation or a survivor is therefore first checked by Verus on the next
+nightly run, up to a day after it merges. To check one before merging, run `make check-verus` here,
+or dispatch the `CI` or `Verus nightly` workflow on the branch. The `Proof weakened` workflow below
+runs on every pull request and needs no Verus run.
+
+Both jobs install the release `VERUS_VERSION` names with `make verus-install`, which refuses a
+download that does not match `VERUS_SHA256`, and the toolchain `VERUS_TOOLCHAIN` names. A bump of
+the release changes all three together.
 
 A pull request that weakens what these hold is flagged for a person. After CI runs on a pull
 request, the `Proof weakened` workflow runs `contrib/check-verus-weakened.py` against the merge base

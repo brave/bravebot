@@ -65,7 +65,11 @@ git config bravebot.releaseRemote upstream
 
 `github-release` fails before tagging if no remote by that name exists.
 
-The tag push does not publish binaries. GitHub Actions still builds and tests on the tag.
+The tag push does not publish binaries. GitHub Actions still builds and tests on the tag, and the
+tag is the only push that runs the `Verus` job, which takes over an hour (see
+[verification.md](verification.md#what-the-checks-hold)). A release pipeline run does not wait for
+it, so before tagging confirm that the latest `Verus nightly` run on `main` passed, or dispatch the
+`CI` workflow on `main` and wait for its `Verus` job.
 Signed, configured assets are built, notarised, and uploaded by the release pipeline with
 `UPLOAD` and `RELEASE` enabled. It builds the tip of the branch it is given. A RELEASE run refuses unless tag `v<version>` from `Cargo.toml` already exists and
 points at that commit, then creates a GitHub release of that name and attaches the signed
