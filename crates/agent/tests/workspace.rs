@@ -19095,6 +19095,42 @@ fn session_worktree_reads_project_sources_and_refuses_nested_checkout() {
     assert!(msg.contains("worktree"), "{msg}");
 }
 
+/// Replace `worktree_path` with a brand-new directory carrying `original_dot_git`, renaming the
+/// original aside *before* creating the replacement so Unix cannot reuse its inode even on
+/// filesystems without creation timestamps, and asserting that `created()` advances where
+/// supported (TS-005, KEPT-001).
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn replace_worktree_dir_keeping_dot_git(
+    state_dir: &std::path::Path,
+    worktree_path: &std::path::Path,
+    original_dot_git: &[u8],
+) {
+    if let Ok(first_made) = std::fs::symlink_metadata(worktree_path).and_then(|m| m.created()) {
+        let probe = state_dir.join("clock-probe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut advanced = false;
+        while std::time::Instant::now() < deadline {
+            std::fs::create_dir(&probe).expect("probe");
+            let made = std::fs::symlink_metadata(&probe).and_then(|m| m.created());
+            std::fs::remove_dir(&probe).expect("remove probe");
+            if made.ok() != Some(first_made) {
+                advanced = true;
+                break;
+            }
+        }
+        assert!(
+            advanced,
+            "filesystem creation clock did not advance past {first_made:?} within 5s"
+        );
+    }
+    let displaced = state_dir.join("displaced-w1");
+    std::fs::rename(worktree_path, &displaced).expect("rename original worktree aside");
+    std::fs::create_dir(worktree_path).expect("recreate directory at same path");
+    std::fs::write(worktree_path.join(".git"), original_dot_git)
+        .expect("copy .git into replacement");
+    std::fs::remove_dir_all(&displaced).expect("remove displaced original worktree");
+}
+
 #[test]
 #[expect(clippy::expect_used, reason = "tests fail by panicking")]
 fn restore_session_worktree_verifies_claims_and_unix_lock() {
@@ -19184,21 +19220,7 @@ fn restore_session_worktree_verifies_claims_and_unix_lock() {
     // Replacing the worktree directory at the exact same `checkouts/<key>/w1` path (even when
     // copying `.git` back into the replacement) is refused so trust grants never carry onto a
     // different directory (KEPT-001).
-    if let Ok(first_made) = std::fs::symlink_metadata(&kept.path).and_then(|m| m.created()) {
-        let probe = state.path.join("clock-probe");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            std::fs::create_dir(&probe).expect("probe");
-            let made = std::fs::symlink_metadata(&probe).and_then(|m| m.created());
-            std::fs::remove_dir(&probe).expect("remove probe");
-            if made.ok() != Some(first_made) || std::time::Instant::now() >= deadline {
-                break;
-            }
-        }
-    }
-    std::fs::remove_dir_all(&kept.path).expect("remove original worktree");
-    std::fs::create_dir(&kept.path).expect("recreate directory at same path");
-    std::fs::write(kept.path.join(".git"), &original_dot_git).expect("copy .git into replacement");
+    replace_worktree_dir_keeping_dot_git(&state.path, &kept.path, &original_dot_git);
     assert!(matches!(
         second.restore_session_worktree(&state.path, &kept),
         Err(WorktreeRestoreError::Invalid { ref id, .. }) if id == "w1"
@@ -19288,7 +19310,7 @@ fn session_worktree_refuses_change_root_remove_and_apply() {
     let task =
         bravebot_agent::turn::Task::new("/checkouts apply w1").with_home(Some(state.path.clone()));
     let mut apply_sink = RecordingSink::new();
-    let Err(err) = bravebot_agent::turn::apply_checkout_asked_for(
+    let err = bravebot_agent::turn::apply_checkout_asked_for(
         &config,
         &egress,
         &wt,
@@ -19298,9 +19320,9 @@ fn session_worktree_refuses_change_root_remove_and_apply() {
         &mut bravebot_agent::confirm::Unattended,
         &mut apply_sink,
         trust.clone(),
-    ) else {
-        panic!("/checkouts apply must refuse the active session worktree");
-    };
+    )
+    .err()
+    .expect("/checkouts apply must refuse the active session worktree");
     assert!(err.contains("w1"), "{err}");
     assert!(err.contains("worktree"), "{err}");
     assert!(

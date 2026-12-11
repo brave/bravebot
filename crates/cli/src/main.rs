@@ -7247,23 +7247,30 @@ mod tests {
         .expect_err("non-terminal must be refused");
         assert!(err.contains("terminal"), "{err}");
 
-        // Any task, subcommand, or other start mode is refused naming the word (WORKTREE-10).
-        for other in [
-            "--resume",
-            "--continue",
-            "--fork",
-            "--from-pr",
-            "--bg",
-            "--plain",
-            "-i",
-            "-p",
-            "doctor",
-            "fix the bug",
+        // Any task, subcommand, or other start mode is refused naming the word, wherever
+        // `--worktree` stands on the line (WORKTREE-10).
+        for (line, expected_word) in [
+            (&["--worktree", "--resume"][..], "--resume"),
+            (&["--resume", "abc", "--worktree"][..], "--resume"),
+            (&["--worktree", "--continue"][..], "--continue"),
+            (&["--worktree", "--fork"][..], "--fork"),
+            (&["--worktree", "--from-pr"][..], "--from-pr"),
+            (&["--worktree", "--bg"][..], "--bg"),
+            (&["--worktree", "--plain"][..], "--plain"),
+            (&["--worktree", "-i"][..], "-i"),
+            (&["--worktree", "-p"][..], "-p"),
+            (&["-p", "fix", "--worktree"][..], "-p"),
+            (&["--worktree", "doctor"][..], "doctor"),
+            (&["doctor", "--worktree"][..], "doctor"),
+            (&["fix", "the", "bug", "--worktree"][..], "fix"),
+            (&["--worktree", "fix the bug"][..], "fix the bug"),
         ] {
-            let args = vec![other.to_string()];
+            let mut args: Vec<String> = line.iter().map(|s| (*s).to_string()).collect();
+            let wt = take_worktree(&mut args).expect("take_worktree");
+            assert!(wt.is_some(), "expected --worktree extracted from {line:?}");
             let err =
                 validate_worktree_start(&args, &ok_ctx).expect_err("combination must be refused");
-            assert!(err.contains(other), "{other}: {err}");
+            assert!(err.contains(expected_word), "{line:?}: {err}");
         }
 
         // `--accept-edits` is refused naming the flag (WORKTREE-10).

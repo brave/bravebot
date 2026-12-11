@@ -353,3 +353,70 @@ pub(super) fn open_named(
         add_directory(session, workspace, trust, directory);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    /// WORKTREE-9: `/checkouts remove` refuses a session's own worktree (`w1`) immediately
+    /// without invoking `ask` or `remove`, even when `worked_in` is true, and records the
+    /// `checkouts_worked_from` refusal note in the transcript.
+    #[test]
+    fn remove_checkout_refuses_session_worktree_without_asking_or_removing() {
+        let mut session = Session::new("none");
+        let wt_path = PathBuf::from("/state/checkouts/key/w1");
+        let kept = vec![bravebot_agent::workspace::SessionCheckout {
+            id: "w1".into(),
+            path: wt_path.clone(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            delegate: None,
+            name: Some("topic".into()),
+            worked_in: true,
+            candidates: Default::default(),
+            repository: PathBuf::from("/repo/.git"),
+            size: None,
+            applied: false,
+            left_out: Vec::new(),
+            identity: None,
+        }];
+        let asked = Cell::new(false);
+        let removed = Cell::new(false);
+
+        remove_checkout(
+            &mut session,
+            kept,
+            "w1",
+            |_| {
+                asked.set(true);
+                crate::confirm::Answer::Approve
+            },
+            |_| {
+                removed.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(!asked.get(), "remove_checkout must not ask for a worktree");
+        assert!(!removed.get(), "remove_checkout must not remove a worktree");
+        let expected = t!(
+            checkouts_worked_from,
+            id = "w1",
+            path = &wt_path.display().to_string()
+        );
+        let said: Vec<String> = session
+            .transcript
+            .iter()
+            .filter(|entry| {
+                entry.speaker == crate::state::Speaker::System
+                    && entry.tone == crate::state::Tone::Refused
+            })
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert!(
+            said.iter().any(|text| text == &expected),
+            "expected checkouts_worked_from note ({expected:?}), got {said:?}"
+        );
+    }
+}

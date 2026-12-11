@@ -1576,4 +1576,82 @@ mod tests {
 
         std::fs::remove_dir_all(&root).ok();
     }
+
+    /// RECLAIM-4: when a live (locked) session record under the checkout's project key lists
+    /// `w1`, an unlocked checkout's stale `target/` under `checkouts/<key>/w1` is kept with
+    /// `"checkout held by a live session"` and remains on disk after `clean`.
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn reclaim_keeps_unlocked_checkout_target_when_live_session_record_lists_it() {
+        let root = temp_dir("live-session-checkout-target");
+        let state = root.join("state");
+        let sessions_root = state.join("sessions");
+        let project_key = "proj-key";
+        let proj_sessions = sessions_root.join(project_key);
+        std::fs::create_dir_all(&proj_sessions).expect("proj sessions");
+
+        let checkout_dir = state.join("checkouts").join(project_key).join("w1");
+        let target = make_cachedir_target(&checkout_dir);
+
+        // Write a valid session record listing `worktree: "w1"` and lock only the session record
+        // (leaving `checkout_dir` itself unlocked).
+        let id = "20261211-120000-abcdef";
+        let snapshot = bravebot_agent::Conversation::new().snapshot();
+        let record_json = serde_json::json!({
+            "id": id,
+            "directory": root.join("project").display().to_string(),
+            "title": "live worktree session",
+            "started": 1_700_000_000u64,
+            "updated": 1_700_000_000u64,
+            "conversation": snapshot,
+            "worktree": "w1"
+        });
+        std::fs::write(
+            proj_sessions.join(format!("{id}.json")),
+            serde_json::to_string(&record_json).expect("serialize record"),
+        )
+        .expect("write record");
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(proj_sessions.join(format!("{id}.lock")))
+            .expect("open session lock");
+        lock_file.try_lock().expect("acquire session lock");
+
+        let opts = Options {
+            target_root: None,
+            scan_checkout_targets: true,
+            state_dir: Some(state.clone()),
+            sessions_root: Some(sessions_root),
+            temp_roots: Vec::new(),
+            filter: Filter::Targets,
+            min_age: DEFAULT_MIN_AGE,
+            now: future_now(),
+            check_procs: false,
+            platform_supports_locks: true,
+        };
+        let scanned = scan(&opts);
+        assert!(
+            scanned.items.is_empty(),
+            "checkout listed by live session must not be reclaimable: {:?}",
+            scanned.items
+        );
+        assert!(
+            scanned
+                .kept
+                .iter()
+                .any(|k| k.path == target && k.why == "checkout held by a live session"),
+            "expected 'checkout held by a live session' keep reason: {:?}",
+            scanned.kept
+        );
+
+        let cleaned = clean(&opts);
+        assert!(cleaned.removed.is_empty());
+        assert!(target.exists(), "target must remain on disk after clean");
+
+        drop(lock_file);
+        std::fs::remove_dir_all(&root).ok();
+    }
 }

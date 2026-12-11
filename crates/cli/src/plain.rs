@@ -605,11 +605,6 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     // Not put again to a session that is started again: the map in its record is the answer it was
     // given, as it is for a resumed foreground session.
     let resumed = id.and_then(|id| bravebot_session::sessions::load(workspace.root(), id));
-    // The names the file tools had reached, so the nested instructions and path-scoped rules they
-    // loaded are in force from the first prompt (INSTR-14, INSTR-16).
-    if let Some(record) = resumed.as_ref() {
-        workspace.restore_touched(&record.touched);
-    }
     let project_root = workspace.project_root().to_path_buf();
     // The record is held from here for as long as the session runs, before anything is asked or
     // any server is reached: a session started again for a record a terminal holds is refused,
@@ -652,64 +647,14 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     // When resuming a worktree record (for example `/bg` from a worktree session), move the
     // workspace into the worktree before the first turn, refusing if it cannot qualify or is
     // locked (WORKTREE-7, WORKTREE-9).
-    if let Some(record) = resumed.as_ref()
-        && let Some(wt_id) = record.worktree.as_deref()
-    {
-        use bravebot_agent::workspace::WorktreeRestoreError;
-        let Some(state) = home else {
-            return Err(fail(
-                Ending::Failed,
-                t!(worktree_resume_no_state, id = wt_id),
-            ));
-        };
-        let Some(wt_entry) = record.worktree_checkout(&project_root) else {
-            return Err(fail(
-                Ending::Failed,
-                t!(
-                    worktree_resume_invalid,
-                    worktree = wt_id,
-                    why = "the record holds no valid worktree entry"
-                ),
-            ));
-        };
-        let format_label = |id: &str, name: Option<&str>| match name {
-            Some(name) => format!("{name} ({id})"),
-            None => id.to_string(),
-        };
-        match workspace.restore_session_worktree(state, &wt_entry) {
-            Ok(wt_workspace) => {
-                *workspace = wt_workspace;
-            }
-            Err(WorktreeRestoreError::Missing { id, name }) => {
-                return Err(fail(
-                    Ending::Failed,
-                    t!(
-                        worktree_resume_missing,
-                        worktree = format_label(&id, name.as_deref()),
-                        session_id = record.id.as_str()
-                    ),
-                ));
-            }
-            Err(WorktreeRestoreError::Locked { id, name }) => {
-                return Err(fail(
-                    Ending::Failed,
-                    t!(
-                        worktree_resume_locked,
-                        worktree = format_label(&id, name.as_deref())
-                    ),
-                ));
-            }
-            Err(WorktreeRestoreError::Invalid { id, name, why }) => {
-                return Err(fail(
-                    Ending::Failed,
-                    t!(
-                        worktree_resume_invalid,
-                        worktree = format_label(&id, name.as_deref()),
-                        why = why
-                    ),
-                ));
-            }
-        }
+    if let Some(record) = resumed.as_ref() {
+        record
+            .restore_worktree_for_resume(workspace, home)
+            .map_err(|why| fail(Ending::Failed, why))?;
+        // The names the file tools had reached, so the nested instructions and path-scoped rules
+        // they loaded are in force from the first prompt (INSTR-14, INSTR-16). Restored after any
+        // worktree swap so the active workspace holds them.
+        workspace.restore_touched(&record.touched);
     }
     if let Some(record) = resumed.as_ref().filter(|record| record.turns > 0) {
         asking.say(&t!(
@@ -838,8 +783,15 @@ fn begin(
     };
 
     // Put on the same two streams every other question here is, after the startup question. Held
-    // for the length of the session, since dropping one stops its server.
-    let reached = reach_servers(&mut asking, settings, workspace.root(), skip_permissions);
+    // for the length of the session, since dropping one stops its server. Read from the project
+    // directory rather than the worktree so worktree resumes honour project server settings
+    // (WORKTREE-5).
+    let reached = reach_servers(
+        &mut asking,
+        settings,
+        workspace.project_root(),
+        skip_permissions,
+    );
 
     // What compaction measures the conversation against, and whether the model in force reads an
     // effort level. A session in lines opens no picker, so the model in force here is the stored
@@ -906,7 +858,7 @@ fn begin(
         home,
         profile,
         conversation: starting_conversation(resumed.as_ref(), hosted_start.interrupted),
-        answers: starting_answers(trust, resumed.as_ref(), workspace.root()),
+        answers: starting_answers(trust, resumed.as_ref(), workspace.project_root()),
         injected_facts: resumed
             .as_ref()
             .map(|record| record.injected_facts.clone())
@@ -6296,6 +6248,262 @@ mod tests {
             .lines()
             .filter_map(|row| row.strip_prefix(&margin))
             .collect()
+    }
+
+    /// Run a plain-mode test that touches the on-disk session store in an isolated profile child
+    /// process so profile variables never leak into parallel tests or the user's real home.
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn in_isolated_plain_profile() -> bool {
+        const CHILD: &str = "BRAVEBOT_PLAIN_PROFILE_TEST";
+        let thread = std::thread::current();
+        let name = thread.name().expect("named test thread");
+        if std::env::var(CHILD).as_deref() == Ok(name) {
+            return true;
+        }
+        let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch/plain-profiles")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                name.replace("::", "_")
+            ));
+        std::fs::remove_dir_all(&profile).ok();
+        std::fs::create_dir_all(&profile).expect("profile dir");
+        let me = bravebot_sandbox::programs::Resolved::own_executable().expect("own executable");
+        let mut child = bravebot_sandbox::programs::start(
+            &me,
+            bravebot_sandbox::programs::Inherits::All,
+            bravebot_sandbox::programs::SearchPath::Inherited,
+            bravebot_sandbox::programs::CodeSelectors::Kept,
+        );
+        child.args(["--exact", name, "--nocapture"]);
+        child.env(CHILD, name);
+        for variable in bravebot_agent::home::PROFILE_VARIABLES {
+            child.env(variable, &profile);
+        }
+        child.env_remove(bravebot_agent::home::STATE_VARIABLE);
+        let output = child.output().expect("run isolated plain test");
+        std::fs::remove_dir_all(&profile).ok();
+        assert!(
+            output.status.success(),
+            "isolated plain test {name} failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
+    }
+
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn init_worktree_repo(repo: &std::path::Path) {
+        std::fs::create_dir_all(repo).expect("repo");
+        let git = bravebot_sandbox::programs::Resolved::written_in_source("git");
+        let run_git = |args: &[&str]| {
+            let out = bravebot_sandbox::programs::start(
+                &git,
+                bravebot_sandbox::programs::Inherits::All,
+                bravebot_sandbox::programs::SearchPath::Inherited,
+                bravebot_sandbox::programs::CodeSelectors::Kept,
+            )
+            .args(args)
+            .current_dir(repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@e")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@e")
+            .output()
+            .expect("git");
+            assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(repo.join("README.md"), "hi\n").expect("write");
+        run_git(&["add", "README.md"]);
+        run_git(&["commit", "-m", "init"]);
+    }
+
+    /// Create a git repo, a session worktree `w1`, and a saved session record naming `w1` with a
+    /// project-scoped vouched program, returning `(base, wt, kept, session_id, vouched_bin)`.
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn save_worktree_session_fixture(
+        repo: &std::path::Path,
+        state: &std::path::Path,
+    ) -> (
+        Workspace,
+        Workspace,
+        bravebot_agent::workspace::SessionCheckout,
+        String,
+        std::path::PathBuf,
+    ) {
+        init_worktree_repo(repo);
+        let base = Workspace::new(repo).expect("workspace");
+        let mut trust = bravebot_agent::workspace::trust_store(base.root());
+        trust.trust(".");
+        let mut sink = RecordingSink::new();
+        let wt = base
+            .make_session_worktree(
+                state,
+                &mut trust,
+                &Permissions::new(),
+                Some("bg".into()),
+                &mut sink,
+            )
+            .expect("make worktree");
+        let kept = wt.session_checkouts()[0].clone();
+
+        let mut programs = TrustedPrograms::new();
+        let vouched_bin = std::path::PathBuf::from("/usr/bin/echo");
+        programs.trust(bravebot_core::programs::Command::new(
+            &vouched_bin,
+            vec!["ok".to_string()],
+            base.project_root(),
+        ));
+        let mut handle = bravebot_session::sessions::Handle::begin(
+            base.project_root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        handle.set_worktree(Some("w1".into()));
+        let snapshot = bravebot_agent::Conversation::new().snapshot();
+        handle.save(
+            "plain worktree",
+            bravebot_session::sessions::Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 1,
+                tokens: 0,
+                split: Default::default(),
+                spend: &std::collections::BTreeMap::new(),
+                timing: &std::collections::BTreeMap::new(),
+                model: None,
+                todos: &std::collections::BTreeMap::new(),
+                asides: &[],
+                trust: &trust,
+                programs: &programs,
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: std::slice::from_ref(&kept),
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+        let id = handle.id().to_string();
+        drop(handle);
+        (base, wt, kept, id, vouched_bin)
+    }
+
+    /// WORKTREE-5, WORKTREE-7, WORKTREE-9: `resume_and_vouch` refuses a locked or missing
+    /// worktree (leaving `workspace` unmoved), swaps `workspace` into the worktree once free, and
+    /// `starting_answers` keyed by `workspace.project_root()` restores the project's vouched
+    /// programs while `workspace.root()` points at the worktree.
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn resume_and_vouch_restores_worktree_refuses_locked_or_missing_and_uses_project_root() {
+        if !in_isolated_plain_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("profile");
+        let state = bravebot_agent::home::directory().expect("state");
+        std::fs::create_dir_all(&state).expect("state dir");
+        let repo = profile.join("plain-wt-repo");
+        let (base, wt, kept, id, vouched_bin) = save_worktree_session_fixture(&repo, &state);
+
+        let settings = bravebot_config::Settings::default();
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(Vec::<u8>::new())),
+            Vec::new(),
+        );
+
+        // 1. While `wt` holds the directory lock, plain resume is refused without moving root.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let mut ws = Workspace::new(&repo).expect("ws");
+            assert!(
+                resume_and_vouch(
+                    &mut asking,
+                    &mut ws,
+                    Some(&id),
+                    PermissionMode::Ask,
+                    Some(&state),
+                    Some(&profile),
+                    &settings,
+                )
+                .is_err()
+            );
+            assert_eq!(ws.root(), base.project_root());
+            assert!(ws.session_worktree().is_none());
+            let record = bravebot_session::sessions::load(base.project_root(), &id).expect("rec");
+            let msg = record
+                .restore_worktree_for_resume(&mut ws, Some(&state))
+                .expect_err("locked refusal text");
+            assert_eq!(msg, t!(worktree_resume_locked, worktree = "bg (w1)"));
+        }
+
+        // 2. Releasing `wt` lets `resume_and_vouch` swap into the worktree and restore project
+        //    vouched programs via `workspace.project_root()`.
+        let _ = wt.leave_session_worktree();
+        drop(wt);
+        let mut ws = Workspace::new(&repo).expect("ws");
+        let (resumed, kept_handle, restored_trust) = resume_and_vouch(
+            &mut asking,
+            &mut ws,
+            Some(&id),
+            PermissionMode::Ask,
+            Some(&state),
+            Some(&profile),
+            &settings,
+        )
+        .expect("resume_and_vouch must succeed once worktree lock is free");
+        assert_eq!(ws.root(), kept.path.as_path());
+        assert_eq!(ws.project_root(), base.project_root());
+        assert_eq!(ws.session_worktree().expect("active wt").id(), "w1");
+        let answers = starting_answers(restored_trust, resumed.as_ref(), ws.project_root());
+        assert!(answers.programs.contains(
+            &vouched_bin,
+            &vouched_bin,
+            &["ok".to_string()],
+            ws.project_root(),
+        ));
+        assert!(
+            !answers
+                .programs
+                .contains(&vouched_bin, &vouched_bin, &["ok".to_string()], ws.root(),),
+            "project-vouched command must not carry into the worktree root (WORKTREE-5)"
+        );
+        drop(kept_handle);
+        let _ = ws.leave_session_worktree();
+        drop(ws);
+
+        // 3. Removing the worktree directory makes `resume_and_vouch` refuse with missing text.
+        std::fs::remove_dir_all(&kept.path).expect("remove worktree dir");
+        let mut ws_missing = Workspace::new(&repo).expect("ws");
+        assert!(
+            resume_and_vouch(
+                &mut asking,
+                &mut ws_missing,
+                Some(&id),
+                PermissionMode::Ask,
+                Some(&state),
+                Some(&profile),
+                &settings,
+            )
+            .is_err()
+        );
+        assert_eq!(ws_missing.root(), base.project_root());
+        let record = bravebot_session::sessions::load(base.project_root(), &id).expect("rec");
+        let msg = record
+            .restore_worktree_for_resume(&mut ws_missing, Some(&state))
+            .expect_err("missing refusal text");
+        assert_eq!(
+            msg,
+            t!(
+                worktree_resume_missing,
+                worktree = "bg (w1)",
+                session_id = id.as_str()
+            )
+        );
     }
 }
 

@@ -1934,58 +1934,6 @@ fn left_behind(stored: &bravebot_session::sessions::Handle, workspace: &Workspac
     Ended::Left(left)
 }
 
-/// Restore the session worktree a resumed record names, or refuse with a message naming the
-/// worktree and why (WORKTREE-7). Returns the transcript note to append once replay finishes.
-pub(crate) fn restore_worktree_for_resume(
-    workspace: &mut Workspace,
-    record: &bravebot_session::sessions::Record,
-    state: Option<&Path>,
-) -> Result<Option<String>, String> {
-    use bravebot_agent::workspace::WorktreeRestoreError;
-    let Some(wt_id) = record.worktree.as_deref() else {
-        return Ok(None);
-    };
-    let Some(state) = state else {
-        return Err(t!(worktree_resume_no_state, id = wt_id));
-    };
-    let Some(kept) = record.worktree_checkout(workspace.project_root()) else {
-        return Err(t!(
-            worktree_resume_invalid,
-            worktree = wt_id,
-            why = "the record holds no valid worktree entry"
-        ));
-    };
-    let format_label = |id: &str, name: Option<&str>| match name {
-        Some(name) => format!("{name} ({id})"),
-        None => id.to_string(),
-    };
-    match workspace.restore_session_worktree(state, &kept) {
-        Ok(wt_workspace) => {
-            let note = wt_workspace.session_worktree().map(|wt| {
-                let label = format_label(wt.id(), wt.name());
-                let shown_path = crate::render::printable(&wt.path().display().to_string());
-                t!(worktree_resumed, worktree = label, path = shown_path)
-            });
-            *workspace = wt_workspace;
-            Ok(note)
-        }
-        Err(WorktreeRestoreError::Missing { id, name }) => Err(t!(
-            worktree_resume_missing,
-            worktree = format_label(&id, name.as_deref()),
-            session_id = record.id.as_str()
-        )),
-        Err(WorktreeRestoreError::Locked { id, name }) => Err(t!(
-            worktree_resume_locked,
-            worktree = format_label(&id, name.as_deref())
-        )),
-        Err(WorktreeRestoreError::Invalid { id, name, why }) => Err(t!(
-            worktree_resume_invalid,
-            worktree = format_label(&id, name.as_deref()),
-            why = why
-        )),
-    }
-}
-
 /// Restore a resumed session together with its worktree (when the record names one).
 ///
 /// Restores the worktree workspace *before* [`restore_resumed`] runs so rewind coverage gaps
@@ -2006,12 +1954,18 @@ pub(crate) fn restore_resumed_with_worktree(
     ),
     Ended,
 > {
-    let worktree_note =
-        restore_worktree_for_resume(workspace, record, state).map_err(Ended::Refused)?;
+    let restored_worktree = record
+        .restore_worktree_for_resume(workspace, state)
+        .map_err(Ended::Refused)?;
     let restored = restore_resumed(session, config, workspace, record)
         .map_err(|held| Ended::Refused(held.refusal()))?;
-    if let Some(note) = worktree_note {
-        session.note(note);
+    if restored_worktree && let Some(wt) = workspace.session_worktree() {
+        let label = match wt.name() {
+            Some(name) => format!("{name} ({})", wt.id()),
+            None => wt.id().to_string(),
+        };
+        let shown_path = crate::render::printable(&wt.path().display().to_string());
+        session.note(t!(worktree_resumed, worktree = label, path = shown_path));
     }
     if left_worktree && workspace.session_worktree().is_none() {
         let shown_path = crate::render::printable(&workspace.project_root().display().to_string());
@@ -2338,10 +2292,11 @@ fn restore_resumed(
         );
     }
     // Said after the transcript, so it reads as a caveat on what was just shown: the work
-    // it describes may not be in the tree the user is now looking at.
+    // it describes may not be in the tree the user is now looking at. Read from the project
+    // directory rather than the worktree, whose detached HEAD has no branch of its own.
     if let Some(note) = bravebot_session::sessions::branch_note(
         record.branch.as_deref(),
-        bravebot_session::sessions::branch_of(workspace.root()).as_deref(),
+        bravebot_session::sessions::branch_of(workspace.project_root()).as_deref(),
     ) {
         session.note(note);
     }

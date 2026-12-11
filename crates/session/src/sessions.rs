@@ -2418,6 +2418,58 @@ impl Record {
             .filter(bravebot_agent::workspace::SessionCheckout::is_session_worktree)
     }
 
+    /// Restore the session worktree this record names, or refuse with a localized message naming
+    /// the worktree and why (WORKTREE-7).
+    ///
+    /// Replaces `*workspace` with the worktree workspace on success and returns `Ok(true)` when a
+    /// worktree was restored, `Ok(false)` when the record names no worktree, or `Err(message)`
+    /// when the worktree cannot be restored. Shared by both the terminal UI and the plain/hosted
+    /// CLI surface so refusal wording and claim validation stay identical (SHARE-001).
+    pub fn restore_worktree_for_resume(
+        &self,
+        workspace: &mut Workspace,
+        state: Option<&Path>,
+    ) -> Result<bool, String> {
+        use bravebot_agent::workspace::WorktreeRestoreError;
+        let Some(wt_id) = self.worktree.as_deref() else {
+            return Ok(false);
+        };
+        let Some(state) = state else {
+            return Err(t!(worktree_resume_no_state, id = wt_id));
+        };
+        let Some(kept) = self.worktree_checkout(workspace.project_root()) else {
+            return Err(t!(
+                worktree_resume_invalid,
+                worktree = wt_id,
+                why = "the record holds no valid worktree entry"
+            ));
+        };
+        let format_label = |id: &str, name: Option<&str>| match name {
+            Some(name) => format!("{name} ({id})"),
+            None => id.to_string(),
+        };
+        match workspace.restore_session_worktree(state, &kept) {
+            Ok(wt_workspace) => {
+                *workspace = wt_workspace;
+                Ok(true)
+            }
+            Err(WorktreeRestoreError::Missing { id, name }) => Err(t!(
+                worktree_resume_missing,
+                worktree = format_label(&id, name.as_deref()),
+                session_id = self.id.as_str()
+            )),
+            Err(WorktreeRestoreError::Locked { id, name }) => Err(t!(
+                worktree_resume_locked,
+                worktree = format_label(&id, name.as_deref())
+            )),
+            Err(WorktreeRestoreError::Invalid { id, name, why }) => Err(t!(
+                worktree_resume_invalid,
+                worktree = format_label(&id, name.as_deref()),
+                why = why
+            )),
+        }
+    }
+
     /// Take back the checkouts this session kept into the workspace of the one resuming it, and
     /// say which could not be taken back (CHECKOUT-16).
     ///
@@ -12429,6 +12481,68 @@ mod tests {
                     && integrity == Some(bravebot_core::label::Integrity::Untrusted)
             }),
             "distrust rules under dropped worktree must stay"
+        );
+    }
+
+    /// WORKTREE-9, SESSION-31: `Handle::branch_off` refuses when the handle works in a session
+    /// worktree, leaves its id unchanged, and writes no copy record on disk.
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn branch_off_refuses_when_handle_works_in_worktree() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let project = an_empty_project("bravebot-session-worktree-branch-off");
+        let mut handle = Handle::begin(&project, Front::Terminal, A_BUILD);
+        handle.set_worktree(Some("w1".into()));
+        let snapshot = bravebot_agent::Conversation::new().snapshot();
+        let trust = bravebot_agent::workspace::trust_store(&project);
+        handle.save(
+            "worktree branch refusal",
+            Standing {
+                history: None,
+                conversation: &snapshot,
+                turns: 1,
+                tokens: 0,
+                split: Default::default(),
+                spend: &BTreeMap::new(),
+                timing: &BTreeMap::new(),
+                model: None,
+                todos: &BTreeMap::new(),
+                asides: &[],
+                trust: &trust,
+                programs: &TrustedPrograms::default(),
+                directories: &[],
+                manifest: None,
+                rewind: &[],
+                checkouts: &[],
+                touched: None,
+                answered_by_mode: false,
+            },
+        );
+        let original_id = handle.id().to_string();
+        let dir = project_directory(&project).expect("project sessions dir");
+        let json_files = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .expect("read sessions dir")
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    name.ends_with(".json").then_some(name)
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        let before = json_files();
+        assert_eq!(before, vec![format!("{original_id}.json")]);
+
+        assert_eq!(handle.branch_off(""), Err(Unbranched::Refused));
+        assert_eq!(handle.id(), original_id);
+        assert_eq!(
+            json_files(),
+            before,
+            "refused branch_off must write no copy record on disk"
         );
     }
 }

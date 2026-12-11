@@ -1707,6 +1707,7 @@ fn a_second_click_on_show_more_asks_for_more_where_the_click_is_taken() {
 /// permits opening a worktree record, and closing the screen clears that picker flag so reopening
 /// it via `/resume` refuses the same worktree record.
 #[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
 fn sessions_screen_allows_worktree_from_picker_but_refuses_after_close_and_slash_resume() {
     if !crate::test_profile::in_isolated_profile() {
         return;

@@ -892,15 +892,33 @@ mod worktree_opening_tests {
         );
     }
 
-    /// WORKTREE-7: resuming into a worktree retains the `CoverageGap::LanguageServer` rewind gap
-    /// recorded when `record.server_children_may_run()` is true, rather than wiping it when the
-    /// worktree workspace is swapped in.
-    #[test]
-    fn resumed_worktree_retains_language_server_rewind_gap() {
-        if !crate::test_profile::in_isolated_profile() {
-            return;
-        }
-        let project = crate::test_profile::project("wt-resume-lsp-gap");
+    fn test_config() -> Config {
+        Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
+            _ => None,
+        })
+        .expect("config")
+    }
+
+    /// Create an isolated git repo on `main`, a session worktree `w1` named `wt_name`, and a
+    /// saved session record (carrying `CoverageGap::LanguageServer` when `with_lsp_gap` is true).
+    /// Returns `(project, state, base, wt, kept, record)` with the session handle dropped so
+    /// callers can test resume either while `wt` still holds the directory lock or after dropping.
+    fn setup_saved_worktree_session(
+        label: &str,
+        wt_name: &str,
+        with_lsp_gap: bool,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Workspace,
+        Workspace,
+        bravebot_agent::workspace::SessionCheckout,
+        bravebot_session::sessions::Record,
+    ) {
+        let project = crate::test_profile::project(label);
         let state = bravebot_agent::home::directory().expect("state dir");
         std::fs::create_dir_all(&project).expect("project");
         std::fs::create_dir_all(&state).expect("state");
@@ -935,26 +953,26 @@ mod worktree_opening_tests {
                 &state,
                 &mut trust,
                 &permissions,
-                Some("lsp".into()),
+                Some(wt_name.into()),
                 &mut sink,
             )
             .expect("worktree");
         let kept = wt.session_checkouts()[0].clone();
 
-        // Save a record whose rewind coverage carries `CoverageGap::LanguageServer`, then release
-        // the foreground worktree and session handle so resume can acquire both.
         let mut handle = bravebot_session::sessions::Handle::begin(
             base.project_root(),
             bravebot_session::sessions::Front::Terminal,
             bravebot_stamp::BUILD,
         );
         handle.set_worktree(Some("w1".into()));
-        let mut lsp_coverage = bravebot_agent::rewind::RewindCoverage::default();
-        lsp_coverage.record([bravebot_agent::rewind::CoverageGap::LanguageServer]);
-        handle.retain_rewind_coverage(&lsp_coverage);
+        if with_lsp_gap {
+            let mut lsp_coverage = bravebot_agent::rewind::RewindCoverage::default();
+            lsp_coverage.record([bravebot_agent::rewind::CoverageGap::LanguageServer]);
+            handle.retain_rewind_coverage(&lsp_coverage);
+        }
         let snapshot = Conversation::new().snapshot();
         handle.save(
-            "lsp gap session",
+            label,
             bravebot_session::sessions::Standing {
                 history: None,
                 conversation: &snapshot,
@@ -978,25 +996,34 @@ mod worktree_opening_tests {
         );
         let id = handle.id().to_string();
         drop(handle);
+        let record = bravebot_session::sessions::load(base.project_root(), &id)
+            .expect("saved worktree record");
+        (project, state, base, wt, kept, record)
+    }
+
+    /// WORKTREE-7: resuming into a worktree retains the `CoverageGap::LanguageServer` rewind gap
+    /// recorded when `record.server_children_may_run()` is true, and reads the branch from the
+    /// project directory rather than the detached-HEAD worktree so an unchanged branch emits no
+    /// false "branch gone" note.
+    #[test]
+    fn resumed_worktree_retains_language_server_rewind_gap() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (project, state, _base, wt, _kept, record) =
+            setup_saved_worktree_session("wt-resume-lsp-gap", "lsp", true);
         let _ = wt.leave_session_worktree();
         drop(wt);
 
-        let record = bravebot_session::sessions::load(base.project_root(), &id)
-            .expect("saved worktree record");
         assert!(
             record.server_children_may_run(),
             "saved record must report server_children_may_run"
         );
+        assert_eq!(record.branch.as_deref(), Some("main"));
 
         let mut resumed_ws = Workspace::new(&project).expect("fresh ws");
         let mut resumed_session = Session::new("none");
-        let config = Config::from_lookup(|key| match key {
-            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
-            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
-            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
-            _ => None,
-        })
-        .expect("config");
+        let config = test_config();
 
         let (_conv, _stored, _programs) = super::super::restore_resumed_with_worktree(
             &mut resumed_session,
@@ -1017,5 +1044,99 @@ mod worktree_opening_tests {
             "resumed worktree workspace must retain CoverageGap::LanguageServer, got {:?}",
             resumed_ws.rewind_coverage().gaps()
         );
+        let false_branch_gone = bravebot_session::sessions::branch_note(Some("main"), None)
+            .expect("branch_gone message");
+        let notes: Vec<String> = resumed_session
+            .transcript
+            .iter()
+            .filter(|entry| entry.speaker == crate::state::Speaker::System)
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert!(
+            !notes.iter().any(|note| note == &false_branch_gone),
+            "resuming a worktree on unchanged project branch `main` must not emit {false_branch_gone:?}, got {notes:?}"
+        );
+    }
+
+    /// WORKTREE-7: `restore_resumed_with_worktree` refuses with `Ended::Refused` carrying the
+    /// `worktree_resume_locked` / `worktree_resume_missing` message when the worktree lock is held
+    /// or its directory was removed, leaving `workspace.root()` at the project directory and
+    /// taking no session handle lock.
+    #[test]
+    fn restore_resumed_with_worktree_refuses_locked_and_missing_without_moving_or_locking() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (project, state, base, wt, kept, record) =
+            setup_saved_worktree_session("wt-resume-refusals", "topic", false);
+        let config = test_config();
+
+        // (a) Locked worktree directory.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let mut ws = Workspace::new(&project).expect("ws");
+            let mut session = Session::new("none");
+            let err = super::super::restore_resumed_with_worktree(
+                &mut session,
+                &config,
+                &mut ws,
+                &record,
+                Some(&state),
+                false,
+            )
+            .expect_err("locked worktree must be refused");
+            let expected = t!(worktree_resume_locked, worktree = "topic (w1)");
+            assert!(
+                matches!(err, Ended::Refused(ref msg) if msg == &expected),
+                "expected Ended::Refused({expected:?}), got {err:?}"
+            );
+            assert_eq!(ws.root(), base.project_root());
+            assert!(ws.session_worktree().is_none());
+            // No session handle lock was taken.
+            let handle = bravebot_session::sessions::Handle::resuming(
+                base.project_root(),
+                &record,
+                bravebot_session::sessions::Front::Terminal,
+                bravebot_stamp::BUILD,
+            )
+            .expect("session handle must remain unlocked after locked worktree refusal");
+            drop(handle);
+        }
+
+        // Release and remove the worktree directory so (b) tests missing worktree refusal.
+        let _ = wt.leave_session_worktree();
+        drop(wt);
+        std::fs::remove_dir_all(&kept.path).expect("remove worktree dir");
+
+        let mut ws = Workspace::new(&project).expect("ws");
+        let mut session = Session::new("none");
+        let err = super::super::restore_resumed_with_worktree(
+            &mut session,
+            &config,
+            &mut ws,
+            &record,
+            Some(&state),
+            false,
+        )
+        .expect_err("missing worktree must be refused");
+        let expected = t!(
+            worktree_resume_missing,
+            worktree = "topic (w1)",
+            session_id = record.id.as_str()
+        );
+        assert!(
+            matches!(err, Ended::Refused(ref msg) if msg == &expected),
+            "expected Ended::Refused({expected:?}), got {err:?}"
+        );
+        assert_eq!(ws.root(), base.project_root());
+        assert!(ws.session_worktree().is_none());
+        let handle = bravebot_session::sessions::Handle::resuming(
+            base.project_root(),
+            &record,
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        )
+        .expect("session handle must remain unlocked after missing worktree refusal");
+        drop(handle);
     }
 }

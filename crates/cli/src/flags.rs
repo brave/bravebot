@@ -145,17 +145,19 @@ const VALUED_FLAGS_BEFORE_WORKTREE: [&str; 29] = [
 /// Take `--worktree` and `--worktree=<name>` out of `args`.
 ///
 /// Never consumes a following word (`--worktree foo` leaves `foo` in `args` so `--worktree`
-/// refuses it as a task, WORKTREE-2, WORKTREE-10). Stops scanning at `--`, at `-p` / `--print`,
-/// and at any positional prompt or subcommand word, and skips values belonging to other valued
-/// flags so a literal token like `bravebot -p --worktree=x` is never consumed as a CLI flag.
-/// Validates `<name>` against [`bravebot_agent::workspace::worktree_name_valid`].
+/// refuses it as a task, WORKTREE-2, WORKTREE-10). Scans the whole line up to `--` (past
+/// subcommands, `-p` / `--print`, and positional task words) so `--worktree` is refused wherever
+/// it stands on the line with another start mode, subcommand, or task (WORKTREE-10), while
+/// skipping values belonging to other valued flags so a literal token like
+/// `--system-prompt --worktree=x` is never consumed as a CLI flag. Validates `<name>` against
+/// [`bravebot_agent::workspace::worktree_name_valid`].
 pub(crate) fn take_worktree(args: &mut Vec<String>) -> Result<Option<WorktreeFlag>, String> {
     let mut found: Option<WorktreeFlag> = None;
     let mut kept = Vec::with_capacity(args.len());
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
-        if arg == "--" || arg == "-p" || arg == "--print" || !arg.starts_with('-') {
+        if arg == "--" {
             kept.extend_from_slice(&args[index..]);
             break;
         }
@@ -861,13 +863,58 @@ mod tests {
             );
         }
 
-        // Literal tokens after `-p`, `--print`, `--`, a positional prompt, or a valued flag's
-        // argument must never be consumed as `--worktree`.
+        // WORKTREE-10: `--worktree` is recognized wherever it stands on the line (after a
+        // subcommand, a task given as words, `-p` / `--print`, or `--resume <id>`) so the caller
+        // refuses it naming the other word.
+        for (input, expected_flag, expected_rest) in [
+            (
+                words(&["doctor", "--worktree"]),
+                WorktreeFlag { name: None },
+                words(&["doctor"]),
+            ),
+            (
+                words(&["fix", "the", "bug", "--worktree"]),
+                WorktreeFlag { name: None },
+                words(&["fix", "the", "bug"]),
+            ),
+            (
+                words(&["explain", "--worktree=x"]),
+                WorktreeFlag {
+                    name: Some("x".to_string()),
+                },
+                words(&["explain"]),
+            ),
+            (
+                words(&["-p", "fix it", "--worktree"]),
+                WorktreeFlag { name: None },
+                words(&["-p", "fix it"]),
+            ),
+            (
+                words(&["--print", "--worktree=feat"]),
+                WorktreeFlag {
+                    name: Some("feat".to_string()),
+                },
+                words(&["--print"]),
+            ),
+            (
+                words(&["--resume", "abc", "--worktree"]),
+                WorktreeFlag { name: None },
+                words(&["--resume", "abc"]),
+            ),
+        ] {
+            let mut args = input.clone();
+            assert_eq!(
+                take_worktree(&mut args).expect("must extract worktree flag"),
+                Some(expected_flag),
+                "must extract worktree token in {input:?}"
+            );
+            assert_eq!(args, expected_rest);
+        }
+
+        // Literal tokens after `--` or as a valued flag's argument must never be consumed.
         for untouched in [
-            words(&["-p", "--worktree=x"]),
-            words(&["--print", "--worktree=bad/name"]),
             words(&["--", "--worktree=x"]),
-            words(&["explain", "--worktree=x"]),
+            words(&["mcp", "add", "srv", "--", "--worktree"]),
             words(&["--system-prompt", "--worktree=x"]),
         ] {
             let mut args = untouched.clone();

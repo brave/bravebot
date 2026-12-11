@@ -1198,23 +1198,16 @@ mod worktree_action_tests {
         );
     }
 
-    /// WORKTREE-9, TS-004: driving the real `/bg` handover through `Held::background` releases the
-    /// foreground worktree directory lock explicitly (even if another `Workspace` clone is still
-    /// alive) so a subsequent `restore_session_worktree` in the background process succeeds
-    /// immediately.
-    #[test]
-    fn background_handover_releases_worktree_lock_before_resume() {
-        if !crate::test_profile::in_isolated_profile() {
-            return;
-        }
-        let repo = crate::test_profile::project("bg-worktree-handover");
-        let state = bravebot_agent::home::directory().expect("state dir");
-        std::fs::create_dir_all(&repo).expect("repo");
-        std::fs::create_dir_all(&state).expect("state");
+    fn init_git_repo_and_worktree(
+        repo: &std::path::Path,
+        state: &std::path::Path,
+    ) -> (Workspace, Workspace, bravebot_core::trust::TrustStore) {
+        std::fs::create_dir_all(repo).expect("repo");
+        std::fs::create_dir_all(state).expect("state");
         let run_git = |args: &[&str]| {
             let out = std::process::Command::new("git")
                 .args(args)
-                .current_dir(&repo)
+                .current_dir(repo)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .output()
@@ -1229,19 +1222,34 @@ mod worktree_action_tests {
         run_git(&["add", "README.md"]);
         run_git(&["commit", "-m", "init"]);
 
-        let base = Workspace::new(&repo).expect("workspace");
+        let base = Workspace::new(repo).expect("workspace");
         let mut trust = bravebot_agent::workspace::trust_store(base.root());
         trust.trust(".");
         let mut sink = RecordingSink::new();
-        let mut wt = base
+        let wt = base
             .make_session_worktree(
-                &state,
+                state,
                 &mut trust,
                 &Permissions::new(),
                 Some("bg".into()),
                 &mut sink,
             )
             .expect("make worktree");
+        (base, wt, trust)
+    }
+
+    /// WORKTREE-9, TS-004: driving the real `/bg` handover through `Held::background` releases the
+    /// foreground worktree directory lock explicitly (even if another `Workspace` clone is still
+    /// alive) so a subsequent `restore_session_worktree` in the background process succeeds
+    /// immediately.
+    #[test]
+    fn background_handover_releases_worktree_lock_before_resume() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let repo = crate::test_profile::project("bg-worktree-handover");
+        let state = bravebot_agent::home::directory().expect("state dir");
+        let (base, mut wt, trust) = init_git_repo_and_worktree(&repo, &state);
         let kept = wt.session_checkouts()[0].clone();
 
         // Keep an extra clone alive across `/bg` to prove lock release is explicit rather than

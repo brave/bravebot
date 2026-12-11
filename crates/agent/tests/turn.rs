@@ -125425,7 +125425,7 @@ fn session_worktree_refuses_apply_checkout_tool_and_typed_apply() {
     // Typed `/checkouts apply w1` (`apply_kept_checkout`) must also refuse w1 and ask nothing.
     let mut typed_confirmer = RecordingConfirmer::approving();
     let mut typed_sink = RecordingSink::new();
-    let Err(err) = turn::apply_checkout_asked_for(
+    let err = turn::apply_checkout_asked_for(
         &config,
         &egress,
         &wt,
@@ -125435,9 +125435,9 @@ fn session_worktree_refuses_apply_checkout_tool_and_typed_apply() {
         &mut typed_confirmer,
         &mut typed_sink,
         trust,
-    ) else {
-        panic!("apply_kept_checkout must refuse w1");
-    };
+    )
+    .err()
+    .expect("apply_kept_checkout must refuse w1");
     assert!(err.contains("w1"), "{err}");
     assert!(err.contains("worktree"), "{err}");
     assert!(typed_confirmer.seen.is_empty());
