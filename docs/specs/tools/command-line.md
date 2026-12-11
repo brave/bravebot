@@ -636,6 +636,10 @@ platform's rows, where a stage's profile holds the running platform's.
 `verified-by: bravebot_sandbox::rules::a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_with_or_without_a_verbatim_prefix`
+`verified-by: bravebot_sandbox::rules::a_denied_path_is_met_in_the_other_case_and_by_a_letter_whose_case_is_two_letters`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_hard_link_to_a_file_that_is_refused_by_its_path_is_refused`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_a_denied_name_found_among_its_other_names`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_file_whose_every_name_is_found_and_allowed_still_runs`

@@ -2440,6 +2440,107 @@ fn a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_pa
     );
 }
 
+/// CMDLINE-5, TRUST-2: a `<` source on this machine's own share of a drive, or in the verbatim form
+/// of one, is refused whatever the person's `denyRead` holds, since it is a network path that
+/// Windows connects to when it is canonicalized or opened, and no file system is asked about it.
+/// Pinned for each spelling the TRUST-2 table lists, so a change that maps such a name to the
+/// drive path it names has to move these rows and say what judges the drive path instead. Rejects a
+/// `refused_source` that lets a share spelling reach the file system.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_on_this_machines_own_share_of_a_drive_is_refused() {
+    let fixture = HomeWithSecrets::new("run-read-own-share");
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let judged = |source: &str| {
+        with_tools(&workspace, |tools| {
+            tools.profile = Some(fixture.home);
+            refused_source(tools, std::path::Path::new(source))
+        })
+    };
+    for source in [
+        r"\\localhost\C$\work\a.md",
+        r"\\127.0.0.1\C$\work\a.md",
+        r"\\?\UNC\localhost\C$\work\a.md",
+        "//localhost/C$/work/a.md",
+    ] {
+        assert!(judged(source).is_some(), "{source} was let through");
+    }
+}
+
+/// CMDLINE-5, TRUST-2, PERM-3: a `<` source spelled with a letter whose case is two letters is
+/// refused where the person's `denyRead` entry spells the other, on a volume that opens the two
+/// as one file (APFS), in both directions. NTFS holds `claß.md` and `class.md` apart and refuses
+/// the other file as well, which is the cost of an entry that names one path and a source the
+/// volume may open as it. The control file is not refused. The names are asked about whether or
+/// not the volume holds the two apart, and twice: as files that exist and as names nothing is at.
+/// The first part passed with the comparison that folds canonical decomposition only when it was
+/// tried on macOS, so it is a pin there. The names nothing is at keep the spelling typed on every
+/// volume, so the second part is the regression test. Rejects a `denies` that folds canonical
+/// decomposition only.
+#[cfg(unix)]
+#[test]
+fn a_redirection_source_is_refused_under_the_other_spelling_of_a_letter_whose_case_is_two_letters()
+{
+    let fixture = HomeWithSecrets::new("run-read-two-letter-case");
+    let workspace = Workspace::new(&fixture.project).unwrap();
+    let directory = fixture.project.join("sharp");
+    std::fs::create_dir_all(&directory).unwrap();
+    // Made where the volume can name them, so the sources exist as files. Whether it holds the two
+    // apart or opens them as one does not change what the rule is asked.
+    let _ = crate::testutil::aliases::two_files(&directory, "cla\u{df}.md", "class.md");
+    let judged = |source: &std::path::Path| {
+        with_tools(&workspace, |tools| {
+            tools.profile = Some(fixture.home);
+            refused_source(tools, source)
+        })
+    };
+    for (entry, source) in [
+        ("cla\u{df}.md", "class.md"),
+        ("class.md", "cla\u{df}.md"),
+        ("cla\u{df}.md", "CLASS.md"),
+    ] {
+        let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+            deny_read: vec![bravebot_sandbox::rules::Entry {
+                path: utf8(&directory.join(entry)).to_owned(),
+                by: None,
+                pinned: false,
+                from_a_checkout: false,
+            }],
+            ..bravebot_sandbox::rules::Lists::default()
+        });
+        assert!(
+            judged(&directory.join(source)).is_some_and(|why| why.contains("deny list")),
+            "{source:?} was not refused for an entry naming {entry:?}"
+        );
+        std::fs::write(directory.join("control.txt"), "plain").unwrap();
+        assert_eq!(judged(&directory.join("control.txt")), None);
+    }
+    // Names nothing is at keep the spelling they were typed in, so on every volume the entry and the
+    // source are compared as written, and only the case fold makes them one.
+    let missing = fixture.project.join("sharp-missing");
+    std::fs::create_dir_all(&missing).unwrap();
+    for (entry, source) in [
+        ("cla\u{df}.md", "class.md"),
+        ("class.md", "cla\u{df}.md"),
+        ("cla\u{df}.md", "CLASS.md"),
+    ] {
+        let _held = scripted_filesystem::hold(bravebot_sandbox::rules::Lists {
+            deny_read: vec![bravebot_sandbox::rules::Entry {
+                path: utf8(&missing.join(entry)).to_owned(),
+                by: None,
+                pinned: false,
+                from_a_checkout: false,
+            }],
+            ..bravebot_sandbox::rules::Lists::default()
+        });
+        assert!(
+            judged(&missing.join(source)).is_some_and(|why| why.contains("deny list")),
+            "{source:?} (not made) was not refused for an entry naming {entry:?}"
+        );
+        assert_eq!(judged(&missing.join("control.txt")), None);
+    }
+}
+
 /// CMDLINE-5, TRUST-2: a `<` source spelled with a `..` that the path reaches the denied file by
 /// is refused where the entry names the file, and a name that differs from the denied one only by
 /// whitespace at its end is another file and is not (the whitespace row of the TRUST-2 table). A
