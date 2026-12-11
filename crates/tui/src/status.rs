@@ -1088,38 +1088,7 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
         // asked about, not a fifth figure of its own. Shown only once there is a wait worth
         // dividing, so a session with nothing to say about file access says nothing about any
         // tool either.
-        if facts.timing.file_wait_ms >= 1_000 {
-            for (millis, note) in [
-                (
-                    facts.timing.file_wait_by_tool.read_file_ms,
-                    t!(status_time_file_wait_read_file).to_string(),
-                ),
-                (
-                    facts.timing.file_wait_by_tool.search_ms,
-                    t!(status_time_file_wait_search).to_string(),
-                ),
-                (
-                    facts.timing.file_wait_by_tool.run_ms,
-                    t!(status_time_file_wait_run).to_string(),
-                ),
-                (
-                    facts.timing.file_wait_by_tool.write_file_ms,
-                    t!(status_time_file_wait_write_file).to_string(),
-                ),
-            ] {
-                if millis >= 1_000 {
-                    lines.push(
-                        Line::new(
-                            "",
-                            crate::indicator::format_elapsed(std::time::Duration::from_millis(
-                                millis,
-                            )),
-                        )
-                        .with_note(note),
-                    );
-                }
-            }
-        }
+        push_file_wait_by_tool(&mut lines, facts);
     }
 
     // Beside the token count because it answers the question that count cannot. A prompt is the
@@ -1167,6 +1136,43 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
     }
 
     lines
+}
+
+/// The file-wait row's breakdown by tool (see [`bravebot_agent::timing::FileWaitByTool`]), pushed
+/// only where the combined figure is itself worth a second, and only for a tool whose own share
+/// reaches one.
+fn push_file_wait_by_tool(lines: &mut Vec<Line>, facts: &Facts<'_>) {
+    if facts.timing.file_wait_ms < 1_000 {
+        return;
+    }
+    for (millis, note) in [
+        (
+            facts.timing.file_wait_by_tool.read_file_ms,
+            t!(status_time_file_wait_read_file).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.search_ms,
+            t!(status_time_file_wait_search).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.run_ms,
+            t!(status_time_file_wait_run).to_string(),
+        ),
+        (
+            facts.timing.file_wait_by_tool.write_file_ms,
+            t!(status_time_file_wait_write_file).to_string(),
+        ),
+    ] {
+        if millis >= 1_000 {
+            lines.push(
+                Line::new(
+                    "",
+                    crate::indicator::format_elapsed(std::time::Duration::from_millis(millis)),
+                )
+                .with_note(note),
+            );
+        }
+    }
 }
 
 /// The other standing answer that stops a prompt appearing, and the one a person is least able

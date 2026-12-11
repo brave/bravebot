@@ -570,7 +570,11 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
     policy
         .file_authority()
         .record_waits(blocked.iter().copied());
-    let added = waits.collected(crate::timing::Interval::since(joined_at), requests, blocked);
+    let added = waits.collected(
+        crate::timing::Interval::since(joined_at),
+        requests,
+        &blocked,
+    );
     spent.inference += added.inference;
     spent.file_wait += added.file_wait;
     spent.file_wait_by_tool.add(added.by_tool);

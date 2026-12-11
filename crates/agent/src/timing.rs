@@ -526,7 +526,7 @@ impl DelegateWait {
         &mut self,
         wait: Interval,
         requests: Vec<Interval>,
-        blocked: Vec<bravebot_core::file_authority::Wait>,
+        blocked: &[bravebot_core::file_authority::Wait],
     ) -> Collected {
         self.waits.push(wait);
         self.requests.extend(requests);
@@ -553,7 +553,7 @@ impl DelegateWait {
         let added = Collected {
             inference: inference_total.saturating_sub(self.charged),
             file_wait: added_file_wait,
-            by_tool: share_by_tool(&blocked, &self.requests, wait, added_file_wait),
+            by_tool: share_by_tool(blocked, &self.requests, wait, added_file_wait),
         };
         self.charged = inference_total;
         self.charged_blocked = blocked_total;
@@ -631,7 +631,7 @@ mod tests {
                 .collected(
                     interval(base, 100, 150),
                     vec![interval(base, 120, 140)],
-                    vec![]
+                    &[]
                 )
                 .inference,
             Duration::from_millis(20)
@@ -640,11 +640,7 @@ mod tests {
         // spans a gap between joins; that gap is the parent's own work, not delegate wait.
         assert_eq!(
             waits
-                .collected(
-                    interval(base, 170, 200),
-                    vec![interval(base, 80, 190)],
-                    vec![]
-                )
+                .collected(interval(base, 170, 200), vec![interval(base, 80, 190)], &[])
                 .inference,
             Duration::from_millis(50)
         );
@@ -653,7 +649,7 @@ mod tests {
                 .collected(
                     interval(base, 220, 230),
                     vec![interval(base, 100, 190)],
-                    vec![]
+                    &[]
                 )
                 .inference,
             Duration::ZERO
@@ -671,7 +667,7 @@ mod tests {
         let added = waits.collected(
             interval(base, 100, 200),
             vec![interval(base, 140, 160)],
-            blocked,
+            &blocked,
         );
         // 110..140 is blocked with no request; 140..150 is also inside a request, which wins.
         assert_eq!(added.file_wait, Duration::from_millis(30));
@@ -681,14 +677,14 @@ mod tests {
         let later = waits.collected(
             interval(base, 300, 320),
             vec![],
-            vec![wait(base, 100, 150, None)],
+            &[wait(base, 100, 150, None)],
         );
         assert_eq!(later.file_wait, Duration::from_millis(10));
         // Seen again, and with one new span inside a new window, only the new span is charged.
         let again = waits.collected(
             interval(base, 400, 410),
             vec![],
-            vec![wait(base, 100, 150, None), wait(base, 400, 405, None)],
+            &[wait(base, 100, 150, None), wait(base, 400, 405, None)],
         );
         assert_eq!(again.file_wait, Duration::from_millis(5));
     }
@@ -703,7 +699,7 @@ mod tests {
         let first = waits.collected(
             interval(base, 100, 140),
             vec![],
-            vec![wait(base, 100, 140, None)],
+            &[wait(base, 100, 140, None)],
         );
         assert_eq!(first.file_wait, Duration::from_millis(40));
         assert_eq!(first.inference, Duration::ZERO);
@@ -711,7 +707,7 @@ mod tests {
         let second = waits.collected(
             interval(base, 200, 210),
             vec![interval(base, 100, 140), interval(base, 200, 205)],
-            vec![],
+            &[],
         );
         assert_eq!(second.file_wait, Duration::ZERO);
         assert_eq!(second.inference, Duration::from_millis(5));
@@ -733,7 +729,7 @@ mod tests {
             let added = waits.collected(
                 interval(base, 100, 150),
                 vec![],
-                vec![wait(base, 100, 150, Some(tool))],
+                &[wait(base, 100, 150, Some(tool))],
             );
             assert_eq!(added.file_wait, Duration::from_millis(50), "{tool}");
             assert_eq!(added.by_tool.get(tool), 50, "{tool}: {:?}", added.by_tool);
@@ -744,7 +740,7 @@ mod tests {
             let added = waits.collected(
                 interval(base, 100, 150),
                 vec![],
-                vec![wait(base, 100, 150, untracked)],
+                &[wait(base, 100, 150, untracked)],
             );
             assert_eq!(added.file_wait, Duration::from_millis(50));
             assert_eq!(
@@ -764,7 +760,7 @@ mod tests {
         let added = waits.collected(
             interval(base, 100, 200),
             vec![],
-            vec![
+            &[
                 wait(base, 100, 140, Some("write_file")),
                 wait(base, 150, 200, Some("read_file")),
             ],
@@ -786,7 +782,7 @@ mod tests {
         let added = waits.collected(
             interval(base, 100, 200),
             vec![],
-            vec![
+            &[
                 wait(base, 100, 200, Some("write_file")),
                 wait(base, 100, 200, Some("search")),
             ],
@@ -818,7 +814,7 @@ mod tests {
         let added = waits.collected(
             interval(base, 0, 100),
             vec![interval(base, 0, 50)],
-            vec![
+            &[
                 wait(base, 0, 50, Some("read_file")),
                 wait(base, 50, 100, Some("write_file")),
             ],
@@ -1117,6 +1113,7 @@ mod tests {
     /// An empty breakdown adds nothing to the record a turn is written in, a record from before it
     /// was kept reads it as none counted, and a breakdown survives being written.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn file_wait_by_tool_is_left_out_while_empty_and_survives_a_round_trip() {
         let none = serde_json::to_string(&Timing::default()).expect("serialises");
         assert!(!none.contains("file_wait_by_tool"), "{none}");

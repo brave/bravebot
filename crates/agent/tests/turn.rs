@@ -5248,6 +5248,7 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
 /// since `list_files` shares the batch with `search` but is not one of the four tools a figure is
 /// kept for.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
     let scratch = Scratch::new("timing-file-wait-read-ahead");
     std::fs::write(scratch.path.join("needle.txt"), "the NEEDLE is here").unwrap();
@@ -5335,7 +5336,7 @@ impl bravebot_agent::report::Reporter for DelegatesWaitedOn {
             _ => return,
         };
         if let Some(signal) = signal.lock().unwrap().take() {
-            let _ = signal.send(());
+            signal.send(()).ok();
         }
     }
 }
@@ -5361,6 +5362,8 @@ impl bravebot_agent::report::Reporter for DelegatesWaitedOn {
 /// second delegate's `write_file` can reach it. The two delegates never run at once, so the two
 /// windows cannot overlap, and each tool's figure is read from its own.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in() {
     let scratch = Scratch::new("timing-file-wait-by-tool-multi-delegate");
     std::fs::write(scratch.path.join("present.md"), "THERE").unwrap();
