@@ -5202,6 +5202,82 @@ fn time_blocked_at_the_file_boundary_is_charged_to_file_wait_and_not_to_the_tool
     );
 }
 
+/// A round asking for two reads at once runs them as a read-ahead batch on their own threads
+/// (TURN-10, `tools::read_ahead`), each tagged by its own tool so a capture it blocks inside is
+/// read by that name and not a read beside it (`crate::timing::share_by_tool`). The boundary is
+/// held from outside the turn as the single-call test above holds it, and both reads block on it
+/// together: the search's wait lands on `search_ms`, and the listing's does not land anywhere,
+/// since `list_files` shares the batch with `search` but is not one of the four tools a figure is
+/// kept for.
+#[test]
+fn a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool() {
+    let scratch = Scratch::new("timing-file-wait-read-ahead");
+    std::fs::write(scratch.path.join("needle.txt"), "the NEEDLE is here").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        two_tool_requests(
+            ("search", r#"{"pattern":"NEEDLE"}"#),
+            ("list_files", r#"{"directory":"."}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_core::trust::TrustStore::new("/work"),
+    );
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = {
+        let authority = authority.clone();
+        std::thread::spawn(move || {
+            let guard = authority.capture();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(guard);
+        })
+    };
+    held_rx.recv().unwrap();
+
+    let task =
+        Task::new("search for the needle and list the directory").with_file_authority(authority);
+    let outcome = turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+    holder.join().unwrap();
+
+    let timing = outcome.timing;
+    let by_tool = timing.file_wait_by_tool;
+    assert!(
+        timing.file_wait_ms >= 100,
+        "the wait at the boundary was not counted: {timing:?}"
+    );
+    assert!(
+        by_tool.search_ms >= 100,
+        "the search's wait was not attributed to search: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.read_file_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.run_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+    assert_eq!(
+        by_tool.write_file_ms, 0,
+        "a tool that never ran was credited with a wait: {timing:?}"
+    );
+}
+
 /// Tells a background thread the instant the turn starts waiting on a delegate, so a test can
 /// time a hold to it rather than to a guessed duration. `delegate_waiting` is called once for the
 /// first delegate and again for the second, and each fires its own signal exactly once.

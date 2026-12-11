@@ -743,6 +743,7 @@ which tool it went to.
 `verified-by: bravebot_agent::timing::file_wait_by_tool_is_left_out_while_empty_and_survives_a_round_trip`
 `verified-by: bravebot_tui::status::the_panel_breaks_the_file_wait_down_by_tool`
 `verified-by: bravebot_agent::turn::a_multi_delegate_runs_file_wait_is_broken_down_by_which_tool_each_delegate_blocked_in`
+`verified-by: bravebot_agent::turn::a_read_ahead_batch_credits_each_reads_wait_to_its_own_tool`
 
 <a id="SESSION-13"></a>
 ### SESSION-13: a session that changes directory is recorded where it moved to
