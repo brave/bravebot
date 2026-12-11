@@ -53,7 +53,7 @@ export async function editMemory(slug: unknown, directory: unknown, text: unknow
   const held = await bot(slug)
   const folder = held ? folderOf(held, directory) : null
   if (!held || !folder) throw new Error('That bot has not worked in this folder.')
-  if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 64 * 1024 || text.includes('\0')) throw new Error('Memory must be text under 64 KB.')
+  if (typeof text !== 'string') throw new Error('Memory must be text under 64 KB.')
   if (expected !== null && typeof expected !== 'string') throw new Error('Invalid expected memory')
   const previous = replaceProjectMemory(folder, memoryPath(held), text, expected)
   if (previous !== null) await recordMemory(held.slug, folder, previous, 'agent')

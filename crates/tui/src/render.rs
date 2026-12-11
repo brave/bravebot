@@ -316,7 +316,7 @@ const MAX_DIFF_LINES: usize = 12;
 ///
 /// One glyph, on every line of the block, so the mark cannot be ended by anything written inside
 /// it. A caption could be imitated; a margin cannot.
-pub(crate) const QUARANTINE_BAR: &str = "\u{2503}";
+pub const QUARANTINE_BAR: &str = "\u{2503}";
 
 /// What the box says when there is nothing in it.
 ///

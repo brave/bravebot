@@ -72,6 +72,17 @@ impl Session {
         self.bot_open.take()
     }
 
+    /// The map the open session holds, for the memory view's standing.
+    ///
+    /// `None` when no session is open, which is a map that trusts nothing.
+    pub fn memory_map(&self) -> Option<TrustStore> {
+        self.memory_map.clone()
+    }
+
+    pub fn set_memory_map(&mut self, trust: Option<TrustStore>) {
+        self.memory_map = trust;
+    }
+
     pub fn return_to_the_list(&mut self) {
         self.return_to_the_list = true;
     }
