@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod http;
+pub mod oauth;
 pub mod protocol;
 pub mod stdio;
 
@@ -93,6 +94,10 @@ pub enum McpError {
     /// What was being asked and how long it was given are both this process's: a method or a tool
     /// the planner named, and a clock reading, so nothing here is a server's word. MCP-5, MCP-8.
     TimedOut { what: String, after: Duration },
+    /// The server is signed in to with OAuth, and turned away the access token after one renewal,
+    /// or there is no sign-in to renew. A person signs in at a terminal; nothing else is done
+    /// (SERVERS-30). Fixed words: nothing the server wrote is in it.
+    SignInNeeded,
 }
 
 impl fmt::Display for McpError {
@@ -114,6 +119,10 @@ impl fmt::Display for McpError {
             Self::TimedOut { what, after } => {
                 write!(f, "{what} timed out after {} seconds", after.as_secs())
             }
+            Self::SignInNeeded => f.write_str(
+                "the server turned the sign-in away; the person signs in again at a terminal, \
+                 and nothing else is done",
+            ),
         }
     }
 }
@@ -145,6 +154,7 @@ pub(crate) fn log_step<T>(step: &'static str, outcome: &McpResult<T>) {
                 McpError::Server { .. } => "server",
                 McpError::ToolFailed { .. } => "tool_failed",
                 McpError::TimedOut { .. } => "timed_out",
+                McpError::SignInNeeded => "sign_in_needed",
             };
             bravebot_diag::error(step, &[("kind", bravebot_diag::Field::word(kind))]);
         }

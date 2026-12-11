@@ -1,0 +1,158 @@
+{
+ "source": [
+  "tools/list answered by https://gmailmcp.googleapis.com/mcp/v1 on 2026-12-11, with no sign-in (HTTP POST, JSON-RPC)",
+  "open_world and read_only are the server's own annotations (openWorldHint, readOnlyHint)"
+ ],
+ "tools": [
+  {
+   "name": "apply_sensitive_message_label",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "apply_sensitive_thread_label",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "create_draft",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "create_filter",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "create_label",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "forward",
+   "open_world": true,
+   "read_only": false
+  },
+  {
+   "name": "get_draft",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "get_message",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "get_thread",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "label_message",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "label_thread",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "list_drafts",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "list_filters",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "list_labels",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "mark_message_spam",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "mark_thread_spam",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "reply",
+   "open_world": true,
+   "read_only": false
+  },
+  {
+   "name": "search_threads",
+   "open_world": false,
+   "read_only": true
+  },
+  {
+   "name": "send_message",
+   "open_world": true,
+   "read_only": false
+  },
+  {
+   "name": "trash_message",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "trash_thread",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "unlabel_message",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "unlabel_thread",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "unmark_message_spam",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "unmark_thread_spam",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "untrash_message",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "untrash_thread",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "update_draft",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "update_label",
+   "open_world": false,
+   "read_only": false
+  },
+  {
+   "name": "update_message_labels",
+   "open_world": false,
+   "read_only": false
+  }
+ ]
+}

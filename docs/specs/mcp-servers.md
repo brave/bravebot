@@ -254,6 +254,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 | `claude mcp add gmail -e WORKSPACE_FEATURE_OVERRIDES=... -- node ~/google-workspace-mcp/dist/index.js` | `bravebot mcp add gmail -e GEMINI_CLI_WORKSPACE_FORCE_FILE_STORAGE=true -e WORKSPACE_FEATURE_OVERRIDES=... -e BROWSER=www-browser --dir ~/google-workspace-mcp -- node ~/google-workspace-mcp/dist/index.js` | Google's Workspace server. Claude Code runs it with the person's `HOME`. Here `HOME` is the server's own ([SERVERS-10](#SERVERS-10)), so the server keeps its token in a file in its own directory, and `--dir` makes that directory writable. The sign-in, `node dist/headless-login.js`, is run first and outside bravebot. What the server returns is private ([MCP-1](mcp.md#MCP-1)). |
 | `claude mcp add calendar -e WORKSPACE_FEATURE_OVERRIDES=... -- node ~/google-workspace-calendar-mcp/dist/index.js` | `bravebot mcp add calendar -e GEMINI_CLI_WORKSPACE_FORCE_FILE_STORAGE=true -e WORKSPACE_FEATURE_OVERRIDES=... -e BROWSER=www-browser --dir ~/google-workspace-calendar-mcp -- node ~/google-workspace-calendar-mcp/dist/index.js` | The same server as the Gmail row, with the Calendar read group left on and every other group off, in a directory of its own so each token has one. The sign-in, `node dist/headless-login.js`, is run first and outside bravebot. What the server returns is private ([MCP-1](mcp.md#MCP-1)). |
 | `claude mcp add github --http https://api.githubcopilot.com/mcp -e GITHUB_PERSONAL_ACCESS_TOKEN=...` | `bravebot mcp add github --http https://api.githubcopilot.com/mcp --bearer-env GITHUB_PERSONAL_ACCESS_TOKEN` | GitHub's remote MCP endpoint. `--bearer-env` reads `GITHUB_PERSONAL_ACCESS_TOKEN` from the environment at launch and sends it as `Authorization: Bearer <token>` to `api.githubcopilot.com` only ([SERVERS-18](#SERVERS-18)). What the server returns is private ([MCP-1](mcp.md#MCP-1)). |
+| `claude mcp add --transport http gmailremote https://gmailmcp.googleapis.com/mcp/v1` | `bravebot mcp add gmailremote -s user --tools search_threads,get_thread,get_message,list_labels,list_drafts,get_draft,list_filters --http https://gmailmcp.googleapis.com/mcp/v1 --oauth-scope https://www.googleapis.com/auth/gmail.readonly` | Google's remote Gmail server. Claude Code signs in from inside a session. Here the person runs `bravebot mcp auth gmailremote` at a terminal, which shows the authorization server the server named and signs in only on a `y` ([SERVERS-30](#SERVERS-30)). `--tools` offers the seven tools that only read, and the page's `deny` rules refuse `send_message`, `reply`, `forward` and `create_filter` by name. What the server returns is private ([MCP-1](mcp.md#MCP-1)). |
 | `claude mcp add weather -s user -- ...` | `bravebot mcp add weather -s user -- ...` | The declaration goes in `~/.bravebot/mcp.json` whatever the scope. The request goes in `~/.bravebot/settings.json`, so every session starts it. |
 | `claude mcp add weather -s project -- ...` | `bravebot mcp add weather -s project -- ...` | [SERVERS-1](#SERVERS-1). The checkout's `.bravebot/settings.json` gets the alias and not the argv. |
 | `claude mcp get weather` | `bravebot mcp get weather` | Also prints the digest, which is what an approval is against. |
@@ -3478,3 +3479,108 @@ The person decides when an event is read, with a command or a rule they wrote.
 `verified-by: bravebot_agent::mcp::the_cost_of_a_processor_request_that_completed_is_charged_though_a_later_one_failed`
 `verified-by: bravebot_ui_bridge::acp::the_editor_and_the_desktop_have_no_event_command`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them`
+
+<a id="SERVERS-30"></a>
+### SERVERS-30: a remote server that asks for OAuth is signed in to by a command the person runs, and its tokens are kept as a held credential
+
+**Built, except for a sign-in against a real server.** The command, the declaration, the stored
+sign-in and the token a request carries are built and pinned by the tests below, against servers a
+test runs. No account has signed in to Google's remote Gmail server with it, so what that server
+does with a client of a person's own, and the consent screen it shows, are not checked here
+([the Gmail page](../website/docs/customize/mcp/gmail.md)).
+
+A declaration of an HTTP server says it signs in with OAuth by naming the scopes it asks for
+(`--oauth-scope`, `oauth_scopes` in `mcp.json`), in place of `--bearer-env`, and one that names both is
+refused, since the access token is sent as `Authorization`. The scopes are in the digest an approval
+binds to, only where there are some, so a declaration with none digests as it did before. The sign-in
+is `bravebot mcp auth <alias>`, typed by the person at a terminal where both ends are a terminal. A
+session, the planner and a plugin never start it. A server that answers `401` is sent the request
+once more with a renewed token, and a second `401`, a sign-in that is not stored and a sign-in the
+token endpoint ended are each reported in one sentence that names the command (`bravebot mcp auth
+<alias>`), at start-up and in the middle of a call alike, with nothing the server said in it, and
+nothing else is done. A sign-in that stops with nothing stored, for want of a code from the browser,
+of a refresh token in the reply or of a clock after 1970, is reported in a sentence that names the
+same command.
+
+The command asks the declared server for its protected-resource metadata, at the declared server's own
+host and with no credential, and shows the person the authorization servers it names, at most four and
+each drawn with its hidden characters written out. That metadata is bytes the server wrote, so the
+command chooses nothing from it: it goes on only on a `y` to one host the person was shown, or the
+number of one of several, and any other answer, and the end of the input, stops the command with
+nothing sent to that host. It then asks that host for its authorization-server metadata, which has to
+name that same issuer, shows the person the authorization and token endpoints it names, and goes on
+only on a `y`. Every one of these requests goes through the egress gate, follows no redirect, and is
+answered with a closed failure and never the text of a reply. An endpoint is taken only where it is
+`https`, or `http` to this machine, printable and with no credential in it. The flow is the
+authorization code with PKCE on a redirect to the loopback address, written once in `bravebot-skus` for
+the ChatGPT, xAI and Google sign-ins and used here with the endpoints the person agreed to. The client
+is the person's own, as for the Google sign-in: an id they registered with that authorization server and
+its secret where it has one, typed at the command and never read from a setting, a variable or a
+reply. The scopes asked for are the ones the declaration names, and the command asks for no others.
+
+The access token and the refresh token are kept in `~/.bravebot/mcp-oauth/<alias>.<digest>.json`,
+readable by its owner alone, one file for each alias and the digest of the declaration the sign-in was
+made for, with the token endpoint the person was shown and the client. They are in the secret type, so
+a print of one is a redaction, and the directory and its claim are among the locations a program a
+turn runs is refused ([SANDBOX-12](sandboxing.md#SANDBOX-12)). A changed declaration has a different
+digest and so no token until the person signs in again, and `bravebot mcp remove <alias>` removes the
+stored sign-ins of that alias under every digest, and none of another alias, before it removes the
+declaration; it ends nothing at the server. The access token is sent as `Authorization` to
+the declared socket only, as a socket header, so a redirect hop to another socket drops it as it drops
+the headers of [SERVERS-18](#SERVERS-18), and it is renewed before a call when it is within a minute
+of its end, by a request to the token endpoint stored with the sign-in and to no other host. A file
+that names an endpoint that is not one a token may be sent to is not read. No token reaches the
+planner, a prompt, the trail or a result. A result from the server is private and untrusted as any
+other ([MCP-1](mcp.md#MCP-1)).
+
+**Where the token lives.** [credential-brokering.md](../design/credential-brokering.md) keeps a
+refresh token in the broker and refuses to hold one when the broker is not running. The broker is
+not built ([#852](https://github.com/brave/bravebot/issues/852)). This clause keeps the tokens in
+the directory above, at the Held tier [CRED-2](credential-protection.md#CRED-2) gives a credential with
+custody and no recorded walk, as the ChatGPT, xAI and Google sign-ins are kept
+([credential-protection.md](credential-protection.md)). When the broker exists the tokens move
+into it, the directory is removed, and a call is a `perform` request that returns no token. Until then
+the choice is between this directory and having no sign-in for a remote server, and
+[#3457](https://github.com/brave/bravebot/issues/3457) asks for the sign-in.
+
+**Why.** A fixed header expires, so a remote server that issues short-lived tokens cannot be used
+with one. The person runs the sign-in because a sign-in is an approval of an account, which no
+model proposal can stand in for, and the hosts are shown because the server wrote them.
+
+**Known costs.** The person has to register an OAuth client with the authorization server first:
+there is no dynamic registration, so a server whose authorization server gives a client to nobody but
+its own programs cannot be signed in to. The metadata of the declared server is fetched before the
+person has agreed to anything, from the host they declared and approved. Two sign-ins for one
+declaration, from two terminals, share a file and a claim, and the later one replaces the earlier.
+
+`verified-by: bravebot_config::mcp::oauth_scopes_are_checked_digested_only_where_present_and_roundtripped`
+`verified-by: bravebot_skus::mcp_oauth::tests::a_sign_in_exchanges_the_code_at_the_endpoint_shown_and_stores_the_account_with_it`
+`verified-by: bravebot_skus::mcp_oauth::tests::an_endpoint_that_is_not_https_or_loopback_ends_the_sign_in_before_anything_is_opened`
+`verified-by: bravebot_skus::mcp_oauth::tests::a_renewal_goes_to_the_endpoint_stored_with_the_sign_in_and_nowhere_else`
+`verified-by: bravebot_skus::mcp_oauth::tests::a_refresh_token_the_server_refuses_as_invalid_ends_the_sign_in_and_other_refusals_do_not`
+`verified-by: bravebot_skus::mcp_oauth::tests::a_file_that_names_an_endpoint_a_token_may_not_go_to_is_not_read`
+`verified-by: bravebot_skus::mcp_oauth::tests::a_sign_in_is_kept_under_the_alias_and_the_digest_and_nothing_else_names_a_file`
+`verified-by: bravebot_skus::mcp_oauth::tests::the_tokens_are_redacted_wherever_the_account_is_printed`
+`verified-by: bravebot_mcp::oauth::a_signed_in_server_is_sent_its_token_on_each_request_and_another_is_sent_none`
+`verified-by: bravebot_mcp::oauth::a_redirect_to_another_socket_is_refused_and_sends_it_neither_the_token_nor_anything`
+`verified-by: bravebot_mcp::oauth::a_401_is_answered_by_one_renewal_and_one_retry_with_the_new_token`
+`verified-by: bravebot_mcp::oauth::a_second_401_ends_as_needing_a_sign_in_after_two_requests`
+`verified-by: bravebot_mcp::oauth::the_token_is_in_no_failure_and_no_debug_form`
+`verified-by: bravebot_mcp::oauth::the_authorization_servers_a_server_names_are_asked_of_its_own_host_and_filtered`
+`verified-by: bravebot_mcp::oauth::metadata_that_cannot_be_used_is_a_closed_failure_and_a_redirect_is_not_followed`
+`verified-by: bravebot_mcp::oauth::the_endpoints_are_those_of_the_issuer_agreed_to_and_of_no_other`
+`verified-by: bravebot_agent::servers::a_server_signed_in_to_with_no_sign_in_stored_is_not_started_and_is_sent_nothing`
+`verified-by: bravebot_agent::mcp::a_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in`
+`verified-by: bravebot_skus::mcp_oauth::tests::every_sign_in_of_an_alias_is_forgotten_and_no_other_file`
+`verified-by: bravebot_cli::mcp::removing_a_server_removes_its_stored_sign_ins_and_no_other`
+`verified-by: bravebot_cli::mcp_auth::a_sign_in_that_stopped_tells_the_person_to_run_this_command_again`
+`verified-by: bravebot_cli::mcp_auth::a_sign_in_asks_each_host_only_after_the_person_agreed_to_it_and_signs_in_under_what_was_shown`
+`verified-by: bravebot_cli::mcp_auth::anything_but_a_y_to_the_authorization_server_asks_it_nothing`
+`verified-by: bravebot_cli::mcp_auth::a_server_whose_metadata_names_another_host_is_put_to_the_person_and_nothing_is_sent_on_no`
+`verified-by: bravebot_cli::mcp_auth::where_nobody_can_be_asked_no_host_is_reached`
+`verified-by: bravebot_sandbox::base::the_run_base_reads_the_session_records_and_no_other_file_in_the_state_directory`
+`verified-by: bravebot_sandbox::linux::a_stage_under_the_run_base_is_refused_each_credential_location_and_reads_the_rest`
+`verified-by: bravebot_sandbox::macos::a_stage_under_the_run_base_is_refused_each_credential_location_and_reads_the_rest`
+`verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
+`verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_the_state_directory_is_refused`
+`verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`

@@ -146,7 +146,7 @@ credential and who may write.
 | mode | a turn; the planner picks each call as it goes | manifest mode today, where the plan fixes every place before anything is read; turn mode later |
 | OAuth client | GitHub: none, a pasted fine-grained token. Gmail: Google's Gemini CLI client, through a Google-run service that holds its secret and sees each refresh | the person's own OAuth App (GitHub) or Desktop client (Gmail), with PKCE on a loopback redirect |
 | token scope | read-only: chosen repositories (GitHub), `gmail.readonly` | read and write: `repo`, every repository the person can reach (GitHub); `gmail.modify` (Gmail) |
-| token stored | GitHub: `~/.bravebot/mcp.json`. Gmail: the server's directory, encrypted with a key kept beside it | in the authority; bravebot never receives it |
+| token stored | GitHub: `~/.bravebot/mcp.json`. Gmail: the server's directory, encrypted with a key kept beside it. A remote server signed in to with `bravebot mcp auth`: `~/.bravebot/mcp-oauth/`, readable by the account alone ([SERVERS-30](../specs/mcp-servers.md#SERVERS-30)) | in the authority; bravebot never receives it |
 | makes the call | the confined server bravebot starts | the authority |
 | writes | none: write tools are off and denied | each one approved in the authority's popup, against the exact text and target |
 | what is read | quarantined; GitHub's lockdown mode shows public-repository content only from authors with push access, best effort | quarantined, and held to the standing floor the person sets per place |

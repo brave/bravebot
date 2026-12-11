@@ -3303,7 +3303,18 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
         Err(error @ (McpError::Server { .. } | McpError::Unusable(_))) => {
             Called::Unusable(reply_failure(&name, &error))
         }
-        Err(error) => Called::Problem(format!("error: calling {name} failed: {error}")),
+        Err(error) => ended_without_a_result(&name, alias, &error),
+    }
+}
+
+/// How a call ended that no reply answered and the server did not report as a failure: a sign-in the
+/// server turned away, which is the one sentence that names the command that signs in again, drawn
+/// from the alias and nothing the server said (SERVERS-30), and otherwise the error as this process
+/// words it.
+fn ended_without_a_result(name: &str, alias: &str, error: &McpError) -> Called {
+    match error {
+        McpError::SignInNeeded => Called::Problem(crate::mcp_oauth::the_sign_in_is_needed(alias)),
+        other => Called::Problem(format!("error: calling {name} failed: {other}")),
     }
 }
 
@@ -3402,7 +3413,7 @@ pub(crate) fn call_applied<S: Sink, C: Confirmer, R: Reporter>(
         Err(error @ (McpError::Server { .. } | McpError::Unusable(_))) => {
             Called::Unusable(reply_failure(&name, &error))
         }
-        Err(error) => Called::Problem(format!("error: calling {name} failed: {error}")),
+        Err(error) => ended_without_a_result(&name, alias, &error),
     }
 }
 
@@ -4591,6 +4602,83 @@ done
                 "a number a server chose reached the sentence: {told}"
             );
         }
+    }
+
+    /// A source of tokens with no sign-in behind it, as a server whose stored sign-in ended is.
+    #[derive(Debug)]
+    struct NoSignIn;
+
+    impl bravebot_mcp::oauth::Bearer for NoSignIn {
+        fn token(&mut self) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+            Err(bravebot_mcp::oauth::Unsigned::SignInNeeded)
+        }
+        fn replace(
+            &mut self,
+            _: &bravebot_config::Secret,
+        ) -> Result<bravebot_config::Secret, bravebot_mcp::oauth::Unsigned> {
+            Err(bravebot_mcp::oauth::Unsigned::SignInNeeded)
+        }
+    }
+
+    /// SERVERS-30: a call to a server whose sign-in is needed, made when the session is already
+    /// running, ends in the one sentence the start-up note gives, which names the alias and
+    /// `bravebot mcp auth <alias>`, and not in the error's own text. The sentence is the planner's
+    /// and the person's, so a model told only that the call failed would try again or look for another
+    /// route to the mailbox.
+    ///
+    /// The regression it rejects: the catch-all for other errors, which says the call failed with the
+    /// transport's words and names no command.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in() {
+        let listing = bravebot_mcp::protocol::listed_or_none(
+            "mail",
+            Err(McpError::Server {
+                code: -32601,
+                method: "tools/list".to_string(),
+            }),
+        )
+        .expect("an empty listing");
+        let reached = Reached::new(
+            Connection::Http(
+                bravebot_mcp::HttpServer::new("mail", "http://127.0.0.1:9/mcp")
+                    .signed_in_with(Box::new(NoSignIn)),
+            ),
+            listing,
+            Digest::parse(&"d".repeat(64)).expect("a digest"),
+        );
+        let session = Session::new(
+            vec![reached],
+            PathBuf::new(),
+            None,
+            false,
+            Managed::default(),
+        );
+        let offer = offer_over_for_test(&session, &[("mcp__mail__list", "mail", "list")]);
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "mail");
+
+        let called = call(
+            &mut policy,
+            &offer,
+            &bravebot_net::Egress::new(),
+            &mut can(),
+            &mut crate::report::RecordingReporter::default(),
+            Caller::Turn,
+            "mail",
+            "list",
+            &json!({}),
+            None,
+            false,
+        );
+
+        let Called::Problem(said) = called else {
+            panic!("the call did not end as a problem");
+        };
+        assert_eq!(said, crate::mcp_oauth::the_sign_in_is_needed("mail"));
+        assert!(said.contains("bravebot mcp auth mail"), "{said}");
+        assert!(!said.contains("error: calling"), "{said}");
     }
 
     /// A server only a manifest run calls is never asked for a prompt by a turn: the request is

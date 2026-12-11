@@ -1,7 +1,7 @@
-//! The Gmail recipe page states what `bravebot mcp add` draws, which tools the server offers and
-//! which calls are refused. These tests hold the page to the code that draws and refuses, and to a
-//! record of what the released server answered, which was taken from the release and not from the
-//! page: `recipe_tests/workspace-v0.0.8.json`.
+//! The Gmail recipe page states what `bravebot mcp add` draws, which tools the servers offer and
+//! which calls are refused. These tests hold the page to the code that draws and refuses, and to
+//! two records of what Google's servers answered, which were taken from the servers and not from
+//! the page: `recipe_tests/workspace-v0.0.8.json` and `recipe_tests/gmail-remote-tools.json`.
 
 #![expect(clippy::expect_used, reason = "a test fails by panicking")]
 #![expect(clippy::panic, reason = "a test fails by panicking")]
@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 const PAGE: &str = include_str!("../../../../docs/website/docs/customize/mcp/gmail.md");
 const WORKSPACE: &str = include_str!("recipe_tests/workspace-v0.0.8.json");
+const REMOTE: &str = include_str!("recipe_tests/gmail-remote-tools.json");
 
 /// The path the page shows `node` resolving to.
 const NODE: &str = "/usr/local/bin/node";
@@ -231,6 +232,134 @@ fn the_override_string_offers_the_tools_the_page_names_and_asks_google_for_gmail
         assert!(
             known.contains(&name.to_string()),
             "{name} is in the release"
+        );
+    }
+}
+
+/// The remote server's own answer to `tools/list`, as recorded.
+fn remote_tools() -> Vec<Value> {
+    let remote: Value = serde_json::from_str(REMOTE).expect("the record is JSON");
+    remote["tools"].as_array().expect("tools").clone()
+}
+
+/// The part of the page about Google's remote Gmail server.
+fn remote_section() -> &'static str {
+    &PAGE[PAGE
+        .find("## Google's remote Gmail server")
+        .expect("the page has the section")..]
+}
+
+/// The page names every tool of the remote server that reaches outside the mailbox (its own
+/// annotation, `openWorldHint`, which is what sending is) and `create_filter`, and it makes no
+/// claim that the server lacks them. The regressions it rejects are the sentence the page
+/// carried before, that the server has no send tool, and a send tool the server lists that the
+/// page does not name, which a person writing the deny rules from the page would miss.
+#[test]
+fn the_remote_server_section_names_every_tool_that_sends_mail_and_claims_no_absence() {
+    let section = remote_section();
+    let tools = remote_tools();
+    let sending: Vec<&str> = tools
+        .iter()
+        .filter(|tool| tool["open_world"].as_bool().expect("a flag"))
+        .map(|tool| tool["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(sending, ["forward", "reply", "send_message"]);
+    for tool in sending.iter().copied().chain(["create_filter"]) {
+        assert!(section.contains(&format!("`{tool}`")), "{tool}");
+    }
+    assert!(!section.contains("no send tool"), "{section}");
+    assert!(
+        section.contains(&format!("{} tools", tools.len())),
+        "the page says how many tools the server lists"
+    );
+}
+
+/// The declaration the page gives for the remote server offers exactly the tools the server
+/// marks read-only, and the deny rules beside it refuse every tool that sends mail and
+/// `create_filter` by name. The declaration is built as the command builds it, and the rules are
+/// read as the permission rules are, so a tool of the server that is offered and neither
+/// read-only nor refused fails here. The regressions it rejects are a read tool left off the
+/// list, a tool that changes the mailbox added to it, a name the server does not list, and a
+/// deny rule for another alias than the one the declaration uses.
+#[test]
+fn the_remote_declaration_offers_only_the_read_tools_and_refuses_the_rest_that_send() {
+    let section = remote_section();
+    let command = &section[section
+        .find("bravebot mcp add")
+        .expect("the page declares it")..];
+    let command = &command[..command.find("```").expect("the block ends")];
+    let command = command.replace("\\\n", " ");
+    let mut parts = command.split_whitespace().skip(3);
+    let alias = parts.next().expect("an alias");
+    let mut url = None;
+    let mut allowed: Vec<String> = Vec::new();
+    let mut scopes: Vec<String> = Vec::new();
+    let mut other_flags: Vec<String> = Vec::new();
+    while let Some(part) = parts.next() {
+        match part {
+            "--http" => url = parts.next().map(str::to_string),
+            "--oauth-scope" => scopes.push(parts.next().expect("a scope").to_string()),
+            "--tools" => {
+                allowed = parts
+                    .next()
+                    .expect("a list")
+                    .split(',')
+                    .map(str::to_string)
+                    .collect();
+            }
+            flag if flag.starts_with('-') && flag != "-s" => other_flags.push(flag.to_string()),
+            _ => {}
+        }
+    }
+    // The page signs in with OAuth and sends no header of its own: a `--bearer-env` beside the
+    // scope would be two answers to `Authorization`, and one without it the hour-long token.
+    assert!(other_flags.is_empty(), "{other_flags:?}");
+    let declaration = Declaration::http(url.expect("a url"))
+        .expect("a declaration")
+        .signing_in(scopes.clone())
+        .expect("scopes")
+        .filtering(allowed.clone(), Vec::new())
+        .expect("tool names");
+    assert_eq!(declaration.tools(), allowed.as_slice());
+    // The one read-only scope the server lists, and no other: the page asks for no more than the
+    // seven read tools need, and a wider scope (`gmail.modify`, `mail.google.com`) would let a
+    // tool of the server that the deny rules do not name change the mailbox.
+    assert_eq!(
+        declaration.oauth_scopes(),
+        ["https://www.googleapis.com/auth/gmail.readonly"]
+    );
+
+    let tools = remote_tools();
+    let mut read_only: Vec<String> = tools
+        .iter()
+        .filter(|tool| tool["read_only"].as_bool().expect("a flag"))
+        .map(|tool| tool["name"].as_str().expect("a name").to_string())
+        .collect();
+    read_only.sort_unstable();
+    let mut offered = allowed;
+    offered.sort_unstable();
+    assert_eq!(offered, read_only);
+
+    let rules = deny_rules(section);
+    let (permissions, rejected) = Permissions::parse(&rules, &[], &[], &Anchors::none());
+    assert!(rejected.is_empty(), "{rejected:?}");
+    for tool in tools
+        .iter()
+        .filter(|tool| tool["open_world"].as_bool().expect("a flag"))
+        .map(|tool| tool["name"].as_str().expect("a name"))
+        .chain(["create_filter"])
+    {
+        assert_eq!(
+            permissions.for_mcp(alias, tool),
+            Decision::Ruled(Ruling::Deny),
+            "{tool}"
+        );
+    }
+    for tool in &offered {
+        assert_eq!(
+            permissions.for_mcp(alias, tool),
+            Decision::Unmatched,
+            "{tool}"
         );
     }
 }
