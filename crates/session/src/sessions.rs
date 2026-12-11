@@ -4789,6 +4789,7 @@ mod tests {
             prompt_tokens: 0,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 0,
                 stated: true,
@@ -4822,6 +4823,7 @@ mod tests {
             tokens: 107,
             output_tokens: 40,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 60,
                 written_tokens: 10,
                 stated: true,
@@ -4867,6 +4869,7 @@ mod tests {
                 read: 67,
                 written: 40,
                 cache: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 60,
                     written_tokens: 10,
                     stated: true,
@@ -4932,6 +4935,7 @@ mod tests {
             tokens: 107,
             output_tokens: 40,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 60,
                 written_tokens: 10,
                 stated: true,
@@ -7883,6 +7887,7 @@ mod tests {
             100,
             30,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 60,
                 written_tokens: 10,
                 stated: true,
@@ -7894,6 +7899,7 @@ mod tests {
                 read: 70,
                 written: 30,
                 cache: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 60,
                     written_tokens: 10,
                     stated: true
@@ -7906,6 +7912,7 @@ mod tests {
             30,
             20,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 25,
                 written_tokens: 5,
                 stated: true,
@@ -7918,6 +7925,7 @@ mod tests {
                 read: 80,
                 written: 50,
                 cache: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 85,
                     written_tokens: 15,
                     stated: true
@@ -7939,6 +7947,7 @@ mod tests {
             read: 60,
             written: 20,
             cache: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 45,
                 written_tokens: 5,
                 stated: true,
@@ -7958,6 +7967,7 @@ mod tests {
                 read: 60,
                 written: 20,
                 cache: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 45,
                     written_tokens: 5,
                     stated: true
@@ -8010,6 +8020,7 @@ mod tests {
             tokens: 90,
             output_tokens: 25,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 40,
                 written_tokens: 8,
                 stated: true,
@@ -8033,6 +8044,7 @@ mod tests {
                 read: 65,
                 written: 25,
                 cache: Cached {
+                    written_1h_tokens: 0,
                     read_tokens: 40,
                     written_tokens: 8,
                     stated: true
@@ -8115,6 +8127,7 @@ mod tests {
         );
 
         let with = without.with_cache(Cached {
+            written_1h_tokens: 0,
             read_tokens: 500,
             written_tokens: 40,
             stated: true,
@@ -8141,6 +8154,7 @@ mod tests {
             read: 600,
             written: 300,
             cache: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 500,
                 written_tokens: 40,
                 stated: true,
@@ -8171,6 +8185,7 @@ mod tests {
         assert_eq!(
             split.cache,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 7,
                 written_tokens: 0,
                 stated: true
@@ -8184,11 +8199,13 @@ mod tests {
     #[test]
     fn adding_a_split_sums_its_cache_figures_and_saturates() {
         let mut total = Split::of(100, 30).with_cache(Cached {
+            written_1h_tokens: 0,
             read_tokens: 40,
             written_tokens: 5,
             stated: true,
         });
         total.add(Split::of(50, 10).with_cache(Cached {
+            written_1h_tokens: 0,
             read_tokens: 25,
             written_tokens: 0,
             stated: true,
@@ -8197,6 +8214,7 @@ mod tests {
         assert_eq!(
             total.cache,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 65,
                 written_tokens: 5,
                 stated: true
@@ -8204,6 +8222,7 @@ mod tests {
         );
 
         total.add(Split::default().with_cache(Cached {
+            written_1h_tokens: 0,
             read_tokens: u64::MAX,
             written_tokens: u64::MAX,
             stated: true,
@@ -8211,6 +8230,7 @@ mod tests {
         assert_eq!(
             total.cache,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: u64::MAX,
                 written_tokens: u64::MAX,
                 stated: true
@@ -8226,6 +8246,7 @@ mod tests {
             read: 900,
             written: 900,
             cache: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 3,
                 written_tokens: 1,
                 stated: true,
@@ -8238,6 +8259,7 @@ mod tests {
         assert_eq!(
             cut.cache,
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 3,
                 written_tokens: 1,
                 stated: true
@@ -11990,6 +12012,7 @@ mod tests {
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: 400,
                 written_tokens: 0,
                 stated: true,

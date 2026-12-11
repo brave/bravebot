@@ -309,6 +309,7 @@ impl From<WireUsage> for Usage {
             // The reasoning is written and billed as output, and counted inside it.
             completion_tokens: usage.output_tokens.unwrap_or(0),
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: details.cached_tokens.unwrap_or(0),
                 written_tokens: details.cache_write_tokens.unwrap_or(0),
                 stated: details.cached_tokens.is_some() || details.cache_write_tokens.is_some(),

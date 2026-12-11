@@ -8865,6 +8865,7 @@ fn the_hint_line_shows_the_last_turns_cache_hit_rate() {
     let mut session = Session::new("none");
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 41_200,
             written_tokens: 1_800,
             stated: true,
@@ -8884,6 +8885,7 @@ fn the_hint_line_says_nothing_for_a_write_only_cache_turn() {
     let mut session = Session::new("none");
     session.served_from_cache(
         bravebot_aichat::protocol::Cached {
+            written_1h_tokens: 0,
             read_tokens: 0,
             written_tokens: 1_800,
             stated: true,

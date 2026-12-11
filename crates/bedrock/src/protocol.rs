@@ -781,6 +781,7 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             // about what it cost, and those differ by roughly ten times: a session where every
             // breakpoint missed reports the same figures as one where every one of them hit.
             cached: Cached {
+                written_1h_tokens: 0,
                 read_tokens: read,
                 written_tokens: written,
                 stated: usage.cache_read_input_tokens.is_some()

@@ -1963,11 +1963,13 @@ fn a_resumed_rewind_reports_no_cache_figure_while_a_live_one_puts_it_back() {
     // replaced as well as from nothing at all.
     let figures = [
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 400,
             written_tokens: 50,
             stated: true,
         },
         Cached {
+            written_1h_tokens: 0,
             read_tokens: 900,
             written_tokens: 100,
             stated: true,

@@ -3571,6 +3571,7 @@ mod tests {
         let mut session = Session::new("none");
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,
@@ -3652,6 +3653,7 @@ mod tests {
 
         session.served_from_cache(
             Cached {
+                written_1h_tokens: 0,
                 read_tokens: 0,
                 written_tokens: 3_000,
                 stated: true,
@@ -3669,6 +3671,7 @@ mod tests {
     #[test]
     fn a_turn_ended_before_any_request_reports_no_cache_figures() {
         let figures = Cached {
+            written_1h_tokens: 0,
             read_tokens: 12_000,
             written_tokens: 3_000,
             stated: true,
@@ -7329,6 +7332,7 @@ mod tests {
         session.measured(50_000, 200_000, false);
         session.served_from_cache(
             bravebot_aichat::protocol::Cached {
+                written_1h_tokens: 0,
                 read_tokens: 12_000,
                 written_tokens: 3_000,
                 stated: true,

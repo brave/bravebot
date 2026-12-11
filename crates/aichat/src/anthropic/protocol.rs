@@ -521,6 +521,18 @@ pub struct WireUsage {
     pub cache_creation_input_tokens: Option<u64>,
     #[serde(default)]
     pub cache_read_input_tokens: Option<u64>,
+    /// The write split by lifetime, which this API states beside the total. `None` where the reply
+    /// leaves it out, which is every reply of a service that does not split it.
+    #[serde(default)]
+    pub cache_creation: Option<CacheCreation>,
+}
+
+/// The write of a request split by the lifetime it asked for. Only the one-hour share is read, since
+/// it is charged above the five-minute rate and the rest of the write is not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct CacheCreation {
+    #[serde(default)]
+    pub ephemeral_1h_input_tokens: Option<u64>,
 }
 
 impl WireUsage {
@@ -538,6 +550,7 @@ impl WireUsage {
             cache_read_input_tokens: later
                 .cache_read_input_tokens
                 .or(self.cache_read_input_tokens),
+            cache_creation: later.cache_creation.or(self.cache_creation),
         }
     }
 }
@@ -548,6 +561,12 @@ impl From<WireUsage> for Usage {
             usage.cache_read_input_tokens.is_some() || usage.cache_creation_input_tokens.is_some();
         let read = usage.cache_read_input_tokens.unwrap_or(0);
         let written = usage.cache_creation_input_tokens.unwrap_or(0);
+        // A share is part of the write, so a figure past the total is cut to it.
+        let written_1h = usage
+            .cache_creation
+            .and_then(|split| split.ephemeral_1h_input_tokens)
+            .unwrap_or(0)
+            .min(written);
         Self {
             // Everything the request carried, whoever read it. This API states `input_tokens`
             // net of the cache, so a round that hit it reports a fraction of the prompt it
@@ -568,6 +587,7 @@ impl From<WireUsage> for Usage {
             cached: Cached {
                 read_tokens: read,
                 written_tokens: written,
+                written_1h_tokens: written_1h,
                 stated,
             },
         }
@@ -1306,6 +1326,72 @@ mod tests {
         assert_eq!(usage.completion_tokens, 7);
         assert_eq!(usage.cached.read_tokens, 4000);
         assert_eq!(usage.cached.written_tokens, 300);
+    }
+
+    /// The one-hour share of a write is what the default prefix breakpoints ask for, and it is charged
+    /// above the five-minute rate, so it is carried apart from the total write and the total is not
+    /// changed by it.
+    #[test]
+    fn the_one_hour_share_of_a_write_is_carried_apart_and_the_write_stays_whole() {
+        let usage = Usage::from(
+            serde_json::from_value::<WireUsage>(json!({
+                "input_tokens": 12,
+                "output_tokens": 7,
+                "cache_creation_input_tokens": 300,
+                "cache_read_input_tokens": 4000,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 100,
+                    "ephemeral_1h_input_tokens": 200
+                }
+            }))
+            .expect("usage"),
+        );
+        assert_eq!(usage.cached.written_tokens, 300);
+        assert_eq!(usage.cached.written_1h_tokens, 200);
+        assert_eq!(usage.prompt_tokens, 12 + 300 + 4000);
+    }
+
+    /// A reply with no split, a split of `null` and a split that names no one-hour figure state no
+    /// one-hour write, so the write is read as the shorter lifetime. A share past the write is cut to
+    /// it, so a hand-edited or wrong figure cannot make the one-hour write exceed the whole.
+    #[test]
+    fn a_missing_or_impossible_one_hour_share_reads_as_none_or_the_whole_write() {
+        for (split, expected) in [
+            (None, 0),
+            (Some(json!(null)), 0),
+            (Some(json!({})), 0),
+            (Some(json!({"ephemeral_5m_input_tokens": 300})), 0),
+            (Some(json!({"ephemeral_1h_input_tokens": null})), 0),
+            (Some(json!({"ephemeral_1h_input_tokens": 900})), 300),
+        ] {
+            let mut body = json!({"input_tokens": 12, "cache_creation_input_tokens": 300});
+            if let Some(split) = split.clone() {
+                body["cache_creation"] = split;
+            }
+            let usage = Usage::from(serde_json::from_value::<WireUsage>(body).expect("usage"));
+            assert_eq!(usage.cached.written_1h_tokens, expected, "{split:?}");
+            assert_eq!(usage.cached.written_tokens, 300, "{split:?}");
+        }
+    }
+
+    /// The split is stated in the message start and a later report restates the counts, so a report
+    /// that leaves the split out keeps the one already read.
+    #[test]
+    fn a_later_report_that_leaves_the_split_out_keeps_the_one_read() {
+        let start = WireUsage {
+            cache_creation_input_tokens: Some(300),
+            cache_creation: Some(CacheCreation {
+                ephemeral_1h_input_tokens: Some(200),
+            }),
+            ..WireUsage::default()
+        };
+        let end = WireUsage {
+            output_tokens: Some(40),
+            ..WireUsage::default()
+        };
+        let both = Usage::from(start.then(end));
+        assert_eq!(both.cached.written_1h_tokens, 200);
+        assert_eq!(both.cached.written_tokens, 300);
     }
 
     /// The three figures are the service's, so a sum that wrapped would report a tiny prompt to the gauge
