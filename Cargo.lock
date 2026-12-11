@@ -545,6 +545,7 @@ dependencies = [
  "bravebot-skus",
  "bravebot-stamp",
  "bravebot-ui-bridge",
+ "bravebot-ui-files",
  "bravebot-update",
  "bravebot-usage-ping",
  "image",

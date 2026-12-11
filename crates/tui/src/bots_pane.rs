@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const NARROWEST: u16 = crate::panel::NARROWEST;
 
@@ -87,6 +87,8 @@ pub struct State {
     list: WhichList,
     conversation_at: usize,
     turn_running_for: Option<String>,
+    /// The map the open session holds, when the panes are drawn over one.
+    session_trust: Option<bravebot_core::trust::TrustStore>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,7 @@ enum WhichList {
     #[default]
     Bots,
     Conversations,
+    Memory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,6 +260,7 @@ impl State {
             KeyCode::Tab => self.switch_list(),
             KeyCode::Esc => return Pressed::ReturnToPrompt,
             KeyCode::Char('n') => self.open_make(),
+            KeyCode::Char('e') if self.list == WhichList::Memory => self.edit_memory(),
             KeyCode::Char('e') => self.open_edit(),
             KeyCode::Char('a') => self.offer_archive(),
             KeyCode::Char('r') => self.restore_selected(),
@@ -316,6 +320,53 @@ impl State {
             _ => {}
         }
         Pressed::Handled
+    }
+
+    fn edit_memory(&mut self) {
+        let Some(row) = self.listing.rows.get(self.selected).cloned() else {
+            return;
+        };
+        let Some(folder) = self.memory_folder(&row) else {
+            return;
+        };
+        let trust = self.map_for(&folder);
+        let home = bravebot_agent::home::directory();
+        let Some(shown) = crate::memory_view::load(&row, Path::new(&folder), &trust, home.as_deref())
+        else {
+            return;
+        };
+        let running = self.turn_running_for.as_deref() == Some(row.slug.as_str());
+        if let Err(refused) = crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit)
+        {
+            self.message = Some(refused);
+        }
+    }
+
+    /// The selected conversation's folder, or the bot's home when none is selected.
+    fn memory_folder(&self, row: &bravebot_agent::bots::Row) -> Option<String> {
+        self.selected_conversation()
+            .map(|conversation| conversation.directory.clone())
+            .or_else(|| Some(row.home.clone()))
+            .filter(|folder| !folder.is_empty())
+    }
+
+    /// The live map when a session is open in this folder. Otherwise the conversation's saved
+    /// map, and a map that trusts nothing when there is none.
+    fn map_for(&self, folder: &str) -> bravebot_core::trust::TrustStore {
+        if let Some(trust) = &self.session_trust {
+            return trust.clone();
+        }
+        self.saved_map(folder)
+            .unwrap_or_else(|| bravebot_core::trust::TrustStore::new(folder))
+    }
+
+    fn saved_map(&self, folder: &str) -> Option<bravebot_core::trust::TrustStore> {
+        let conversation = self.selected_conversation()?;
+        if conversation.directory != folder {
+            return None;
+        }
+        let directory = std::path::Path::new(&conversation.directory);
+        bravebot_session::sessions::load(directory, &conversation.id)?.trust_map(directory)
     }
 
     fn selected_row(&self) -> Option<(String, String, f64)> {
@@ -476,7 +527,7 @@ impl State {
         let (slug, _, _) = self.selected_row()?;
         let conversation = match self.list {
             WhichList::Bots => None,
-            WhichList::Conversations => {
+            WhichList::Conversations | WhichList::Memory => {
                 let chosen = self.selected_conversation()?;
                 Some(ConversationAt {
                     id: chosen.id.clone(),
@@ -498,7 +549,8 @@ impl State {
     fn switch_list(&mut self) {
         self.list = match self.list {
             WhichList::Bots => WhichList::Conversations,
-            WhichList::Conversations => WhichList::Bots,
+            WhichList::Conversations => WhichList::Memory,
+            WhichList::Memory => WhichList::Bots,
         };
         self.back_to_the_first_conversation();
     }
@@ -530,6 +582,7 @@ impl State {
                 }
                 self.conversation_at = Self::index_after(self.conversation_at, step, count);
             }
+            WhichList::Memory => {}
         }
     }
 
@@ -546,6 +599,11 @@ impl State {
 
     pub fn set_turn_running_for(&mut self, slug: Option<String>) {
         self.turn_running_for = slug;
+    }
+
+    /// The map a session open in the terminal holds, for the memory's standing.
+    pub fn set_session_trust(&mut self, trust: Option<bravebot_core::trust::TrustStore>) {
+        self.session_trust = trust;
     }
 
     pub fn list_is_conversations(&self) -> bool {
@@ -822,6 +880,10 @@ pub fn draw(buffer: &mut Buffer, area: Rect, state: &State, focused: bool) {
     if area.is_empty() {
         return;
     }
+    if state.list == WhichList::Memory && state.form.is_none() && state.confirm.is_none() {
+        draw_memory(buffer, area, state);
+        return;
+    }
     if state.list == WhichList::Conversations && state.form.is_none() && state.confirm.is_none() {
         draw_conversations(buffer, area, state, focused);
         return;
@@ -882,6 +944,50 @@ pub fn draw(buffer: &mut Buffer, area: Rect, state: &State, focused: bool) {
             .into_iter()
             .map(|(text, colour)| Line::from(Span::styled(text, Style::default().fg(colour)))),
     );
+    lines.truncate(height);
+    Paragraph::new(lines).render(area, buffer);
+}
+
+fn draw_memory(buffer: &mut Buffer, area: Rect, state: &State) {
+    let width = usize::from(area.width).max(1);
+    let height = usize::from(area.height);
+    let mut lines = vec![Line::from(Span::styled(
+        t!(bots_memory).to_string(),
+        Style::default()
+            .fg(theme::brand_primary())
+            .add_modifier(Modifier::BOLD),
+    ))];
+    let row = state.listing.rows.get(state.selected);
+    let shown = row.and_then(|row| {
+        let folder = state.memory_folder(row)?;
+        let trust = state.map_for(&folder);
+        let home = bravebot_agent::home::directory();
+        crate::memory_view::load(row, Path::new(&folder), &trust, home.as_deref())
+    });
+    match shown {
+        Some(shown) if shown.missing => {
+            lines.push(Line::from(Span::styled(
+                t!(bots_memory_empty).to_string(),
+                Style::default().fg(theme::muted()),
+            )));
+        }
+        Some(shown) => {
+            let room = height.saturating_sub(1).max(1);
+            lines.extend(crate::memory_view::lines(&shown, width).into_iter().take(room));
+        }
+        None => {
+            lines.push(Line::from(Span::styled(
+                t!(bots_memory_empty).to_string(),
+                Style::default().fg(theme::muted()),
+            )));
+        }
+    }
+    if let Some(message) = &state.message {
+        lines.push(Line::from(Span::styled(
+            message.clone(),
+            Style::default().fg(theme::note()),
+        )));
+    }
     lines.truncate(height);
     Paragraph::new(lines).render(area, buffer);
 }
@@ -1506,6 +1612,10 @@ pub fn claim(session: &mut Session, key: KeyEvent) -> Option<Action> {
         .filter(|_| session.a_turn_is_running())
         .map(str::to_string);
     session.bots_mut().set_turn_running_for(running);
+    let trust = session
+        .bot_slug()
+        .and_then(|_| session.memory_map());
+    session.bots_mut().set_session_trust(trust);
     match session.bots_mut().press(key) {
         Pressed::ReturnToPrompt => session.bots_mut().set_focus(Focus::Prompt),
         Pressed::Begin { slug, conversation } => session.request_bot(slug, conversation),

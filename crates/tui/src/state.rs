@@ -5,6 +5,7 @@
 //! stops routing from one turn leaking into the next as untrusted content accumulates.
 
 use bravebot_agent::report::{Activity, Landing, Phase, Printed, Reported, Returned, Shown};
+use bravebot_core::trust::TrustStore;
 use bravebot_agent::standing_definition::Addressed;
 use bravebot_agent::watch;
 use bravebot_aichat::protocol::Effort;
@@ -712,6 +713,9 @@ pub struct Session {
     /// The bot this session was started as, when it was. Absent for every other session, including
     /// a fork of a bot's conversation.
     bot: Option<String>,
+    /// The map the open session holds, so the memory view can ask the standing the run asks.
+    /// Absent when no session is open.
+    memory_map: Option<TrustStore>,
     /// A bot the panes asked to open, taken by the loop that owns the phase.
     bot_open: Option<crate::state::bots::BotOpen>,
     /// Archiving the bot this session is ends it and returns to the list.
@@ -1557,6 +1561,7 @@ impl Session {
             bots: crate::bots_pane::State::default(),
             without_a_session: false,
             bot: None,
+            memory_map: None,
             bot_open: None,
             return_to_the_list: false,
             confirmed_cd: Rc::new(RefCell::new(Vec::new())),

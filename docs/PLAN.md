@@ -7,9 +7,9 @@ evidence, and this file is updated when a change materially moves the status bel
 
 ### Status
 
-The design is merged. Slice 1 is merged. Slices 2a through 7 are on `bots/slices-2a-to-5`, in
+The design is merged. Slice 1 is merged. Slices 2a through 8 are on `bots/slices-2a-to-5`, in
 https://github.com/brave/bravebot/pull/4410. The stacked pull requests for slices 2a through 5 are
-closed. Slices 8 to 10 are not built.
+closed. Slices 9 and 10 are not built. Slice 8 is in the worktree and not yet committed.
 The design is
 [design/bots-layer.md](design/bots-layer.md) and the clauses are [specs/bots.md](specs/bots.md),
 which is `proposed`. The clauses and the slices below agree with the design.
@@ -807,7 +807,17 @@ for bots, so each terminal function is in the bots layout.
    from the view leaves the record as it was, a yes at a quarantined read takes the memory out of
    quarantine, a `/undo` over the memory file does not put back bytes the map would not trust
    ([BOT-14](specs/bots.md#BOT-14)), and a save that breaks one of the three checks is refused by the
-   helper from the terminal and from the GUI.
+   helper from the terminal and from the GUI. Done. The view is the third pane of the bots layout.
+   Tab moves from the bots list to the conversations to the memory and back. `e` on the memory pane
+   opens the editor Ctrl-G uses, with the file's text as the starting text. A memory a run left
+   untrusted is drawn inside the margin, a memory whose standing is `Kept` is drawn without it, and
+   the layout with no session draws every memory inside it. A save writes the memory file and leaves
+   the session record as it was. A save over 64 KB, with a null, or against text the file no longer
+   holds is refused by `bravebot_ui_files::replace_memory`, which the GUI's `editMemory` calls and no
+   longer checks itself. A save while a turn of the bot runs is refused in the terminal and writes
+   nothing. A yes at a quarantined read of a recorded memory takes it out of the record. `/undo`
+   over the memory file refuses bytes the map will not trust when nothing can record them, and where
+   a state directory can record them the bytes go back and the record names the memory.
 9. **The consolidation turns are built in Rust, and the GUI uses them.** Add the constant and the
    bridge method that builds the consolidation and carry-over turns
    ([BOT-15](specs/bots.md#BOT-15)), and remove the GUI's TypeScript text and its copy of the
