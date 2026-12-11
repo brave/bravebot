@@ -550,6 +550,24 @@ base with `upstream/main`, or `origin/main` without one, or `BASE=<ref>`, and re
 only where `PR_TITLE` and `PR_BODY` are set. It carries a `--selftest`, which `make check-narration`
 runs first.
 
+`make check-stale-issue-marks` fails on a spec under `docs/specs/` that names a closed issue as the
+reason a case is missing: a PROMPT-11 cell in [prompting.md](../specs/prompting.md#PROMPT-11) that
+says an untested transition is open as an issue, or a `**Not built:**` paragraph elsewhere that
+cites one for the same reason ([plugins.md](../specs/plugins.md) describes that convention). It
+reads narrower than any issue number in a spec: an ordinary citation, or a Known cost a spec
+already accepts, names an issue too, and closing that issue does not make the text wrong, so only a
+mark using one of a fixed set of phrases near the link counts. The list is in
+[../../contrib/check-stale-issue-marks.py](../../contrib/check-stale-issue-marks.py). Deciding
+whether a cited issue is closed needs the network and a token, which `make check-spec` and `make
+check-security` do not use, so neither runs it and `check-all` does not either. CI runs it in its
+own workflow, `.github/workflows/stale-issue-marks.yml`, on a schedule rather than on every pull
+request: an issue closes on a day nobody touches this repository, and a check that only ran on a
+pull request would never see it. The pull request trigger there runs only the script's selftest.
+`TRACKER=<file>` reads the JSON `gh issue list --json number,title,state` prints from a file
+instead of calling `gh`, for a run with no network or against an older tree, the same convention
+`agents/skills/security-audit/security-audit.py --tracker FILE` already uses. It carries a
+`--selftest`, which `make check-stale-issue-marks` runs first.
+
 `make check-npm` lints the pnpm lockfiles, as CI does, and runs the tests under `npm/tests`. They
 hold the release origin the script that builds the platform packages downloads from to this
 repository whatever the environment says, hold each platform package to its asset and to the
