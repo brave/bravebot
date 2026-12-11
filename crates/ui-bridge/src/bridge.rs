@@ -536,6 +536,7 @@ impl Bridge {
                     &mut listed,
                     &config,
                     &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
                 );
                 Ok(listed)
             }
@@ -547,6 +548,7 @@ impl Bridge {
                     request,
                     &config,
                     &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
                 )
             }
             "session.list" => self.list(request),
@@ -1433,7 +1435,8 @@ impl Bridge {
     }
 
     /// The model a turn naming none would be asked on in `directory`, and the sentence saying a
-    /// recorded pick was set aside where it was: the pick recorded with `/model` where the settings
+    /// recorded pick was set aside where it was: the pick recorded with `/model` (the one recorded
+    /// for `directory` with `/model project` where it has one) where the settings
     /// do not outrank it and something serves it, and otherwise the configured model
     /// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). No model where the configuration
     /// does not load.
@@ -1442,7 +1445,7 @@ impl Bridge {
             return (None, None);
         };
         let settings = crate::settings::layers(Some(directory), self.settings.as_deref());
-        let (model, set_aside) = crate::models::in_force(&config, &settings);
+        let (model, set_aside) = crate::models::in_force(&config, &settings, Some(directory));
         (model.or(Some(config.default_model)), set_aside)
     }
 

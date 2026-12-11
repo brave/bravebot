@@ -305,26 +305,39 @@ pub fn unconfigured(config: &Config, model: Option<&str>) -> Option<String> {
 /// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11),
 /// [BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
 ///
-/// Ranked by [`bravebot_session::store::pick_in_force`], the ranking the terminal reads, so the two
-/// cannot rank it differently. No model where nothing was picked, where `settings` outrank the pick,
-/// or where it was set aside, and the configured model answers in each of those.
-pub fn in_force(config: &Config, settings: &Settings) -> (Option<String>, Option<String>) {
-    in_force_of(config, settings, bravebot_session::store::load_model())
+/// Ranked by [`bravebot_session::store::model_picks`], the ranking the terminal reads, so the two
+/// cannot rank it differently: the pick recorded for `project` with `/model project` decides there
+/// where it has one, and the global pick otherwise. No model where nothing was picked, where
+/// `settings` outrank the pick, or where it was set aside, and the configured model answers in each
+/// of those.
+pub fn in_force(
+    config: &Config,
+    settings: &Settings,
+    project: Option<&std::path::Path>,
+) -> (Option<String>, Option<String>) {
+    use bravebot_session::store;
+    in_force_of(
+        config,
+        settings,
+        project.and_then(store::load_project_model),
+        store::load_model(),
+    )
 }
 
-/// [`in_force`] for the pick `recorded`, already read, so an answer that also names the recorded
-/// pick ranks the reading it names.
+/// [`in_force`] for the project's pick `project_recorded` and the global pick `recorded`, already
+/// read, so an answer that also names the recorded pick ranks the reading it names.
 ///
 /// The sentence is [`bravebot_session::store::pick_said`]'s, with the name and the reason as they
 /// are: the window draws them as text, not into a terminal.
 fn in_force_of(
     config: &Config,
     settings: &Settings,
+    project_recorded: Option<String>,
     recorded: Option<String>,
 ) -> (Option<String>, Option<String>) {
     use bravebot_agent::backend::Pick;
     use bravebot_session::store;
-    let pick = store::pick_of(config, settings, recorded);
+    let pick = store::model_picks(config, project_recorded, recorded, settings).into_deciding();
     let said = store::pick_said(&pick, str::to_string, str::to_string);
     match pick {
         Pick::InForce(model) => (Some(model), said),
@@ -336,14 +349,23 @@ fn in_force_of(
 /// recorded, the model it puts in force, whether the settings in force outrank it, and the sentence
 /// of [`in_force`] as a warning with no command where the pick was set aside.
 ///
-/// The record is read once, and the model, the warning and the name all come from that reading, so
-/// a write by the terminal between two reads cannot leave the answer naming one pick and ranking
-/// another.
+/// The name is the pick recorded for `project` where it has one, which decides there, and the
+/// global pick otherwise. Each record is read once, and the model, the warning and the name all come
+/// from that reading, so a write by the terminal between two reads cannot leave the answer naming
+/// one pick and ranking another.
 ///
 /// `defaultModel` stays the configured model, which answers wherever the pick puts none in force.
-pub fn report_pick(catalogue: &mut Value, config: &Config, settings: &Settings) {
-    let recorded = bravebot_session::store::load_model();
-    let (model, said) = in_force_of(config, settings, recorded.clone());
+pub fn report_pick(
+    catalogue: &mut Value,
+    config: &Config,
+    settings: &Settings,
+    project: Option<&std::path::Path>,
+) {
+    use bravebot_session::store;
+    let project_recorded = project.and_then(store::load_project_model);
+    let global_recorded = store::load_model();
+    let recorded = project_recorded.clone().or_else(|| global_recorded.clone());
+    let (model, said) = in_force_of(config, settings, project_recorded, global_recorded);
     catalogue["recorded"] = json!(recorded);
     catalogue["inForce"] = json!(model);
     catalogue["outranked"] = json!(settings.model_outranks_a_pick());
@@ -379,7 +401,12 @@ pub fn chosen(
 ) -> Result<(Option<String>, Config), crate::protocol::Failure> {
     let config = crate::settings::config(Some(project), selected)?;
     let model = choose(&config, requested, session_model, || {
-        in_force(&config, &crate::settings::layers(Some(project), selected)).0
+        in_force(
+            &config,
+            &crate::settings::layers(Some(project), selected),
+            Some(project),
+        )
+        .0
     })?;
     Ok((model, config))
 }
@@ -419,10 +446,15 @@ fn choose(
 /// ([BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)). Writing is best-effort, so the record
 /// is read back and a record that does not hold the name asked for is a failure, which the picker
 /// takes as not saved.
+///
+/// Where `project` has a pick of its own in force, the name is recorded as that project's pick, by
+/// [`bravebot_session::store::record_model_where_it_decides`] as the terminal's `/model` does, since
+/// the global pick does not decide there; it is recorded as the global pick otherwise.
 pub fn record(
     request: &crate::protocol::Request,
     config: &Config,
     settings: &Settings,
+    project: Option<&std::path::Path>,
 ) -> Result<Value, crate::protocol::Failure> {
     use crate::protocol::{ErrorCode, Failure};
     use bravebot_session::store;
@@ -439,8 +471,16 @@ pub fn record(
     let expected = store::parse_model(config.name_to_record(&model)).ok_or_else(|| {
         Failure::bad_request("model must be a non-empty model ID of at most 128 bytes")
     })?;
-    store::record_model(config, &model);
-    let recorded = store::load_model();
+    // Which record decides is settled before writing, by the rule `record_model_where_it_decides`
+    // writes by, so the record read back is the one written.
+    let project_decides = project
+        .filter(|project| store::model(store::load_project_model(project), settings).is_some());
+    store::record_model_where_it_decides(config, project, settings, &model);
+    let (project_recorded, global_recorded) = match project_decides {
+        Some(project) => (store::load_project_model(project), store::load_model()),
+        None => (None, store::load_model()),
+    };
+    let recorded = project_recorded.clone().or_else(|| global_recorded.clone());
     if recorded.as_deref() != Some(expected.as_str()) {
         return Err(Failure::new(
             ErrorCode::Internal,
@@ -450,7 +490,7 @@ pub fn record(
     // The model in force is ranked from the record just read back, not read again, so the answer
     // cannot name one pick and put another in force.
     Ok(json!({
-        "inForce": in_force_of(config, settings, recorded.clone()).0,
+        "inForce": in_force_of(config, settings, project_recorded, global_recorded).0,
         "recorded": recorded,
         "outranked": settings.model_outranks_a_pick(),
     }))
@@ -1158,6 +1198,7 @@ mod tests {
                 &crate::protocol::Request::parse(&line.to_string()).unwrap(),
                 &config,
                 &settings,
+                None,
             )
         };
 
@@ -1190,7 +1231,7 @@ mod tests {
         bravebot_session::store::save_model("denied-model");
         let prefix = "ignoring denied-model, picked with /model: ";
 
-        let (model, said) = in_force(&config, &settings);
+        let (model, said) = in_force(&config, &settings, None);
         assert_eq!(model, None);
         let said = said.expect("no sentence named the refused pick");
         let why = said
@@ -1208,11 +1249,63 @@ mod tests {
         );
 
         let mut catalogue = json!({"warnings": [], "warningCommands": []});
-        report_pick(&mut catalogue, &config, &settings);
+        report_pick(&mut catalogue, &config, &settings, None);
         assert_eq!(catalogue["recorded"], "denied-model");
         assert_eq!(catalogue["inForce"], Value::Null);
         assert_eq!(catalogue["warnings"], json!([said]));
         assert_eq!(catalogue["warningCommands"], json!([null]));
+    }
+
+    /// In a project with a pick recorded by `/model project`, the window ranks that pick over the
+    /// global one, as the terminal does there: `in_force` and `models.list` answer it, and
+    /// `model.set` records the project's pick and leaves the global one as it was (BACKEND-11). In
+    /// another project the global pick answers. The regressions it rejects are a window that ranks
+    /// only the global pick, so a new desktop chat in that project opens on a model the terminal
+    /// there does not, and a `model.set` that writes a global record the project never reads.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_projects_own_pick_decides_in_the_window_as_in_the_terminal() {
+        if !crate::bridge::test_profile::in_isolated_profile() {
+            return;
+        }
+        let config = configured("the-configured-model", None);
+        let settings = Settings::default();
+        let with_a_pick = tempfile::tempdir().expect("tempdir");
+        let without = tempfile::tempdir().expect("tempdir");
+        bravebot_session::store::save_model("global-pick");
+        bravebot_session::store::save_project_model(with_a_pick.path(), "project-pick");
+
+        assert_eq!(
+            in_force(&config, &settings, Some(with_a_pick.path())).0,
+            Some("project-pick".to_string())
+        );
+        assert_eq!(
+            in_force(&config, &settings, Some(without.path())).0,
+            Some("global-pick".to_string())
+        );
+        let mut catalogue = json!({"warnings": [], "warningCommands": []});
+        report_pick(&mut catalogue, &config, &settings, Some(with_a_pick.path()));
+        assert_eq!(catalogue["recorded"], "project-pick");
+        assert_eq!(catalogue["inForce"], "project-pick");
+
+        let line = json!({"id": 1, "method": "model.set", "params": {"model": "a-newer-pick"}});
+        let answer = record(
+            &crate::protocol::Request::parse(&line.to_string()).expect("request"),
+            &config,
+            &settings,
+            Some(with_a_pick.path()),
+        )
+        .expect("the pick was not recorded");
+        assert_eq!(answer["recorded"], "a-newer-pick");
+        assert_eq!(answer["inForce"], "a-newer-pick");
+        assert_eq!(
+            bravebot_session::store::load_project_model(with_a_pick.path()).as_deref(),
+            Some("a-newer-pick")
+        );
+        assert_eq!(
+            bravebot_session::store::load_model().as_deref(),
+            Some("global-pick")
+        );
     }
 
     /// BACKEND-3 in the window: a turn naming a model for a service bravebot recognises that has no
