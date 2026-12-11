@@ -89,7 +89,7 @@ pub(crate) fn starts_neither_a_session_nor_a_task(first: &str) -> Option<&'stati
 
 pub(crate) const LAYOUT: &str = "--layout";
 
-const OTHER_STARTS: [&str; 10] = [
+const OTHER_STARTS: [&str; 11] = [
     "--resume",
     "-r",
     "--continue",
@@ -99,6 +99,7 @@ const OTHER_STARTS: [&str; 10] = [
     "--from-pr",
     "-i",
     "--interactive",
+    "--handle-uri",
     "--plain",
 ];
 

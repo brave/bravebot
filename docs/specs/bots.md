@@ -732,14 +732,13 @@ that is not absolute, is refused and the file is left as it was. A missing row i
 and is not an error, including when that session or directory would have been refused. A note that
 does not write the file leaves a failure already shown. A turn that fails records the identifier too, when the agent's answer to the
 failure carries one, as the GUI records it on `turn.error` as well as `turn.done`. The identifier
-is read off what the agent answered, never off anything the person typed. A session continued in
-the bots layout is the row's `session`, opened in the home, or one conversation chosen from the
-row. The list shows each conversation with its folder. The choice is the identifier and the folder
-together, so the same identifier in two folders is two conversations. The record is loaded from the
-canonical folder of the chosen folder, and the workspace then moves to that folder's own spelling.
-When the record cannot be read, the session is not started and the workspace stays where it was.
-Opening the home, with no conversation chosen, starts a fresh session and does not require a
-record.
+is read off what the agent answered, never off anything the person typed. Choosing a conversation
+continues that conversation. Opening the home, with no conversation chosen, starts a fresh session
+and does not require a record. The list shows each conversation with its folder. The choice is the
+identifier and the folder together, so the same identifier in two folders is two conversations. The
+record is loaded from the canonical folder of the chosen folder, and the workspace then moves to
+that folder's own spelling. When the record cannot be read, the session is not started and the
+workspace stays where it was.
 
 A turn that ends in the home folder, and whose answer from the agent carries a prompt ordinal that is
 a non-negative whole number, sets `lastHome` to that conversation's identifier and that ordinal. A
@@ -1005,7 +1004,7 @@ be moved ([BOT-4](#BOT-4)), the list does not say there are no bots and draws a 
 
 `--layout <name>` goes only with a bare start of the interactive interface. It is refused, naming
 both flags, with `--resume`/`-r`, `--continue`/`-c`, `--fork`/`-f` and `--from-pr`; with
-`-i`/`--interactive`; with `--incognito`, since a bot's session is refused there
+`-i`/`--interactive` and `--handle-uri`; with `--incognito`, since a bot's session is refused there
 ([BOT-12](#BOT-12)); with `--issue`, `--pr`, `--system-prompt` and `--append-system-prompt`; with
 `-p`/`--print`, `--mode` (a manifest run included), each other flag that begins a one-shot run
 (`--model`, `--advisor`, `--processor-model`, `--effort`, `--file`, `--session-ref`, `--add-dir`,
