@@ -76,7 +76,7 @@ data, so it is used everywhere legitimately, and only a reader can say which is 
 that count and `make check-spec` fails until somebody records it, which puts the question in front
 of a reviewer without answering it.
 
-Eleven places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
+Twelve places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
 the search in `bravebot-agent`, the fifth is the wording of the `lsp` diagnostics sentence from
 the counts a server computed, in `crates/agent/src/lsp.rs`, the sixth is `read_git`, also in
 `bravebot-agent`, the seventh is the text-or-binary sniff and decoding of a read of an unvouched
@@ -85,8 +85,10 @@ choice of which parts of a tool result are taken, in `ToolResult::output` and `C
 in `crates/mcp/src/protocol.rs`, the ninth is the read of a processor's answer for one number or
 for an `apply` step's rows, in `crates/choice/src/number.rs` and `rows.rs`, the tenth is the trigger
 listener's reading of a request's framing, path, signature and body length, in
-`crates/cli/src/trigger.rs`, and the eleventh is the device listener's reading of a connection
-before it is a device, in `crates/listener/`. All eleven are named under
+`crates/cli/src/trigger.rs`, the eleventh is the device listener's reading of a connection
+before it is a device, in `crates/listener/`, and the twelfth is the comparison of the sender of a
+server's event with the senders the person listed, in `StdioServer` in `crates/mcp/src/stdio.rs`.
+All twelve are named under
 Known costs in [specs/labels.md](../specs/labels.md), because an unlisted exception is
 indistinguishable from a violation. A further one that mints a witness of its own moves a pinned count and so cannot arrive
 quietly. One added inside a function that already holds a counted `declassify` moves nothing: the
@@ -108,8 +110,19 @@ The seventh is the same shape: `bravebot_filetype::looks_binary` and `decode_tex
 `declassify`, so a second sniff or decoding of untrusted bytes elsewhere is found by reading the
 diff. The eighth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
 `declassify`, the `Labelled::new` sites it labels with are counted, and a second comparison of a
-server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. What the driver
-does with the sorted result is to mint a reference for each part and tell the planner how many
+server's `type` or `mimeType` elsewhere in the crate is found by reading the diff. It also holds the
+read of an `elicitation/create` request's schema (`ElicitationRequest::from_line` in the same
+file), which compares each property's `type` with `string`, `number`, `integer` and `boolean` and
+looks for `enum` or `oneOf`, to decide whether the request is a form; it reads no title,
+description, default, label or message in a condition, and the driver receives the words only as
+untrusted values for a display gate. The same read also compares the `mode` with `form`, the schema's
+`type` with `object`, the number of properties and of options with 16, each property's name with the
+names in `required` (to mark the field required), the length of `enumNames` with that of `enum`, and
+the JSON type of a `const`, a `default`, a `title` and a `description`. In `bravebot-agent` the driver
+matches on `FieldKind`, `FieldDefault` and the `required` flag of the result, which are an
+enumeration the crate chose and a flag, and compares no text. A comparison of a title, a description, a
+default, an option's label or the message, in either crate, is a violation of shape 1.
+What the driver does with the sorted result is to mint a reference for each part and tell the planner how many
 parts were left out, so a new branch in `bravebot-agent` on a picture's bytes, or on anything but
 the count and the type from the list, is a violation of shape 1.
 The crate also sorts how a call ended from what the server wrote. `isError`, an error reply, a
@@ -153,6 +166,18 @@ signature against the person's secret. The body is carried to the run's standard
 nothing, so a branch on any byte of the body, or a header or path suffix that selects a trigger, an
 event, a flag, a directory or a limit, is a violation of shape 1.
 
+The twelfth is the same shape in `bravebot-mcp`, which is not the driver: it holds no
+`declassify`, and the one `Labelled::new` that holds an event (`HeldEvent::new`) is counted. The
+comparison is `StdioServer::note` in `crates/mcp/src/stdio.rs`: the sender a server wrote is
+compared whole and byte for byte with the senders its declaration lists, and the length of the
+sender and the text with 16 KiB and the events held with eight. The driver receives the events held,
+labelled as the capability labels everything the server returns, and a number of events dropped.
+A second comparison of a sender, a text or an event's length anywhere else in the crate is found by
+reading the diff. A comparison in `bravebot-core` or `bravebot-agent` of any byte of an event, a
+sentence the driver writes from a sender or a text, a different wake-up for any event's content, or
+a count that holds a sender is a violation of shape 1. The label of the held event is never chosen
+from the sender.
+
 The eleventh is the device listener in `crates/listener/`, which is not the driver and holds no
 `declassify`. It decides from the key a connection showed, its first line, and a proof and a code:
 `public_key_hash` reads the one place a P-256 key is in a certificate, `first_line` and `begin_of`
@@ -164,7 +189,7 @@ request asks to read or to control as its method says, and every other line asks
 branch on any other byte of a connection, or a way from that service to a session before the scope
 check and the destination policy exist, is a violation of shape 1.
 
-A count that comes from file-type metadata is not one of the eleven. A listing or a search tells the
+A count that comes from file-type metadata is not one of the twelve. A listing or a search tells the
 planner how many symbolic links its walk did not enter. The walk reads each directory entry's file
 type, which is not file content, and counts the links. The planner is given a number with no name
 and nothing to branch on, and nothing in the driver branches on it: the count is released beside
@@ -218,7 +243,7 @@ sentence, or chose which directories to cut or how to word the sentence from a n
 violation of shape 1 or 3 and is not covered by this paragraph.
 
 A listing's walk is also stopped by a clock and does not open a subdirectory a pattern cannot match
-beneath, and neither is one of the eleven. `Workspace::list` gives the walk a deadline,
+beneath, and neither is one of the twelve. `Workspace::list` gives the walk a deadline,
 `search.maxSeconds` from the time of the call (LIST-4), and `walk_filtered` asks it before each file
 and each subdirectory. That compares the time with the deadline and no name, decides where the walk
 stops and never which names it keeps, and is recorded as one flag released inside the existing
@@ -238,7 +263,7 @@ the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides f
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
 planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
-[specs/labels.md](../specs/labels.md) and is not counted among the eleven. A sentence that put any part of the
+[specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
 purpose is a violation of shape 1.
 

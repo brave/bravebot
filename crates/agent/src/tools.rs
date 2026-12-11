@@ -3894,6 +3894,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                             egress,
                             confirmer,
                             reporter,
+                            // What decides whether a server's question may be put is the run that
+                            // made the call and never the server: a delegate's task came from a
+                            // planner, and bypass answers no request for information (SERVERS-28).
+                            match (tools.delegated, tools.permission_mode.get()) {
+                                (true, _) => crate::mcp::Caller::Delegate,
+                                (false, crate::PermissionMode::Bypass) => {
+                                    crate::mcp::Caller::Bypassing
+                                }
+                                (false, _) => crate::mcp::Caller::Turn,
+                            },
                             alias,
                             tool,
                             &sent,
@@ -14830,6 +14840,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     egress: &bravebot_net::Egress,
     confirmer: &mut C,
     reporter: &mut R,
+    caller: crate::mcp::Caller,
     alias: &str,
     tool: &str,
     arguments: &Value,
@@ -14842,6 +14853,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
         egress,
         confirmer,
         reporter,
+        caller,
         alias,
         tool,
         arguments,

@@ -907,6 +907,7 @@ mod tests {
                 },
             ],
             closes_when_idle: false,
+            server: None,
         };
 
         assert_eq!(

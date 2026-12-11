@@ -774,7 +774,9 @@ server's tool in one project ([SERVERS-7](mcp-servers.md#SERVERS-7)), decide a d
 they decide the turn's, since each is a standing decision about the person's machine rather than an
 approval of one call. A call to a server declared to ask every call is refused to a delegate with
 nobody asked, since the person set that server to be asked about at every call and a delegate's task
-came from a planner ([SERVERS-21](mcp-servers.md#SERVERS-21)).
+came from a planner ([SERVERS-21](mcp-servers.md#SERVERS-21)). A server a delegate calls may send a
+request for input while the call waits. It is answered `cancel` with nobody asked, for the same
+reason, and the person is told in a notice ([SERVERS-28](mcp-servers.md#SERVERS-28)).
 
 Delegation saves context. It never saves an approval.
 

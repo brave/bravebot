@@ -172,6 +172,26 @@ pub(super) fn looping_part(session: &Session) -> String {
     }
 }
 
+/// The part that says servers have left events waiting (SERVERS-29): the aliases the person gave
+/// those servers and a count, and nothing an event holds. No sender and no word of an event reaches
+/// it, because the figures come from the servers' session as an alias and a number each, and the
+/// count does not depend on how long an event is.
+pub(super) fn events_part(waiting: &[(String, usize)]) -> String {
+    match waiting {
+        [] => String::new(),
+        [(alias, count)] => t!(events_hint, alias = alias.as_str(), count = *count),
+        several => {
+            let aliases: Vec<&str> = several.iter().map(|(alias, _)| alias.as_str()).collect();
+            let count: usize = several.iter().map(|(_, count)| *count).sum();
+            t!(
+                events_hint_several,
+                aliases = aliases.join(", "),
+                count = count
+            )
+        }
+    }
+}
+
 /// The six parts both lines draw, read before either branch is taken.
 struct HintFacts {
     looping: String,
@@ -181,6 +201,7 @@ struct HintFacts {
     movable: String,
     watchable: String,
     printed: String,
+    events: String,
 }
 
 /// Where each part of the shell line sits in the array `shell_parts` builds.
@@ -194,6 +215,7 @@ mod shell {
     pub const WATCHABLE: usize = 6;
     pub const PRINTED: usize = 7;
     pub const HELD: usize = 8;
+    pub const EVENTS: usize = 9;
 }
 
 /// Where each part of the ordinary line sits in the array `ordinary_parts` builds.
@@ -211,6 +233,7 @@ mod ordinary {
     pub const SHORTCUTS: usize = 10;
     pub const INFO: usize = 11;
     pub const HELD: usize = 12;
+    pub const EVENTS: usize = 13;
     /// How many parts lead the line in the accent colour: the permission mode and the vi mode.
     pub const MODES: usize = 2;
 }
@@ -298,11 +321,15 @@ fn hint_facts(session: &Session, below: u16) -> HintFacts {
         movable,
         watchable,
         printed,
+        // Beside the jobs, for the same reason: a server writes while nobody watches, and once the
+        // note that said so has scrolled away nothing else on the screen says an event waits.
+        // Nothing starts by itself for it, so the line is the only thing that tells.
+        events: events_part(session.events_waiting()),
     }
 }
 
 /// The parts of the shell line, indexed by `shell`.
-fn shell_parts(session: &Session, facts: HintFacts) -> [String; 9] {
+fn shell_parts(session: &Session, facts: HintFacts) -> [String; 10] {
     // Fitted like the ordinary line, so a narrow terminal drops a part whole rather than
     // cutting one at the last column. The shell is the mode and goes last; what it says about
     // the line goes before the things that are spending something unwatched. The way into the
@@ -325,6 +352,7 @@ fn shell_parts(session: &Session, facts: HintFacts) -> [String; 9] {
         facts.watchable,
         facts.printed,
         facts.held,
+        facts.events,
     ]
 }
 
@@ -334,7 +362,7 @@ fn ordinary_parts(
     area: Rect,
     screen_height: u16,
     facts: HintFacts,
-) -> [String; 13] {
+) -> [String; 14] {
     // The panel shows the context and the cache while it has the rows for them, so the line drops
     // both rather than saying them twice (PANEL-8). Offered while it is closed and there is room to
     // draw it.
@@ -408,6 +436,7 @@ fn ordinary_parts(
         SHORTCUTS_HINT.to_string(),
         info,
         facts.held,
+        facts.events,
     ]
 }
 
@@ -477,17 +506,20 @@ pub(super) fn hint_spans(
 
 /// The parts of the ordinary line in the order they are given up, as indices into `ordinary_parts`.
 /// `draw_hint` says why they stand in this order.
-fn expendable_parts(context_is_unmeasured: bool) -> [usize; 11] {
+fn expendable_parts(context_is_unmeasured: bool) -> [usize; 12] {
     use ordinary::{
-        CACHE, CONTEXT, HELD, INFO, JOBS, LOOP, MOVABLE, PRINTED, SHORTCUTS, TRAIL, WATCHABLE,
+        CACHE, CONTEXT, EVENTS, HELD, INFO, JOBS, LOOP, MOVABLE, PRINTED, SHORTCUTS, TRAIL,
+        WATCHABLE,
     };
     if context_is_unmeasured {
         [
-            INFO, CONTEXT, SHORTCUTS, TRAIL, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, JOBS, LOOP,
+            INFO, CONTEXT, SHORTCUTS, TRAIL, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, EVENTS,
+            JOBS, LOOP,
         ]
     } else {
         [
-            INFO, SHORTCUTS, TRAIL, CONTEXT, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, JOBS, LOOP,
+            INFO, SHORTCUTS, TRAIL, CONTEXT, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, EVENTS,
+            JOBS, LOOP,
         ]
     }
 }
@@ -558,6 +590,7 @@ pub(super) fn draw_hint(
                 shell::WATCHABLE,
                 shell::MOVABLE,
                 shell::HELD,
+                shell::EVENTS,
                 shell::JOBS,
                 shell::LOOP,
             ],

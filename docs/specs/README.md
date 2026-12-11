@@ -17,7 +17,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [routing.md](routing.md) | `ROUTE` | 11 | where an effect may land and what may decide it |
 | [trust-map.md](trust-map.md) | `TRUST` | 25 | which paths the user vouched for, what a write does to that record, and how long an answer lasts |
 | [permissions.md](permissions.md) | `PERM` | 20 | rules written in advance about what to ask about and what to refuse |
-| [processors.md](processors.md) | `PROC` | 16 | the one component that reads untrusted content, and what it may do with it |
+| [processors.md](processors.md) | `PROC` | 17 | the one component that reads untrusted content, and what it may do with it |
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
 | [delegation.md](delegation.md) | `DELEGATE` | 35 | a second planner, narrower than the first, and what crosses back from one |
@@ -63,8 +63,8 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [xai-sign-in.md](xai-sign-in.md) | `XAI` | 22 | signing in to xAI with a SuperGrok subscription through a code a person enters on any device, from a typed command or the window's own sign-in, the file the tokens are kept in, replacing an access token before it expires, and how the account's models are named (proposed; the command, the turn's request and the account's models are built) |
 | [google-sign-in.md](google-sign-in.md) | `GOOGLE` | 16 | signing in to Google for Vertex AI with an OAuth client of the person's own, through a browser and with no Google Cloud CLI, the file the tokens and the client are kept in, replacing the access token before it expires, and what the commands, the credential record and the sandbox say of it (proposed; the command and the turn's request are built; whether Google's terms allow a person's own client is unconfirmed) |
 | [sandboxing.md](sandboxing.md) | `SANDBOX` | 35 | operating-system confinement for processes running code we did not write |
-| [mcp.md](mcp.md) | `MCP` | 16 | tools that come from outside this repository, the prompts such a server offers a person, and what they are allowed to do |
-| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 27 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
+| [mcp.md](mcp.md) | `MCP` | 17 | tools that come from outside this repository, the prompts such a server offers a person, the events a listed server may leave, and what they are allowed to do |
+| [mcp-servers.md](mcp-servers.md) | `SERVERS` | 29 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |

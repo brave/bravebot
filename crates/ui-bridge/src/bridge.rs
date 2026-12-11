@@ -4393,8 +4393,9 @@ impl Bridge {
     fn permissions_check(&mut self, request: &Request) -> Result<Value, Failure> {
         use bravebot_agent::granted::Proposed;
         use bravebot_agent::rule_check::Call;
-        const USAGE: &str = "Name a call as a family (Read, Edit, Bash, WebFetch, WebSearch or Mcp) \
-            and its words: a path, a command line, a host or URL, nothing, or server:tool.";
+        const USAGE: &str = "Name a call as a family (Read, Edit, Bash, WebFetch, WebSearch, Mcp or Event) \
+            and its words: a path, a command line, a host or URL, nothing, server:tool or \
+            server:question.";
         let handle = request.string("session")?;
         self.reap(&handle);
         let open = self
