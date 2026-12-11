@@ -4847,6 +4847,10 @@ file. A new spawn that looks a name up through
   `PATH` would be read as the current directory. A program the editor, a hook, a clipboard tool,
   the browser opener, `ssh` or the AWS CLI starts by name that is found only in a directory left out
   is not found by it, such as a bare `credential_process` command in the person's `~/.aws/config`.
+  On Windows the program is also not found in the current directory, which Windows searches before
+  `PATH` for a name given without a directory: a start with a reduced `PATH` sets
+  `NoDefaultCurrentDirectoryInExePath=1`, and the AWS CLI start runs in the root of its drive, so
+  neither the process's directory nor the working directory a stage may write is searched.
   `systemd-inhibit` and `systemctl --user` are given no `DBUS_SYSTEM_BUS_ADDRESS` or
   `DBUS_SESSION_BUS_ADDRESS` at all (SANDBOX-30, "What a checked start does not cover"), so no
   `unixexec:` address reaches them from the environment.
@@ -4971,18 +4975,28 @@ file. A new spawn that looks a name up through
   process runs in, so a shim started there would run the program a file the stage wrote names,
   outside confinement. The root has no parent, so no file above it is read, and a relative `path:`
   value is read against it. The root is not judged against the directories a stage may write, since
-  the system temporary directory is one and every root holds it. A start that is not a shim, and a
-  kept start, sets no working directory and keeps the one the process has. The token, login and
+  the system temporary directory is one and every root holds it. On Windows a checked start that is
+  not a shim also runs in the root of its drive, so the directory the process runs in is not its
+  working directory, as a second guard beside `NoDefaultCurrentDirectoryInExePath=1`. A kept start
+  (the editor, a hook, the connector and the destination of a scheduled entry) keeps the directory
+  the process has on every platform, since it runs where the person is. Off Windows a start that is
+  not a shim keeps the directory the process has: `git` and `ssh` read the repository and the
+  configuration there. The starts that take the root on Windows are the AWS CLI, `gcloud`, the
+  `ssh-keygen`, `ssh` and `git` of `doctor --push-identity` (which use absolute key paths and name
+  the repository with `-C`), the clipboard and `powershell` starts, the browser opener and the
+  OpenShell start. The token, login and
   revoke starts of `gcloud` go through the same start, so they all have it. The `git` start of
   `doctor --push-identity` names the repository directory itself with `-C`, so a `git` found as a
   shim reads the repository the command was run in and not the root's
   ([SANDBOX-16](#SANDBOX-16)). The Known cost below remains.
 
-  **Known cost: a caller that sets its own working directory is not covered.** A working directory
-  set on the command after the start replaces the root, so a shim started that way reads a
-  `.tool-versions` or `.python-version` in that directory. The usability suite sets the session
+  **Known cost: a caller that sets its own working directory replaces the root.** A working
+  directory set on the command after the start replaces the root, so a shim started that way reads
+  a `.tool-versions` or `.python-version` in that directory. The usability suite sets the session
   directory (`crates/agent/src/usability.rs`) and the plug-in `git` start sets the staging directory
-  (`crates/agent/src/plugin_git.rs`). Neither is covered by this rule.
+  (`crates/agent/src/plugin_git.rs`). Neither is covered by the root rule. On Windows both still
+  have `NoDefaultCurrentDirectoryInExePath=1` when their `PATH` is reduced, so a bare program name
+  they start is not found in that directory; only a shim's reading of a version file there remains.
 
   A directory variable (`Names::Directory`, and each entry of a list, `Names::Directories`) is
   kept only when it lies outside every directory a stage may write and holds none, links
@@ -5391,6 +5405,26 @@ file. A new spawn that looks a name up through
   A row that says unreduced is a known gap, not a decision, and it comes out of the table when the
   start is given `SearchPath::Reduced` and a test plants an interpreter in a directory left out and
   checks it is not run.
+
+  **The current directory is left out of the lookup on Windows for each start that reduces
+  `PATH`.** Every row of the table above that says "reduced" also applies this. Windows looks in the
+  process's current directory before `PATH` when a program is named without a directory, and a stage
+  may write that directory. `programs::start_against` sets `NoDefaultCurrentDirectoryInExePath=1` on
+  every start given `SearchPath::Reduced` when it runs on Windows, after it removes the names a start
+  does not keep, so a start that keeps only named variables has it too, and it replaces a value the
+  person's own environment holds. A start given `SearchPath::Inherited` (a language server) does not
+  have it and keeps the lookup it has. Off Windows the variable is not set, since the current
+  directory is not searched. The decision is `programs::windows_exe_lookup_settings`, a function of
+  the start's `PATH`, whether it is checked and whether the host is Windows, so each rule is tested
+  on every host.
+
+  The only Windows run recorded for the variable is the `gcloud` stand-in run under the table of
+  `gcloud` variables below: a bare `helper` in the current directory ran without the variable, and
+  the one on `PATH` ran with it. The AWS CLI was not run on Windows. The tests that build the
+  commands on Windows (`a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
+  and the AWS CLI one) read the environment and working directory of the command and run no
+  program, and they were not run on Windows when they were written. CI runs them in the
+  `sandbox-windows` job.
 - **The variables a started program reads to choose code are withheld unless they name something
   outside every directory a stage may write.** `programs::withhold_code_selectors_with` takes each
   variable of a program's `CODE_SELECTORS` list off the environment `start` built, unless its value
@@ -7972,6 +8006,9 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
+`verified-by: bravebot_bedrock::credentials::the_aws_cli_start_on_windows_leaves_the_current_directory_out_of_the_search`
+`verified-by: bravebot_sandbox::programs::the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows`
+`verified-by: bravebot_sandbox::programs::a_reduced_start_on_windows_has_the_exe_lookup_variable_and_a_checked_one_runs_in_the_drive_root`
 `verified-by: bravebot_sandbox::programs::a_file_that_names_code_must_exist_as_a_file_outside_every_directory_a_stage_may_write`
 `verified-by: bravebot_sandbox::programs::a_code_selector_is_taken_off_unless_its_value_passes`
 `verified-by: bravebot_sandbox::programs::a_list_of_directories_passes_only_when_every_entry_does_and_options_never_do`
@@ -8074,6 +8111,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_sandbox::programs::home_is_kept_for_a_program_that_is_not_an_asdf_or_pyenv_shim`
 `verified-by: bravebot_sandbox::programs::home_is_removed_for_a_shim_when_a_stage_directory_is_inside_what_it_reads_under_home`
 `verified-by: bravebot_sandbox::programs::a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory`
+`verified-by: bravebot_sandbox::programs::only_a_checked_start_on_windows_runs_in_the_root_of_the_drive`
 `verified-by: bravebot_sandbox::programs::a_shim_started_checked_does_not_read_a_tool_versions_a_stage_wrote`
 `verified-by: bravebot_sandbox::programs::a_tool_versions_line_holds_the_bytes_of_a_path_that_is_not_text`
 `verified-by: bravebot_cli::push_identity::the_origin_lookup_names_the_repository_directory_with_dash_c_as_the_bytes_it_has`
