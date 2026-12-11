@@ -127,15 +127,17 @@ A layer that can pin a preference is a layer somebody uses to pin one. What two 
 legitimate say in is where a request goes, whose account pays for it, and what a session on the machine
 may reach; which theme is on and which keys do what are neither.
 
-**No credential is read from this file.** A gateway entry's `apiKey` and `options.keyFile` are dropped
-and the entry's host, models and variable names are honoured without them. Everyone on the machine can
+**No credential is read from this file.** A gateway entry's `apiKey` and `options.keyFile` are dropped,
+and so is an `apiKey` whose whole value is `{file:path}`, because that is a key file. The entry's host,
+models and variable names are honoured without them. Everyone on the machine can
 read this file, so a token in it is a token handed to every account rather than one held by its owner,
 and the layer names the host a token goes to, so it does not also choose which file's content is sent
 there. A key stored with `bravebot auth login gateway` and a variable the entry names still supply the
 credential. An entry that names only an `options.keyFile` therefore names no credential once the key
 file is dropped, as one that names only an `apiKey` does. The service says what
 is missing on the first request. A `headers` block is kept, because a header is how this layer names a
-tenant or a route. Writing a value as `{env:NAME}` keeps it out of a file every account can read.
+tenant or a route. Writing a value as `{env:NAME}` keeps it out of a file every account can read. A
+`baseURL` or `model` whose whole value is `{env:NAME}` is kept and read when a request needs it.
 
 **The `provider` block is pinned whole** rather than a name at a time, because pinning an endpoint
 pins nothing while anybody may add a destination beside it. A block that is present and empty says

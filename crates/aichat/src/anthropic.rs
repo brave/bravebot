@@ -370,8 +370,12 @@ impl<'a> AnthropicClient<'a> {
         // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
         // gives the entry's protocol: this client is built only where `self.model`'s own is the
         // Messages one, which a model's `npm` may state though the entry's does not.
+        let url = self
+            .provider
+            .messages_url_in(|name| std::env::var(name).ok())
+            .map_err(|_| ChatError::UnresolvedHost)?;
         Ok(addressed(
-            self.provider.messages_url(),
+            url,
             body,
             self.provider,
             &self.key,

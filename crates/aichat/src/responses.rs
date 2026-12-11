@@ -375,11 +375,17 @@ impl<'a> ResponsesClient<'a> {
     }
 
     /// The request for one attempt, addressed and authenticated.
-    fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Request {
-        // Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
-        // gives the entry's protocol: this client is built only where `self.model`'s own is the
-        // Responses one, which a model's `npm` may state though the entry's does not.
-        let mut http = Request::post(self.provider.responses_url(), body)
+    ///
+    /// `Err` where a whole-value `{env:NAME}` host does not resolve, before any request exists.
+    /// Fixed to this protocol's own route rather than `self.provider.completion_url()`, which
+    /// gives the entry's protocol: this client is built only where `self.model`'s own is the
+    /// Responses one, which a model's `npm` may state though the entry's does not.
+    fn build(&self, body: Vec<u8>, token: Option<&Secret>) -> Result<Request, ChatError> {
+        let url = self
+            .provider
+            .responses_url_in(|name| std::env::var(name).ok())
+            .map_err(|_| ChatError::UnresolvedHost)?;
+        let mut http = Request::post(url, body)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
@@ -418,7 +424,7 @@ impl<'a> ResponsesClient<'a> {
         if let Some(gap) = self.provider.patience.idle_timeout {
             http = http.idle_within(gap);
         }
-        http
+        Ok(http)
     }
 
     /// Whether `error` is the serving host turning away the token the last attempt was sent with,
@@ -554,7 +560,7 @@ impl<'a> ResponsesClient<'a> {
             }
             None => self.token.clone(),
         };
-        let http = self.build(body, token.as_ref());
+        let http = self.build(body, token.as_ref())?;
         self.call.spent.sent();
         let started = Instant::now();
         let stream = match self.egress.fetch_streaming(

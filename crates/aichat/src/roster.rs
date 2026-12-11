@@ -160,11 +160,18 @@ fn ask_gateway<S: Sink>(
     // Resolved beside the token, from the same environment, for the same reason: a value may name a
     // variable, and one read at startup is stale once somebody exports another.
     let headers = provider.request_headers(|name| std::env::var(name).ok());
+    // A host variable that holds nothing, or holds a value that is not an http URL, names no
+    // destination. Inserting the empty string would vouch for a request to nowhere.
+    let models = provider.models_url();
+    let account_models = provider.account_models_url();
+    if models.is_empty() || account_models.is_empty() {
+        return Err("the gateway host is unset".to_string());
+    }
     // Both destinations are the gateway's own endpoint, which came from configuration. Nothing
     // fetched decides either, which is what makes asking a service for a list of names safe at all.
     let mut routing = Routing::new();
-    routing.insert_trusted("models", provider.models_url());
-    routing.insert_trusted("account-models", provider.account_models_url());
+    routing.insert_trusted("models", models);
+    routing.insert_trusted("account-models", account_models);
     within_policy(sink, routing, |policy, egress| {
         models::list_from_gateway(policy, provider, token, &headers, egress)
     })
