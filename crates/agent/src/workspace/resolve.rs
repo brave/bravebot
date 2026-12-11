@@ -9,6 +9,18 @@ use bravebot_core::trust::is_absolute_key;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+/// Whether `path` is a network path, or a link on the way to it has one as its target, read one
+/// link at a time and without following any of them (TRUST-18).
+///
+/// Asked before a call that follows a link: on Windows `canonicalize`, `metadata`, `is_file`,
+/// `read_dir` and `open` on a link whose target is `\\host\share` connect to that host, and a
+/// cloned repository chooses the target. Reads `read_link` and no file's bytes.
+pub(crate) fn leads_to_a_network_path(path: &Path) -> bool {
+    bravebot_filetype::network_path::reaches_a_network_path(path, |link| {
+        std::fs::read_link(link).ok()
+    })
+}
+
 /// Where a name lands once every link on the way is followed ([`Workspace::landing`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LandsOn {
@@ -170,11 +182,17 @@ pub(super) fn refuse_misleading_names(
 ///
 /// `None` where no destination can be named: a cycle, or an entry that is there and will not
 /// resolve, including one whose directory cannot be searched. A caller confining an operation
-/// refuses that, because it cannot say where the operation would go.
+/// refuses that, because it cannot say where the operation would go. So is a path that is a
+/// network path, or goes through a link whose target is one, which Windows would connect to the
+/// host of when the link is followed (TRUST-18). It is decided from the text of each target, read
+/// one link at a time before any call follows it.
 ///
 /// Says where an operation goes now, not where it goes when it happens; the window between the
 /// two is a known cost against the clause this serves.
 pub(crate) fn destination(path: &Path) -> Option<PathBuf> {
+    if leads_to_a_network_path(path) {
+        return None;
+    }
     let mut missing: Vec<OsString> = Vec::new();
     let mut existing = path.to_path_buf();
     let mut followed = 0usize;
