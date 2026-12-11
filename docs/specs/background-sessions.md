@@ -97,7 +97,10 @@ it is.
 `/bg` between two turns of a foreground session hands that conversation to a background session and
 ends the foreground process once the record is written. The new process resumes that record and
 opens idle. `/bg` typed while a turn is running waits for the turn to end ([CMD-8](commands.md#CMD-8)),
-since the record is written then. Both start the session in the working directory they ran in, and
+since the record is written then. Both start the session in the working directory they ran in (for a worktree session, `/bg` starts
+the background process in the project directory where the record is kept, releases the foreground
+worktree lock before starting it, and the resumed process returns to the worktree,
+[WORKTREE-9](worktrees.md#WORKTREE-9)), and
 `/bg` keeps the permission mode the foreground session was in ([BG-8](#BG-8)).
 
 `/bg` is refused, and the foreground session carries on, in bypass, auto or accepting runs ([BG-8](#BG-8)), in an incognito
@@ -616,7 +619,10 @@ loop.
 
 `--bg` and `/bg`, run in a git repository, make a checkout for the session before its first turn, in
 the way a delegate's checkout is made ([checkouts.md](checkouts.md)), and the session works in it:
-its file tools reach it, and its programs start in it. The session keeps the checkout, the record
+its file tools reach it, and its programs start in it. A session handed over by `/bg` from an
+existing session worktree returns to that worktree and makes no second checkout
+([WORKTREE-9](worktrees.md#WORKTREE-9)). Retention, record placement under the project directory and
+skipping worktrees in the opening sweep follow [worktrees.md](worktrees.md). The session keeps the checkout, the record
 lists it, and a person removes it as they remove any other. A running session holds the checkout's
 lock, so the opening sweep ([CHECKOUT-16](checkouts.md#CHECKOUT-16), built for Unix)
 does not take it.

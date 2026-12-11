@@ -921,6 +921,29 @@ impl Bridge {
         }
     }
 
+    fn check_openable_record(
+        id: &str,
+        record: &bravebot_session::sessions::Record,
+    ) -> Result<(), Failure> {
+        // A manifest run has no conversation to resume (MANIFEST-11). Opening one as a session
+        // would offer to continue a run that cannot be continued, so it is refused, as the
+        // terminal's picker refuses it.
+        if record.manifest.is_some() {
+            return Err(Failure::bad_request(format!(
+                "`{id}` is a manifest run, which cannot be continued. Read it with manifest.read"
+            )));
+        }
+
+        // The desktop application does not open a session running in a worktree (WORKTREE-7).
+        if let Some(worktree) = record.worktree.as_deref() {
+            return Err(Failure::bad_request(format!(
+                "`{id}` runs in worktree `{worktree}`, which can only be resumed from the \
+                 terminal with `bravebot --resume {id}`"
+            )));
+        }
+        Ok(())
+    }
+
     fn open_stored(&mut self, request: &Request) -> Result<Stored, Failure> {
         let directory = PathBuf::from(request.string("directory")?);
         let id = request.string("id")?;
@@ -931,14 +954,7 @@ impl Bridge {
                 format!("no session `{id}` in {}", directory.display()),
             )
         })?;
-        // A manifest run has no conversation to resume (MANIFEST-11). Opening one as a session
-        // would offer to continue a run that cannot be continued, so it is refused, as the
-        // terminal's picker refuses it.
-        if record.manifest.is_some() {
-            return Err(Failure::bad_request(format!(
-                "`{id}` is a manifest run, which cannot be continued. Read it with manifest.read"
-            )));
-        }
+        Self::check_openable_record(&id, &record)?;
 
         // A running background session holds its record, and a second process writing it forks
         // the conversation (BG-9). The terminal refuses it the same way.
@@ -9888,3 +9904,43 @@ mod memory_list_tests;
 #[cfg(test)]
 #[path = "plugin_servers_tests.rs"]
 mod plugin_servers_tests;
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+mod worktree_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_refuses_opening_worktree_record() {
+        let record: bravebot_session::sessions::Record = serde_json::from_value(json!({
+            "id": "2026-01-01-wt",
+            "directory": "/work",
+            "title": "wt session",
+            "started": 1,
+            "updated": 2,
+            "worktree": "w1",
+            "conversation": {
+                "messages": [],
+                "context": "trusted",
+                "references": 0,
+                "archive": [],
+                "measured": 0,
+                "asked_to_write": false,
+                "plan_mode_told": false,
+                "holds": "public",
+                "retrieval_cut": 0,
+                "left_out": 0,
+                "pinned": []
+            }
+        }))
+        .expect("record");
+        let err = Bridge::check_openable_record(&record.id, &record)
+            .expect_err("desktop bridge must refuse opening a worktree record");
+        assert!(err.message.contains("w1"), "{}", err.message);
+        assert!(
+            err.message.contains("bravebot --resume 2026-01-01-wt"),
+            "{}",
+            err.message
+        );
+    }
+}

@@ -157,8 +157,9 @@ pub(crate) use volume::{on_disk, one_file};
 pub use bypass::{BypassReach, Reached};
 pub use carry::{Carried, CarryBound, CarryPlan, NotCarried, StatusRead};
 pub use checkouts::{
-    Candidates, CheckoutInfo, CheckoutRead, Happened, Retired, SessionCheckout, Unremoved,
-    record_checkout,
+    Candidates, CheckoutInfo, CheckoutRead, Happened, MAX_WORKTREE_NAME_LEN, Retired,
+    SessionCheckout, Unremoved, WorktreeIdentity, WorktreeRestoreError, record_checkout,
+    sanitize_worktree_name, worktree_name_valid,
 };
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
 use reach::HostGrants;
@@ -4910,6 +4911,139 @@ impl Workspace {
         self.checkout_in(policy, None, made_for, reader)
     }
 
+    /// Create a session worktree (`--worktree`) under `state/checkouts/<project-key>/w<n>`
+    /// (WORKTREE-4).
+    ///
+    /// Copies the project's trust rules into `trust` under the worktree's key, records the
+    /// checkout in `sink`, and returns the worktree [`Workspace`] rooted at the new directory.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validating overlap, allocating w<n>, creating the worktree, copying trust rules, and recording the trail stay sequential in one place"
+    )]
+    pub fn make_session_worktree<S: Sink>(
+        &self,
+        state: &Path,
+        trust: &mut bravebot_core::trust::TrustStore,
+        permissions: &bravebot_core::permissions::Permissions,
+        name: Option<String>,
+        sink: &mut S,
+    ) -> Result<Workspace, String> {
+        if let Some(ref given) = name
+            && !worktree_name_valid(given)
+        {
+            return Err(
+                "No worktree was made: the name must be 1 to 64 ASCII characters, start with a \
+                 letter or digit, and contain only letters, digits, '.', '_' and '-'."
+                    .to_string(),
+            );
+        }
+        if self.checkout.is_some() {
+            return Err("No worktree was made: this session already works in a checkout.".into());
+        }
+        let unmade = || "No worktree was made: the directory for checkouts could not be made.";
+        let directory = crate::home::create_directory(state)
+            .and_then(|()| state.canonicalize())
+            .map_err(|_| unmade().to_string())?
+            .join("checkouts")
+            .join(crate::home::key_for(&self.root));
+        if let Some(overlap) = self.checkout_overlap(&directory) {
+            return Err(format!("No worktree was made: {}", overlap.describe()));
+        }
+        let made_directory = crate::home::create_directory(&directory)
+            .and_then(|()| directory.canonicalize())
+            .map_err(|_| unmade().to_string())?;
+        if let Some(overlap) = self.checkout_overlap(&made_directory) {
+            return Err(format!("No worktree was made: {}", overlap.describe()));
+        }
+        if refuse_unkeyable(&made_directory, "checkouts", BACKSLASH_SEPARATES).is_err() {
+            return Err(
+                "No worktree was made: no trust rule can be keyed under its directory.".into(),
+            );
+        }
+
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "create session worktree");
+        let capabilities =
+            bravebot_core::capability::CapabilitySet::from_iter([Capability::FileRead]);
+        let policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            capabilities,
+            sink,
+        )
+        .map_err(|d| format!("No worktree was made: {d}"))?
+        .with_trust(trust.clone())
+        .with_root(self.root())
+        .with_backslash_separates(BACKSLASH_SEPARATES)
+        .with_permissions(permissions.clone());
+
+        let git_dir = self.root.join(".git");
+        let mut next = crate::git::checkout::next_worktree_number(&made_directory, &git_dir);
+        let mut tries = 0usize;
+        let (id, target, made) = loop {
+            let id = format!("w{next}");
+            next = next.saturating_add(1);
+            let target = made_directory.join(&id);
+            match self.make_checkout(&policy, &target, &id, crate::git::checkout::Bound::FIXED) {
+                Ok(made) => break (id, target, made),
+                Err(WorkspaceError::Checkout {
+                    refused: crate::git::checkout::Refused::Taken,
+                    ..
+                }) if tries < 16 => tries += 1,
+                Err(WorkspaceError::Checkout { refused: why, .. }) => {
+                    return Err(why.describe_as("the working directory", "the repository reader"));
+                }
+                Err(WorkspaceError::Denied(_)) => {
+                    return Err(
+                        "No worktree was made: the policy did not allow the repository to be read."
+                            .into(),
+                    );
+                }
+                Err(_) => {
+                    return Err("No worktree was made: the repository could not be read.".into());
+                }
+            }
+        };
+
+        drop(policy);
+        let key = self.trust_key(&target.to_string_lossy());
+        trust.copy_beneath("", &key);
+        record_checkout(sink, Happened::Made, &target);
+        if let Ok(mut listed) = self.kept.checkouts.lock() {
+            listed.push(target.clone());
+        }
+        let identity = WorktreeIdentity::of(&target);
+        let entry = Made {
+            id,
+            path: target.clone(),
+            key,
+            commit: made.commit.to_string(),
+            delegate: None,
+            name,
+            git_dir,
+            record: Arc::default(),
+            after: locked(&self.kept.working_writes).count,
+            claim: Arc::new(Mutex::new(made.claim)),
+            left_out: made.left_out.clone(),
+            identity,
+        };
+        locked(&self.kept.session_checkouts).push(entry.clone());
+
+        let mut worktree = self.clone();
+        worktree.root_made = ScratchDirectory::observed(target.clone());
+        worktree.root = target;
+        worktree.backups = Arc::new(Mutex::new(Vec::new()));
+        worktree.rewind = Arc::default();
+        worktree.memories = None;
+        worktree.checkout = Some(Arc::new(CheckoutInfo {
+            made: entry,
+            left_out: made.left_out,
+            source: self.clone(),
+            carried: std::sync::OnceLock::new(),
+        }));
+        Ok(worktree)
+    }
+
     /// `state` is where the checkout is made, or `None` for the session's temporary directory.
     /// `reader` names, in the refusal's sentence, the tool that would have opened the repository:
     /// `"read_git"` for its own caller, or a stand-in where the asking turn may not be offered it
@@ -4923,11 +5057,13 @@ impl Workspace {
     ) -> Result<Workspace, (CheckoutRefusal, String)> {
         let refused =
             |cause: CheckoutRefusal, why: &str| (cause, format!("No checkout was made: {why}"));
-        if self.checkout.is_some() {
-            return Err(refused(
-                CheckoutRefusal::AlreadyInCheckout,
-                "this delegate already works in a checkout, which the delegates it starts share",
-            ));
+        if let Some(existing) = &self.checkout {
+            let why = if existing.is_session_worktree() {
+                "this session already works in a worktree, which the delegates it starts share"
+            } else {
+                "this delegate already works in a checkout, which the delegates it starts share"
+            };
+            return Err(refused(CheckoutRefusal::AlreadyInCheckout, why));
         }
         let unmade = || {
             refused(
@@ -5012,11 +5148,14 @@ impl Workspace {
             path: target.clone(),
             key,
             commit: made.commit.to_string(),
-            delegate: made_for,
+            delegate: Some(made_for),
+            name: None,
             git_dir: self.root.join(".git"),
             record: Arc::default(),
             after: locked(&self.kept.working_writes).count,
-            _claim: made.claim.clone(),
+            claim: Arc::new(Mutex::new(made.claim)),
+            left_out: made.left_out.clone(),
+            identity: None,
         };
         locked(&self.kept.session_checkouts).push(entry.clone());
 
@@ -6994,11 +7133,14 @@ mod tests {
             path,
             key: String::new(),
             commit: String::new(),
-            delegate: bravebot_core::delegate::DelegateId::nth(1),
+            delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+            name: None,
             git_dir: workspace.root.join(".git"),
             record: Arc::default(),
             after: 0,
-            _claim: None,
+            claim: Arc::new(Mutex::new(None)),
+            left_out: Vec::new(),
+            identity: None,
         });
     }
 

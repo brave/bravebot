@@ -19366,13 +19366,13 @@ fn the_usage_tables() -> (Vec<String>, Vec<String>) {
             flags.extend(
                 form.split(' ')
                     .filter(|word| word.starts_with("--") && word.len() > 2)
-                    .map(str::to_string),
+                    .map(|word| word.split('[').next().unwrap_or(word).to_string()),
             );
         } else if section == "Options:" {
             flags.extend(
                 form.split([' ', ','])
                     .filter(|word| word.starts_with('-'))
-                    .map(str::to_string),
+                    .map(|word| word.split('[').next().unwrap_or(word).to_string()),
             );
         }
     }

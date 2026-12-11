@@ -44,7 +44,13 @@ pub fn parse(argument: &str) -> Asked {
     let (Some(word), Some(named)) = (words.next(), words.next()) else {
         return Asked::Unreadable;
     };
-    let digits = named.strip_prefix('c').unwrap_or(named);
+    let (prefix, digits) = if let Some(digits) = named.strip_prefix('w') {
+        ('w', digits)
+    } else if let Some(digits) = named.strip_prefix('c') {
+        ('c', digits)
+    } else {
+        ('c', named)
+    };
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Asked::Unreadable;
     }
@@ -53,8 +59,8 @@ pub fn parse(argument: &str) -> Asked {
     };
     let rest: Vec<String> = words.map(str::to_owned).collect();
     match word {
-        REMOVE if rest.is_empty() => Asked::Remove(format!("c{number}")),
-        APPLY => Asked::Apply(format!("c{number}"), rest),
+        REMOVE if rest.is_empty() => Asked::Remove(format!("{prefix}{number}")),
+        APPLY => Asked::Apply(format!("{prefix}{number}"), rest),
         _ => Asked::Unreadable,
     }
 }

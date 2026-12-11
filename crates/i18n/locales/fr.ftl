@@ -5355,3 +5355,51 @@ schedule-removed = Planification { $id } retirée.
 schedule-ran = la planification { $id } s'est exécutée, statut { $status }, session { $session }
 schedule-history-none = Aucune exécution planifiée n'est enregistrée.
 schedule-history-row = { $id }  { $when }  statut { $status }  session { $session }  jetons { $tokens }
+
+session-resume-worktree = La session { $id } s'exécute dans le worktree { $worktree }. Quittez cette session et lancez bravebot --resume { $id } pour y revenir.
+session-branch-in-worktree = Cette session travaille dans le worktree { $worktree }. Quittez la session et démarrez-en une autre pour la dupliquer.
+
+checkouts-listed-worktree = { $id }  worktree  { $commit }  { $path }
+checkouts-listed-worktree-named = { $id } ({ $name })  worktree  { $commit }  { $path }
+
+status-worktree = Worktree
+status-worktree-note = { $id }, sur { $commit }
+status-worktree-note-named = { $name } ({ $id }), sur { $commit }
+
+worktree-needs-trust = Aucun worktree n'a été créé car le répertoire du projet n'a pas été approuvé.
+worktree-needs-state-dir = Aucun worktree n'a été créé car il n'y a pas de répertoire d'état où le conserver.
+worktree-started = Travail dans le worktree git lié { $worktree } à { $path } (commit { $commit }). Les modifications non validées du répertoire du projet sont absentes. Ce worktree partage les références et le stash du dépôt avec le répertoire du projet : git fetch met à jour les références distantes du projet, et n'utilisez pas git stash ici.
+worktree-started-left-out = Chemins omis car couverts par une règle de refus : { $paths }
+worktree-resumed = Retour dans le worktree { $worktree } à { $path }.
+worktree-left-for-project = Worktree quitté ; cette session travaille maintenant dans le répertoire du projet ({ $path }).
+worktree-resume-no-state = Impossible de reprendre le worktree { $id } : aucun répertoire d'état n'est disponible.
+worktree-resume-missing = Impossible de reprendre le worktree { $worktree } : le répertoire ou son entrée git n'existe plus. Lancez bravebot --fork { $session_id } pour poursuivre la conversation dans le répertoire du projet.
+worktree-resume-locked = Impossible de reprendre le worktree { $worktree } : une autre session active détient son verrou.
+worktree-resume-invalid = Impossible de reprendre le worktree { $worktree } : { $why }.
+
+cli-worktree-invalid-name = Le nom pour --worktree doit contenir de 1 à 64 caractères ASCII, commencer par une lettre ou un chiffre, et ne contenir que des lettres, chiffres, '.', '_' et '-'.
+cli-worktree-not-with = --worktree ne peut pas être combiné avec { $what }.
+cli-worktree-refuses-incognito = --worktree ne peut pas être utilisé avec --incognito, car un worktree est écrit dans le répertoire d'état.
+cli-worktree-refuses-read-only = --worktree ne peut pas être utilisé avec un bac à sable en lecture seule, car un worktree sert à éditer.
+cli-worktree-needs-terminal = --worktree demande un terminal interactif.
+cli-worktree-not-a-repo = --worktree demande que le répertoire courant soit la racine d'un dépôt git.
+cli-worktree-in-linked-worktree = --worktree ne peut pas être lancé dans un worktree git lié.
+cli-worktree-overlaps-checkouts = --worktree ne peut pas être lancé dans un répertoire qui contient le répertoire des checkouts.
+cli-worktree-cannot-continue-with-task = La session { $id } s'exécute dans le worktree { $worktree } et ne peut pas être poursuivie avec une tâche. Reprenez-la sans tâche.
+cli-worktree-kept-on-exit = Worktree { $worktree } conservé à { $path }. C'est un worktree git de ce projet (à gérer avec git worktree list / remove). Son HEAD est détaché ; créez une branche avant de le supprimer ou les commits faits dedans seront perdus lors du nettoyage git.
+cli-fork-leaves-worktree = La session dupliquée démarre dans le répertoire du projet sans worktree.
+
+cli-usage-worktree = Démarrer une session interactive dans son propre worktree git lié
+cli-usage-reclaim = Analyser ou nettoyer les caches target et dossiers temporaires sûrs à supprimer
+cli-option-worktree = Démarrer une session interactive dans un nouveau worktree git lié (nom optionnel)
+
+cli-reclaim-kind-invalid = --kind doit être l'un de : all, targets, tmp
+cli-reclaim-path-missing = --path requiert un chemin de dossier
+cli-reclaim-unknown-option = Option reclaim inconnue : { $option }. Attendu : [--clean] [--kind targets|tmp|all] [--path <dir>] [--json]
+cli-reclaim-nothing = Rien à libérer.
+cli-reclaim-scan-heading = Libérable ({ $count } éléments, { $size }) :
+cli-reclaim-dry-run-hint = Simulation : rien n'a été supprimé. Relancez avec --clean pour supprimer ces éléments.
+cli-reclaim-kept-heading = Conservé ({ $count } éléments) :
+cli-reclaim-failed-heading = Échec de la suppression ({ $count } éléments) :
+cli-reclaim-removed-none = 0 élément supprimé.
+cli-reclaim-clean-heading = { $count } éléments supprimés, { $size } libérés :

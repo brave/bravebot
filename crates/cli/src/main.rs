@@ -28,6 +28,7 @@ mod permissions_check;
 mod plain;
 mod progress;
 mod push_identity;
+mod reclaim;
 mod reopen;
 mod resume_flags;
 mod sandbox_check;
@@ -59,11 +60,11 @@ use crate::finish::{
 };
 use crate::flags::{
     ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, INCOGNITO, SAFE, SKIP_PERMISSIONS,
-    TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task, flag_named,
+    TASK_FLAGS, VET, WorktreeFlag, bypass_made_unreachable, continues_with_a_task, flag_named,
     interactive_out_of_place, is_a_one_shot, opens_a_session, sandbox_refusal, starts_no_program,
     take_agent, take_flag, take_links, take_log_level, take_run_network, take_sandbox,
-    take_sandbox_filesystem, take_settings, take_system_prompts, take_tool_limit, wants_json,
-    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
+    take_sandbox_filesystem, take_settings, take_system_prompts, take_tool_limit, take_worktree,
+    wants_json, without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
     Given, Invocation, approve_input_lines_conflict, input_lines_conflict, limit_not_with_a_goal,
@@ -108,11 +109,85 @@ struct Settled {
     agent: Option<String>,
     links: bravebot_tui::app::Links,
     prompts: SystemPrompts,
+    worktree: Option<WorktreeFlag>,
+}
+
+/// Check the directory-level preconditions for `--worktree` that need no trust answers, so they
+/// are refused before taking the terminal (WORKTREE-1, WORKTREE-3).
+fn validate_worktree_directory(cwd: &Path, state_dir: Option<&Path>) -> Result<(), String> {
+    let dot_git = cwd.join(".git");
+    match std::fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            if std::fs::symlink_metadata(dot_git.join("commondir")).is_ok() {
+                return Err(t!(cli_worktree_in_linked_worktree).to_string());
+            }
+            let has_head = std::fs::symlink_metadata(dot_git.join("HEAD"))
+                .is_ok_and(|head| head.file_type().is_file());
+            if !has_head {
+                return Err(t!(cli_worktree_not_a_repo).to_string());
+            }
+        }
+        Ok(meta) if meta.file_type().is_file() => {
+            return Err(t!(cli_worktree_in_linked_worktree).to_string());
+        }
+        _ => return Err(t!(cli_worktree_not_a_repo).to_string()),
+    }
+    if let Some(state) = state_dir {
+        let canonical_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+        let checkouts_root = state
+            .canonicalize()
+            .unwrap_or_else(|_| state.to_path_buf())
+            .join("checkouts");
+        let checkouts = checkouts_root.join(bravebot_agent::home::key_for(&canonical_cwd));
+        if checkouts.starts_with(&canonical_cwd) || canonical_cwd.starts_with(&checkouts_root) {
+            return Err(t!(cli_worktree_overlaps_checkouts).to_string());
+        }
+    }
+    Ok(())
+}
+
+struct WorktreeStartContext<'a> {
+    accept_edits: bool,
+    incognito: bool,
+    state_dir: Option<&'a Path>,
+    sandbox_mode: SandboxMode,
+    is_terminal: bool,
+}
+
+/// Validate that `--worktree` may start a session given the settled arguments and environment
+/// (WORKTREE-1, WORKTREE-3, WORKTREE-10).
+fn validate_worktree_start(
+    remaining_args: &[String],
+    ctx: &WorktreeStartContext<'_>,
+) -> Result<(), String> {
+    if let Some(first) = remaining_args.first() {
+        return Err(t!(cli_worktree_not_with, what = first.as_str()));
+    }
+    if ctx.accept_edits {
+        return Err(t!(cli_worktree_not_with, what = ACCEPT_EDITS));
+    }
+    if ctx.incognito {
+        return Err(t!(cli_worktree_refuses_incognito).to_string());
+    }
+    if ctx.state_dir.is_none() {
+        return Err(t!(worktree_needs_state_dir).to_string());
+    }
+    if ctx.sandbox_mode == SandboxMode::ReadOnly {
+        return Err(t!(cli_worktree_refuses_read_only).to_string());
+    }
+    if !ctx.is_terminal {
+        return Err(t!(cli_worktree_needs_terminal).to_string());
+    }
+    Ok(())
 }
 
 /// Takes every flag that belongs to the process rather than to a command out of `args`, and engages
 /// what each one switches on, in the order the comments below give. A line that is refused stops
 /// here, ahead of any dispatch, with the status `stopped_before_the_turn` chose.
+#[expect(
+    clippy::too_many_lines,
+    reason = "CLI flag extraction order is intentionally sequential in one function"
+)]
 fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // A bare `--` ends bravebot's own flags: what follows is another program's argv, as after
     // `mcp add <alias> --`, where a server's own `--settings` must stay the server's.
@@ -371,6 +446,12 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
     typed.sandbox = sandbox_flag;
 
+    // Taken out before `--agent`, `--issue`/`--pr`, and `--system-prompt` read `args.first()`, so
+    // `bravebot --worktree --issue <url>` and `bravebot --worktree --agent <name>` are parsed
+    // cleanly without `--worktree` hiding the following flag (WORKTREE-10).
+    let worktree = take_worktree(args)
+        .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
+
     // Taken out here, like the settings file, because a session, a session in lines and a one-shot
     // run all use the name the same way. It is matched later, by whichever of them starts, because
     // the set it is matched against depends on the directory's trust (CLI-17).
@@ -446,20 +527,26 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     if let Some(mode) = sandbox_flag {
         bravebot_config::sandbox::note_flag(mode);
     }
-    match bravebot_config::sandbox::resolve(
+    let resolved_sandbox_mode = match bravebot_config::sandbox::resolve(
         sandbox_flag,
         &bravebot_config::Settings::load(),
         &Managed::load(),
     ) {
-        Ok(choice) => bravebot_config::sandbox::engage(choice),
+        Ok(choice) => {
+            let mode = choice.mode;
+            bravebot_config::sandbox::engage(choice);
+            mode
+        }
         // The commands that start no program are let through, `doctor` among them: the person
         // holding a setting the managed file refuses is the one who needs the report that names it,
         // and a diagnosis that is itself refused cannot be read.
         Err(refused) if starts_no_program(args.first().map(String::as_str)) => {
+            let mode = refused.pinned;
             bravebot_config::sandbox::engage(bravebot_config::sandbox::Choice {
                 mode: refused.pinned,
                 source: bravebot_config::sandbox::Source::Managed(refused.pinned_in),
             });
+            mode
         }
         Err(refused) => {
             return Err(stopped_before_the_turn(
@@ -468,7 +555,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
                 sandbox_refusal(&refused),
             ));
         }
-    }
+    };
 
     // Taken out after every flag that takes a value, so the first argument left is the command, and
     // settled before a session is assembled so that the list a turn is offered is written once under
@@ -493,6 +580,24 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     }
 
     args.extend(foreign);
+    if worktree.is_some() {
+        let state_dir = bravebot_agent::home::directory();
+        let ctx = WorktreeStartContext {
+            accept_edits,
+            incognito: bravebot_core::incognito::engaged(),
+            state_dir: state_dir.as_deref(),
+            sandbox_mode: resolved_sandbox_mode,
+            is_terminal: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        };
+        if let Err(refused) = validate_worktree_start(args, &ctx) {
+            return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+        }
+        if let Ok(cwd) = std::env::current_dir()
+            && let Err(refused) = validate_worktree_directory(&cwd, state_dir.as_deref())
+        {
+            return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+        }
+    }
     // Refused rather than ignored where there is no one-shot run and no terminal session to open in
     // the mode: a line that asked for a run to write unasked and was started as something that asks
     // would leave its author believing the flag had been honoured. `--auto` opens an interactive
@@ -525,6 +630,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         agent,
         links,
         prompts,
+        worktree,
     })
 }
 
@@ -554,6 +660,10 @@ fn keep_out_where_this_ran() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "top-level command dispatch table handles each CLI subcommand in one match"
+)]
 fn main() -> ExitCode {
     // First of all, before the command line is read: what this process was started with, its
     // environment included, is readable from `/proc/<pid>/environ` by any process of the same
@@ -612,6 +722,7 @@ fn main() -> ExitCode {
         agent,
         links,
         prompts,
+        worktree,
     } = match settle_flags(&mut args) {
         Ok(settled) => settled,
         Err(code) => return code,
@@ -633,7 +744,10 @@ fn main() -> ExitCode {
         }
         // With no arguments the interactive session is the natural default.
         None => interactive(
-            bravebot_tui::app::Start::Fresh,
+            match worktree {
+                Some(flag) => bravebot_tui::app::Start::Worktree(flag.name),
+                None => bravebot_tui::app::Start::Fresh,
+            },
             agent,
             links,
             skip_permissions,
@@ -724,6 +838,7 @@ fn main() -> ExitCode {
             }
         }
         Some("doctor") => doctor::doctor(),
+        Some("reclaim") => reclaim::command(&args[1..]),
         Some("update") => update::command(&args[1..]),
         Some("bug-report") => bug_report::command(&args[1..]),
         Some("auth") => auth::command(&args[1..]),
@@ -2616,17 +2731,25 @@ fn fork_named(
             }
             refused
         }
-        Some(_) => match bravebot_session::sessions::fork(&directory, id) {
-            Some(record) => interactive(
-                bravebot_tui::app::Start::Resuming(Box::new(record)),
-                agent,
-                links,
-                skip_permissions,
-                asked_for_auto,
-                prompts,
-            ),
-            None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
-        },
+        Some(original) => {
+            let had_worktree = original.worktree.is_some();
+            match bravebot_session::sessions::fork(&directory, id) {
+                Some(record) => {
+                    if had_worktree {
+                        eprintln!("{}", t!(cli_fork_leaves_worktree));
+                    }
+                    interactive(
+                        bravebot_tui::app::Start::Resuming(Box::new(record)),
+                        agent,
+                        links,
+                        skip_permissions,
+                        asked_for_auto,
+                        prompts,
+                    )
+                }
+                None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
+            }
+        }
         None => fail(Ending::Argument, t!(cli_no_such_session, id = id)),
     }
 }
@@ -2781,6 +2904,14 @@ fn interactive(
             ExitCode::SUCCESS
         }
         Ok(bravebot_tui::app::Ended::Left(None)) => ExitCode::SUCCESS,
+        Ok(bravebot_tui::app::Ended::LeftWorktree { left, worktree }) => {
+            let mut out = std::io::stdout().lock();
+            if let Some(left) = left {
+                say_the_way_back_on(&mut out, &left, workspace.root());
+            }
+            say_the_kept_worktree_on(&mut out, &worktree);
+            ExitCode::SUCCESS
+        }
         // After the terminal is handed back, so what it says survives on the screen. The process
         // that starts the background session is this one, run by the person (BG-2).
         Ok(bravebot_tui::app::Ended::Background { left, mode }) => {
@@ -2885,6 +3016,31 @@ fn say_the_way_back(
 /// Say how to resume `left` to `out` with the flags this process was started with.
 fn say_the_way_back_on(out: &mut impl std::io::Write, left: &Resumable, started_in: &Path) {
     say_the_way_back(left, started_in, &resume_flags::typed(), out);
+}
+
+/// Format the exit notice for a kept session worktree (WORKTREE-8).
+fn kept_worktree_notice(worktree: &bravebot_tui::app::LeftWorktree) -> String {
+    let label = match worktree.name.as_deref() {
+        Some(name) => format!("{name} ({})", worktree.id),
+        None => worktree.id.clone(),
+    };
+    t!(
+        cli_worktree_kept_on_exit,
+        worktree = label,
+        path = progress::printable_path(&worktree.path)
+    )
+}
+
+/// Print the kept worktree notice to `out` after the terminal is handed back (WORKTREE-8).
+fn say_the_kept_worktree_on(
+    out: &mut impl std::io::Write,
+    worktree: &bravebot_tui::app::LeftWorktree,
+) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a closed stream has no reader to tell"
+    )]
+    let _ = writeln!(out, "{}", kept_worktree_notice(worktree));
 }
 
 /// Hand `left` to a background process, saying how to resume it on stderr where that fails.
@@ -6898,6 +7054,7 @@ mod tests {
             "--version",
             "auth",
             "permissions",
+            "reclaim",
             "sessions",
             "stats",
             "attach",
@@ -7072,5 +7229,206 @@ mod tests {
             named,
             Some(t!(cli_resume_not_with_a_manifest, flag = "--resume"))
         );
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn worktree_flag_refuses_non_terminal_and_invalid_combinations() {
+        let ok_ctx = WorktreeStartContext {
+            accept_edits: false,
+            incognito: false,
+            state_dir: Some(Path::new("/state")),
+            sandbox_mode: SandboxMode::Strict,
+            is_terminal: true,
+        };
+        // Valid interactive terminal start passes.
+        assert!(validate_worktree_start(&[], &ok_ctx).is_ok());
+
+        // Non-terminal is refused (WORKTREE-1).
+        let err = validate_worktree_start(
+            &[],
+            &WorktreeStartContext {
+                is_terminal: false,
+                ..ok_ctx
+            },
+        )
+        .expect_err("non-terminal must be refused");
+        assert!(err.contains("terminal"), "{err}");
+
+        // Any task, subcommand, or other start mode is refused naming the word (WORKTREE-10).
+        for other in [
+            "--resume",
+            "--continue",
+            "--fork",
+            "--from-pr",
+            "--bg",
+            "--plain",
+            "-i",
+            "-p",
+            "doctor",
+            "fix the bug",
+        ] {
+            let args = vec![other.to_string()];
+            let err =
+                validate_worktree_start(&args, &ok_ctx).expect_err("combination must be refused");
+            assert!(err.contains(other), "{other}: {err}");
+        }
+
+        // `--accept-edits` is refused naming the flag (WORKTREE-10).
+        let err = validate_worktree_start(
+            &[],
+            &WorktreeStartContext {
+                accept_edits: true,
+                ..ok_ctx
+            },
+        )
+        .expect_err("--accept-edits must be refused");
+        assert!(err.contains("--accept-edits"), "{err}");
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn worktree_flag_refuses_incognito_missing_state_and_read_only_sandbox() {
+        let ok_ctx = WorktreeStartContext {
+            accept_edits: false,
+            incognito: false,
+            state_dir: Some(Path::new("/state")),
+            sandbox_mode: SandboxMode::Strict,
+            is_terminal: true,
+        };
+        let err = validate_worktree_start(
+            &[],
+            &WorktreeStartContext {
+                incognito: true,
+                ..ok_ctx
+            },
+        )
+        .expect_err("--incognito must be refused");
+        assert!(err.contains("--incognito"), "{err}");
+
+        let err = validate_worktree_start(
+            &[],
+            &WorktreeStartContext {
+                state_dir: None,
+                ..ok_ctx
+            },
+        )
+        .expect_err("missing state dir must be refused");
+        assert!(err.contains("state directory"), "{err}");
+
+        let err = validate_worktree_start(
+            &[],
+            &WorktreeStartContext {
+                sandbox_mode: SandboxMode::ReadOnly,
+                ..ok_ctx
+            },
+        )
+        .expect_err("read-only sandbox must be refused");
+        assert!(err.contains("read-only"), "{err}");
+    }
+
+    #[test]
+    fn kept_worktree_notice_warns_about_detached_head() {
+        let wt = bravebot_tui::app::LeftWorktree {
+            id: "w1".to_string(),
+            name: Some("refactor".to_string()),
+            path: std::path::PathBuf::from("/state/checkouts/key/w1"),
+        };
+        let notice = kept_worktree_notice(&wt);
+        assert!(notice.contains("refactor (w1)"), "{notice}");
+        assert!(notice.contains("/state/checkouts/key/w1"), "{notice}");
+        assert!(notice.contains("git worktree"), "{notice}");
+        assert!(notice.contains("detached"), "{notice}");
+        assert!(notice.contains("branch"), "{notice}");
+    }
+
+    /// WORKTREE-1, WORKTREE-3, WORKTREE-10: `--worktree` is extracted before `--agent`, `--issue`,
+    /// and `--system-prompt` read `args.first()`, and directory-level preconditions (not a repo,
+    /// linked worktree, checkouts overlap) are refused before taking the terminal.
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn worktree_flag_order_composes_with_issue_and_agent_and_refuses_non_repo_pre_terminal() {
+        let mut args: Vec<String> = vec![
+            "--worktree=fix".into(),
+            "--issue".into(),
+            "https://github.com/brave/bravebot/issues/1".into(),
+            "--agent".into(),
+            "reviewer".into(),
+        ];
+        // Same extraction order as `settle_flags`.
+        let wt = take_worktree(&mut args).expect("worktree parsed");
+        assert_eq!(wt.and_then(|w| w.name).as_deref(), Some("fix"));
+        let agent = take_agent(&mut args).expect("agent parsed");
+        assert_eq!(agent.as_deref(), Some("reviewer"));
+        let links = take_links(&mut args).expect("links parsed");
+        assert!(
+            links != bravebot_tui::app::Links::default(),
+            "issue link must be parsed"
+        );
+        assert!(
+            opens_a_session(&args),
+            "`--worktree --issue <url>` must open a session without being refused"
+        );
+        assert!(
+            validate_worktree_start(
+                &args,
+                &WorktreeStartContext {
+                    accept_edits: false,
+                    incognito: false,
+                    state_dir: Some(Path::new("/state")),
+                    sandbox_mode: SandboxMode::WorkspaceWrite,
+                    is_terminal: true,
+                },
+            )
+            .is_ok()
+        );
+
+        // Pre-terminal directory checks (WORKTREE-3).
+        let dir = std::env::temp_dir().join(format!("bravebot-wt-dir-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let not_a_repo = dir.join("plain");
+        std::fs::create_dir_all(&not_a_repo).expect("plain");
+        let err = validate_worktree_directory(&not_a_repo, None)
+            .expect_err("non-repo must be refused before terminal");
+        assert!(err.contains("git repository"), "{err}");
+
+        let linked = dir.join("linked");
+        std::fs::create_dir_all(&linked).expect("linked");
+        std::fs::write(linked.join(".git"), "gitdir: /somewhere/else\n").expect(".git file");
+        let err = validate_worktree_directory(&linked, None)
+            .expect_err("linked worktree must be refused before terminal");
+        assert!(err.contains("linked git worktree"), "{err}");
+
+        let home_repo = dir.join("home-repo");
+        std::fs::create_dir_all(home_repo.join(".git")).expect(".git dir");
+        std::fs::write(home_repo.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+        let state_inside_repo = home_repo.join(".bravebot");
+        std::fs::create_dir_all(&state_inside_repo).expect("state inside repo");
+        let err = validate_worktree_directory(&home_repo, Some(&state_inside_repo))
+            .expect_err("overlapping checkouts directory must be refused before terminal");
+        assert!(err.contains("checkouts directory"), "{err}");
+
+        let empty_dot_git = dir.join("empty-dot-git");
+        std::fs::create_dir_all(empty_dot_git.join(".git")).expect("empty .git dir");
+        let err = validate_worktree_directory(&empty_dot_git, None)
+            .expect_err("directory with empty .git and no HEAD must be refused");
+        assert!(err.contains("root of a git repository"), "{err}");
+
+        let good_repo = dir.join("good-repo");
+        let separate_state = dir.join("separate-state");
+        std::fs::create_dir_all(good_repo.join(".git")).expect(".git dir");
+        std::fs::write(good_repo.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+        std::fs::create_dir_all(&separate_state).expect("separate state");
+        assert!(validate_worktree_directory(&good_repo, Some(&separate_state)).is_ok());
+
+        // Subdirectory inside a git repo is not the repository root (WORKTREE-3).
+        let subdir = good_repo.join("nested");
+        std::fs::create_dir_all(&subdir).expect("subdir");
+        let err = validate_worktree_directory(&subdir, Some(&separate_state))
+            .expect_err("subdirectory inside a git repo must be refused before terminal");
+        assert!(err.contains("root of a git repository"), "{err}");
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

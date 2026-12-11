@@ -401,12 +401,11 @@ pub(super) fn draw_remove_checkout(
     let muted = Style::default().fg(theme::muted());
 
     let id = checkout.id.as_str();
+    let delegate = checkout
+        .delegate
+        .map_or_else(|| "session".to_string(), |d| d.to_string());
     let mut above = indented(
-        t!(
-            remove_checkout_which,
-            id = id,
-            delegate = checkout.delegate.to_string()
-        ),
+        t!(remove_checkout_which, id = id, delegate = delegate),
         muted,
         width,
     );

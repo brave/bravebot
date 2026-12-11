@@ -2506,7 +2506,7 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
     let given = task.delegate.as_ref().is_some_and(|spec| {
         workspace
             .checkout()
-            .is_some_and(|checkout| checkout.made_for() == spec.id())
+            .is_some_and(|checkout| checkout.made_for() == Some(spec.id()))
     });
     let set_up = match given {
         true => fire_checkout_made(
@@ -2848,6 +2848,18 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     let reporter = reporting.turn();
     let mut sink = recording.turn();
 
+    let mut permissions = task.permissions.clone();
+    if task.delegate.is_none()
+        && let Some(checkout) = workspace.checkout()
+    {
+        // A permission rule written about a full path under the project directory covers the
+        // same place inside the session worktree (WORKTREE-4).
+        permissions.copy_beneath(
+            &checkout.working_directory().to_string_lossy(),
+            &workspace.root().to_string_lossy(),
+        );
+    }
+
     // The conversation's integrity is inherited, never reset. A fresh policy is not a fresh
     // context: this turn's model output is a function of everything the exchange has held.
     let mut policy = Policy::begin(routing, ReleasePlan::new(), capabilities, &mut sink)
@@ -2859,12 +2871,15 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         .with_programs(programs)
         .with_asked(task.asked_about.clone())
         .with_exposed(task.exposed.clone())
-        .with_permissions(task.permissions.clone())
+        .with_permissions(permissions)
         .resuming(conversation.context())
         .holding(conversation.holds());
 
     if let Some(authority) = &task.file_authority {
         policy = policy.with_file_authority(authority.clone());
+    } else if let Some(checkout) = workspace.checkout() {
+        let rooted = policy.file_authority().rooted_at(checkout.key());
+        policy = policy.with_file_authority(rooted);
     }
 
     // Where a delegate sits, which is what the kernel numbers its own delegates beneath, and the
@@ -2895,9 +2910,6 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         .checkout()
         .map(|_| policy.exchange_file_authority(policy.file_authority().unrooted()));
     crate::memory::distrust_recorded(&mut policy, sources, task.home.as_deref());
-    if let Some(rooted) = checkout_authority {
-        policy.exchange_file_authority(rooted);
-    }
 
     // The opening a style takes the place of is the one a person's own turn gets, and
     // `--system-prompt` outranks it, so only a style that reaches the prompt is recorded. A
@@ -2915,6 +2927,9 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         if style.is_none() {
             style_notice = Some(t!(agent_style_not_used, style = name));
         }
+    }
+    if let Some(rooted) = checkout_authority {
+        policy.exchange_file_authority(rooted);
     }
     if let (None, None, Some(style)) = (
         task.delegate.as_ref(),

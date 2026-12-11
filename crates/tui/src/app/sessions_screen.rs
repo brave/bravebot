@@ -366,13 +366,19 @@ impl Held<'_> {
     /// Open the Sessions screen over the plain prompt, on the session this terminal is in.
     pub(super) fn open_sessions_screen(&mut self) {
         let id = self.stored.id().to_string();
-        open_sessions_screen(self.session, &id, self.workspace.root(), None, false);
+        open_sessions_screen(
+            self.session,
+            &id,
+            self.workspace.project_root(),
+            None,
+            false,
+        );
     }
 
     /// Whether `task` ran in the directory this session works in, so that the session it is can be
     /// carried on in this process.
     fn here(&self, task: &listing::Task) -> bool {
-        Path::new(&task.directory) == self.workspace.root()
+        Path::new(&task.directory) == self.workspace.project_root()
     }
 
     /// Whether the directory a task ran in is still there to start a session in.
@@ -454,14 +460,18 @@ impl Held<'_> {
                 how: How::Attach(task.id.clone()),
             }));
         }
-        let record =
-            match crate::resume::named(Path::new(&task.directory), self.stored.id(), &task.id) {
-                Ok(record) => record,
-                Err(refused) => {
-                    say(self.session, refused.note());
-                    return None;
-                }
-            };
+        let record = if self.session.sessions_screen_from_picker() {
+            crate::resume::named_for_picker(Path::new(&task.directory), self.stored.id(), &task.id)
+        } else {
+            crate::resume::named(Path::new(&task.directory), self.stored.id(), &task.id)
+        };
+        let record = match record {
+            Ok(record) => record,
+            Err(refused) => {
+                say(self.session, refused.note());
+                return None;
+            }
+        };
         if !self.here(task) {
             if !self.reachable(&task.directory) {
                 return None;
@@ -478,7 +488,7 @@ impl Held<'_> {
             servers,
             record,
         ));
-        Some(left_behind(self.stored))
+        Some(left_behind(self.stored, self.workspace))
     }
 
     /// Copy a task's record and carry on in the copy (SCREEN-8).
@@ -510,7 +520,7 @@ impl Held<'_> {
                     servers,
                     Box::new(record),
                 ));
-                Some(left_behind(self.stored))
+                Some(left_behind(self.stored, self.workspace))
             }
             None => {
                 let name = shown(task);
@@ -528,7 +538,7 @@ impl Held<'_> {
     /// to do in its place, which is nothing but a note when the directory is gone.
     pub(super) fn fresh_elsewhere(&mut self, directory: Option<String>) -> Option<Option<Ended>> {
         let directory =
-            directory.filter(|directory| Path::new(directory) != self.workspace.root())?;
+            directory.filter(|directory| Path::new(directory) != self.workspace.project_root())?;
         if !self.reachable(&directory) {
             return Some(None);
         }

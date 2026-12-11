@@ -360,7 +360,8 @@ fn a_kept_checkout_taken_back_on_resume_is_told_to_the_planner() {
             id: "c1".into(),
             path: kept_at.display().to_string(),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
-            delegate: bravebot_core::delegate::DelegateId::nth(1).to_string(),
+            delegate: Some(bravebot_core::delegate::DelegateId::nth(1).to_string()),
+            name: None,
             worked_in: true,
             written: Vec::new(),
             referenced: 0,
@@ -369,6 +370,8 @@ fn a_kept_checkout_taken_back_on_resume_is_told_to_the_planner() {
                 whole: true,
             }),
             applied: false,
+            left_out: Vec::new(),
+            identity: None,
         });
 
     let mut resumed = State::resumed(&project, &record, TrustStore::new(&project)).unwrap();

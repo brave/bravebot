@@ -542,14 +542,26 @@ pub fn report(facts: &Facts<'_>) -> Report {
     // The transcript says a checkout was kept but not where: its path goes to the planner alone,
     // beside the delegate's report.
     for checkout in facts.checkouts {
-        lines.push(
-            Line::new(t!(status_checkout), abbreviate(&checkout.path)).with_note(t!(
-                status_checkout_note,
-                id = &checkout.id,
-                commit = checkout.commit.get(..10).unwrap_or(&checkout.commit),
-                delegate = checkout.delegate.to_string()
-            )),
-        );
+        let commit = checkout.commit.get(..10).unwrap_or(&checkout.commit);
+        let line = match (&checkout.delegate, &checkout.name) {
+            (Some(delegate), _) => Line::new(t!(status_checkout), abbreviate(&checkout.path))
+                .with_note(t!(
+                    status_checkout_note,
+                    id = &checkout.id,
+                    commit = commit,
+                    delegate = delegate.to_string()
+                )),
+            (None, Some(name)) => Line::new(t!(status_worktree), abbreviate(&checkout.path))
+                .with_note(t!(
+                    status_worktree_note_named,
+                    id = &checkout.id,
+                    name = name.as_str(),
+                    commit = commit
+                )),
+            (None, None) => Line::new(t!(status_worktree), abbreviate(&checkout.path))
+                .with_note(t!(status_worktree_note, id = &checkout.id, commit = commit)),
+        };
+        lines.push(line);
     }
 
     lines.extend(model_and_agent_lines(facts));
@@ -4405,10 +4417,13 @@ mod tests {
                 path: "/state/checkouts/work/c1".into(),
                 repository: "/work/.git".into(),
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
-                delegate: DelegateId::nth(1),
+                delegate: Some(DelegateId::nth(1)),
+                name: None,
                 worked_in: true,
                 candidates: Default::default(),
                 size: None,
+                left_out: Vec::new(),
+                identity: None,
             },
             SessionCheckout {
                 applied: false,
@@ -4416,10 +4431,13 @@ mod tests {
                 path: "/state/checkouts/work/c3".into(),
                 repository: "/work/.git".into(),
                 commit: "fedcba9876543210fedcba9876543210fedcba98".into(),
-                delegate: DelegateId::nth(2).child(1).expect("a child"),
+                delegate: Some(DelegateId::nth(2).child(1).expect("a child")),
+                name: None,
                 worked_in: true,
                 candidates: Default::default(),
                 size: None,
+                left_out: Vec::new(),
+                identity: None,
             },
         ];
         let added = [std::path::PathBuf::from("/tmp/beside")];
@@ -4881,5 +4899,40 @@ mod tests {
         let root = Some(std::ffi::OsStr::new("/"));
         assert_eq!(abbreviate_against(Path::new("/usr/lib"), root), "/usr/lib");
         assert_eq!(abbreviate_against(Path::new("/tmp"), root), "/tmp");
+    }
+
+    #[test]
+    fn status_and_checkouts_show_session_worktree_without_delegate_number() {
+        use bravebot_agent::workspace::SessionCheckout;
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let wt = SessionCheckout {
+            applied: false,
+            id: "w1".into(),
+            path: "/state/checkouts/work/w1".into(),
+            repository: "/work/.git".into(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            delegate: None,
+            name: Some("fix-auth".into()),
+            worked_in: false,
+            candidates: Default::default(),
+            size: None,
+            left_out: Vec::new(),
+            identity: None,
+        };
+        let mut with_wt = facts(&config, &trust);
+        with_wt.checkouts = std::slice::from_ref(&wt);
+        let shown = rendered(&report(&with_wt));
+        assert!(shown.contains("Worktree"), "{shown}");
+        assert!(shown.contains("fix-auth (w1)"), "{shown}");
+        assert!(!shown.contains("delegate"), "{shown}");
+
+        let mut session = crate::state::Session::new("none");
+        session.report_checkouts(std::slice::from_ref(&wt), |_| {
+            crate::checkouts_command::Pushed::Unread
+        });
+        let first = &session.transcript[0].text;
+        assert!(first.contains("w1 (fix-auth)"), "{first}");
+        assert!(!first.contains("d1"), "{first}");
     }
 }

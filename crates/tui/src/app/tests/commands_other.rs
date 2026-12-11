@@ -3333,10 +3333,13 @@ fn resuming_ends_the_loop_the_goal_the_watches_and_the_checkouts_the_session_kep
             path: kept_at,
             repository: workspace.root().join(".git"),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
-            delegate: bravebot_core::delegate::DelegateId::nth(1),
+            delegate: Some(bravebot_core::delegate::DelegateId::nth(1)),
+            name: None,
             worked_in: false,
             candidates: Default::default(),
             size: None,
+            left_out: Vec::new(),
+            identity: None,
         };
         assert!(
             workspace
@@ -3439,6 +3442,7 @@ fn typing_resume_with_an_id_leaves_the_loop_with_the_record_chosen() {
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            left_worktree: false,
         },
         &mut moments,
         &mut switch,

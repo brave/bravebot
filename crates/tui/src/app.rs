@@ -177,18 +177,19 @@ fn status_report(
     // asking what they are carrying should be told what the file says now.
     let record = remembered_record(workspace);
     // Read now for the same reason: another session here may have kept or withdrawn it.
-    let kept = honoured(workspace.root()).map(|honoured| {
+    let project = workspace.project_root();
+    let kept = honoured(project).map(|honoured| {
         let root = honoured.kept.root.clone();
         (
             bravebot_session::sessions::how_long_ago(honoured.kept.at),
             honoured.store.path().to_path_buf(),
-            Some(root).filter(|root| root != workspace.root()),
+            Some(root).filter(|root| root != project),
         )
     });
     let checkouts = workspace.session_checkouts();
     // Read now for the same reason: `/reach` in another session here may have added or removed one.
     let reach = bravebot_agent::home::directory()
-        .map(|home| bravebot_agent::reach::listed(&home, stored.id(), workspace.root()))
+        .map(|home| bravebot_agent::reach::listed(&home, stored.id(), project))
         .unwrap_or_default();
     let requested_paths = bravebot_agent::reach::requested_paths_listed(&workspace.path_reach());
     let reached_directories =
@@ -1604,6 +1605,9 @@ pub enum Start {
     /// A new session, with nothing behind it.
     #[default]
     Fresh,
+    /// A new session started in a linked git worktree of its own (`--worktree[=<name>]`,
+    /// WORKTREE-1).
+    Worktree(Option<String>),
     /// A new session that sends this prompt as its first turn once the questions it opens with are
     /// answered, as the person's own line, under the model and level the command line named
     /// (CLI-31).
@@ -1619,11 +1623,26 @@ pub enum Start {
     Resuming(Box<bravebot_session::sessions::Record>),
 }
 
+/// A session worktree left on disk when a session ends, for printing where it lives and how
+/// git lists and removes it (WORKTREE-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftWorktree {
+    pub id: String,
+    pub name: Option<String>,
+    pub path: std::path::PathBuf,
+}
+
 /// How a session ended.
 #[derive(Debug)]
 pub enum Ended {
     /// The person left, with the session left behind where there is one to pick up again.
     Left(Option<bravebot_session::sessions::Resumable>),
+    /// The person left a session running in a worktree (WORKTREE-8). Printed even when no
+    /// session record was written.
+    LeftWorktree {
+        left: Option<bravebot_session::sessions::Resumable>,
+        worktree: Box<LeftWorktree>,
+    },
     /// The person handed the session to a background process (BG-2). Its record is written, and
     /// the caller starts the process in `mode` once the terminal is handed back.
     Background {
@@ -1670,10 +1689,16 @@ struct Switch {
     /// The sandbox mode as the session left it, so `/sandbox` lasts until the process ends and a
     /// `/resume` does not put back the mode start-up chose.
     sandbox: crate::sandbox_command::Sandboxed,
+    /// Whether the session left a worktree to resume a record in the project directory (WORKTREE-9).
+    left_worktree: bool,
 }
 
 /// What `run` settled for one session before `event_loop` begins it, carried from `run` through
 /// `event_loop` to `begin_session`. A `/resume` begins another session with a new one of these.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Startup carries independent CLI flags and switch state into begin_session"
+)]
 struct Startup {
     confinement: String,
     sockets_with_a_path_reachable: bool,
@@ -1685,6 +1710,8 @@ struct Startup {
     /// Whether the command line asked for auto with `--auto` (AUTO-1).
     asked_for_auto: bool,
     prompts: bravebot_agent::turn::SystemPrompts,
+    /// Whether `/resume` just left a session worktree for a record without one (WORKTREE-9).
+    left_worktree: bool,
 }
 
 /// Run the interface until the user leaves.
@@ -1761,6 +1788,7 @@ pub fn run(
             // What start-up chose, until `/sandbox` moves it. Carried across a `/resume` so the
             // command lasts until the process ends.
             let mut sandbox = crate::sandbox_command::Sandboxed::at_start();
+            let mut left_worktree = false;
             loop {
                 let mut switch = None;
                 let ended = event_loop(
@@ -1778,6 +1806,7 @@ pub fn run(
                         skip_permissions,
                         asked_for_auto,
                         prompts: prompts.clone(),
+                        left_worktree,
                     },
                     moments,
                     &mut switch,
@@ -1786,6 +1815,7 @@ pub fn run(
                     (Ok(_), Some(next)) => {
                         workspace = next.workspace;
                         sandbox = next.sandbox;
+                        left_worktree = next.left_worktree;
                         start = Start::Resuming(next.record);
                     }
                     (ended, _) => break ended,
@@ -1911,8 +1941,171 @@ fn sign_in_if_needed(
 ///
 /// Where it is, and not only what it is called: `/cd` moves the record, and the shell this is
 /// eventually printed into did not move with it.
-fn left_behind(stored: &bravebot_session::sessions::Handle) -> Ended {
-    Ended::Left(stored.to_resume())
+fn left_behind(stored: &bravebot_session::sessions::Handle, workspace: &Workspace) -> Ended {
+    let left = stored.to_resume();
+    if let Some(wt) = workspace.session_worktree() {
+        return Ended::LeftWorktree {
+            left,
+            worktree: Box::new(LeftWorktree {
+                id: wt.id().to_owned(),
+                name: wt.name().map(str::to_owned),
+                path: wt.path().to_path_buf(),
+            }),
+        };
+    }
+    Ended::Left(left)
+}
+
+/// Restore the session worktree a resumed record names, or refuse with a message naming the
+/// worktree and why (WORKTREE-7). Returns the transcript note to append once replay finishes.
+pub(crate) fn restore_worktree_for_resume(
+    workspace: &mut Workspace,
+    record: &bravebot_session::sessions::Record,
+    state: Option<&Path>,
+) -> Result<Option<String>, String> {
+    use bravebot_agent::workspace::WorktreeRestoreError;
+    let Some(wt_id) = record.worktree.as_deref() else {
+        return Ok(None);
+    };
+    let Some(state) = state else {
+        return Err(t!(worktree_resume_no_state, id = wt_id));
+    };
+    let Some(kept) = record.worktree_checkout(workspace.project_root()) else {
+        return Err(t!(
+            worktree_resume_invalid,
+            worktree = wt_id,
+            why = "the record holds no valid worktree entry"
+        ));
+    };
+    let format_label = |id: &str, name: Option<&str>| match name {
+        Some(name) => format!("{name} ({id})"),
+        None => id.to_string(),
+    };
+    match workspace.restore_session_worktree(state, &kept) {
+        Ok(wt_workspace) => {
+            let note = wt_workspace.session_worktree().map(|wt| {
+                let label = format_label(wt.id(), wt.name());
+                let shown_path = crate::render::printable(&wt.path().display().to_string());
+                t!(worktree_resumed, worktree = label, path = shown_path)
+            });
+            *workspace = wt_workspace;
+            Ok(note)
+        }
+        Err(WorktreeRestoreError::Missing { id, name }) => Err(t!(
+            worktree_resume_missing,
+            worktree = format_label(&id, name.as_deref()),
+            session_id = record.id.as_str()
+        )),
+        Err(WorktreeRestoreError::Locked { id, name }) => Err(t!(
+            worktree_resume_locked,
+            worktree = format_label(&id, name.as_deref())
+        )),
+        Err(WorktreeRestoreError::Invalid { id, name, why }) => Err(t!(
+            worktree_resume_invalid,
+            worktree = format_label(&id, name.as_deref()),
+            why = why
+        )),
+    }
+}
+
+/// Restore a resumed session together with its worktree (when the record names one).
+///
+/// Restores the worktree workspace *before* [`restore_resumed`] runs so rewind coverage gaps
+/// (such as `CoverageGap::LanguageServer`), rewind points, and open loops attach to the active
+/// worktree workspace rather than the project workspace that would otherwise be discarded.
+pub(crate) fn restore_resumed_with_worktree(
+    session: &mut Session,
+    config: &Config,
+    workspace: &mut Workspace,
+    record: &bravebot_session::sessions::Record,
+    state: Option<&Path>,
+    left_worktree: bool,
+) -> Result<
+    (
+        Conversation,
+        bravebot_session::sessions::Handle,
+        TrustedPrograms,
+    ),
+    Ended,
+> {
+    let worktree_note =
+        restore_worktree_for_resume(workspace, record, state).map_err(Ended::Refused)?;
+    let restored = restore_resumed(session, config, workspace, record)
+        .map_err(|held| Ended::Refused(held.refusal()))?;
+    if let Some(note) = worktree_note {
+        session.note(note);
+    }
+    if left_worktree && workspace.session_worktree().is_none() {
+        let shown_path = crate::render::printable(&workspace.project_root().display().to_string());
+        session.note(t!(worktree_left_for_project, path = shown_path));
+    }
+    Ok(restored)
+}
+
+/// Announce a newly created session worktree in the transcript (WORKTREE-5).
+///
+/// The path is passed through [`crate::render::printable`] (LAYER-3) and left-out paths from the
+/// repository are filtered through [`bravebot_agent::delegate::format_left_out_paths`] so a file
+/// name can never carry a sentence or control characters into the transcript.
+pub(crate) fn note_worktree_started(
+    session: &mut Session,
+    wt: &bravebot_agent::workspace::CheckoutInfo,
+) {
+    let label = match wt.name() {
+        Some(name) => format!("{name} ({})", wt.id()),
+        None => wt.id().to_string(),
+    };
+    let commit = wt.commit().get(..10).unwrap_or(wt.commit());
+    let shown_path = crate::render::printable(&wt.path().display().to_string());
+    session.note(t!(
+        worktree_started,
+        worktree = label,
+        path = shown_path,
+        commit = commit
+    ));
+    if let Some(left_out) = bravebot_agent::delegate::format_left_out_paths(wt.left_out()) {
+        session.note(t!(
+            worktree_started_left_out,
+            paths = crate::render::printable(&left_out)
+        ));
+    }
+}
+
+/// Create the requested session worktree after the startup trust question has been answered
+/// (WORKTREE-1, WORKTREE-3).
+///
+/// Declining startup trust ends the session before its first turn with the reason rather than
+/// falling back to the project directory.
+pub(crate) fn open_session_worktree(
+    session: &mut Session,
+    workspace: &mut Workspace,
+    stored: &mut bravebot_session::sessions::Handle,
+    trust: &mut TrustStore,
+    permissions: &bravebot_core::permissions::Permissions,
+    state: Option<&Path>,
+    worktree_name: Option<String>,
+) -> Result<(), Ended> {
+    if !trust.is_trusted(".") {
+        return Err(Ended::Refused(t!(worktree_needs_trust).to_string()));
+    }
+    let Some(state) = state else {
+        return Err(Ended::Refused(t!(worktree_needs_state_dir).to_string()));
+    };
+    let mut trail = Trail::new();
+    match workspace.make_session_worktree(state, trust, permissions, worktree_name, &mut trail) {
+        Ok(wt_workspace) => {
+            if !trail.events().is_empty() {
+                stored.append_audit(session.turns, trail.events());
+            }
+            if let Some(wt) = wt_workspace.session_worktree() {
+                stored.set_worktree(Some(wt.id().to_owned()));
+                note_worktree_started(session, wt);
+            }
+            *workspace = wt_workspace;
+            Ok(())
+        }
+        Err(refused) => Err(Ended::Refused(refused)),
+    }
 }
 
 /// The first option this session was started with that a background process does not read, set
@@ -2210,7 +2403,7 @@ fn restore_resumed(
     bravebot_session::sessions::Held,
 > {
     let mut handle = bravebot_session::sessions::Handle::resuming(
-        workspace.root(),
+        workspace.project_root(),
         record,
         bravebot_session::sessions::Front::Terminal,
         bravebot_stamp::BUILD,
@@ -2220,7 +2413,7 @@ fn restore_resumed(
     // the user cannot see is one they will contradict without meaning to. The trail comes
     // out of the audit beside the record, so Ctrl-T answers for the whole session rather
     // than only for the turns this process ran.
-    let recalled = bravebot_session::sessions::recall(workspace.root(), record);
+    let recalled = bravebot_session::sessions::recall(workspace.project_root(), record);
     session.replay(&conversation, &record.title, &recalled);
     session.restore_accounts(record);
     session.restore_references(handle.references());
@@ -2261,7 +2454,7 @@ fn restore_resumed(
     // The programs go the way the map does and for the same reason: the person resuming
     // is the person who vouched for them. Unlike the map there is nothing to ask about an
     // absent list, since an empty one simply means every run asks.
-    let vouched = record.trusted_programs(workspace.root());
+    let vouched = record.trusted_programs(workspace.project_root());
     // The other half of `/add-dir`, which the map cannot carry: a directory has to be
     // open for an absolute path in it to resolve at all. Restored here so the rule and
     // the reach come back together, rather than the rule alone.
@@ -2425,6 +2618,7 @@ fn apply_the_command_line(
 
     if let Some(from_pr) = choosing {
         sessions_screen::open_sessions_screen(session, stored.id(), root, from_pr.as_deref(), true);
+        session.mark_sessions_screen_from_picker();
     }
 }
 
@@ -2666,7 +2860,7 @@ fn open_requested_directories(
             let mut carried = String::new();
             let accepted = match crate::trust_prompt::ask_named(terminal, &paths, &mut carried) {
                 Some(accepted) => accepted,
-                None => return Err(left_behind(stored)),
+                None => return Err(left_behind(stored, workspace)),
             };
             if !carried.is_empty() {
                 session.paste_text(&carried);
@@ -2701,6 +2895,7 @@ fn begin_session(
         skip_permissions,
         asked_for_auto,
         prompts,
+        left_worktree,
     } = startup;
     let basis = SessionBasis {
         confinement,
@@ -2753,29 +2948,36 @@ fn begin_session(
     // Outlives every turn, which is the point: a turn begins with the exchange so far rather
     // than with nothing, so the user can say "try that again" and be understood. A resumed
     // session begins with an exchange that outlived the process it happened in.
+    let worktree_request = match &start {
+        Start::Worktree(name) => Some(name.clone()),
+        _ => None,
+    };
     let (conversation, mut stored, programs) = match start {
-        // These five begin a new record. `Choose` and `ChooseFromPr` open the Sessions screen over
+        // These six begin a new record. `Choose` and `ChooseFromPr` open the Sessions screen over
         // it, in `apply_the_command_line`.
         Start::Fresh
+        | Start::Worktree(_)
         | Start::Sending(..)
         | Start::Prefilling(..)
         | Start::Choose
         | Start::ChooseFromPr(_) => (
             Conversation::new(),
             bravebot_session::sessions::Handle::begin(
-                workspace.root(),
+                workspace.project_root(),
                 bravebot_session::sessions::Front::Terminal,
                 bravebot_stamp::BUILD,
             ),
             // A session that was never asked vouches for nothing, exactly as with the map.
             TrustedPrograms::new(),
         ),
-        Start::Resuming(record) => {
-            match restore_resumed(&mut session, config, &mut workspace, &record) {
-                Ok(restored) => restored,
-                Err(held) => return Err(Ended::Refused(held.refusal())),
-            }
-        }
+        Start::Resuming(record) => restore_resumed_with_worktree(
+            &mut session,
+            config,
+            &mut workspace,
+            &record,
+            bravebot_agent::home::directory().as_deref(),
+            left_worktree,
+        )?,
     };
 
     // Settled once, before any turn. Nothing means the user left at the question, and a session
@@ -2783,11 +2985,11 @@ fn begin_session(
     let Some((mut trust, whence)) = opening_trust(
         terminal,
         &mut session,
-        workspace.root(),
+        workspace.project_root(),
         beginning,
         stored.id(),
     ) else {
-        return Err(left_behind(&stored));
+        return Err(left_behind(&stored, &workspace));
     };
 
     // Somewhere of its own to write what is not part of the project, held for as long as the
@@ -2803,7 +3005,7 @@ fn begin_session(
         settings.retention(),
         bravebot_session::retention::InUse {
             session: Some(stored.id()),
-            workspace: Some(workspace.root()),
+            workspace: Some(workspace.project_root()),
         },
     );
 
@@ -2825,13 +3027,13 @@ fn begin_session(
     let Some(permissions) = rules_from(
         &mut session,
         &settings,
-        workspace.root(),
-        sources.grants(workspace.root()).as_ref(),
+        workspace.project_root(),
+        sources.grants(workspace.project_root()).as_ref(),
         whence,
         stored.id(),
         |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
     ) else {
-        return Err(left_behind(&stored));
+        return Err(left_behind(&stored, &workspace));
     };
     // Said out loud, as a rule that parses as nothing is, and it matters more: this one is not a
     // rule that quietly does nothing but every rule at once. Said before the first prompt can
@@ -2855,6 +3057,17 @@ fn begin_session(
         &settings,
         &stored,
     )?;
+    if let Some(worktree_name) = worktree_request {
+        open_session_worktree(
+            &mut session,
+            &mut workspace,
+            &mut stored,
+            &mut trust,
+            &permissions,
+            bravebot_agent::home::directory().as_deref(),
+            worktree_name,
+        )?;
+    }
     let answers = Answers::opening(
         trust,
         programs,
@@ -2887,7 +3100,7 @@ fn begin_session(
     apply_the_command_line(
         &mut session,
         &mut stored,
-        workspace.root(),
+        workspace.project_root(),
         links,
         first_turn,
         prefill,
@@ -3157,7 +3370,7 @@ fn event_loop(
         crate::pointer::show(terminal.backend_mut(), session.pointer_shape())?;
 
         if session.is_quitting() {
-            return Ok(left_behind(&stored));
+            return Ok(left_behind(&stored, &workspace));
         }
 
         // While the Sessions screen is open the session starts nothing of its own. Its list is read
@@ -3222,7 +3435,7 @@ fn event_loop(
             run_settings: &run_settings,
         };
         match action {
-            Action::Quit => return Ok(left_behind(held.stored)),
+            Action::Quit => return Ok(left_behind(held.stored, held.workspace)),
             Action::Copy => copy_selection(terminal, held.session, crate::clipboard::copy)?,
             Action::CopyReply(text) => copy_reply(held.session, &text, crate::clipboard::copy),
             Action::OpenUrl(address) => open_link(held.session, &address, false),
@@ -3415,7 +3628,7 @@ fn settle_between_frames(
     // the root (CMD-17).
     session.settle_workspace_prompt_files(workspace, &answers.trust);
     // The same for the sessions an `@` offers after the files.
-    session.settle_sessions(|| past_sessions_offered(workspace.root(), stored.id()));
+    session.settle_sessions(|| past_sessions_offered(workspace.project_root(), stored.id()));
     session.settle_definitions(|| {
         definitions_offered(
             workspace,

@@ -15156,10 +15156,10 @@ fn the_session_lists_each_checkout_it_has_until_one_is_removed() {
     let head = std::fs::read_to_string(scratch.path.join(".git/refs/heads/main")).unwrap();
     let under = state.path.canonicalize().unwrap().join("checkouts");
     let listed = elsewhere.session_checkouts();
-    let expected: Vec<(&str, DelegateId)> = vec![
-        ("c1", DelegateId::nth(1)),
-        ("c2", DelegateId::nth(2)),
-        ("c3", nested),
+    let expected: Vec<(&str, Option<DelegateId>)> = vec![
+        ("c1", Some(DelegateId::nth(1))),
+        ("c2", Some(DelegateId::nth(2))),
+        ("c3", Some(nested)),
     ];
     assert_eq!(
         listed
@@ -19016,4 +19016,349 @@ fn the_doors_that_open_a_directory_by_name_admit_an_ordinary_directory_on_window
         .expect("the door that moves the root refused an ordinary Windows directory");
     assert_eq!(moved.root, opened);
     assert_eq!(workspace.root(), opened);
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn session_worktree_refuses_when_project_is_untrusted() {
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("wt-untrusted", &[("README", "hello\n")]);
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+    let refused = workspace
+        .make_session_worktree(&state.path, &mut trust, &permissions, None, &mut sink)
+        .expect_err("untrusted project must refuse session worktree");
+    assert!(
+        refused.contains("No checkout was made") || refused.contains("No worktree was made"),
+        "{refused}"
+    );
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn session_worktree_uses_w_ids_distinct_from_c_and_copies_trust_rules() {
+    let (_scratch, state, workspace) = repository_with_a_state_directory(
+        "wt-ids-and-rules",
+        &[("README", "hello\n"), ("src/lib.rs", "fn main() {}\n")],
+    );
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+
+    let wt1 = workspace
+        .make_session_worktree(
+            &state.path,
+            &mut trust,
+            &permissions,
+            Some("feat-a".to_string()),
+            &mut sink,
+        )
+        .expect("first session worktree");
+    let info1 = wt1.session_worktree().expect("session worktree info");
+    assert_eq!(info1.id(), "w1");
+    assert_eq!(info1.name(), Some("feat-a"));
+    assert_eq!(info1.made_for(), None);
+    assert!(wt1.root().join("src/lib.rs").is_file());
+    assert!(trust.is_trusted(&format!("{}/src/lib.rs", info1.key())));
+
+    let wt2 = workspace
+        .make_session_worktree(&state.path, &mut trust, &permissions, None, &mut sink)
+        .expect("second session worktree");
+    assert_eq!(wt2.session_worktree().expect("second").id(), "w2");
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn session_worktree_reads_project_sources_and_refuses_nested_checkout() {
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("wt-sources-nested", &[("README", "hello\n")]);
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(&state.path, &mut trust, &permissions, None, &mut sink)
+        .expect("worktree");
+    assert_eq!(wt.project_root(), workspace.root());
+    assert_eq!(wt.sources().root(), workspace.root());
+
+    let policy = checkout_policy(&wt, &mut sink, &["."], &[]);
+    let (cause, msg) = wt
+        .checkout_for_cause(&policy, &state.path, d1())
+        .expect_err("nested delegate checkout in session worktree must be refused");
+    assert_eq!(
+        cause,
+        bravebot_core::delegate::CheckoutRefusal::AlreadyInCheckout
+    );
+    assert!(msg.contains("worktree"), "{msg}");
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn restore_session_worktree_verifies_claims_and_unix_lock() {
+    use bravebot_agent::workspace::WorktreeRestoreError;
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("wt-restore", &[("README", "hello\n")]);
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(
+            &state.path,
+            &mut trust,
+            &permissions,
+            Some("bugfix".to_string()),
+            &mut sink,
+        )
+        .expect("worktree");
+    let kept = wt
+        .session_checkouts()
+        .into_iter()
+        .find(|c| c.id == "w1")
+        .expect("w1 listed");
+
+    // While `wt` is alive on Unix, restoring into a second workspace is refused as Locked.
+    let second = Workspace::new(workspace.root()).expect("second workspace");
+    #[cfg(unix)]
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Locked { ref id, .. }) if id == "w1"
+    ));
+
+    // Dropping the holding workspace releases the lock so restore succeeds.
+    drop(wt);
+    workspace.forget_session_checkouts();
+    let restored = second
+        .restore_session_worktree(&state.path, &kept)
+        .expect("restored after lock released");
+    assert_eq!(restored.session_worktree().expect("wt").id(), "w1");
+    assert_eq!(
+        restored.session_worktree().expect("wt").name(),
+        Some("bugfix")
+    );
+    // Advancing the worktree's HEAD (as a commit made inside the worktree does) moves HEAD
+    // without changing directory identity, so resuming into it still succeeds.
+    std::fs::write(restored.root().join("README"), "updated\n").expect("edit README");
+    let wt_head = workspace.root().join(".git/worktrees/w1/HEAD");
+    std::fs::write(&wt_head, "fedcba9876543210fedcba9876543210fedcba98\n")
+        .expect("advance worktree HEAD");
+    let _ = restored.leave_session_worktree();
+    drop(restored);
+    let after_commit = second
+        .restore_session_worktree(&state.path, &kept)
+        .expect("restore must still succeed after commits advance worktree HEAD");
+    let _ = after_commit.leave_session_worktree();
+    drop(after_commit);
+
+    // A bogus path is rejected as Invalid.
+    let mut bad_path = kept.clone();
+    bad_path.path = state.path.join("elsewhere");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &bad_path),
+        Err(WorktreeRestoreError::Invalid { .. })
+    ));
+
+    // Tampering with `<worktree>/.git` so it points elsewhere is refused (KEPT-001).
+    let original_dot_git = std::fs::read(kept.path.join(".git")).expect("read .git");
+    std::fs::write(kept.path.join(".git"), "gitdir: /nonexistent/elsewhere\n")
+        .expect("tamper .git");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { .. })
+    ));
+    std::fs::write(kept.path.join(".git"), &original_dot_git).expect("restore .git");
+
+    // Tampering with `<project>/.git/worktrees/w1/gitdir` is refused (KEPT-001).
+    let admin_gitdir = workspace.root().join(".git/worktrees/w1/gitdir");
+    let original_admin_gitdir = std::fs::read(&admin_gitdir).expect("read admin gitdir");
+    std::fs::write(&admin_gitdir, "/nonexistent/elsewhere/.git\n").expect("tamper admin gitdir");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { .. })
+    ));
+    std::fs::write(&admin_gitdir, &original_admin_gitdir).expect("restore admin gitdir");
+
+    // Replacing the worktree directory at the exact same `checkouts/<key>/w1` path (even when
+    // copying `.git` back into the replacement) is refused so trust grants never carry onto a
+    // different directory (KEPT-001).
+    if let Ok(first_made) = std::fs::symlink_metadata(&kept.path).and_then(|m| m.created()) {
+        let probe = state.path.join("clock-probe");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            std::fs::create_dir(&probe).expect("probe");
+            let made = std::fs::symlink_metadata(&probe).and_then(|m| m.created());
+            std::fs::remove_dir(&probe).expect("remove probe");
+            if made.ok() != Some(first_made) || std::time::Instant::now() >= deadline {
+                break;
+            }
+        }
+    }
+    std::fs::remove_dir_all(&kept.path).expect("remove original worktree");
+    std::fs::create_dir(&kept.path).expect("recreate directory at same path");
+    std::fs::write(kept.path.join(".git"), &original_dot_git).expect("copy .git into replacement");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Invalid { ref id, .. }) if id == "w1"
+    ));
+
+    // Removing the worktree directory makes restore return Missing.
+    std::fs::remove_dir_all(&kept.path).expect("remove dir");
+    assert!(matches!(
+        second.restore_session_worktree(&state.path, &kept),
+        Err(WorktreeRestoreError::Missing { ref id, .. }) if id == "w1"
+    ));
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn sweep_never_removes_session_worktrees() {
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("wt-sweep", &[("README", "hello\n")]);
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(&state.path, &mut trust, &permissions, None, &mut sink)
+        .expect("worktree");
+    let wt_path = wt.root().to_path_buf();
+    drop(wt);
+    workspace.forget_session_checkouts();
+
+    // Even when no record lists w1 and no lock is held, opening sweep never touches w1.
+    let removed = workspace.sweep_checkouts(&state.path, &|_| false);
+    assert!(!removed.iter().any(|id| id == "w1"), "{removed:?}");
+    assert!(
+        wt_path.is_dir(),
+        "sweep must leave session worktree on disk"
+    );
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn session_worktree_refuses_change_root_remove_and_apply() {
+    use bravebot_agent::workspace::{Unremoved, WorkspaceError};
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("wt-refusals", &[("README", "hello\n")]);
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let permissions = bravebot_core::permissions::Permissions::default();
+    let mut sink = RecordingSink::new();
+    let mut wt = workspace
+        .make_session_worktree(
+            &state.path,
+            &mut trust,
+            &permissions,
+            Some("topic".to_string()),
+            &mut sink,
+        )
+        .expect("worktree");
+
+    let elsewhere = Scratch::new("wt-cd-target");
+    let err = wt
+        .change_root(&elsewhere.path.display().to_string())
+        .expect_err("/cd must be refused in session worktree");
+    assert!(
+        matches!(err, WorkspaceError::InSessionWorktree { ref id, .. } if id == "w1"),
+        "{err:?}"
+    );
+    assert_eq!(
+        wt.remove_session_checkout("w1", &mut trust),
+        Err(Unremoved::WorkedFrom)
+    );
+
+    // Record a real candidate file in w1 so removing the `!kept.is_session_worktree()` guard in
+    // `apply_kept_checkout` would attempt to apply it instead of failing for lack of candidates.
+    std::fs::write(wt.root().join("edited.txt"), "from worktree\n").expect("write edited.txt");
+    wt.checkout()
+        .expect("active worktree")
+        .record_typed("edited.txt");
+
+    let config = bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
+        _ => None,
+    })
+    .expect("config");
+    let egress = bravebot_net::Egress::new();
+    let task =
+        bravebot_agent::turn::Task::new("/checkouts apply w1").with_home(Some(state.path.clone()));
+    let mut apply_sink = RecordingSink::new();
+    let Err(err) = bravebot_agent::turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &wt,
+        &task,
+        "w1",
+        &[],
+        &mut bravebot_agent::confirm::Unattended,
+        &mut apply_sink,
+        trust.clone(),
+    ) else {
+        panic!("/checkouts apply must refuse the active session worktree");
+    };
+    assert!(err.contains("w1"), "{err}");
+    assert!(err.contains("worktree"), "{err}");
+    assert!(
+        !workspace.root().join("edited.txt").exists(),
+        "refused apply must write nothing to the project directory"
+    );
+}
+
+/// WORKTREE-4, WORKTREE-5: absolute permission rules under the project directory are copied into
+/// the session worktree, so both the session and any delegate it spawns inside the worktree
+/// inherit them (e.g. a deny rule on `<project>/secret.txt` denies `<worktree>/secret.txt`).
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn session_worktree_delegate_inherits_copied_permission_rules() {
+    use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling, Subject};
+    let (_scratch, state, workspace) = repository_with_a_state_directory(
+        "wt-delegate-perms",
+        &[("README", "hello\n"), ("secret.txt", "classified\n")],
+    );
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let abs_rule = format!("Read(/{}/secret.txt)", workspace.root().display());
+    let (permissions, rejected) = Permissions::parse(
+        &[abs_rule],
+        &[],
+        &[],
+        &Anchors {
+            workspace: Some(workspace.root().to_string_lossy().into_owned()),
+            ..Default::default()
+        },
+    );
+    assert!(rejected.is_empty(), "{rejected:?}");
+
+    let mut sink = RecordingSink::new();
+    let wt = workspace
+        .make_session_worktree(&state.path, &mut trust, &permissions, None, &mut sink)
+        .expect("worktree");
+    // Absolute rule copied into the worktree (as turn.rs does for both top-level and delegate).
+    let mut wt_permissions = permissions.clone();
+    wt_permissions.copy_beneath(
+        &workspace.root().to_string_lossy(),
+        &wt.root().to_string_lossy(),
+    );
+    let wt_secret = wt.root().join("secret.txt");
+    assert_eq!(
+        wt_permissions.for_path(Subject::Read, &wt_secret.to_string_lossy()),
+        Decision::Ruled(Ruling::Deny),
+        "absolute deny rule on project path must hold on the same path in the worktree"
+    );
+
+    // Delegate inside the worktree shares the worktree root and inherits the same copied rules.
+    let delegate_ws = wt.clone();
+    assert_eq!(delegate_ws.root(), wt.root());
+    assert_eq!(
+        wt_permissions.for_path(
+            Subject::Read,
+            &delegate_ws.root().join("secret.txt").to_string_lossy()
+        ),
+        Decision::Ruled(Ruling::Deny)
+    );
 }

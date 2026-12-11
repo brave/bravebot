@@ -1873,7 +1873,11 @@ On Windows a stage is also refused when a directory the session was opened on is
 inside one of the credential locations under the home directory ([SANDBOX-12](#SANDBOX-12)): the
 state directory `~/.bravebot`, which holds `settings.json`, `~/.ssh`, `~/.aws` and the rest of the
 table, which on Windows also holds `gcloud`, `gpg`, the browser profiles and the platform's own
-stores under `~/AppData`, so a session opened on `~/AppData/Local` is refused. The row would be a
+stores under `~/AppData`, so a session opened on `~/AppData/Local` is refused. The one exception
+is an active session worktree (`<state>/checkouts/<project-key>/w<n>`) that the driver made for
+this session ([WORKTREE-4](worktrees.md#WORKTREE-4)), which is admitted as a read and write
+session directory while the state directory itself, its settings, keys, sessions and every other
+checkout stay refused. The row would be a
 read and write grant, and a Windows container cannot be refused a
 path inside a grant, so the refusal is made before the policy is built and no grant is written. The
 paths are compared by component without regard to case, and a credential location is compared in
@@ -1881,7 +1885,12 @@ the form it is named and in its resolved form. A session opened on a project dir
 affected.
 
 On Linux and macOS a stage is refused when a directory the session was opened on is or lies inside a
-credential location, and not when it holds one. On macOS a row at a refused path lifts the refusal,
+credential location, and not when it holds one, with the same single exception for the active
+session worktree (`<state>/checkouts/<project-key>/w<n>`) made for this session
+([WORKTREE-4](worktrees.md#WORKTREE-4)): only that exact worktree directory is admitted as a read
+and write session directory, while the rest of `~/.bravebot` (settings, keys, sessions outside the
+read-only `sessions` row, and other checkouts) stays refused and any unadmitted path inside
+`~/.bravebot/checkouts/` is still refused. On macOS a row at a refused path lifts the refusal,
 because an allow follows a deny at the same depth, so the directory `~/.ssh` as a session directory
 would let every program the stage starts read and write the keys. The refusal on those platforms
 covers the table of [SANDBOX-12](#SANDBOX-12) and, on macOS, `/Library/Keychains`. Names are
@@ -2178,6 +2187,8 @@ and Windows `rundll32` were not checked either ([SANDBOX-30](#SANDBOX-30)).
 `verified-by: bravebot_agent::confine::tests::a_cache_relinked_to_a_credential_or_a_startup_file_is_given_no_row`
 `verified-by: bravebot_agent::confine::tests::a_cache_relinked_between_two_stages_is_judged_again_on_every_route_to_its_row`
 `verified-by: bravebot_sandbox::policy::a_row_marked_as_judged_stays_marked_through_the_resolution`
+`verified-by: bravebot_agent::confine::tests::a_session_worktree_under_the_state_directory_is_admitted_while_the_rest_stays_refused`
+`verified-by: bravebot_agent::confine::a_confined_run_in_a_session_worktree_writes_there_and_cannot_read_the_rest_of_the_state_directory`
 `verified-by: bravebot_sandbox::policy::a_judged_row_above_a_refusal_that_became_a_link_is_an_error_and_one_not_judged_is_listed`
 `verified-by: bravebot_sandbox::linux::a_judged_row_that_became_a_link_is_refused_and_one_not_judged_is_followed`
 `verified-by: bravebot_sandbox::linux::a_cache_moved_aside_and_linked_to_the_keys_by_one_stage_reaches_nothing_in_the_next`

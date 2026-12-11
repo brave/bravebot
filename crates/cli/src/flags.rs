@@ -54,7 +54,7 @@ pub(crate) const TASK_FLAGS: [&str; 21] = [
 
 /// The commands that start neither a session nor a task, so a flag that shapes one is refused
 /// beside them rather than taken and ignored, for the reason CLI-13 gives about a settings file.
-const NON_SESSION_COMMANDS: [&str; 18] = [
+const NON_SESSION_COMMANDS: [&str; 19] = [
     "acp",
     "doctor",
     "update",
@@ -62,6 +62,7 @@ const NON_SESSION_COMMANDS: [&str; 18] = [
     "auth",
     "mcp",
     "permissions",
+    "reclaim",
     "sessions",
     "stats",
     "schedule",
@@ -99,6 +100,91 @@ pub(crate) fn is_a_one_shot(args: &[String], continues_with_a_task: bool) -> boo
                 && !matches!(first, "__bg-host" | "__bg-supervisor")
         }
     }
+}
+
+/// `--worktree` or `--worktree=<name>` parsed off the command line (WORKTREE-1, WORKTREE-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorktreeFlag {
+    pub(crate) name: Option<String>,
+}
+
+/// Flags whose immediately following argument is their own value rather than another option,
+/// so [`take_worktree`] skips their value instead of mistaking it for `--worktree`.
+const VALUED_FLAGS_BEFORE_WORKTREE: [&str; 29] = [
+    "-i",
+    "--interactive",
+    "--handle-uri",
+    "--from-pr",
+    "--file",
+    "--session-ref",
+    "--add-dir",
+    "--settings",
+    "--run-network",
+    "--sandbox",
+    "--sandbox-allow-read",
+    "--sandbox-deny-read",
+    "--sandbox-allow-write",
+    "--sandbox-deny-write",
+    "--log-level",
+    "--agent",
+    "--issue",
+    "--pr",
+    "--system-prompt",
+    "--append-system-prompt",
+    "--mode",
+    "--model",
+    "--effort",
+    "--advisor",
+    "--processor-model",
+    "--tools",
+    "--input-format",
+    "--event",
+    "--output-schema",
+];
+
+/// Take `--worktree` and `--worktree=<name>` out of `args`.
+///
+/// Never consumes a following word (`--worktree foo` leaves `foo` in `args` so `--worktree`
+/// refuses it as a task, WORKTREE-2, WORKTREE-10). Stops scanning at `--`, at `-p` / `--print`,
+/// and at any positional prompt or subcommand word, and skips values belonging to other valued
+/// flags so a literal token like `bravebot -p --worktree=x` is never consumed as a CLI flag.
+/// Validates `<name>` against [`bravebot_agent::workspace::worktree_name_valid`].
+pub(crate) fn take_worktree(args: &mut Vec<String>) -> Result<Option<WorktreeFlag>, String> {
+    let mut found: Option<WorktreeFlag> = None;
+    let mut kept = Vec::with_capacity(args.len());
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--" || arg == "-p" || arg == "--print" || !arg.starts_with('-') {
+            kept.extend_from_slice(&args[index..]);
+            break;
+        }
+        if arg == "--worktree" {
+            found = Some(WorktreeFlag { name: None });
+            index += 1;
+        } else if let Some(name) = arg.strip_prefix("--worktree=") {
+            if !bravebot_agent::workspace::worktree_name_valid(name) {
+                return Err(t!(cli_worktree_invalid_name).to_string());
+            }
+            found = Some(WorktreeFlag {
+                name: Some(name.to_string()),
+            });
+            index += 1;
+        } else if VALUED_FLAGS_BEFORE_WORKTREE.contains(&arg.as_str()) {
+            kept.push(arg.clone());
+            if let Some(value) = args.get(index + 1) {
+                kept.push(value.clone());
+                index += 2;
+            } else {
+                index += 1;
+            }
+        } else {
+            kept.push(arg.clone());
+            index += 1;
+        }
+    }
+    *args = kept;
+    Ok(found)
 }
 
 /// Take the flag `name` out of the arguments, reporting whether it was there.
@@ -443,6 +529,7 @@ pub(crate) fn starts_no_program(first: Option<&str>) -> bool {
                 | "-V"
                 | "auth"
                 | "permissions"
+                | "reclaim"
                 | "sessions"
                 | "stats"
                 | "attach"
@@ -725,17 +812,71 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_eighteen_commands_that_start_no_session_are_named() {
+    fn exactly_the_nineteen_commands_that_start_no_session_are_named() {
         for command in NON_SESSION_COMMANDS {
             assert_eq!(starts_neither_a_session_nor_a_task(command), Some(command));
         }
-        assert_eq!(NON_SESSION_COMMANDS.len(), 18);
+        assert_eq!(NON_SESSION_COMMANDS.len(), 19);
         for other in ["", "-p", "--resume", "resume", "Doctor", "doctor "] {
             assert_eq!(
                 starts_neither_a_session_nor_a_task(other),
                 None,
                 "{other:?}"
             );
+        }
+    }
+
+    #[test]
+    #[expect(clippy::expect_used, reason = "tests fail by panicking")]
+    fn take_worktree_parses_bare_and_named_without_consuming_next_word() {
+        let mut bare = words(&["--worktree", "doctor"]);
+        let flag = take_worktree(&mut bare).expect("bare flag");
+        assert_eq!(flag, Some(WorktreeFlag { name: None }));
+        assert_eq!(
+            bare,
+            words(&["doctor"]),
+            "bare --worktree must never consume the following word"
+        );
+
+        let mut named = words(&["--worktree=fix-42"]);
+        let flag = take_worktree(&mut named).expect("named flag");
+        assert_eq!(
+            flag,
+            Some(WorktreeFlag {
+                name: Some("fix-42".to_string())
+            })
+        );
+        assert!(named.is_empty());
+
+        for bad in [
+            "--worktree=",
+            "--worktree=-bad",
+            "--worktree=a/b",
+            "--worktree=a b",
+        ] {
+            let mut args = words(&[bad]);
+            assert!(
+                take_worktree(&mut args).is_err(),
+                "expected error for {bad}"
+            );
+        }
+
+        // Literal tokens after `-p`, `--print`, `--`, a positional prompt, or a valued flag's
+        // argument must never be consumed as `--worktree`.
+        for untouched in [
+            words(&["-p", "--worktree=x"]),
+            words(&["--print", "--worktree=bad/name"]),
+            words(&["--", "--worktree=x"]),
+            words(&["explain", "--worktree=x"]),
+            words(&["--system-prompt", "--worktree=x"]),
+        ] {
+            let mut args = untouched.clone();
+            assert_eq!(
+                take_worktree(&mut args).expect("must not fail on untouched token"),
+                None,
+                "must not consume worktree token in {untouched:?}"
+            );
+            assert_eq!(args, untouched);
         }
     }
 }

@@ -239,6 +239,19 @@ pub fn key_for(project: &Path) -> String {
     ))
 }
 
+/// Every key `project` may be filed under — the current key and, where an earlier version used
+/// another spelling, that earlier key too — without moving or mutating anything on disk.
+pub fn keys_for(project: &Path) -> Vec<String> {
+    let current = key_for(project);
+    let mut keys = vec![current.clone()];
+    if let Some(earlier) = earlier_key_for(project)
+        && earlier != current
+    {
+        keys.push(earlier);
+    }
+    keys
+}
+
 /// The key an earlier version gave a Windows drive directory, which spelled it with the `\\?\`
 /// prefix because every session root was resolved by the file system, or `None` for a path that
 /// has no such spelling.

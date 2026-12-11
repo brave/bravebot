@@ -734,6 +734,12 @@ impl Workspace {
     /// the directory the session is in, and the record that lists it moves with the session, so a
     /// move would leave the checkout keyed under the directory it left. The refusal names each one.
     pub fn change_root(&mut self, directory: &str) -> Result<Moved, WorkspaceError> {
+        if let Some(worktree) = self.session_worktree() {
+            return Err(WorkspaceError::InSessionWorktree {
+                id: worktree.id().to_owned(),
+                name: worktree.name().map(str::to_owned),
+            });
+        }
         let kept: Vec<String> = self
             .session_checkouts()
             .into_iter()

@@ -763,6 +763,14 @@ pub(super) fn branch_session(
     name: &str,
 ) -> bool {
     use bravebot_session::sessions::Unbranched;
+    if let Some(worktree) = workspace.session_worktree() {
+        let label = match worktree.name() {
+            Some(name) => format!("{name} ({})", worktree.id()),
+            None => worktree.id().to_string(),
+        };
+        session.note(t!(session_branch_in_worktree, worktree = label));
+        return false;
+    }
     if stored.to_resume().is_some() && !kept.is_empty() {
         let ids: Vec<&str> = kept.iter().map(|checkout| checkout.id.as_str()).collect();
         session.note(t!(
@@ -866,5 +874,90 @@ pub(super) fn set_theme(session: &mut Session, name: &str) {
             session.note(t!(session_theme_set, theme = &theme.name));
         }
         None => session.note(t!(session_no_such_theme, theme = name)),
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+mod worktree_branch_tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn branch_session_refuses_in_worktree() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::create_dir_all(&state).expect("state");
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-c")
+                .arg("commit.gpgsign=false")
+                .args(args)
+                .current_dir(&project)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@e")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@e")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-b", "main"]);
+        std::fs::write(project.join("README"), "hi\n").expect("readme");
+        run(&["add", "README"]);
+        run(&["commit", "-m", "init"]);
+
+        let ws = Workspace::new(&project).expect("ws");
+        let mut trust = bravebot_agent::workspace::trust_store(ws.root());
+        trust.trust(".");
+        let permissions = bravebot_core::permissions::Permissions::default();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let wt = ws
+            .make_session_worktree(
+                &state,
+                &mut trust,
+                &permissions,
+                Some("feature".to_string()),
+                &mut sink,
+            )
+            .expect("worktree");
+        let mut session = Session::new("none");
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            wt.project_root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        stored.set_worktree(Some("w1".to_string()));
+        let conversation = Conversation::new();
+        let mut answers = Answers::opening(
+            trust,
+            bravebot_core::programs::TrustedPrograms::new(),
+            super::super::opening::Rules {
+                sources: super::super::opening::RuleSources::ambient(),
+                permissions: bravebot_core::permissions::Permissions::default(),
+            },
+        );
+        let kept = wt.session_checkouts();
+
+        assert!(!branch_session(
+            &mut session,
+            &mut stored,
+            &conversation,
+            &mut answers,
+            &wt,
+            &kept,
+            "copy"
+        ));
+        let last = session
+            .transcript
+            .last()
+            .expect("refusal note")
+            .text
+            .as_str();
+        assert!(last.contains("feature (w1)"), "{last}");
     }
 }

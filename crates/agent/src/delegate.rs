@@ -247,15 +247,52 @@ fn listed(items: &[&str]) -> String {
 
 /// Whether `path` is short and made of plain characters, so a sentence the driver writes can name
 /// it and a file name cannot carry a sentence of its own into the prompt.
-fn plain_name(path: &str) -> bool {
+pub fn plain_checkout_name(path: &str) -> bool {
     path.len() <= 200
         && path
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-/+@=,~".contains(&b))
 }
 
+fn plain_name(path: &str) -> bool {
+    plain_checkout_name(path)
+}
+
 /// The most paths one sentence the driver writes names, before it counts the rest.
 const NAMED: usize = 10;
+
+/// Format paths left out of a checkout or session worktree by a deny rule (CHECKOUT-7, WORKTREE-5).
+///
+/// Names at most `NAMED` short paths made of plain characters and counts the rest, so a file name
+/// chosen by someone who committed to the repository can never carry a sentence or control
+/// characters into the planner prompt or transcript.
+pub fn format_left_out_paths(paths: &[String]) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let named: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| plain_checkout_name(path))
+        .take(NAMED)
+        .collect();
+    let unnamed = paths.len() - named.len();
+    let mut out = String::new();
+    for (index, path) in named.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(path);
+    }
+    if unnamed > 0 {
+        if !out.is_empty() {
+            out.push_str(&format!(" and {unnamed} more"));
+        } else {
+            out.push_str(&crate::tools::tally(unnamed, "path", "paths"));
+        }
+    }
+    Some(out)
+}
 
 /// `paths` as the words of a sentence: the first few plain names, each with what follows it, then
 /// how many more there are. Where none is plain they are counted and not named.
@@ -343,13 +380,6 @@ pub(crate) fn carried_summary(carried: &crate::workspace::Carried) -> String {
 /// of plain characters; the rest are counted, so a file name cannot carry a sentence into the
 /// prompt.
 pub(crate) fn checkout_notice(checkout: &crate::workspace::CheckoutInfo) -> String {
-    let named: Vec<&String> = checkout
-        .left_out()
-        .iter()
-        .filter(|path| plain_name(path))
-        .take(NAMED)
-        .collect();
-    let unnamed = checkout.left_out().len() - named.len();
     let uncommitted = match checkout.carried() {
         None => "Changes the person has not committed are not in it.".to_string(),
         Some(carried) => format!(
@@ -369,15 +399,10 @@ pub(crate) fn checkout_notice(checkout: &crate::workspace::CheckoutInfo) -> Stri
         checkout.commit(),
         checkout.path().display()
     );
-    if !named.is_empty() || unnamed > 0 {
-        notice.push_str(" A deny rule kept these paths out of it:");
-        for path in &named {
-            notice.push_str(&format!(" {path}"));
-        }
-        if unnamed > 0 {
-            notice.push_str(&format!(" and {unnamed} more"));
-        }
-        notice.push('.');
+    if let Some(left_out) = format_left_out_paths(checkout.left_out()) {
+        notice.push_str(&format!(
+            " A deny rule kept these paths out of it: {left_out}."
+        ));
     }
     notice.push('\n');
     notice

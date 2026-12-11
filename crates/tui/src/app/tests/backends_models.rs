@@ -2150,6 +2150,7 @@ fn a_session_begun_says_what_its_managed_layer_dropped() {
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            left_worktree: false,
         },
     )
     .unwrap_or_else(|ended| panic!("the session did not begin: {ended:?}"));

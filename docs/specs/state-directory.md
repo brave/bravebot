@@ -53,9 +53,10 @@ that is created with mode 0700 and not under `sessions/`, so a confined stage ca
 ([SANDBOX-33](sandboxing.md#SANDBOX-33)); the record of the sandboxes made is kept beside it as
 `openshell-sandboxes` ([SERVERS-24](mcp-servers.md#SERVERS-24)).
 [definition-memory.md](definition-memory.md) proposes one more, which nothing yet builds: the
-definition a desktop bot is made as. [checkouts.md](checkouts.md) proposes another, which nothing
-yet builds either: the checkouts delegates are given, `checkouts/`, which hold a project's files
-written readable by their owner alone and are read through the trust map.
+definition a desktop bot is made as. The checkouts delegates are given ([checkouts.md](checkouts.md)) and the worktrees sessions are
+started in with `--worktree` ([worktrees.md](worktrees.md)) live under `checkouts/`, holding a
+project's files written readable by their owner alone and read through the trust map; a session's
+worktree is kept past its session ([WORKTREE-8](worktrees.md#WORKTREE-8)).
 [background-sessions.md](background-sessions.md) proposes a third, which nothing yet builds: the
 roster of sessions running in the background, `jobs/` ([BG-4](background-sessions.md#BG-4)).
 The Sessions screen keeps three small files there, the grouping of its list, the sessions pinned
@@ -80,7 +81,8 @@ a person approved,
 itself.
 
 The programs a `run` starts are refused the whole directory except `sessions/`, which they read and
-never write ([SANDBOX-12](sandboxing.md#SANDBOX-12)). A file added to the directory later is refused
+never write ([SANDBOX-12](sandboxing.md#SANDBOX-12)), and the single active session worktree under
+`checkouts/<project-key>/w<n>` admitted to that session alone ([SANDBOX-18](sandboxing.md#SANDBOX-18)). A file added to the directory later is refused
 without a change to any list. That refusal is of the state directory in force: `~/.bravebot`, and a
 directory `BRAVEBOT_HOME` puts anywhere else, with the same `sessions/` exception.
 

@@ -75,6 +75,7 @@ impl Session {
     /// Leave the Sessions screen. `false` where it was not open. What was hidden in it stays hidden in the
     /// next one this session opens (SCREEN-10).
     pub fn close_sessions_screen(&mut self) -> bool {
+        self.sessions_screen_from_picker = false;
         match self.sessions_screen.take() {
             Some(mut sessions_screen) => {
                 self.sessions_screen_hidden = sessions_screen.take_hidden();
@@ -82,5 +83,13 @@ impl Session {
             }
             None => false,
         }
+    }
+
+    pub(crate) fn mark_sessions_screen_from_picker(&mut self) {
+        self.sessions_screen_from_picker = true;
+    }
+
+    pub(crate) fn sessions_screen_from_picker(&self) -> bool {
+        self.sessions_screen_from_picker
     }
 }

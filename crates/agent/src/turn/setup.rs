@@ -144,6 +144,9 @@ pub(super) fn offered_tools<S: Sink>(
             &reached_before,
             running,
         );
+        if workspace.checkout().is_some() {
+            offered.retain(|tool| tool.function.name != "lsp");
+        }
         let names: Vec<&str> = offered
             .iter()
             .map(|tool| tool.function.name.as_str())
@@ -176,6 +179,9 @@ pub(super) fn offered_tools<S: Sink>(
                     &reached,
                     running,
                 );
+                if workspace.checkout().is_some() {
+                    offered.retain(|tool| tool.function.name != "lsp");
+                }
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
         }

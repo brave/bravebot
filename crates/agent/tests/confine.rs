@@ -3638,3 +3638,66 @@ fn a_stage_does_not_start_while_the_named_settings_file_has_another_hard_link() 
     );
     assert!(!places.session.join("made-too.txt").exists());
 }
+
+/// SANDBOX-18, WORKTREE-4: a confined `run` started inside an active session worktree under
+/// `~/.bravebot/checkouts/<key>/w1` can read and write inside that worktree while the rest of
+/// `~/.bravebot` (such as `settings.json` and another checkout `w2`) stays strictly denied.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+#[expect(clippy::expect_used, reason = "tests fail by panicking")]
+fn a_confined_run_in_a_session_worktree_writes_there_and_cannot_read_the_rest_of_the_state_directory()
+ {
+    if !can_confine() {
+        return;
+    }
+    let places = Places::new("session-worktree-confined");
+    let state = places.home.join(".bravebot");
+    let w1 = state.join("checkouts").join("proj-key").join("w1");
+    let w2 = state.join("checkouts").join("proj-key").join("w2");
+    std::fs::create_dir_all(&w1).expect("w1");
+    std::fs::create_dir_all(&w2).expect("w2");
+    let settings = state.join("settings.json");
+    let other_secret = w2.join("secret.txt");
+    std::fs::write(&settings, r#"{"token":"top-secret"}"#).expect("settings");
+    std::fs::write(&other_secret, "other-checkout-secret").expect("w2 secret");
+    let w1 = resolved(&w1);
+    let recorded = vec![bravebot_agent::ScratchDirectory::observed(w1.clone()).expect("w1 dir")];
+    let confinement = Confinement::here(vec![w1.clone()], None, Some(&places.home))
+        .expect("a platform with a base")
+        .with_session_directories(&recorded)
+        .with_admitted_worktree(Some(&w1));
+
+    let write_line = format!("sh -c 'printf ok > {}/written.txt'", w1.display());
+    let ran = places
+        .try_run_given(&write_line, Some(&confinement), None)
+        .expect("confined run in session worktree must start");
+    assert!(ran.ended_well, "write in worktree failed: {ran:?}");
+    assert_eq!(
+        std::fs::read_to_string(w1.join("written.txt")).expect("written.txt"),
+        "ok"
+    );
+
+    let read_settings = places
+        .try_run_given(
+            &format!("cat {}", settings.display()),
+            Some(&confinement),
+            None,
+        )
+        .expect("stage starts and is denied by kernel");
+    assert!(
+        !read_settings.ended_well && !read_settings.stdout.contains("top-secret"),
+        "confined stage read ~/.bravebot/settings.json: {read_settings:?}"
+    );
+
+    let read_other = places
+        .try_run_given(
+            &format!("cat {}", other_secret.display()),
+            Some(&confinement),
+            None,
+        )
+        .expect("stage starts and is denied by kernel");
+    assert!(
+        !read_other.ended_well && !read_other.stdout.contains("other-checkout-secret"),
+        "confined stage read sibling checkout w2: {read_other:?}"
+    );
+}

@@ -847,7 +847,9 @@ fetched page into a project nobody may edit.
 
 A session start asks unless an earlier yes was kept for that directory ([TRUST-23](#TRUST-23)).
 A no is never kept, so a directory answered with a no asks again. `/clear` begins a session and
-therefore asks, on the same terms. `--resume` does not ask, and restores the map from the record of
+therefore asks, on the same terms (and in a session worktree, copies the answer's project rules to
+the worktree again while preserving distrust rules recorded on worktree files,
+[WORKTREE-9](worktrees.md#WORKTREE-9)). `--resume` does not ask, and restores the map from the record of
 the session chosen; a record from before maps were kept has none, and is asked about.
 
 A record written by a sitting that had bypass on at any point says so, and `--resume` restores neither
@@ -886,8 +888,9 @@ that directory the path is untrusted whatever the person answered, until a write
 or a person vouches for it.
 
 **What the record keeps is the name, not the key.** A rule inside the project is written down
-relative to it and a rule outside is written down in full, and a resume reads the relative ones
-under the directory it is resuming into. The map holds full paths (TRUST-2), and a record of those
+relative to it and a rule outside (including every rule under a session worktree,
+[WORKTREE-6](worktrees.md#WORKTREE-6)) is written down in full, and a resume reads the relative ones
+under the directory it is resuming into and each worktree rule as a rule about that worktree. The map holds full paths (TRUST-2), and a record of those
 would fail quietly the moment the checkout was moved or renamed: every rule would name a path that
 is no longer there, nothing would match, and the session would resume behaving as though nobody had
 vouched for anything. Recording the name and putting the directory back on it at load is what keeps
@@ -949,7 +952,8 @@ under another spelling, gets none and asks. A map made any other way (a kept ans
 said so, a resumed session whose record has none, `--trust-workspace`, a bridge client's yes whose reply did
 not say it showed the sentence) does not record it. The desktop window shows the sentence, which the bridge hands
 it in the words the terminal draws, and its yes says so with `confinedLines`. Declining writes nothing, so every write is shown, and keeps nothing, so the next session asks
-again. Leaving at the question starts no session. There is no third key: `r` answers nothing. Where
+again (except for `bravebot --worktree`, where declining the startup question ends the session
+before its first turn and creates no worktree, [WORKTREE-1](worktrees.md#WORKTREE-1)). Leaving at the question starts no session. There is no third key: `r` answers nothing. Where
 the yes may not be kept the question says so, and yes trusts this session only. A key is held to
 the rule the others are, so a `y` or `n` arriving with other bytes answers nothing. The desktop
 interface offers the same two answers as two buttons, on the same terms.
