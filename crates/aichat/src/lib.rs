@@ -1946,6 +1946,10 @@ pub fn reads_effort(service: &str, model: &str) -> bool {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a fixture that does not parse is a broken test, and the message names the fixture"
+)]
 mod tests {
     use super::*;
     use bravebot_config::DEFAULT_MODEL;

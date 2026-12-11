@@ -3111,6 +3111,10 @@ impl Config {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a fixture that does not configure is a broken test, and the message names it"
+)]
 mod tests {
     use super::*;
 
