@@ -10,10 +10,15 @@ elsewhere in docs/specs/ does it for a clause only partly built (docs/specs/plug
 description of that convention). This reads every such mark under docs/specs/ and fails on one
 whose issue is closed.
 
+A link is read in any of the three forms the specs use: `[#919](...)`,
+`[brave/bravebot#919](...)` and `[issue #919](...)`.
+
 This is narrower than "any issue number in a spec": an ordinary citation that argues for a design,
 or a Known cost a spec already accepts, names an issue too, and closing that issue does not mean
 the text is now wrong. Only a mark using one of the fixed phrases below, near the link, is read as
-naming the issue as the reason a case is missing.
+naming the issue as the reason a case is missing, and a link inside a paragraph that calls itself
+a Known cost is never a mark even then, since a Known cost is a limitation the spec already
+accepts rather than a case it is missing.
 
 Reading issue state needs the network and a token, which `make check-spec` and `make
 check-security` do not use and so cannot (docs/development/checks.md). This is its own check for
@@ -40,7 +45,8 @@ REPO = "brave/bravebot"
 GH_TIMEOUT = 30
 
 ISSUE_LINK = re.compile(
-    r"\[#(?P<shown>\d+)\]\(https://github\.com/brave/bravebot/issues/(?P<linked>\d+)\)"
+    r"\[(?:brave/bravebot#|issue #|#)(?P<shown>\d+)\]"
+    r"\(https://github\.com/brave/bravebot/issues/(?P<linked>\d+)\)"
 )
 HEADING = re.compile(r"^#{2,4}\s+(.+)$", re.MULTILINE)
 ANCHOR = re.compile(r'<a id="([^"]+)">')
@@ -62,6 +68,10 @@ TRIGGERS = (
     "nothing yet",
 )
 WINDOW = 300
+
+# A Known cost paragraph names a limitation the spec already accepts, not a missing case, even
+# when it uses a trigger phrase such as "not built" to describe that limitation.
+KNOWN_COST = "known cost"
 
 
 def heading_before(text, index):
@@ -87,6 +97,8 @@ def marks(text):
         start = max(0, match.start() - WINDOW)
         end = min(len(text), match.end() + WINDOW)
         window = " ".join(text[start:end].split()).lower()
+        if KNOWN_COST in window:
+            continue
         if not any(trigger in window for trigger in TRIGGERS):
             continue
         line = text.count("\n", 0, match.start()) + 1
@@ -202,9 +214,39 @@ def selftest():
         [],
     )
     expect(
+        "a known cost paragraph is not a mark even when it uses a trigger phrase",
+        marks(
+            "**Known cost: a name is not held back "
+            "([#201](https://github.com/brave/bravebot/issues/201)).** "
+            "The hold-back is not built there."
+        ),
+        [],
+    )
+    expect(
         "mismatched link text and target is not a mark",
         marks("is open as [#1](https://github.com/brave/bravebot/issues/2)."),
         [],
+    )
+    expect(
+        "the brave/bravebot#N link form is a mark",
+        marks(
+            "it is not built "
+            "([brave/bravebot#1267](https://github.com/brave/bravebot/issues/1267))."
+        ),
+        [
+            (
+                1,
+                1267,
+                "",
+                "it is not built "
+                "([brave/bravebot#1267](https://github.com/brave/bravebot/issues/1267)).",
+            )
+        ],
+    )
+    expect(
+        "the issue #N link form is a mark",
+        marks("is open as [issue #23](https://github.com/brave/bravebot/issues/23)."),
+        [(1, 23, "", "is open as [issue #23](https://github.com/brave/bravebot/issues/23).")],
     )
     text = '<a id="PROMPT-11"></a>\n### PROMPT-11: the register\n\nAn undo leaves them, which is open as [#919](https://github.com/brave/bravebot/issues/919).\n'
     expect(
