@@ -364,6 +364,13 @@ jobs:
         with:
           tool: cargo-nextest@0.9.146
 
+      # The download-url redirect tests need a second loopback address to stand in for the host a
+      # redirect leads to; 127.0.0.1 is already the origin. Without this alias those tests skip,
+      # which `skipped` in crates/agent/tests/turn.rs turns into a failure on a CI machine rather
+      # than a silent pass.
+      - name: Alias a second loopback address
+        run: sudo ifconfig lo0 alias 127.0.0.2 up
+
       # As in the `check` job, the usability suite is in this run.
       - name: Test
         run: cargo nextest run --workspace --locked --no-fail-fast

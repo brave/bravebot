@@ -374,7 +374,7 @@ guards:
       - crates/core/src/policy.rs: 4
   - symbol: Policy::take_fetch_hop
     sites:
-      - crates/agent/src/tools.rs: 1
+      - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 7
   - symbol: Policy::take_server_hop
     sites:
