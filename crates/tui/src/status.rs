@@ -956,7 +956,7 @@ fn running_lines(facts: &Facts<'_>) -> Vec<Line> {
             rounds = review.max_rounds()
         );
         let note = t!(
-            status_goal_usage,
+            status_peer_review_usage,
             note = rounds,
             elapsed = crate::indicator::format_elapsed(review.elapsed(std::time::Instant::now())),
             tokens = tokens(review.spent(facts.tokens.saturating_add(facts.tokens_in_flight)))
@@ -4747,8 +4747,10 @@ mod tests {
         );
     }
 
-    /// PEERREV-9: `/status` reports an active peer review loop (model, target, round count, and
-    /// spend) and omits it when no peer review is running.
+    /// A peer review loop spends tokens and sends authoring turns without further user input, so
+    /// `/status` is where the person sees it running, which reviewer model it uses, which target
+    /// it reviews, and what it has cost so far (PEERREV-9); an idle session with no peer review
+    /// must omit the row so status stays quiet.
     #[test]
     fn the_report_says_when_a_peer_review_is_running_and_omits_it_otherwise() {
         let config = config_for("http://127.0.0.1:1", None);

@@ -434,7 +434,7 @@ fn the_limit_review_and_reach_hints_show_forms_their_parsers_take() {
     );
     assert_eq!(
         hint(PEER_REVIEW_COMMAND),
-        "[model=<name>] [rounds=<n>] [staged | since <ref> | commit <ref> | stop] [focus]"
+        "[[model=<name>] [rounds=<n>] [staged | since <ref> | commit <ref>] [focus] | stop]"
     );
     for typed in ["staged", "since main", "commit abc123", "pr 12"] {
         let asked = crate::review_command::parse(typed).unwrap();

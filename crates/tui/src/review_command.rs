@@ -30,94 +30,24 @@ pub struct Asked {
     pub focus: Option<String>,
 }
 
-pub(crate) const STAGED: &str = "staged";
-pub(crate) const SINCE: &str = "since";
-pub(crate) const COMMIT: &str = "commit";
-pub(crate) const PULL_REQUEST: &str = "pr";
-
-/// The longest ref or address accepted. Longer than any real one.
-const LONGEST: usize = 200;
+pub(crate) use bravebot_agent::peer_review::{COMMIT, PULL_REQUEST, SINCE, STAGED};
 
 /// Read the argument to `/review`, or `None` where it names a target wrongly.
 ///
 /// Four literal words are reserved, and only as the first word: `/review the locking in the cache`
 /// is a review of the uncommitted changes with that focus, because `the` is not one of them.
 pub fn parse(argument: &str) -> Option<Asked> {
-    let argument = argument.trim();
-    let (first, rest) = split_word(argument);
-    let (target, rest) = match first {
-        STAGED => (Target::Staged, rest),
-        SINCE | COMMIT => {
-            let (name, rest) = split_word(rest);
-            if !is_ref(name) {
-                return None;
-            }
-            let name = name.to_string();
-            match first {
-                SINCE => (Target::Since(name), rest),
-                _ => (Target::Commit(name), rest),
-            }
-        }
-        PULL_REQUEST => {
-            let (name, rest) = split_word(rest);
-            if !is_pull_request(name) {
-                return None;
-            }
-            (Target::PullRequest(name.to_string()), rest)
-        }
-        _ => (Target::Uncommitted, argument),
+    let (parsed, focus) = bravebot_agent::peer_review::parse_target(argument).ok()?;
+    let target = match parsed {
+        bravebot_agent::peer_review::ReviewTarget::Local(local) => match local {
+            bravebot_agent::peer_review::Target::Uncommitted => Target::Uncommitted,
+            bravebot_agent::peer_review::Target::Staged => Target::Staged,
+            bravebot_agent::peer_review::Target::Since(name) => Target::Since(name),
+            bravebot_agent::peer_review::Target::Commit(name) => Target::Commit(name),
+        },
+        bravebot_agent::peer_review::ReviewTarget::PullRequest(name) => Target::PullRequest(name),
     };
-    let focus = rest.trim();
-    Some(Asked {
-        target,
-        focus: (!focus.is_empty()).then(|| focus.to_string()),
-    })
-}
-
-/// The first word and what follows it.
-fn split_word(text: &str) -> (&str, &str) {
-    match text.split_once(char::is_whitespace) {
-        Some((word, rest)) => (word, rest.trim_start()),
-        None => (text, ""),
-    }
-}
-
-/// Whether `word` is safe to put in a `git` argument list as a revision.
-///
-/// No leading `-`, so it cannot be read as an option, and no `@`, so the prompt keeps naming no
-/// path. The characters are those a branch, tag, hash or `HEAD~2` is spelled with.
-fn is_ref(word: &str) -> bool {
-    !word.is_empty()
-        && word.len() <= LONGEST
-        && !word.starts_with('-')
-        && !word.contains("..")
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | '~' | '^'))
-}
-
-/// Whether `word` is a pull request number or the address of one.
-fn is_pull_request(word: &str) -> bool {
-    if !word.is_empty() && word.len() <= 12 && word.chars().all(|c| c.is_ascii_digit()) {
-        return true;
-    }
-    let Some(path) = word.strip_prefix("https://github.com/") else {
-        return false;
-    };
-    let parts: Vec<&str> = path.split('/').collect();
-    let [owner, repo, "pull", number] = parts[..] else {
-        return false;
-    };
-    word.len() <= LONGEST
-        && [owner, repo].iter().all(|part| {
-            !part.is_empty()
-                && !part.starts_with('-')
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        })
-        && !number.is_empty()
-        && number.chars().all(|c| c.is_ascii_digit())
+    Some(Asked { target, focus })
 }
 
 /// The prompt for a review.
@@ -260,7 +190,7 @@ mod tests {
             let argument = format!("since {name}");
             assert_eq!(parse(&argument), None, "{argument:?} was accepted");
         }
-        let long = "a".repeat(LONGEST + 1);
+        let long = "a".repeat(bravebot_agent::peer_review::LONGEST_REF + 1);
         assert_eq!(parse(&format!("commit {long}")), None);
     }
 

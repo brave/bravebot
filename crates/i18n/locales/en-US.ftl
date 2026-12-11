@@ -7131,3 +7131,4 @@ watch-not-armed-under-a-peer-review = the turn asked to watch a file, but a peer
 watch-refused-under-a-peer-review = cannot arm a watch while a peer review is running; /peer-review stop ends it
 status-peer-review = peer review
 status-peer-review-rounds = round { $round } of { $rounds }
+status-peer-review-usage = { $note } · { $elapsed } · { $tokens }

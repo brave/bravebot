@@ -5089,6 +5089,30 @@ fn a_watch_a_turn_arranged_does_not_replace_a_goal() {
         s.goal().map(crate::goals::Running::condition),
         Some("cargo test exits 0")
     );
+
+    let mut under_a_peer_review = session();
+    under_a_peer_review.start_peer_review(
+        "reviewer".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    under_a_peer_review.watch_again(
+        "tell me when a.txt changes",
+        crate::loops::Wakeup::asked(900, false),
+    );
+    assert!(
+        under_a_peer_review.looping().is_none(),
+        "a turn started a loop under a peer review"
+    );
+    assert!(under_a_peer_review.peer_review().is_some());
+    assert!(
+        under_a_peer_review
+            .transcript
+            .iter()
+            .any(|entry| entry.text == t!(loop_not_armed_under_a_peer_review)),
+        "the turn was not told why"
+    );
 }
 
 /// Clamping an interval quietly leaves somebody believing they are watching something far
@@ -5395,6 +5419,23 @@ fn a_watch_asked_for_under_a_loop_or_a_goal_is_refused_and_says_why() {
             .any(|entry| entry.text == t!(watch_not_armed_under_a_goal)),
         "the turn was not told why"
     );
+
+    let mut under_a_peer_review = session();
+    under_a_peer_review.start_peer_review(
+        "reviewer".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    under_a_peer_review.arm_watch("notes.md", ARMED_IN, saw("first"));
+    assert!(under_a_peer_review.watches().is_empty());
+    assert!(
+        under_a_peer_review
+            .transcript
+            .iter()
+            .any(|entry| entry.text == t!(watch_not_armed_under_a_peer_review)),
+        "the turn was not told why"
+    );
 }
 
 /// A person typing `/loop` or setting a goal is present and means it, so their request stands
@@ -5412,6 +5453,14 @@ fn a_person_starting_a_loop_or_a_goal_is_told_the_watches_have_ended() {
             );
         }) as &mut dyn FnMut(&mut Session),
         &mut |s: &mut Session| s.start_goal("cargo test exits 0".to_string()),
+        &mut |s: &mut Session| {
+            s.start_peer_review(
+                "reviewer".to_string(),
+                bravebot_agent::peer_review::Target::Uncommitted,
+                None,
+                3,
+            );
+        },
     ] {
         let mut s = session();
         s.arm_watch("notes.md", ARMED_IN, saw("first"));
@@ -5474,6 +5523,15 @@ fn what_a_turn_is_told_about_arming_is_read_off_the_session() {
     let mut goal = session();
     goal.start_goal("cargo test exits 0".to_string());
     assert_eq!(goal.arming(), Arming::UnderAGoal);
+
+    let mut review = session();
+    review.start_peer_review(
+        "reviewer".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    assert_eq!(review.arming(), Arming::UnderAPeerReview);
 }
 
 /// The ninth is refused rather than dropping one, and the session says so where the turn will
@@ -5567,6 +5625,29 @@ fn a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_i
     assert!(said.contains("/goal clear"), "{said}");
     assert!(
         under_a_goal
+            .transcript
+            .iter()
+            .any(|entry| entry.text == said),
+        "the person was not told why"
+    );
+
+    let mut under_a_peer_review = session();
+    under_a_peer_review.start_peer_review(
+        "reviewer".to_string(),
+        bravebot_agent::peer_review::Target::Uncommitted,
+        None,
+        3,
+    );
+    under_a_peer_review.arm_watch_by_person("notes.md", ARMED_IN, saw("first"));
+    assert!(under_a_peer_review.watches().is_empty());
+    assert!(
+        under_a_peer_review.peer_review().is_some(),
+        "the person's peer review ended"
+    );
+    let said = t!(watch_refused_under_a_peer_review);
+    assert!(said.contains("/peer-review stop"), "{said}");
+    assert!(
+        under_a_peer_review
             .transcript
             .iter()
             .any(|entry| entry.text == said),

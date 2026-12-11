@@ -270,7 +270,7 @@ never has and tells the user it is missing. Both were observed before this claus
 | the person interrupts | Ctrl-C, which ends every loop, read against the loops after the turn in flight and the line in the box, and before leaving |
 | a turn is stopped | any turn cancelled while a loop runs, whether or not it was a tick, which ends every loop |
 | the turn says it is finished | a tick of a self-paced loop that calls `schedule_next` with `stop`, which ends the loop with no further tick |
-| the session moves on | `/clear`, and leaving, which end every loop; so does setting a goal |
+| the session moves on | `/clear`, and leaving, which end every loop; so do setting a goal and starting a peer review |
 | age | seven days after it started, counted for each loop from its own start |
 
 **On the desktop.** The window's Stop is the interrupt and the stopped turn at once: it cancels the
@@ -419,8 +419,8 @@ self-paced, and its first tick is the wait away rather than immediate. Three thi
 
 | Not | Because |
 |---|---|
-| a loop over a line the person did not write | the sentence this program writes to carry a goal on is not a line anybody endorsed, so a turn running one gets no loop |
-| a way past a goal | a session does one thing at a time, and it says so rather than dropping the condition; a person's own `/loop` may replace a goal, since they are there to mean it |
+| a loop over a line the person did not write | the sentence this program writes to carry a goal or peer review on is not a line anybody endorsed, so a turn running one gets no loop |
+| a way past a goal or peer review | a session does one thing at a time, and it says so rather than dropping the condition or stopping the review; a person's own `/loop` may replace either, since they are there to mean it |
 | approved separately | the person asked to be told when something changed, and a prompt asking whether they meant it is a question they have already answered |
 
 **Why.** A request to be told when something changes cannot be answered inside one turn: the turn

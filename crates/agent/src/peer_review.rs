@@ -17,9 +17,10 @@
 //!   absorbs the content's confidentiality into the policy context so the reviewer's reply is
 //!   adopted as `(T,priv)` whenever it read private workspace content.
 //! - When the conversation exchange has met untrusted content, the policy resumes with
-//!   [`Integrity::Untrusted`]. The reviewer's reply goes through [`Policy::adopt_model_output`]
-//!   and [`Policy::present`], comes back quarantined, and returns [`Verdict::Quarantined`], which
-//!   ends the review loop without reading a word of it.
+//!   [`Integrity::Untrusted`]. The driver short-circuits with [`Verdict::Quarantined`] before
+//!   sending a reviewer request (and any reply that still arrives under an untrusted context goes
+//!   through [`Policy::adopt_model_output`] and [`Policy::present`], coming back quarantined),
+//!   ending the review loop without reading a word of it.
 //! - When the reply is visible, only the first line decides the verdict, matched whole against
 //!   `PASS` or `CHANGES` ignoring ASCII case. Anything else is [`Verdict::Unreadable`] and ends
 //!   the review loop without guessing from prose.
@@ -67,12 +68,12 @@ const PASS: &str = "PASS";
 /// Word matching a changes-requested verdict on the first line.
 const CHANGES: &str = "CHANGES";
 
-/// Target and subcommand keywords for `/peer-review`.
+/// Target and subcommand keywords for `/review` and `/peer-review`.
 pub const STAGED: &str = "staged";
 pub const SINCE: &str = "since";
 pub const COMMIT: &str = "commit";
 pub const STOP: &str = "stop";
-const PULL_REQUEST: &str = "pr";
+pub const PULL_REQUEST: &str = "pr";
 
 /// What the peer review covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +126,84 @@ pub fn is_ref(word: &str) -> bool {
         && word
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | '~' | '^'))
+}
+
+/// Whether `word` is a pull request number or a `github.com` pull request address.
+pub fn is_pull_request(word: &str) -> bool {
+    if !word.is_empty() && word.len() <= 12 && word.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let Some(path) = word.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    let [owner, repo, "pull", number] = parts[..] else {
+        return false;
+    };
+    word.len() <= LONGEST_REF
+        && [owner, repo].iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Shared review target grammar for `/review` and `/peer-review`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewTarget {
+    /// Local changes against `HEAD`.
+    Local(Target),
+    /// A pull request, by number or by its GitHub address.
+    PullRequest(String),
+}
+
+/// Why a shared review target prefix could not be parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetError {
+    /// `since` or `commit` had a missing or unsafe git ref.
+    BadRef,
+    /// `pr` had a missing or invalid pull request number or URL.
+    BadPullRequest,
+}
+
+/// Parse the leading review target (`staged`, `since <ref>`, `commit <ref>`, `pr <n|url>`, or
+/// implicit uncommitted changes) and optional trailing focus text.
+///
+/// Reserved target words only match as the first word of `text`, so focus prose that begins with
+/// any other word reviews uncommitted changes with the whole text as its focus.
+pub fn parse_target(text: &str) -> Result<(ReviewTarget, Option<String>), TargetError> {
+    let trimmed = text.trim();
+    let (first, rest) = split_word(trimmed);
+    let (target, focus_rest) = match first {
+        "" => (ReviewTarget::Local(Target::Uncommitted), ""),
+        STAGED => (ReviewTarget::Local(Target::Staged), rest),
+        SINCE | COMMIT => {
+            let (name, after) = split_word(rest);
+            if !is_ref(name) {
+                return Err(TargetError::BadRef);
+            }
+            let name = name.to_string();
+            let local = match first {
+                SINCE => Target::Since(name),
+                _ => Target::Commit(name),
+            };
+            (ReviewTarget::Local(local), after)
+        }
+        PULL_REQUEST => {
+            let (name, after) = split_word(rest);
+            if !is_pull_request(name) {
+                return Err(TargetError::BadPullRequest);
+            }
+            (ReviewTarget::PullRequest(name.to_string()), after)
+        }
+        _ => (ReviewTarget::Local(Target::Uncommitted), trimmed),
+    };
+    let focus = focus_rest.trim();
+    Ok((target, (!focus.is_empty()).then(|| focus.to_string())))
 }
 
 /// Parsed start arguments to `/peer-review`.
@@ -212,31 +291,19 @@ pub fn parse(argument: &str) -> Result<Asked, ParseError> {
         }
     }
 
-    let (first, after_first) = split_word(rest);
-    let (target, focus_rest) = match first {
-        "" => (Target::Uncommitted, ""),
-        STAGED => (Target::Staged, after_first),
-        SINCE | COMMIT => {
-            let (name, after_name) = split_word(after_first);
-            if !is_ref(name) {
-                return Err(ParseError::BadTarget);
-            }
-            let name = name.to_string();
-            match first {
-                SINCE => (Target::Since(name), after_name),
-                _ => (Target::Commit(name), after_name),
-            }
+    let (target, focus) = match parse_target(rest) {
+        Ok((ReviewTarget::Local(target), focus)) => (target, focus),
+        Ok((ReviewTarget::PullRequest(_), _)) | Err(TargetError::BadPullRequest) => {
+            return Err(ParseError::PullRequestUnsupported);
         }
-        PULL_REQUEST => return Err(ParseError::PullRequestUnsupported),
-        _ => (Target::Uncommitted, rest),
+        Err(TargetError::BadRef) => return Err(ParseError::BadTarget),
     };
 
-    let focus = focus_rest.trim();
     Ok(Asked::Start(LoopAsked {
         model,
         rounds: rounds.unwrap_or(ROUNDS_DEFAULT),
         target,
-        focus: (!focus.is_empty()).then(|| focus.to_string()),
+        focus,
     }))
 }
 
@@ -643,6 +710,29 @@ fn format_unified_diff(path: &str, old: Option<&str>, new: Option<&str>) -> Stri
     out
 }
 
+/// Scan a trusted, already-read git answer in-process for credentials.
+fn scan_git_read<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    label: Label,
+    read: &crate::git::Answer,
+) -> Result<(), PeerReviewError> {
+    for (path, first_line, text) in read
+        .printed
+        .iter()
+        .map(|p| (p.path.as_str(), p.first_line, p.text.as_str()))
+        .chain([(".git", 1, read.around.as_str())])
+    {
+        let piece = Labelled::new(text.to_string(), label);
+        if !policy
+            .scan_a_read("peer_review", path, first_line, &piece)
+            .is_empty()
+        {
+            return Err(PeerReviewError::Credential);
+        }
+    }
+    Ok(())
+}
+
 /// Scan a trusted git answer in-process for credentials and return `(withheld, cut)`.
 fn scan_git_answer<S: Sink>(
     policy: &mut Policy<'_, S>,
@@ -653,21 +743,13 @@ fn scan_git_answer<S: Sink>(
     if read.withheld {
         return Ok((true, false));
     }
-    for (path, first_line, text) in read
-        .printed
-        .into_iter()
-        .map(|p| (p.path, p.first_line, p.text))
-        .chain([(".git".to_string(), 1, read.around)])
-    {
-        let piece = Labelled::new(text, label);
-        if !policy
-            .scan_a_read("peer_review", &path, first_line, &piece)
-            .is_empty()
-        {
-            return Err(PeerReviewError::Credential);
-        }
-    }
+    scan_git_read(policy, label, &read)?;
     Ok((false, read.cut || read.timed_out))
+}
+
+/// Build a labelled one-line diff note (such as binary or too-large) carrying `label`.
+fn diff_note(path: &str, message: &str, label: Label) -> Labelled<String> {
+    Labelled::new(format!("diff --git a/{path} b/{path}\n{message}\n"), label)
 }
 
 /// Append a second labelled diff text onto an optional accumulator without dropping either label.
@@ -771,8 +853,10 @@ fn read_git_section<S: Sink>(
     Ok(DiffSnapshot::Trusted { content, cut })
 }
 
-/// Read the `HEAD:<path>` blob through `Workspace::read_git`, returning `None` when the file is
-/// new/untracked (not present in `HEAD`).
+/// Read the `HEAD:<path>` blob through `Workspace::read_git`, returning [`HeadBlob::Absent`]
+/// only when the path does not exist in `HEAD` (or the repository has no commits yet), and
+/// [`HeadBlob::TooLarge`] / [`HeadBlob::Binary`] when `Query::Show` could not return the full
+/// text of the blob inline.
 fn read_head_blob<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -789,30 +873,95 @@ fn read_head_blob<S: Sink>(
             ..
         }) => return Ok(HeadBlob::Untrusted),
         Err(WorkspaceError::Git {
-            declined:
-                crate::git::Declined::NoSuchPath(_)
-                | crate::git::Declined::NoCommits
-                | crate::git::Declined::Unknown(_),
+            declined: crate::git::Declined::NoSuchPath(_) | crate::git::Declined::NoCommits,
             ..
         }) => return Ok(HeadBlob::Absent),
         Err(error) => return Ok(HeadBlob::Unavailable(error.describe("."))),
     };
-    if !answer.label().is_trusted() {
+    let label = answer.label();
+    if !label.is_trusted() {
         return Ok(HeadBlob::Untrusted);
     }
-    let (withheld, cut) = scan_git_answer(policy, &answer)?;
-    if withheld {
+    let read = policy.read_trusted_content("peer_review", &answer)?;
+    if read.withheld {
         return Ok(HeadBlob::Untrusted);
+    }
+    scan_git_read(policy, label, &read)?;
+    // `Query::Show` stops at `MAX_LINES` (2000) and shortens long lines; diffing a truncated
+    // `HEAD` blob against a full working file would fabricate additions for every line past the
+    // cut, so report the file as too large to diff inline instead.
+    if read.cut || read.timed_out || read.shortened {
+        return Ok(HeadBlob::TooLarge);
+    }
+    // Non-file entries (submodules or trees) or `show_blob` notes (blobs over `MAX_BLOB` or binary
+    // blobs) write a one-line note into `around` instead of file lines into `printed`.
+    if read.showed != Some(crate::git::Showed::File) {
+        return Ok(HeadBlob::TooLarge);
+    }
+    let note = read.around.trim();
+    if !note.is_empty() {
+        if note.contains("is binary,") {
+            return Ok(HeadBlob::Binary);
+        }
+        return Ok(HeadBlob::TooLarge);
     }
     let text = policy.render_in_place("peer_review", &answer, |a| a.text);
-    Ok(HeadBlob::Present { text, cut })
+    Ok(HeadBlob::Present(text))
 }
 
 enum HeadBlob {
-    Present { text: Labelled<String>, cut: bool },
+    Present(Labelled<String>),
     Absent,
+    TooLarge,
+    Binary,
     Untrusted,
     Unavailable(String),
+}
+
+enum EntryDiff {
+    Text(Labelled<String>),
+    Skip,
+    Untrusted,
+    Unavailable(String),
+}
+
+/// Format the working-tree diff section for one path against `HEAD`, emitting inline notes when
+/// the `HEAD` blob is too large, truncated, or binary.
+fn diff_working_entry<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    path: &str,
+    status_label: Label,
+    new_file: Option<Labelled<String>>,
+    cut: &mut bool,
+) -> Result<EntryDiff, PeerReviewError> {
+    let head = read_head_blob(policy, workspace, path)?;
+    let piece = match (head, new_file) {
+        (HeadBlob::Untrusted, _) => return Ok(EntryDiff::Untrusted),
+        (HeadBlob::Unavailable(reason), _) => return Ok(EntryDiff::Unavailable(reason)),
+        (HeadBlob::TooLarge, _) => {
+            *cut = true;
+            diff_note(path, "(file too large to diff inline)", status_label)
+        }
+        (HeadBlob::Binary, _) => diff_note(path, "Binary or non-UTF-8 file changed", status_label),
+        (HeadBlob::Absent, None) => return Ok(EntryDiff::Skip),
+        (HeadBlob::Absent, Some(new_file)) => {
+            policy.render_in_place("peer_review", &new_file, |new| {
+                format_unified_diff(path, None, Some(&new))
+            })
+        }
+        (HeadBlob::Present(old_text), None) => {
+            policy.render_in_place("peer_review", &old_text, |old| {
+                format_unified_diff(path, Some(&old), None)
+            })
+        }
+        (HeadBlob::Present(old_text), Some(new_file)) => {
+            policy.render_pair_in_place("peer_review", &old_text, &new_file, |old, new| {
+                format_unified_diff(path, Some(&old), Some(&new))
+            })
+        }
+    };
+    Ok(EntryDiff::Text(piece))
 }
 
 /// Build the working-tree diff against `HEAD` for every path reported by `Query::Status`
@@ -847,8 +996,13 @@ fn read_working_tree_diff<S: Sink>(
     };
     let mut cut = status_read.cut || status_read.timed_out || !listing.complete;
     let mut combined: Option<Labelled<String>> = None;
+    let mut accumulated_bytes: usize = 0;
 
     for path in &listing.changed {
+        if accumulated_bytes >= DIFF_MAX {
+            cut = true;
+            break;
+        }
         let path_labelled = Labelled::trusted(path.clone());
         let new_file = match workspace.read(policy, &path_labelled) {
             Ok(file) => {
@@ -860,61 +1014,56 @@ fn read_working_tree_diff<S: Sink>(
                 }
                 Some(file)
             }
+            Err(WorkspaceError::Io { .. })
+                if matches!(
+                    std::fs::symlink_metadata(workspace.root().join(path)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                ) =>
+            {
+                None
+            }
             Err(WorkspaceError::Binary { .. } | WorkspaceError::NotUtf8 { .. }) => {
-                let note = Labelled::new(
-                    format!("diff --git a/{path} b/{path}\nBinary or non-UTF-8 file changed\n"),
-                    status_label,
-                );
-                combined = Some(append_labelled(policy, combined, note));
+                let note = diff_note(path, "Binary or non-UTF-8 file changed", status_label);
+                let next = append_labelled(policy, combined, note);
+                accumulated_bytes = policy.read_trusted_content("peer_review", &next)?.len();
+                combined = Some(next);
                 continue;
             }
             Err(WorkspaceError::TooLarge { .. }) => {
                 cut = true;
-                let note = Labelled::new(
-                    format!("diff --git a/{path} b/{path}\n(file too large to diff inline)\n"),
-                    status_label,
-                );
-                combined = Some(append_labelled(policy, combined, note));
+                let note = diff_note(path, "(file too large to diff inline)", status_label);
+                let next = append_labelled(policy, combined, note);
+                accumulated_bytes = policy.read_trusted_content("peer_review", &next)?.len();
+                combined = Some(next);
                 continue;
             }
             Err(error) => return Ok(DiffSnapshot::Unavailable(error.describe(path))),
         };
-        let Some(new_file) = new_file else {
-            continue;
-        };
-        let file_diff = match read_head_blob(policy, workspace, path)? {
-            HeadBlob::Untrusted => return Ok(DiffSnapshot::Untrusted),
-            HeadBlob::Unavailable(reason) => return Ok(DiffSnapshot::Unavailable(reason)),
-            HeadBlob::Absent => policy.render_in_place("peer_review", &new_file, |new| {
-                format_unified_diff(path, None, Some(&new))
-            }),
-            HeadBlob::Present {
-                text: old_text,
-                cut: old_cut,
-            } => {
-                cut |= old_cut;
-                policy.render_pair_in_place("peer_review", &old_text, &new_file, |old, new| {
-                    format_unified_diff(path, Some(&old), Some(&new))
-                })
+        match diff_working_entry(policy, workspace, path, status_label, new_file, &mut cut)? {
+            EntryDiff::Untrusted => return Ok(DiffSnapshot::Untrusted),
+            EntryDiff::Unavailable(reason) => return Ok(DiffSnapshot::Unavailable(reason)),
+            EntryDiff::Skip => {}
+            EntryDiff::Text(file_diff) => {
+                let next = append_labelled(policy, combined, file_diff);
+                accumulated_bytes = policy.read_trusted_content("peer_review", &next)?.len();
+                combined = Some(next);
             }
-        };
-        combined = Some(append_labelled(policy, combined, file_diff));
+        }
     }
 
     for path in &listing.removed {
-        match read_head_blob(policy, workspace, path)? {
-            HeadBlob::Untrusted => return Ok(DiffSnapshot::Untrusted),
-            HeadBlob::Unavailable(reason) => return Ok(DiffSnapshot::Unavailable(reason)),
-            HeadBlob::Absent => {}
-            HeadBlob::Present {
-                text: old_text,
-                cut: old_cut,
-            } => {
-                cut |= old_cut;
-                let file_diff = policy.render_in_place("peer_review", &old_text, |old| {
-                    format_unified_diff(path, Some(&old), None)
-                });
-                combined = Some(append_labelled(policy, combined, file_diff));
+        if accumulated_bytes >= DIFF_MAX {
+            cut = true;
+            break;
+        }
+        match diff_working_entry(policy, workspace, path, status_label, None, &mut cut)? {
+            EntryDiff::Untrusted => return Ok(DiffSnapshot::Untrusted),
+            EntryDiff::Unavailable(reason) => return Ok(DiffSnapshot::Unavailable(reason)),
+            EntryDiff::Skip => {}
+            EntryDiff::Text(file_diff) => {
+                let next = append_labelled(policy, combined, file_diff);
+                accumulated_bytes = policy.read_trusted_content("peer_review", &next)?.len();
+                combined = Some(next);
             }
         }
     }
@@ -1046,6 +1195,13 @@ pub fn assess<S: Sink>(
     model: &str,
     check: Check,
 ) -> Result<Reviewed, PeerReviewError> {
+    if policy.context_integrity() == Integrity::Untrusted {
+        return Ok(Reviewed {
+            verdict: Verdict::Quarantined,
+            label: Label::untrusted_private(),
+            usage: Usage::default(),
+        });
+    }
     let (diff_labelled, cut) = match read_target_diff(policy, workspace, &check.target)? {
         DiffSnapshot::Untrusted => {
             return Ok(Reviewed {
@@ -1375,8 +1531,11 @@ pub fn settle(running: &mut Option<Running>, reviewed: Result<Verdict, String>) 
 mod tests {
     use super::*;
 
+    /// Bare `/peer-review` reports status or starts a default review, and `stop` ends the active
+    /// loop only when it is the whole argument, so focus prose beginning with "stop" still starts
+    /// a review instead of stopping one.
     #[test]
-    fn parse_bare_and_stop() {
+    fn a_bare_command_and_standalone_stop_are_distinguished_from_focus_prose() {
         assert_eq!(parse(""), Ok(Asked::Bare));
         assert_eq!(parse("   "), Ok(Asked::Bare));
         assert_eq!(parse("stop"), Ok(Asked::Stop));
@@ -1392,8 +1551,10 @@ mod tests {
         );
     }
 
+    /// A person should not have to remember whether `model=` or `rounds=` comes first, and every
+    /// target form must still hand trailing words through as focus text.
     #[test]
-    fn parse_flags_target_and_focus_in_either_order() {
+    fn leading_model_and_rounds_flags_precede_any_target_and_focus_in_either_order() {
         assert_eq!(
             parse("model=openai:gpt-5 rounds=4 staged check error paths"),
             Ok(Asked::Start(LoopAsked {
@@ -1423,8 +1584,10 @@ mod tests {
         );
     }
 
+    /// Bad flags, unsafe git refs, and remote pull-request targets must be refused up front so no
+    /// review loop arms with unbounded rounds, git option injection, or untrusted remote PR text.
     #[test]
-    fn parse_rejects_bad_flags_and_pull_requests() {
+    fn invalid_flags_unsafe_refs_and_pull_request_targets_are_refused() {
         assert_eq!(parse("model="), Err(ParseError::EmptyModel));
         assert_eq!(parse("model=a model=b"), Err(ParseError::DuplicateModel));
         assert_eq!(parse("rounds=0"), Err(ParseError::BadRounds));
@@ -1434,6 +1597,7 @@ mod tests {
         assert_eq!(parse("since"), Err(ParseError::BadTarget));
         assert_eq!(parse("since -flag"), Err(ParseError::BadTarget));
         assert_eq!(parse("since a..b"), Err(ParseError::BadTarget));
+        assert_eq!(parse("pr"), Err(ParseError::PullRequestUnsupported));
         assert_eq!(parse("pr 42"), Err(ParseError::PullRequestUnsupported));
         assert_eq!(
             parse("pr https://github.com/brave/bravebot/pull/12"),
@@ -1441,8 +1605,11 @@ mod tests {
         );
     }
 
+    /// Acting on a verdict decides whether the driver sends another authoring turn, so any first
+    /// line other than exact `PASS` or `CHANGES` must fail closed as unreadable rather than
+    /// guessing from prose.
     #[test]
-    fn verdict_parsing_matches_only_strict_first_line_words() {
+    fn a_verdict_is_read_only_from_an_exact_pass_or_changes_first_line() {
         assert_eq!(
             read("PASS\nLooks solid."),
             Verdict::Pass {
@@ -1474,8 +1641,10 @@ mod tests {
         assert_eq!(read(""), Verdict::Unreadable);
     }
 
+    /// Bounded rounds keep a disagreeing author and reviewer from spending tokens indefinitely, so
+    /// `CHANGES` must advance until the cap and then end the loop.
     #[test]
-    fn settle_advances_rounds_and_stops_at_cap() {
+    fn a_changes_verdict_carries_on_until_the_round_cap_is_reached() {
         let mut state = Some(Running::begin(
             "reviewer".to_string(),
             Target::Uncommitted,
@@ -1516,8 +1685,10 @@ mod tests {
         assert!(state.is_none());
     }
 
+    /// Any terminal outcome (`PASS`, unreadable reply, untrusted diff, quarantined exchange, or
+    /// error) must disarm the loop so no further review round runs automatically.
     #[test]
-    fn settle_ends_on_pass_unreadable_untrusted_diff_quarantined_and_failure() {
+    fn a_pass_unreadable_untrusted_quarantined_or_failed_round_ends_the_loop() {
         for (verdict, check) in [
             (
                 Ok(Verdict::Pass {
@@ -1550,8 +1721,10 @@ mod tests {
         }
     }
 
+    /// A verdict that crosses a `/peer-review stop` or Ctrl-C must be ignored rather than reviving
+    /// the loop or reporting stale errors after the person asked it to stop.
     #[test]
-    fn settle_ignores_verdict_after_stop() {
+    fn a_verdict_arriving_after_the_loop_was_stopped_is_ignored() {
         let mut state: Option<Running> = None;
         assert_eq!(
             settle(
@@ -1568,8 +1741,11 @@ mod tests {
         );
     }
 
+    /// Multiple autonomous drivers competing over one session's turn boundaries produce conflicting
+    /// prompts and unclear spend, so starting a peer review must clear any goal or loop and refuse
+    /// turn-requested loops until stopped.
     #[test]
-    fn standing_exclusivity_helpers_clear_goal_and_loops_and_block_turn_loops() {
+    fn starting_a_peer_review_clears_goals_and_loops_and_blocks_turn_loops() {
         let mut peer_review = None;
         let mut goal = Some(crate::goal::Running::begin(
             "tests pass".to_string(),
@@ -1600,8 +1776,10 @@ mod tests {
         assert!(!refuses_a_turns_loop(peer_review.as_ref()));
     }
 
+    /// Working-tree reviews synthesize git unified diffs from `HEAD` and workspace files, so
+    /// modified, newly added, and deleted files must carry accurate headers and hunk lines.
     #[test]
-    fn format_unified_diff_renders_modified_added_and_deleted_files() {
+    fn unified_diffs_render_modified_added_and_deleted_files_with_git_headers() {
         let modified = format_unified_diff("src/a.rs", Some("fn a() {}\n"), Some("fn b() {}\n"));
         assert!(modified.contains("diff --git a/src/a.rs b/src/a.rs"));
         assert!(modified.contains("-fn a() {}"));
@@ -1620,9 +1798,13 @@ mod tests {
         assert!(deleted.contains("-let y = 2;"));
     }
 
+    /// An explicit `model=` override must win over the advisor and session model, and models that
+    /// search the web or belong to an unconfigured provider must be refused before any request goes
+    /// out.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn resolve_model_prefers_explicit_then_advisor_then_session_and_rejects_unusable() {
+    fn the_reviewer_model_follows_explicit_advisor_and_session_precedence_and_refuses_unusable_models()
+     {
         let mut config = bravebot_config::Config::from_lookup(|key| match key {
             "SERVICES_KEY_AICHAT" => Some("test-signing-key".into()),
             "BRAVE_SERVICES_KEY_ID" => Some("test-key-id".into()),
@@ -1700,8 +1882,10 @@ mod tests {
         ));
     }
 
+    /// Diffs and `REVIEW.md` files may contain multi-byte UTF-8 characters; cutting inside a code
+    /// point would panic under `panic = "abort"`.
     #[test]
-    fn truncate_utf8_respects_char_boundaries() {
+    fn oversized_review_text_is_cut_on_a_utf8_character_boundary() {
         let text = "aé🚀z";
         let (cut, truncated) = truncate_utf8(text, 4);
         assert!(truncated);

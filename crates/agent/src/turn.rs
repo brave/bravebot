@@ -798,9 +798,10 @@ pub fn goal<S: Sink>(
 /// The conversation is never mutated: [`crate::peer_review::Check`] carries a forked copy and the
 /// conversation's integrity. The policy grants [`Capability::FileRead`] (so target diffs and
 /// `REVIEW.md` are read through the trust map) and [`Capability::WebFetch`] (for the model call),
-/// and never writes or executes commands. Any untrusted diff or untrusted conversation exchange
-/// produces [`crate::peer_review::Verdict::Quarantined`] so the driver never reads or branches on
-/// untrusted bytes.
+/// and never writes or executes commands. An untrusted conversation exchange produces
+/// [`crate::peer_review::Verdict::Quarantined`] and an untrusted target diff produces
+/// [`crate::peer_review::Verdict::UntrustedDiff`], both without sending a reviewer request, so the
+/// driver never reads or branches on untrusted bytes.
 #[expect(
     clippy::too_many_arguments,
     reason = "peer_review takes the same model-call and workspace collaborators as commit_message, plus the forked review check"

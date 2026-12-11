@@ -54,9 +54,9 @@ further typing, so only the person's own keystroke may start or stop it. Using a
 `/peer-review` command keeps one-shot `/review` (including phrases such as `/review loop handling`)
 completely backwards-compatible.
 
-`verified-by: bravebot_agent::peer_review::parse_bare_and_stop`
-`verified-by: bravebot_agent::peer_review::parse_flags_target_and_focus_in_either_order`
-`verified-by: bravebot_agent::peer_review::parse_rejects_bad_flags_and_pull_requests`
+`verified-by: bravebot_agent::peer_review::a_bare_command_and_standalone_stop_are_distinguished_from_focus_prose`
+`verified-by: bravebot_agent::peer_review::leading_model_and_rounds_flags_precede_any_target_and_focus_in_either_order`
+`verified-by: bravebot_agent::peer_review::invalid_flags_unsafe_refs_and_pull_request_targets_are_refused`
 `verified-by: bravebot_tui::app::tests::commands_other::one_shot_review_treats_loop_as_ordinary_focus_prose`
 `verified-by: bravebot_tui::app::tests::commands_other::the_peer_review_command_starts_reports_refuses_pr_and_stops`
 
@@ -76,7 +76,7 @@ neither is set, the loop falls back to the session's active model in a separate 
 with no shared mutable context. Validating every candidate before arming prevents unintended model
 substitution and keeps web-searching models out of verdicts the driver acts on.
 
-`verified-by: bravebot_agent::peer_review::resolve_model_prefers_explicit_then_advisor_then_session_and_rejects_unusable`
+`verified-by: bravebot_agent::peer_review::the_reviewer_model_follows_explicit_advisor_and_session_precedence_and_refuses_unusable_models`
 `verified-by: bravebot_agent::turn::a_peer_review_with_a_refused_or_unconfigured_model_sends_nothing`
 `verified-by: bravebot_tui::app::tests::commands_other::starting_peer_review_with_unusable_model_leaves_loop_unarmed`
 
@@ -101,11 +101,13 @@ a typo in a branch name from returning a false pass.
 
 `verified-by: bravebot_core::policy::before_peer_review_refuses_untrusted_content`
 `verified-by: bravebot_core::policy::before_peer_review_absorbs_confidentiality_so_model_output_is_private`
-`verified-by: bravebot_agent::peer_review::format_unified_diff_renders_modified_added_and_deleted_files`
+`verified-by: bravebot_agent::peer_review::unified_diffs_render_modified_added_and_deleted_files_with_git_headers`
 `verified-by: bravebot_agent::turn::a_peer_review_check_reaches_the_reviewer_model_with_no_tools_and_records_the_trail`
 `verified-by: bravebot_agent::turn::a_peer_review_attaches_staged_since_and_commit_diffs_and_handles_trailing_dot_refs`
 `verified-by: bravebot_agent::turn::a_peer_review_includes_trusted_review_md_and_drops_untrusted_or_credential_bearing_rules`
 `verified-by: bravebot_agent::turn::a_peer_review_truncates_oversized_diffs_with_truncation_note`
+`verified-by: bravebot_agent::turn::a_peer_review_emits_too_large_note_instead_of_fake_additions_for_files_over_2000_lines`
+`verified-by: bravebot_agent::turn::a_peer_review_diffs_tracked_files_whose_paths_contain_spaces`
 `verified-by: bravebot_agent::turn::a_peer_review_fails_cleanly_on_unavailable_diff_without_sending`
 
 <a id="PEERREV-4"></a>
@@ -119,7 +121,7 @@ other first line, including prose, punctuation, or prefixes such as `PASS, mostl
 **Why.** Guessing a verdict from unconstrained prose lets ambiguous wording decide whether the
 session keeps spending turns. Failing closed on unreadable replies stops the loop safely.
 
-`verified-by: bravebot_agent::peer_review::verdict_parsing_matches_only_strict_first_line_words`
+`verified-by: bravebot_agent::peer_review::a_verdict_is_read_only_from_an_exact_pass_or_changes_first_line`
 
 <a id="PEERREV-5"></a>
 ### PEERREV-5: untrusted diffs, untrusted exchanges, and credential-bearing diffs never steer the loop
@@ -128,9 +130,11 @@ When a target diff touches any unvouched path, the driver inspects only the labe
 of the diff, sends no model request, and ends the loop with a notice stating the diff was
 untrusted. When a trusted diff holds what looks like a credential, the round refuses with a
 credential error and sends no model request; untrusted or credential-bearing `REVIEW.md` rules are
-dropped. When the conversation exchange has met untrusted content, the reviewer's reply passes
-through output adoption and presentation, comes back quarantined, and the driver reads none of it,
-branches on none of it, and ends the loop with a notice stating the answer was not read.
+dropped. When the conversation exchange has already met untrusted content, the driver
+short-circuits with `Verdict::Quarantined` before sending a reviewer request (and any reply that
+still arrives under an untrusted context passes through output adoption and presentation and comes
+back quarantined), reads none of it, branches on none of it, and ends the loop with a notice
+stating the answer was not read.
 
 **Why.** Acting on a verdict is a control-flow branch in the driver. Untrusted bytes in either the
 exchange or the diff must never steer whether another authoring turn runs or what prompt it
@@ -138,6 +142,7 @@ receives, and credentials must never leave in a review request.
 
 `verified-by: bravebot_agent::turn::a_peer_review_over_an_untrusted_exchange_comes_back_quarantined`
 `verified-by: bravebot_agent::turn::a_peer_review_over_an_untrusted_staged_diff_comes_back_quarantined_without_sending`
+`verified-by: bravebot_agent::turn::a_peer_review_refuses_an_unvouched_file_inside_an_otherwise_trusted_repo_without_sending`
 `verified-by: bravebot_agent::turn::a_peer_review_refuses_credential_bearing_diffs_without_sending`
 `verified-by: bravebot_agent::turn::a_peer_review_includes_trusted_review_md_and_drops_untrusted_or_credential_bearing_rules`
 `verified-by: bravebot_tui::app::tests::commands_other::peer_review_settlement_carries_on_until_pass_cap_or_quarantine_and_vouches_for_nothing`
@@ -158,8 +163,8 @@ ends.
 carry-on prompt as driver-authored keeps a model's quoted file references from silently granting
 trust to unvouched paths.
 
-`verified-by: bravebot_agent::peer_review::settle_advances_rounds_and_stops_at_cap`
-`verified-by: bravebot_agent::peer_review::settle_ends_on_pass_unreadable_untrusted_diff_quarantined_and_failure`
+`verified-by: bravebot_agent::peer_review::a_changes_verdict_carries_on_until_the_round_cap_is_reached`
+`verified-by: bravebot_agent::peer_review::a_pass_unreadable_untrusted_quarantined_or_failed_round_ends_the_loop`
 `verified-by: bravebot_tui::app::tests::commands_other::peer_review_settlement_carries_on_until_pass_cap_or_quarantine_and_vouches_for_nothing`
 
 <a id="PEERREV-7"></a>
@@ -190,7 +195,7 @@ loop. A verdict arriving after the loop was stopped is ignored.
 **Why.** A person watching a review loop go in the wrong direction needs an immediate way to check
 status or stop the next review round without waiting for or aborting the current session.
 
-`verified-by: bravebot_agent::peer_review::settle_ignores_verdict_after_stop`
+`verified-by: bravebot_agent::peer_review::a_verdict_arriving_after_the_loop_was_stopped_is_ignored`
 `verified-by: bravebot_agent::turn::a_stop_pressed_during_a_peer_review_reaches_the_request_and_returns_no_verdict`
 `verified-by: bravebot_tui::app::tests::commands_other::the_peer_review_command_runs_status_and_stop_mid_turn_and_waits_to_start`
 `verified-by: bravebot_tui::app::tests::commands_other::peer_review_check_key_stops_both_the_check_and_the_review_loop`
@@ -211,7 +216,7 @@ running is refused. Exclusivity transitions live in `bravebot-agent`.
 produce conflicting prompts and unclear budgets. Surfacing the active loop in status keeps
 unprompted rounds explainable.
 
-`verified-by: bravebot_agent::peer_review::standing_exclusivity_helpers_clear_goal_and_loops_and_block_turn_loops`
+`verified-by: bravebot_agent::peer_review::starting_a_peer_review_clears_goals_and_loops_and_blocks_turn_loops`
 `verified-by: bravebot_tui::status::the_report_says_when_a_peer_review_is_running_and_omits_it_otherwise`
 `verified-by: bravebot_tui::app::tests::commands_other::the_peer_review_command_starts_reports_refuses_pr_and_stops`
 `verified-by: bravebot_tui::app::tests::commands_other::peer_review_and_goal_or_loop_are_mutually_exclusive`

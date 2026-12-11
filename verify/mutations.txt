@@ -1337,3 +1337,11 @@ replace: let a_value = at > 0 && takes_next(roles[at - 1]); => if recognised[at]
 mutation: image_prompt_may_be_sent releases a prompt when the context is private
 file: crates/core/src/policy.rs
 replace: prompt.confidentiality.join(context) == Confidentiality::Public => prompt.confidentiality == Confidentiality::Public
+
+mutation: Policy::before_peer_review releases untrusted content to the reviewer model
+file: crates/core/src/policy.rs
+replace: self.refuse_untrusted("peer_review", what, label)?; => let _ = self.refuse_untrusted("peer_review", what, label);
+
+mutation: Policy::before_peer_review releases private content without raising context confidentiality
+file: crates/core/src/policy.rs
+replace: self.hold(label.confidentiality, why.as_str()); => let _ = why;

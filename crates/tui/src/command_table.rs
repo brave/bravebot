@@ -407,7 +407,7 @@ impl Command {
             PEER_REVIEW_COMMAND => {
                 use bravebot_agent::peer_review::{COMMIT, SINCE, STAGED, STOP};
                 format!(
-                    "[model=<name>] [rounds=<n>] [{STAGED} | {SINCE} <ref> | {COMMIT} <ref> | {STOP}] [focus]"
+                    "[[model=<name>] [rounds=<n>] [{STAGED} | {SINCE} <ref> | {COMMIT} <ref>] [focus] | {STOP}]"
                 )
             }
             MCP_COMMAND => format!("[{MCP_LIST} | {MCP_RECONNECT} | {MCP_DISABLE} | {MCP_REMOVE}]"),
@@ -870,7 +870,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: PEER_REVIEW_COMMAND,
-            argument: "[target] [focus]",
+            argument: "[[options] [target] [focus] | stop]",
             description: t!(command_peer_review),
             mid_turn: MidTurn::RunsUnlessItStarts,
         },

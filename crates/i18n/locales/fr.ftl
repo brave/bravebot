@@ -5365,3 +5365,4 @@ watch-not-armed-under-a-peer-review = le tour a demandé à surveiller un fichie
 watch-refused-under-a-peer-review = impossible d'armer une surveillance pendant une revue par les pairs ; /peer-review stop l'arrête
 status-peer-review = revue par les pairs
 status-peer-review-rounds = tour { $round } sur { $rounds }
+status-peer-review-usage = { $note } · { $elapsed } · { $tokens }

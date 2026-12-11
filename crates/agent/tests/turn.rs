@@ -60201,8 +60201,9 @@ fn a_peer_review_fails_cleanly_on_unavailable_diff_without_sending() {
     );
 }
 
-/// PEERREV-5: an exchange that met untrusted content returns `Verdict::Quarantined` even when the
-/// reviewer replies with `PASS`, so the driver never reads or branches on untrusted bytes.
+/// PEERREV-5: an exchange that met untrusted content short-circuits with `Verdict::Quarantined`
+/// before any billable reviewer request leaves the process, so the driver never reads or branches
+/// on untrusted bytes and spends zero tokens.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_peer_review_over_an_untrusted_exchange_comes_back_quarantined() {
@@ -60244,10 +60245,11 @@ fn a_peer_review_over_an_untrusted_exchange_comes_back_quarantined() {
         reviewed.label,
         bravebot_core::label::Label::untrusted_private()
     );
+    assert_eq!(reviewed.usage.total(), 0);
     assert_eq!(
         received.try_iter().count(),
-        1,
-        "this test exercises the exchange-integrity gate on the model reply"
+        0,
+        "an untrusted exchange must short-circuit without sending a billable reviewer request"
     );
 }
 
@@ -60303,6 +60305,250 @@ fn a_peer_review_over_an_untrusted_staged_diff_comes_back_quarantined_without_se
         received.try_iter().count(),
         0,
         "a model request was sent for an untrusted diff"
+    );
+}
+
+/// PEERREV-5: when the repository root is trusted but one path (`lib.rs`) is distrusted,
+/// per-file trust checks on `Staged`, `Uncommitted`, `Commit`, and `Since` targets must all return
+/// `Verdict::UntrustedDiff` with zero model requests sent, even alongside changes to a trusted
+/// file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_refuses_an_unvouched_file_inside_an_otherwise_trusted_repo_without_sending() {
+    let (dir, workspace, mut trust) = init_trusted_repo();
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 1 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add trusted"]);
+    run_test_git(dir.path(), &["tag", "base"]);
+
+    // Commit a change touching both the trusted file and the distrusted file so Commit and Since
+    // cover an unvouched path inside a trusted `.git`.
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 2 }\n").expect("write");
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 2 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs", "lib.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "touch both"]);
+
+    // Also stage a further edit to both files so Staged and Uncommitted cover the distrusted file.
+    std::fs::write(dir.path().join("trusted.rs"), "pub fn ok() -> u32 { 3 }\n").expect("write");
+    std::fs::write(dir.path().join("lib.rs"), "pub fn a() -> u32 { 3 }\n").expect("write");
+    run_test_git(dir.path(), &["add", "trusted.rs", "lib.rs"]);
+
+    trust.distrust("lib.rs");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nlooks good")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    for target in [
+        bravebot_agent::peer_review::Target::Staged,
+        bravebot_agent::peer_review::Target::Uncommitted,
+        bravebot_agent::peer_review::Target::Commit("HEAD".to_string()),
+        bravebot_agent::peer_review::Target::Since("base".to_string()),
+    ] {
+        let mut sink = RecordingSink::new();
+        let reviewed = turn::peer_review(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            &workspace,
+            bravebot_agent::peer_review::Check::of(
+                &conversation,
+                target.clone(),
+                None,
+                1,
+                3,
+                None,
+                None,
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("untrusted diff settles cleanly");
+
+        assert_eq!(
+            reviewed.verdict,
+            bravebot_agent::peer_review::Verdict::UntrustedDiff,
+            "target {target:?} must refuse when a distrusted file is touched"
+        );
+        assert_eq!(reviewed.usage.total(), 0, "target {target:?}");
+    }
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a model request was sent when a distrusted file was in the diff"
+    );
+}
+
+/// PEERREV-3: `Query::Show` stops at 2000 lines, so diffing a truncated `HEAD` blob against a full
+/// working file would fabricate `+` additions for every line past line 2000. Both an edit and a
+/// deletion of a tracked file over 2000 lines must emit the inline too-large note instead.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_emits_too_large_note_instead_of_fake_additions_for_files_over_2000_lines() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    let original: String = (1..=2100).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(dir.path().join("big.txt"), &original).expect("write big.txt");
+    run_test_git(dir.path(), &["add", "big.txt"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add big file"]);
+
+    // One-line edit at the top of the 2100-line file.
+    let edited = original.replacen("line 1\n", "line 1 edited\n", 1);
+    std::fs::write(dir.path().join("big.txt"), &edited).expect("edit big.txt");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok"), reply_with("PASS\nok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    let mut sink = RecordingSink::new();
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over large tracked edit succeeds");
+    assert!(matches!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let edit_body = received.recv().expect("edit review request");
+    assert!(
+        edit_body.contains("(file too large to diff inline)"),
+        "expected too-large note for >2000-line tracked file: {edit_body}"
+    );
+    assert!(
+        edit_body.contains("Repository diff (truncated to fit):"),
+        "expected truncated note: {edit_body}"
+    );
+    assert!(
+        !edit_body.contains("+line 2001"),
+        "must not fabricate additions past line 2000: {edit_body}"
+    );
+
+    // Deleting the same >2000-line tracked file must also emit the note instead of a partial diff.
+    std::fs::remove_file(dir.path().join("big.txt")).expect("remove big.txt");
+    let mut sink2 = RecordingSink::new();
+    let reviewed2 = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink2,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over large tracked deletion succeeds");
+    assert!(matches!(
+        reviewed2.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let del_body = received.recv().expect("deletion review request");
+    assert!(
+        del_body.contains("(file too large to diff inline)"),
+        "expected too-large note for deleted >2000-line tracked file: {del_body}"
+    );
+    assert!(
+        !del_body.contains("-line 2000"),
+        "must not emit partial deletion diff: {del_body}"
+    );
+}
+
+/// PEERREV-3: tracked files whose paths contain spaces must resolve cleanly via `HEAD:<path>` so
+/// working-tree edits render as normal modifications rather than new files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_peer_review_diffs_tracked_files_whose_paths_contain_spaces() {
+    let (dir, workspace, trust) = init_trusted_repo();
+    std::fs::write(
+        dir.path().join("my file.rs"),
+        "pub fn space() -> u32 { 1 }\n",
+    )
+    .expect("write");
+    run_test_git(dir.path(), &["add", "my file.rs"]);
+    run_test_git(dir.path(), &["commit", "-q", "-m", "add spaced file"]);
+
+    std::fs::write(
+        dir.path().join("my file.rs"),
+        "pub fn space() -> u32 { 2 }\n",
+    )
+    .expect("edit");
+
+    let (endpoint, received) = serve_sequence(vec![reply_with("PASS\nok")]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let conversation = an_exchange_to_ask_beside();
+
+    let reviewed = turn::peer_review(
+        &config,
+        &egress,
+        &bravebot_agent::chatgpt::AccountSession::begin(),
+        &workspace,
+        bravebot_agent::peer_review::Check::of(
+            &conversation,
+            bravebot_agent::peer_review::Target::Uncommitted,
+            None,
+            1,
+            3,
+            None,
+            None,
+            bravebot_agent::Work::default(),
+        ),
+        None,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("peer review over spaced filename succeeds");
+    assert!(matches!(
+        reviewed.verdict,
+        bravebot_agent::peer_review::Verdict::Pass { .. }
+    ));
+
+    let body = received.recv().expect("review request");
+    assert!(
+        body.contains("-pub fn space() -> u32 { 1 }"),
+        "missing old line for spaced file: {body}"
+    );
+    assert!(
+        body.contains("+pub fn space() -> u32 { 2 }"),
+        "missing new line for spaced file: {body}"
+    );
+    assert!(
+        !body.contains("new file mode"),
+        "spaced file must be diffed against HEAD, not treated as new: {body}"
     );
 }
 

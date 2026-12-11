@@ -324,13 +324,17 @@ pub open spec fn spec_granted<'sink, S: Sink>(
 pub uninterp spec fn spec_slot_name(slot: SlotId) -> Seq<char>;
 }
 
-// What a contract may say about a policy: the integrity of the context the planner writes from,
-// which is the integrity of what it writes. `Policy` is opaque to Verus, so this is uninterpreted:
-// `Policy::context_integrity` is assumed to return it, and `Policy::absorb` to meet it, each by
-// handing the call to its `Context`, whose functions Verus proves.
+// What a contract may say about a policy: the integrity and confidentiality of the context the
+// planner writes from, which is the label of what it writes. `Policy` is opaque to Verus, so both
+// are uninterpreted: `Policy::context_integrity` is assumed to return integrity, `Policy::absorb`
+// to meet integrity, and `Policy::hold` to join confidentiality, each by handing the call to its
+// `Context`, whose functions Verus proves.
 #[cfg(verus_keep_ghost)]
 verus! {
 pub uninterp spec fn spec_context<'sink, S: Sink>(policy: Policy<'sink, S>) -> Integrity;
+pub uninterp spec fn spec_confidentiality<'sink, S: Sink>(
+    policy: Policy<'sink, S>,
+) -> Confidentiality;
 }
 
 // What the settings file's rules say about each action a gate refuses on a `deny` rule.
@@ -1953,6 +1957,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn deny(&mut self, gate: &'static str, principle: Principle, message: String) -> Denial {
         self.refusals.push(format!("{gate}: {message}"));
@@ -1969,6 +1974,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
             spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn allow(&mut self, gate: &'static str, detail: String) {
         self.sink.emit(Event::GatePassed { gate, detail });
@@ -4044,6 +4050,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// One way: [`Confidentiality::join`] cannot lower it, so nothing shown later makes a
     /// context public again.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == crate::spec::join(
+                spec_confidentiality(*old(self)),
+                shown,
+            ),
+    ))]
     fn hold(&mut self, shown: Confidentiality, how: &str) {
         if self.context.hold(shown) {
             self.allow(
@@ -4069,6 +4084,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures
             spec_context(*final(self)) == crate::spec::meet(spec_context(*old(self)), observed),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn absorb(&mut self, observed: Integrity) {
         if self.context.absorb(observed) {
@@ -4972,6 +4988,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r is Ok <==> label.integrity == Integrity::Trusted,
+            spec_context(*final(self)) == spec_context(*old(self)),
+            spec_confidentiality(*final(self)) == spec_confidentiality(*old(self)),
     ))]
     fn refuse_untrusted(&mut self, gate: &'static str, what: &str, label: Label) -> Gated<()> {
         if label.is_trusted() {
@@ -6164,14 +6182,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// label and none of its words, and absorbs the content's integrity and confidentiality into
     /// the policy's context so that [`Policy::adopt_model_output`] labels the reviewer's reply
     /// `(T,priv)` whenever it read private workspace content.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> crate::value::spec_label_of(content).integrity == Integrity::Trusted,
+            r is Ok ==> spec_context(*final(self)) == crate::spec::meet(
+                spec_context(*old(self)),
+                crate::value::spec_label_of(content).integrity,
+            ),
+            r is Ok ==> spec_confidentiality(*final(self)) == crate::spec::join(
+                spec_confidentiality(*old(self)),
+                crate::value::spec_label_of(content).confidentiality,
+            ),
+    ))]
     pub fn before_peer_review(&mut self, what: &str, content: &Labelled<String>) -> Gated<String> {
         let label = content.label();
         self.refuse_untrusted("peer_review", what, label)?;
         self.absorb(label.integrity);
-        self.hold(
-            label.confidentiality,
-            &format!("peer_review: {what} released to the reviewer model at {label}"),
-        );
+        let why = format!("peer_review: {what} released to the reviewer model at {label}");
+        self.hold(label.confidentiality, why.as_str());
         self.allow(
             "peer_review",
             format!("{what}, {label}, released to be sent to the peer reviewer model"),
