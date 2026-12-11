@@ -9215,7 +9215,7 @@ mod additional_directories_tests {
     /// A `directory` that spells a network path is refused for being one before `is_dir` is asked
     /// about it, since on Windows that connects to the host it names. A name the file system finds
     /// is not enough to tell the refusal from the check that comes after it, so on a host where
-    /// `//dir` is the directory `/dir` the first case is one that exists: an implementation that
+    /// `//dir` is the directory `/dir` the last case is one that exists: an implementation that
     /// asks `is_dir` first opens a session on it, and one that finds nothing fails with
     /// `NotADirectory` instead of `BadRequest`.
     #[test]
