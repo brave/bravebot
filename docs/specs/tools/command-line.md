@@ -569,6 +569,60 @@ file's bytes go into a program, so the plan reports it as private input and it t
 standard-input gate of [run.md](run.md#RUN-6) whichever file it names. `2>&1` renames a
 descriptor and touches no file.
 
+**A `<` source is judged as a read.** This process opens the source in place of the stage, so the
+profile that holds a stage out of the credential table ([SANDBOX-12](../sandboxing.md#SANDBOX-12))
+and out of the person's `denyRead` ([SANDBOX-25](../sandboxing.md#SANDBOX-25)) does not see it. The
+source is therefore judged by `bravebot_sandbox::rules::judged_request` as a read, where the file
+lands, when the line is compiled and again immediately before each open, so a link an earlier part
+of the line left is judged by the file it reaches. A source at or inside a credential location, a
+path [PATHREQ-3](request-path.md#PATHREQ-3) refuses, or a path `denyRead` covers is refused in every
+permission mode and with every sandbox mode, a line run with `unconfined` and a line under `off`
+included, and the refusal gives no remedy, since `/add-dir` and `request_path` do not lift these. A
+`<` inside a command substitution is opened by the same run and takes the same check. Where
+`permissions.readsStayInWorkspace` holds, a source outside the workspace and the directories opened
+beside it is refused ([PERM-16](../permissions.md#PERM-16)). Any other source outside the workspace is
+not refused for leaving it, in any mode: a stage reads such a file under the profile, so requiring
+`/add-dir` for `cat < /etc/hosts` would refuse a read the sandbox allows. A prompt, where there is
+one, shows the line and so the source; a mode that asks about nothing shows it to nobody, and the
+refusals here are what holds. A source is judged by `judged_request` as a read is for the file
+tools, so a source under `~/.ssh` is refused where a stage may read `~/.ssh/config`
+([SANDBOX-12](../sandboxing.md#SANDBOX-12)). A source that cannot be followed to where it lands (a
+link that loops, a directory that cannot be searched) is refused, as a destination is. A source
+that nothing is at yet, because an earlier part of the line makes it, is judged by its own name: a
+refusal of the place it names (a credential location, a `denyRead` entry that names it, a name
+holding a wildcard) applies to it, a refusal of a directory alone (the home directory, a directory
+above it) does not apply to a file made in that directory, and the check is made again when the
+source is opened. A name holds a wildcard where one of its own names holds `*` or `?`, and a Windows
+prefix such as `\\?\C:` is not a name. A session with no home directory has no credential table to
+judge a path against, and the table is not applied there; a name that holds a wildcard and the
+person's `denyRead` entries that are absolute paths are still refused.
+
+A link swapped in between the check made immediately before the open and the open itself is the
+window a destination has, and is not closed here. A hard link to a credential file is judged by the
+path of the link, since the check reads names and file system metadata and the link count of a
+file is not used to find its other names.
+
+Only the path, the file system and the person's settings decide; no byte of a
+file is read. The credential table `judged_request` reads is the table the stage profile is built
+from (`CREDENTIAL_DIRECTORIES` and the platform tables of `bravebot_sandbox::base`). It holds every
+platform's rows, where a stage's profile holds the running platform's.
+
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_in_every_mode`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_path_the_person_denies_reading_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_an_allowed_path_still_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_inside_a_substitution_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_place_no_request_is_granted_for_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_outside_the_workspace_is_refused_where_reads_stay_inside`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_credential_location_is_refused_however_the_line_is_run`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_source_that_cannot_be_placed_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_a_session_with_no_home_is_judged_by_the_deny_list_alone`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_the_line_makes_in_a_workspace_at_the_home_directory_runs`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_a_file_not_made_yet_is_refused_where_its_own_name_is`
+`verified-by: bravebot_sandbox::rules::a_name_holds_a_wildcard_only_in_a_name_of_the_path`
+`verified-by: bravebot_sandbox::rules::a_source_too_long_for_the_ordinary_spelling_is_refused_beneath_a_short_protected_place`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_is_refused_under_each_other_name_of_a_denied_file_the_path_alone_reaches`
+`verified-by: bravebot_agent::tools::tests::arguments::a_redirection_source_spelled_with_dotdot_is_refused_and_one_with_a_trailing_space_is_not`
+
 Neither does an output redirection to `/dev/null`, spelled exactly so. It discards the stream: the
 route stays in the plan and at the prompt, but the path joins no write set, takes none of the write
 gates, and enters no effect, because there is no file to confine, endorse or distrust. Any other

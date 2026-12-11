@@ -301,6 +301,7 @@ function buildMenu(): void {
         SEPARATOR,
         item('turn.rewind'),
         item('session.note'),
+        item('session.rename'),
         SEPARATOR,
         item('session.status'),
         item('session.cost'),

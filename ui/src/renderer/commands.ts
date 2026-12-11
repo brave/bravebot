@@ -50,6 +50,8 @@ export interface CommandActions {
   changelog: () => void
   /** Ask for a note to keep on the open chat's record. */
   note: () => void
+  /** Ask for a new name for the open chat, the desktop's `/rename`. */
+  rename: () => void
   /** Ask for an optional task, then set plan mode and, with a task, start a turn planning it (MODE-12). */
   planTask: () => void
   /** Ask for an optional focus, then shorten the open chat's conversation (CMD-34). */
@@ -77,6 +79,8 @@ export interface CommandActions {
   closeNamed: (id: string) => void
   /** Put a named session's project directory on the clipboard. */
   copyProjectPath: (id: string) => void
+  /** Ask for a new name for the session a right-click named. */
+  renameSession: (id: string) => void
   /** Stop the background session holding a chat a right-click named, keeping its record (BG-11). */
   stopBackground: (id: string) => void
   /** Put a named transcript entry's text on the clipboard. */
@@ -135,6 +139,8 @@ export function useCommandRouter(actions: CommandActions): void {
           return context && act.closeNamed(context.id)
         case 'context.session.copy-path':
           return context && act.copyProjectPath(context.id)
+        case 'context.session.rename':
+          return context && act.renameSession(context.id)
         case 'context.session.stop-background':
           return context && act.stopBackground(context.id)
         case 'context.entry.copy':
@@ -169,6 +175,8 @@ export function useCommandRouter(actions: CommandActions): void {
           return act.undoTurn()
         case 'session.note':
           return act.note()
+        case 'session.rename':
+          return act.rename()
         case 'session.status':
           return act.status()
         case 'session.cost':

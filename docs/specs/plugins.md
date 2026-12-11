@@ -401,7 +401,8 @@ approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). T
 replaced by the update, so the directory matches its record afterwards and neither is stopped as
 changed. A hook is stopped, with no question and no notice, where the digest in the record
 is not the one it was read at, so a hook read before an update, or before a remove and an add of the
-same name, does not run on a yes given for the earlier files. A `file-changed` entry in that state is
+same name, does not run on a yes given for the earlier files, including a yes that answers a question
+put before the update, which is not recorded. A `file-changed` entry in that state is
 read again from the plugin's current files at the next change of its watched file, and is asked about as
 the first time, whether the plugin was updated by a `/plugin` command in the session, in another
 terminal or on the desktop Plugins page. The hooks of the other moments are read at the start of each
@@ -489,6 +490,9 @@ the script changed.
 `verified-by: bravebot_agent::plugin_hooks::a_yes_given_before_an_update_does_not_carry_over_to_the_updated_plugin`
 `verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
+`verified-by: bravebot_agent::plugin_hooks::a_plugin_updated_while_its_hook_is_being_asked_about_does_not_fire_on_the_yes`
+`verified-by: bravebot_agent::plugin_hooks::a_turn_does_not_fire_a_hook_whose_plugin_was_updated_while_it_was_asked_about`
+`verified-by: bravebot_agent::plugin_hooks::a_watcher_does_not_run_an_entry_whose_plugin_was_updated_while_it_was_asked_about`
 `verified-by: bravebot_agent::servers::plugin_tests::a_server_of_an_updated_plugin_is_asked_about_again_though_its_declaration_is_the_same`
 `verified-by: bravebot_agent::plugins::a_yes_replaces_the_plugin_keeps_it_disabled_and_withdraws_only_its_own_answers`
 `verified-by: bravebot_agent::mcp::a_session_does_not_call_a_plugins_server_after_the_plugin_was_updated`

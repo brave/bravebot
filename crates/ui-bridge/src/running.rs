@@ -146,6 +146,10 @@ pub struct State {
     pub rewind: bravebot_session::rewind::RewindStack,
     /// The first thing the user asked, which is what a list calls the session.
     pub first_prompt: Option<String>,
+    /// A name given while a turn held this state, or before the session had a record, which the
+    /// next `save` gives the record (SESSION-19). Shared with the bridge, so a rename typed while
+    /// a worker holds the state is kept. A later name replaces an earlier one. Not saved.
+    pub renaming: Arc<Mutex<Option<String>>>,
     /// How many manifest runs this open session has started. Numbers the runs in events.
     ///
     /// Not saved: a run is written as its own record (MANIFEST-11), and the session's record
@@ -366,6 +370,7 @@ impl State {
             asides: Vec::new(),
             rewind: Default::default(),
             first_prompt: None,
+            renaming: Arc::default(),
             runs: 0,
             mcp: Mcp::Unstarted,
             mcp_settling: Settling::default(),

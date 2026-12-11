@@ -229,6 +229,17 @@ pub(crate) fn destination(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The path itself where something is there, else the nearest ancestor that exists, which is what a
+/// path that is made later is judged by. `None` where no ancestor exists, so nothing can be said
+/// about where the path would be.
+pub(crate) fn nearest_existing(path: &Path) -> Option<&Path> {
+    let mut judged = path;
+    while !judged.exists() {
+        judged = judged.parent()?;
+    }
+    Some(judged)
+}
+
 /// The part of `named` written below `opened`, for a name that reaches it through an ancestor.
 ///
 /// The ancestor is matched on where it lands, so any spelling of the open directory is found, and
