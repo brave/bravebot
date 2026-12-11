@@ -459,9 +459,9 @@ project's pick there. Turning the picker's "Use for new chats" off is
 `/model session`: the pick is put in force for the open conversation and recorded nowhere. The
 switch stays where the person left it while that conversation is open, and is on in any other. A
 conversation-only pick is not kept per conversation, so a reopened conversation opens on the
-recorded pick, as a resumed session does, unless a bot's definition names a model. A pick an earlier
-desktop build stored for one conversation is still read for that conversation alone, and is never
-written again nor taken for the pick for new chats. `session.new` opens a conversation on the model
+recorded pick, as a resumed session does, unless a bot's definition names a model. A pick found
+under the `bravebot.picked-model:` localStorage key for a conversation is read for that conversation
+alone, and is never written nor taken for the pick for new chats. `session.new` opens a conversation on the model
 in force by this ranking, a turn, a draft's rewrite and a manifest run that name no model ask for
 it, and the window's `/status` names the model the conversation's next turn sends. Where a pick
 nothing serves was set aside, the window says so with the sentence the terminal prints. A pick this
@@ -535,8 +535,8 @@ and the pick is the later of the two.
 `verified-by: none`
 
 The bridge's part of this clause is pinned by the Rust tests above. What the desktop renderer does
-with those answers (the model a reopened conversation shows, the pick an earlier build stored for one
-conversation, the "Use for new chats" switch, the notice when a pick cannot be saved, and the model
+with those answers (the model a reopened conversation shows, the pick under a conversation's
+`bravebot.picked-model:` localStorage key, the "Use for new chats" switch, the notice when a pick cannot be saved, and the model
 `/status` is asked about) runs only in the renderer, which no Rust test observes, so that part is
 `none`. `ui/scripts/picked-model.test.mjs` and `ui/scripts/drive-models.mjs` exercise it, and
 `make check-ui` runs them.
