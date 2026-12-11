@@ -4266,7 +4266,9 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   on another machine or a device (two separators at the start, `\\host\share\x` or `//host/share/x`,
   the verbatim `\\?\UNC\host\share` and the device `\\.\pipe\x`) is refused from its text before the
   file system is asked anything about it, on every platform, since Windows connects to the host when
-  it canonicalizes or checks such a path and the host would be one the planner chose. The verbatim
+  it canonicalizes or checks such a path and the host would be one the planner chose. The text is
+  judged by [`is_network_path`](../../crates/filetype/src/network_path.rs), the function every other
+  refusal of a network path uses ([TRUST-18](trust-map.md#TRUST-18)). The verbatim
   form of a drive (`\\?\C:\work`) is spelled as a drive path, as `C:\work` is, and is not refused
   for it. The text does not say whether a drive letter is a local disk or a mapped share, so this
   exception is about the spelling and a name under a letter is judged as every other drive path is.
@@ -4411,7 +4413,8 @@ back.
 `verified-by: bravebot_sandbox::rules::a_request_is_refused_where_an_allow_write_entry_is`
 `verified-by: bravebot_sandbox::rules::a_request_naming_a_network_path_is_refused_before_the_file_system_is_asked`
 `verified-by: bravebot_sandbox::rules::a_request_for_a_local_name_asks_the_recorded_file_system`
-`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
+`verified-by: bravebot_filetype::network_path::a_name_on_this_machine_is_not_a_network_path`
 `verified-by: bravebot_sandbox::rules::a_share_whose_name_is_not_text_is_refused_as_its_lossy_lookalike_is`
 `verified-by: bravebot_agent::turn::a_path_that_is_refused_as_a_row_is_refused_as_a_request_and_not_asked`
 `verified-by: bravebot_sandbox::rules::a_request_at_inside_or_above_a_credential_location_is_refused`

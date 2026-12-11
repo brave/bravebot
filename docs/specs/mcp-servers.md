@@ -1420,7 +1420,7 @@ the server is not started either, and the line says why.
 `verified-by: bravebot_agent::servers::a_recorded_read_that_is_a_network_path_is_granted_no_row`
 `verified-by: bravebot_config::mcp::a_directory_is_not_a_network_path`
 `verified-by: bravebot_config::mcp::a_file_to_read_is_not_a_network_path`
-`verified-by: bravebot_sandbox::rules::a_name_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_leads_elsewhere_than_its_name_is_refused`
 `verified-by: bravebot_agent::servers::a_stored_directory_replaced_by_a_link_is_refused_when_planned_again`
 `verified-by: bravebot_agent::servers::a_declared_directory_inside_a_credential_location_is_given_no_row`
