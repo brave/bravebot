@@ -57,7 +57,7 @@ class BenchError(Exception):
 
 @dataclass
 class Usage:
-    """What one turn cost, with every tool's accounting reduced to the same five numbers.
+    """What one turn cost, with every tool's accounting reduced to the same six numbers.
 
     `fresh` is prompt tokens that were neither read from nor written to a cache, so the prompt is
     the sum of the first three. `cache_write_1h` is the part of `cache_write` written for the
