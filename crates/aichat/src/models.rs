@@ -341,10 +341,7 @@ pub fn list_from_gateway<S: Sink>(
             .collect();
         return Ok(offered_by_gateway(provider, listed, now));
     }
-    if provider
-        .endpoint(|name| std::env::var(name).ok())
-        .is_err()
-    {
+    if provider.endpoint(|name| std::env::var(name).ok()).is_err() {
         return Err(ChatError::UnresolvedHost);
     }
     if provider.protocol() == bravebot_config::provider::Protocol::Ollama {
